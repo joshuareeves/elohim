@@ -31,7 +31,7 @@ The rules apply to first- and third-party modules alike. Modules don't ship UI c
 | Links and primary actions | Blue | Reserved: nothing else is blue, so blue always means "clickable". |
 | Exposed zone (faces the internet) | Purple | Reserved: only the zone chip of a zone marked exposed. Not a health state. |
 
-- **Status colors mean health and nothing else.** No label, tag, chip or decoration uses a status hue or blue.
+- **Status colors mean health and nothing else.** No label, tag, chip or decoration uses a status hue or blue. The only exceptions are destructive buttons and field validation errors (below), both in Down red, both meaning "something is wrong or irreversible".
 - **Color is never the only signal.** The state is always written in words too.
 - **Intensity carries meaning:**
   - **vivid** is status, blue and exposed purple, each with one reserved meaning;
@@ -40,7 +40,8 @@ The rules apply to first- and third-party modules alike. Modules don't ship UI c
   - **grey** is structure and healthy data.
 - **Identity colors** (e.g. a user-picked color per machine) are pastels, from a palette with no status hues and no blue. They appear only on reference chips (■ name) where other objects point at that thing, to group rows at a glance. They never appear on the thing's own page, where color means status.
 - **Zone chips are grey,** except a zone marked exposed, whose chip is purple: solid `#bc8cff` as text, tint `#302c3d`, border `#5d4b7a`. Users don't pick zone colors. Purple appears nowhere else: not in charts, tiles or tints beyond the chip.
-- **Destructive buttons** (Delete, Prune) are neutral buttons with Down-red text (`#ff5f56`). It's the one use of a status hue outside health, and the button's label always says what it does.
+- **Destructive buttons** (Delete, Prune) are neutral buttons with Down-red text (`#ff5f56`). The button's label always says what it does.
+- **Field validation errors** use Down red: the field's border turns `#ff5f56`, and a message under it in `#ff5f56` with a ⚠ icon says what's wrong and how to fix it. The words carry the meaning; color is only the cue. The field gets `aria-invalid` and is tied to its message with `aria-describedby`.
 - **Informational chips are grey,** with an icon where it helps (e.g. ↑ Update for pending updates). Something to know about isn't a health state.
 - **The logo is monochrome,** so blue stays reserved for clickable things. Direction: the cube from Metatron's cube (a hexagon with its inner cube lines), drawn in a circle. It's a placeholder until the logo gets its own design pass.
 
@@ -176,7 +177,7 @@ Deliberately-off items are grey, show why and since when instead of live data, s
 - **Edits happen in place:**
   - A sticky **Save / Discard** bar appears once something changes.
   - Leaving with unsaved changes asks first.
-  - Validation shows inline, next to the field.
+  - Validation shows inline, next to the field, in Down red (§2).
 - **Changes pushed to machines get a review step** before Apply: a diff of what changes and which machines it reaches.
 - **Dialogs are only for confirmations and one-shot actions** (delete, restart, rename).
 - **Actions that don't apply are shown disabled, with the reason as a tooltip,** rather than hidden.
