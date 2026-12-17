@@ -17,9 +17,12 @@ import (
 	"elohim/internal/hub/demo"
 	"elohim/internal/hub/httpserver"
 	"elohim/internal/hub/hubkeys"
+	"elohim/internal/hub/hubrelease"
 	"elohim/internal/hub/live"
 	"elohim/internal/hub/machines"
+	"elohim/internal/hub/settings"
 	"elohim/internal/hub/vault"
+	"elohim/internal/shared/release"
 	"elohim/internal/shared/version"
 	"elohim/web"
 )
@@ -54,12 +57,34 @@ func snapshotDirectory(dataDirectory string) string {
 // on a schema the hub doesn't know. It then opens audit.db
 // (database.MigrateAudit) before anything is audited, opens the vault with
 // the master key file, and loads the agent CA and the hub identity, creating
-// whichever doesn't exist yet (first start).
+// whichever doesn't exist yet (first start). It verifies the stored manifest
+// of its release, if any, and then fetches it in the background until it has
+// a verified one (hubrelease), stopping that before it returns.
 //
 // It returns nil after a clean shutdown, including when ctx is cancelled
 // during startup (logged as interrupted), and an error if the hub couldn't
 // start or stopped unexpectedly.
-func Run(ctx context.Context, config Config, logger *slog.Logger) (runError error) {
+func Run(ctx context.Context, config Config, logger *slog.Logger) error {
+	trustedKeys, keysError := release.EmbeddedTrustedKeys()
+	if keysError != nil {
+		return fmt.Errorf("reading the trusted release keys: %w", keysError)
+	}
+	return run(ctx, config, logger, releaseSource{buildVersion: version.String(), trustedKeys: trustedKeys, httpClient: &http.Client{}})
+}
+
+// releaseSource is what the hub's release fetcher works from: the build's
+// version, the release keys it trusts and the HTTP client it fetches with
+// (http.DefaultTransport's: the system's roots and proxy variables). Run
+// uses the build's own; tests pass theirs to run, since a test binary is a
+// development build that never fetches.
+type releaseSource struct {
+	buildVersion string
+	trustedKeys  []release.TrustedKey
+	httpClient   *http.Client
+}
+
+// run is Run with the release source as a parameter.
+func run(ctx context.Context, config Config, logger *slog.Logger, source releaseSource) (runError error) {
 	if createDirectoryError := createDataDirectory(config.DataDirectory); createDirectoryError != nil {
 		return createDirectoryError
 	}
@@ -96,6 +121,18 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) (runError erro
 		return unlessInterrupted(ctx, logger, keysError)
 	}
 	machineRegistry := machines.NewRegistry(mainDatabase, auditLog, time.Now)
+	// Buffered, so a settings change never waits for the fetcher.
+	releaseFilesURLChanged := make(chan struct{}, 1)
+	settingsStore := settings.NewStore(mainDatabase, auditLog, releaseFilesURLChanged)
+	releaseFetcher := hubrelease.New(hubrelease.Config{
+		MainDatabase: mainDatabase, AuditLog: auditLog, Settings: settingsStore, ReleaseFilesURLChanged: releaseFilesURLChanged,
+		BuildVersion: source.buildVersion, TrustedKeys: source.trustedKeys, HTTPClient: source.httpClient, Now: time.Now, Logger: logger,
+	})
+	if loadError := releaseFetcher.LoadStored(ctx); loadError != nil {
+		return unlessInterrupted(ctx, logger, loadError)
+	}
+	stopReleaseFetcher := startReleaseFetcher(ctx, releaseFetcher)
+	defer stopReleaseFetcher()
 
 	// Only the demo publishes to the live channel yet (ELOHIM_DEMO): real
 	// machine state, metric samples and module events join in later specs,
@@ -129,7 +166,8 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) (runError erro
 	warnIfReachableFromNetwork(logger, listener.Addr())
 	logger.Info("hub started", "version", version.String(), "address", listener.Addr().String())
 
-	return serveUntilDone(ctx, httpserver.New(logger, web.BuiltUI(), listener.Addr(), liveChannel, demoSource, machineRegistry, hubPin),
+	return serveUntilDone(ctx, httpserver.New(logger, web.BuiltUI(), listener.Addr(), liveChannel, demoSource, machineRegistry, hubPin,
+		settingsStore, releaseFetcher),
 		listener, drainTimeout, logger)
 }
 
@@ -148,6 +186,21 @@ func startDemo(ctx context.Context, liveChannel *live.Channel, logger *slog.Logg
 		"machine", demo.MachineID)
 	return source, func() {
 		cancelDemo()
+		<-stopped
+	}
+}
+
+// startReleaseFetcher runs the release fetcher in the background and
+// returns the function that stops it and waits for it to end.
+func startReleaseFetcher(ctx context.Context, releaseFetcher *hubrelease.Fetcher) func() {
+	fetcherContext, cancelFetcher := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		releaseFetcher.Run(fetcherContext)
+	}()
+	return func() {
+		cancelFetcher()
 		<-stopped
 	}
 }

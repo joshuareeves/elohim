@@ -56,6 +56,18 @@ func (failingOperations) IssueMachineToken(context.Context, IssueMachineTokenReq
 	return nil, errors.New(internalErrorText)
 }
 
+func (failingOperations) GetSettings(context.Context, GetSettingsRequestObject) (GetSettingsResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) UpdateSettings(context.Context, UpdateSettingsRequestObject) (UpdateSettingsResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) GetRelease(context.Context, GetReleaseRequestObject) (GetReleaseResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
 // panickingOperations is an API implementation whose operations panic, as a
 // bug would.
 type panickingOperations struct{}
@@ -81,6 +93,18 @@ func (panickingOperations) RegisterMachine(context.Context, RegisterMachineReque
 }
 
 func (panickingOperations) IssueMachineToken(context.Context, IssueMachineTokenRequestObject) (IssueMachineTokenResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) GetSettings(context.Context, GetSettingsRequestObject) (GetSettingsResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) UpdateSettings(context.Context, UpdateSettingsRequestObject) (UpdateSettingsResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) GetRelease(context.Context, GetReleaseRequestObject) (GetReleaseResponseObject, error) {
 	panic(internalErrorText)
 }
 
@@ -331,7 +355,7 @@ func TestUndeclaredOversizedBodiesFailWhenRead(test *testing.T) {
 
 // AC-12: the server sets read-header, read and idle timeouts.
 func TestNewSetsReadAndIdleTimeouts(test *testing.T) {
-	server := New(slog.New(slog.DiscardHandler), fixtureUI, fixtureBoundAddress, nil, nil, nil, "")
+	server := New(slog.New(slog.DiscardHandler), fixtureUI, fixtureBoundAddress, nil, nil, nil, "", nil, nil)
 	if server.ReadHeaderTimeout <= 0 || server.ReadTimeout <= 0 || server.IdleTimeout <= 0 {
 		test.Errorf("ReadHeaderTimeout %v, ReadTimeout %v, IdleTimeout %v, want all set",
 			server.ReadHeaderTimeout, server.ReadTimeout, server.IdleTimeout)

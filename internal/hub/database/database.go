@@ -78,3 +78,34 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 	}
 	return pool, nil
 }
+
+// InTransaction runs change in a transaction on pool and commits it only if
+// change returns nil; otherwise it rolls back and returns change's error. A
+// change that creates something audited appends its audit entry last, so the
+// entry is written before what it describes becomes durable: a failure in
+// between over-reports, never under-reports.
+//
+// SQLite in WAL mode fails a transaction that reads and then writes with
+// SQLITE_BUSY if another connection wrote in between, so a change that reads
+// what it's about to write should start with a write that returns it.
+func InTransaction(ctx context.Context, pool *sql.DB, change func(transaction *sql.Tx) error) (transactionError error) {
+	transaction, beginError := pool.BeginTx(ctx, nil)
+	if beginError != nil {
+		return fmt.Errorf("starting a transaction: %w", beginError)
+	}
+	// Deferred, so a panic in change (which the HTTP server recovers from)
+	// can't leave the transaction open, holding the write lock. After a
+	// commit there's nothing to roll back, which ErrTxDone says.
+	defer func() {
+		if rollbackError := transaction.Rollback(); rollbackError != nil && !errors.Is(rollbackError, sql.ErrTxDone) {
+			transactionError = errors.Join(transactionError, fmt.Errorf("rolling back: %w", rollbackError))
+		}
+	}()
+	if changeError := change(transaction); changeError != nil {
+		return changeError
+	}
+	if commitError := transaction.Commit(); commitError != nil {
+		return fmt.Errorf("committing: %w", commitError)
+	}
+	return nil
+}

@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"elohim/internal/hub/demo"
+	"elohim/internal/hub/hubrelease"
 	"elohim/internal/hub/live"
 	"elohim/internal/hub/machines"
+	"elohim/internal/hub/settings"
 )
 
 const (
@@ -29,7 +31,9 @@ const (
 // uiFiles (the built web/dist) everywhere else. demoSource, when not nil,
 // is the demo's fake live source, which GET /api/v1/demo serves (only with
 // ELOHIM_DEMO). machineRegistry backs the machine operations, which hand out
-// hubPin, the hub identity's pin, with each enrollment token. boundAddress is the
+// hubPin, the hub identity's pin, with each enrollment token. settingsStore
+// backs the settings operations, and releaseFetcher reports the release
+// status. boundAddress is the
 // listener's address: on loopback, requests must name it (or localhost) as
 // their Host, which blocks DNS rebinding.
 //
@@ -42,9 +46,11 @@ const (
 // deadline readTimeout leaves on it.
 func New(
 	logger *slog.Logger, uiFiles fs.FS, boundAddress net.Addr, liveChannel *live.Channel, demoSource *demo.Source,
-	machineRegistry *machines.Registry, hubPin string,
+	machineRegistry *machines.Registry, hubPin string, settingsStore *settings.Store, releaseFetcher *hubrelease.Fetcher,
 ) *http.Server {
-	api := operations{demo: demoSource, machines: machineRegistry, hubPin: hubPin}
+	api := operations{
+		demo: demoSource, machines: machineRegistry, hubPin: hubPin, settings: settingsStore, release: releaseFetcher,
+	}
 	return &http.Server{
 		Handler:           newHandler(logger, api, uiFiles, boundAddress, liveChannel),
 		ReadHeaderTimeout: readHeaderTimeout,

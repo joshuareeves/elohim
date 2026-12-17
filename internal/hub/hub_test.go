@@ -95,12 +95,21 @@ func startHub(test *testing.T, dataDirectory, listenAddress string) runningHub {
 // startHubWithConfig is startHub for a test that needs a setting of its own.
 func startHubWithConfig(test *testing.T, config Config) runningHub {
 	test.Helper()
+	return startHubRunning(test, func(ctx context.Context, logger *slog.Logger) error {
+		return Run(ctx, config, logger)
+	})
+}
+
+// startHubRunning is startHub for a test that runs the hub its own way,
+// through runHub, which logs to logger and returns when ctx is cancelled.
+func startHubRunning(test *testing.T, runHub func(ctx context.Context, logger *slog.Logger) error) runningHub {
+	test.Helper()
 	logs := &lockedBuffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	runContext, cancelRun := context.WithCancel(context.Background())
 	finished := make(chan error, 1)
 	go func() {
-		finished <- Run(runContext, config, logger)
+		finished <- runHub(runContext, logger)
 	}()
 
 	// Run's result is read from finished exactly once, by whichever comes

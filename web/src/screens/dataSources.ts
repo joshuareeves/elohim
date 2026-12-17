@@ -133,6 +133,8 @@ const ReadOperationPaths: { [Operation in ReadOperation]: ReadPath<Operation> } 
   getVersion: "/api/v1/version",
   getScreen: "/api/v1/screens/{id}",
   listMachines: "/api/v1/machines",
+  getSettings: "/api/v1/settings",
+  getRelease: "/api/v1/release",
   getDemo: "/api/v1/demo",
 };
 

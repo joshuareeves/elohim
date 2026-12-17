@@ -6,8 +6,10 @@ import (
 	"net/http"
 
 	"elohim/internal/hub/demo"
+	"elohim/internal/hub/hubrelease"
 	"elohim/internal/hub/machines"
 	"elohim/internal/hub/screens"
+	"elohim/internal/hub/settings"
 	"elohim/internal/shared/version"
 )
 
@@ -22,6 +24,10 @@ type operations struct {
 	machines *machines.Registry
 	// hubPin is the hub identity's pin, which agents are started with.
 	hubPin string
+	// settings is the store behind the settings operations.
+	settings *settings.Store
+	// release is the fetcher that reports the hub's release status.
+	release *hubrelease.Fetcher
 }
 
 func (operations) GetVersion(context.Context, GetVersionRequestObject) (GetVersionResponseObject, error) {

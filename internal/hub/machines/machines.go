@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"elohim/internal/hub/audit"
+	"elohim/internal/hub/database"
 )
 
 // tokenLifetime is how long an enrollment token can be used: a user installs
@@ -136,7 +137,7 @@ func (registry *Registry) Register(ctx context.Context, registration Registratio
 	}
 	issued := IssuedToken{MachineID: strings.ToLower(rand.Text()), Token: token, ExpiresAt: registry.now().Add(tokenLifetime)}
 
-	registerError := registry.inTransaction(ctx, func(transaction *sql.Tx) error {
+	registerError := database.InTransaction(ctx, registry.mainDatabase, func(transaction *sql.Tx) error {
 		// The conflict clause names the address and port only, so any other
 		// constraint failure is still an error.
 		inserted, insertError := transaction.ExecContext(ctx, `
@@ -192,7 +193,7 @@ func (registry *Registry) IssueToken(ctx context.Context, machineID string, sour
 	now := registry.now()
 	issued := IssuedToken{MachineID: machineID, Token: token, ExpiresAt: now.Add(tokenLifetime)}
 
-	issueError := registry.inTransaction(ctx, func(transaction *sql.Tx) error {
+	issueError := database.InTransaction(ctx, registry.mainDatabase, func(transaction *sql.Tx) error {
 		var displayName, address string
 		var port int
 		var replacedExpiresAt int64
@@ -326,30 +327,4 @@ func newToken() (token string, tokenHash []byte, tokenError error) {
 	}
 	digest := sha256.Sum256(rawToken)
 	return hex.EncodeToString(rawToken), digest[:], nil
-}
-
-// inTransaction runs change in a transaction on the main database and
-// commits it only if change succeeds. change appends its audit entry last,
-// so the entry is written before what it describes becomes durable: a
-// failure in between over-reports, never under-reports.
-func (registry *Registry) inTransaction(ctx context.Context, change func(transaction *sql.Tx) error) (transactionError error) {
-	transaction, beginError := registry.mainDatabase.BeginTx(ctx, nil)
-	if beginError != nil {
-		return fmt.Errorf("starting a transaction: %w", beginError)
-	}
-	// Deferred, so a panic in change (which the HTTP server recovers from)
-	// can't leave the transaction open, holding the write lock. After a
-	// commit there's nothing to roll back, which ErrTxDone says.
-	defer func() {
-		if rollbackError := transaction.Rollback(); rollbackError != nil && !errors.Is(rollbackError, sql.ErrTxDone) {
-			transactionError = errors.Join(transactionError, fmt.Errorf("rolling back: %w", rollbackError))
-		}
-	}()
-	if changeError := change(transaction); changeError != nil {
-		return changeError
-	}
-	if commitError := transaction.Commit(); commitError != nil {
-		return fmt.Errorf("committing: %w", commitError)
-	}
-	return nil
 }

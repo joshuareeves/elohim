@@ -50,6 +50,99 @@ func (e MachineState) Valid() bool {
 	}
 }
 
+// Defines values for ReleaseArtifactComponent.
+const (
+	Agent ReleaseArtifactComponent = "agent"
+	Hub   ReleaseArtifactComponent = "hub"
+)
+
+// Valid indicates whether the value is a known member of the ReleaseArtifactComponent enum.
+func (e ReleaseArtifactComponent) Valid() bool {
+	switch e {
+	case Agent:
+		return true
+	case Hub:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReleaseArtifactKind.
+const (
+	Binary ReleaseArtifactKind = "binary"
+	Image  ReleaseArtifactKind = "image"
+)
+
+// Valid indicates whether the value is a known member of the ReleaseArtifactKind enum.
+func (e ReleaseArtifactKind) Valid() bool {
+	switch e {
+	case Binary:
+		return true
+	case Image:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReleaseStatusReason.
+const (
+	DevelopmentBuild ReleaseStatusReason = "developmentBuild"
+	NotConfigured    ReleaseStatusReason = "notConfigured"
+	NotFound         ReleaseStatusReason = "notFound"
+	Parse            ReleaseStatusReason = "parse"
+	Signature        ReleaseStatusReason = "signature"
+	TooLarge         ReleaseStatusReason = "tooLarge"
+	Unreachable      ReleaseStatusReason = "unreachable"
+	VersionMismatch  ReleaseStatusReason = "versionMismatch"
+)
+
+// Valid indicates whether the value is a known member of the ReleaseStatusReason enum.
+func (e ReleaseStatusReason) Valid() bool {
+	switch e {
+	case DevelopmentBuild:
+		return true
+	case NotConfigured:
+		return true
+	case NotFound:
+		return true
+	case Parse:
+		return true
+	case Signature:
+		return true
+	case TooLarge:
+		return true
+	case Unreachable:
+		return true
+	case VersionMismatch:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReleaseStatusStatus.
+const (
+	Failed   ReleaseStatusStatus = "failed"
+	None     ReleaseStatusStatus = "none"
+	Verified ReleaseStatusStatus = "verified"
+)
+
+// Valid indicates whether the value is a known member of the ReleaseStatusStatus enum.
+func (e ReleaseStatusStatus) Valid() bool {
+	switch e {
+	case Failed:
+		return true
+	case None:
+		return true
+	case Verified:
+		return true
+	default:
+		return false
+	}
+}
+
 // AgentReport What the machine's agent reported about itself when it last connected; absent until it has. Agent data, so untrusted: render it as text only.
 type AgentReport struct {
 	// Architecture A GOARCH value.
@@ -138,8 +231,65 @@ type Problem struct {
 	Type   string        `json:"type"`
 }
 
+// ReleaseArtifact One artifact of the release. A binary has os, architecture and sha256; an image has digest.
+type ReleaseArtifact struct {
+	// Architecture A GOARCH value.
+	Architecture *string                  `json:"architecture,omitempty"`
+	Component    ReleaseArtifactComponent `json:"component"`
+
+	// Digest The OCI image index digest.
+	Digest *string             `json:"digest,omitempty"`
+	Kind   ReleaseArtifactKind `json:"kind"`
+
+	// Os A GOOS value.
+	Os     *string `json:"os,omitempty"`
+	Sha256 *string `json:"sha256,omitempty"`
+}
+
+// ReleaseArtifactComponent defines model for ReleaseArtifact.Component.
+type ReleaseArtifactComponent string
+
+// ReleaseArtifactKind defines model for ReleaseArtifact.Kind.
+type ReleaseArtifactKind string
+
+// ReleaseStatus defines model for ReleaseStatus.
+type ReleaseStatus struct {
+	// Artifacts The verified release's artifacts of the components and kinds this hub knows; empty unless verified.
+	Artifacts []ReleaseArtifact `json:"artifacts"`
+
+	// FetchedAt When the verified manifest was fetched, in Unix milliseconds; only when verified.
+	FetchedAt *int64 `json:"fetchedAt,omitempty"`
+
+	// Reason Why there's no verified manifest. With none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
+	Reason *ReleaseStatusReason `json:"reason,omitempty"`
+
+	// Status none: the hub has no verified manifest and isn't failing to get one (the reason says why). verified: it has its release's manifest, verified. failed: its last attempt to get one failed (the reason says how); it keeps retrying.
+	Status ReleaseStatusStatus `json:"status"`
+
+	// Version The hub's version, as GET /api/v1/version reports it.
+	Version string `json:"version"`
+}
+
+// ReleaseStatusReason Why there's no verified manifest. With none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
+type ReleaseStatusReason string
+
+// ReleaseStatusStatus none: the hub has no verified manifest and isn't failing to get one (the reason says why). verified: it has its release's manifest, verified. failed: its last attempt to get one failed (the reason says how); it keeps retrying.
+type ReleaseStatusStatus string
+
 // Screen A screen declaration, in the format of api/screen.schema.json (JSON Schema 2020-12, which OpenAPI 3.0 can't express in full). The UI's type for it is generated from that schema (web/src/api/screen.gen.ts).
 type Screen = any
+
+// Settings defines model for Settings.
+type Settings struct {
+	// AgentImageRepository The agent image's repository, with its registry host and no tag or digest (the digest comes from the release manifest), e.g. ghcr.io/owner/elohim-agent.
+	AgentImageRepository *string `json:"agentImageRepository,omitempty"`
+
+	// ReleaseFilesUrl Where release files are fetched from: each release's files are under v<version>/ beneath it. An HTTPS URL with no user info, query or fragment, and no trailing slash.
+	ReleaseFilesUrl *string `json:"releaseFilesUrl,omitempty"`
+}
+
+// SettingsChange The settings to change. An absent field is left as it is; null clears the setting.
+type SettingsChange = json.RawMessage
 
 // Version defines model for Version.
 type Version struct {
@@ -148,6 +298,9 @@ type Version struct {
 
 // RegisterMachineJSONRequestBody defines body for RegisterMachine for application/json ContentType.
 type RegisterMachineJSONRequestBody = MachineRegistration
+
+// UpdateSettingsJSONRequestBody defines body for UpdateSettings for application/json ContentType.
+type UpdateSettingsJSONRequestBody = SettingsChange
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -163,9 +316,18 @@ type ServerInterface interface {
 	// IssueMachineToken Issue a new enrollment token for a machine, replacing its old one.
 	// (POST /api/v1/machines/{id}/token)
 	IssueMachineToken(w http.ResponseWriter, r *http.Request, id string)
+	// GetRelease The hub's release, and whether it has a verified manifest for it.
+	// (GET /api/v1/release)
+	GetRelease(w http.ResponseWriter, r *http.Request)
 	// GetScreen A screen's declaration, for the UI to render.
 	// (GET /api/v1/screens/{id})
 	GetScreen(w http.ResponseWriter, r *http.Request, id string)
+	// GetSettings The hub's settings.
+	// (GET /api/v1/settings)
+	GetSettings(w http.ResponseWriter, r *http.Request)
+	// UpdateSettings Change some of the hub's settings.
+	// (PATCH /api/v1/settings)
+	UpdateSettings(w http.ResponseWriter, r *http.Request)
 	// GetVersion The running hub's version.
 	// (GET /api/v1/version)
 	GetVersion(w http.ResponseWriter, r *http.Request)
@@ -248,6 +410,20 @@ func (siw *ServerInterfaceWrapper) IssueMachineToken(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// GetRelease operation middleware
+func (siw *ServerInterfaceWrapper) GetRelease(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRelease(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetScreen operation middleware
 func (siw *ServerInterfaceWrapper) GetScreen(w http.ResponseWriter, r *http.Request) {
 
@@ -265,6 +441,34 @@ func (siw *ServerInterfaceWrapper) GetScreen(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetScreen(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateSettings operation middleware
+func (siw *ServerInterfaceWrapper) UpdateSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateSettings(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -413,6 +617,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/machines", wrapper.ListMachines)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/machines", wrapper.RegisterMachine)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/machines/{id}/token", wrapper.IssueMachineToken)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/settings", wrapper.GetSettings)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/settings", wrapper.UpdateSettings)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/release", wrapper.GetRelease)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/demo", wrapper.GetDemo)
 
 	return m
@@ -663,6 +870,44 @@ func (response IssueMachineTokendefaultApplicationProblemPlusJSONResponse) Visit
 	return err
 }
 
+type GetReleaseRequestObject struct {
+}
+
+type GetReleaseResponseObject interface {
+	VisitGetReleaseResponse(w http.ResponseWriter) error
+}
+
+type GetRelease200JSONResponse ReleaseStatus
+
+func (response GetRelease200JSONResponse) VisitGetReleaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReleasedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetReleasedefaultApplicationProblemPlusJSONResponse) VisitGetReleaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetScreenRequestObject struct {
 	Id string `json:"id"`
 }
@@ -709,6 +954,99 @@ type GetScreendefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response GetScreendefaultApplicationProblemPlusJSONResponse) VisitGetScreenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSettingsRequestObject struct {
+}
+
+type GetSettingsResponseObject interface {
+	VisitGetSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetSettings200JSONResponse Settings
+
+func (response GetSettings200JSONResponse) VisitGetSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSettingsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetSettingsdefaultApplicationProblemPlusJSONResponse) VisitGetSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSettingsRequestObject struct {
+	Body *UpdateSettingsJSONRequestBody
+}
+
+type UpdateSettingsResponseObject interface {
+	VisitUpdateSettingsResponse(w http.ResponseWriter) error
+}
+
+type UpdateSettings200JSONResponse Settings
+
+func (response UpdateSettings200JSONResponse) VisitUpdateSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSettings400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateSettings400ApplicationProblemPlusJSONResponse) VisitUpdateSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSettingsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response UpdateSettingsdefaultApplicationProblemPlusJSONResponse) VisitUpdateSettingsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -772,9 +1110,18 @@ type StrictServerInterface interface {
 	// IssueMachineToken Issue a new enrollment token for a machine, replacing its old one.
 	// (POST /api/v1/machines/{id}/token)
 	IssueMachineToken(ctx context.Context, request IssueMachineTokenRequestObject) (IssueMachineTokenResponseObject, error)
+	// GetRelease The hub's release, and whether it has a verified manifest for it.
+	// (GET /api/v1/release)
+	GetRelease(ctx context.Context, request GetReleaseRequestObject) (GetReleaseResponseObject, error)
 	// GetScreen A screen's declaration, for the UI to render.
 	// (GET /api/v1/screens/{id})
 	GetScreen(ctx context.Context, request GetScreenRequestObject) (GetScreenResponseObject, error)
+	// GetSettings The hub's settings.
+	// (GET /api/v1/settings)
+	GetSettings(ctx context.Context, request GetSettingsRequestObject) (GetSettingsResponseObject, error)
+	// UpdateSettings Change some of the hub's settings.
+	// (PATCH /api/v1/settings)
+	UpdateSettings(ctx context.Context, request UpdateSettingsRequestObject) (UpdateSettingsResponseObject, error)
 	// GetVersion The running hub's version.
 	// (GET /api/v1/version)
 	GetVersion(ctx context.Context, request GetVersionRequestObject) (GetVersionResponseObject, error)
@@ -927,6 +1274,30 @@ func (sh *strictHandler) IssueMachineToken(w http.ResponseWriter, r *http.Reques
 	}
 }
 
+// GetRelease operation middleware
+func (sh *strictHandler) GetRelease(w http.ResponseWriter, r *http.Request) {
+	var request GetReleaseRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetRelease(ctx, request.(GetReleaseRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRelease")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetReleaseResponseObject); ok {
+		if err := validResponse.VisitGetReleaseResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetScreen operation middleware
 func (sh *strictHandler) GetScreen(w http.ResponseWriter, r *http.Request, id string) {
 	var request GetScreenRequestObject
@@ -946,6 +1317,61 @@ func (sh *strictHandler) GetScreen(w http.ResponseWriter, r *http.Request, id st
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetScreenResponseObject); ok {
 		if err := validResponse.VisitGetScreenResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetSettings operation middleware
+func (sh *strictHandler) GetSettings(w http.ResponseWriter, r *http.Request) {
+	var request GetSettingsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetSettings(ctx, request.(GetSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetSettingsResponseObject); ok {
+		if err := validResponse.VisitGetSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateSettings operation middleware
+func (sh *strictHandler) UpdateSettings(w http.ResponseWriter, r *http.Request) {
+	var request UpdateSettingsRequestObject
+
+	var body UpdateSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateSettings(ctx, request.(UpdateSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateSettingsResponseObject); ok {
+		if err := validResponse.VisitUpdateSettingsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

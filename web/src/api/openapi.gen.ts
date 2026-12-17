@@ -85,6 +85,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The hub's settings.
+         * @description A setting that has no value is absent.
+         */
+        get: operations["getSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change some of the hub's settings.
+         * @description A field that's absent is left as it is, and null clears a setting. If any field is invalid nothing changes, and the 400 problem points at each wrong field. A body with an unknown field or a repeated name is refused. Each setting whose value changes is audited.
+         */
+        patch: operations["updateSettings"];
+        trace?: never;
+    };
+    "/api/v1/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The hub's release, and whether it has a verified manifest for it.
+         * @description The hub fetches the signed manifest of its own version from the release files URL and verifies it (docs/specs/m1/release-manifest.md).
+         */
+        get: operations["getRelease"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/demo": {
         parameters: {
             query?: never;
@@ -173,6 +217,54 @@ export interface components {
             hardwareModel?: string;
             cpuModel?: string;
             cpuCoreCount?: number;
+        };
+        Settings: {
+            /** @description Where release files are fetched from: each release's files are under v<version>/ beneath it. An HTTPS URL with no user info, query or fragment, and no trailing slash. */
+            releaseFilesUrl?: string;
+            /** @description The agent image's repository, with its registry host and no tag or digest (the digest comes from the release manifest), e.g. ghcr.io/owner/elohim-agent. */
+            agentImageRepository?: string;
+        };
+        /** @description The settings to change. An absent field is left as it is; null clears the setting. */
+        SettingsChange: {
+            /** @description An https:// URL of at most 2048 characters, with no user info, query or fragment. Trailing slashes are removed. Any host is allowed, private and loopback ones included. */
+            releaseFilesUrl?: string | null;
+            /** @description A registry host (a name with a dot, localhost, or either with a port) followed by lower-case repository path components, with no tag or digest. */
+            agentImageRepository?: string | null;
+        };
+        ReleaseStatus: {
+            /**
+             * @description none: the hub has no verified manifest and isn't failing to get one (the reason says why). verified: it has its release's manifest, verified. failed: its last attempt to get one failed (the reason says how); it keeps retrying.
+             * @enum {string}
+             */
+            status: "none" | "verified" | "failed";
+            /** @description The hub's version, as GET /api/v1/version reports it. */
+            version: string;
+            /**
+             * @description Why there's no verified manifest. With none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
+             * @enum {string}
+             */
+            reason?: "developmentBuild" | "notConfigured" | "notFound" | "unreachable" | "tooLarge" | "signature" | "versionMismatch" | "parse";
+            /**
+             * Format: int64
+             * @description When the verified manifest was fetched, in Unix milliseconds; only when verified.
+             */
+            fetchedAt?: number;
+            /** @description The verified release's artifacts of the components and kinds this hub knows; empty unless verified. */
+            artifacts: components["schemas"]["ReleaseArtifact"][];
+        };
+        /** @description One artifact of the release. A binary has os, architecture and sha256; an image has digest. */
+        ReleaseArtifact: {
+            /** @enum {string} */
+            component: "agent" | "hub";
+            /** @enum {string} */
+            kind: "binary" | "image";
+            /** @description A GOOS value. */
+            os?: string;
+            /** @description A GOARCH value. */
+            architecture?: string;
+            sha256?: string;
+            /** @description The OCI image index digest. */
+            digest?: string;
         };
         /** @description A screen declaration, in the format of api/screen.schema.json (JSON Schema 2020-12, which OpenAPI 3.0 can't express in full). The UI's type for it is generated from that schema (web/src/api/screen.gen.ts). */
         Screen: {
@@ -399,6 +491,74 @@ export interface operations {
         responses: {
             200: components["responses"]["EnrollmentCredentials"];
             404: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Settings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingsChange"];
+            };
+        };
+        responses: {
+            /** @description The settings after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Settings"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The release status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseStatus"];
+                };
+            };
             default: components["responses"]["Problem"];
         };
     };
