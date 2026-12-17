@@ -50,7 +50,50 @@ const (
 	// StateTokenExpired is a machine with no certificate whose token ran out
 	// before an agent enrolled with it.
 	StateTokenExpired State = "tokenExpired"
+	// StateTokenRejected is a machine with no certificate whose enrollment
+	// was refused. The hub doesn't dial it until it gets a new token.
+	StateTokenRejected State = "tokenRejected"
+	// StateDown is an enrolled machine whose agent hasn't answered a
+	// heartbeat: not connected, or connected and not yet heard from.
+	StateDown State = "down"
+	// StateCertificateRejected is a machine whose agent presented, at the
+	// last attempt, a certificate the hub doesn't accept for it.
+	StateCertificateRejected State = "certificateRejected"
+	// StateCertificateExpired is a machine whose agent presented, at the
+	// last attempt, its current certificate after it had expired.
+	StateCertificateExpired State = "certificateExpired"
 )
+
+// ConnectionStatus is what the dialer last saw when it dialed a machine. It
+// lives in memory only, so nothing stale survives a restart.
+type ConnectionStatus string
+
+const (
+	// ConnectionNone is a machine that isn't connected: not dialed, not
+	// reached, or dropped.
+	ConnectionNone ConnectionStatus = ""
+	// ConnectionEstablished is a live connection to the machine's agent,
+	// which presented the machine's current certificate.
+	ConnectionEstablished ConnectionStatus = "established"
+	// ConnectionCertificateRejected means the agent presented a certificate
+	// the hub doesn't accept for this machine.
+	ConnectionCertificateRejected ConnectionStatus = "certificateRejected"
+	// ConnectionCertificateExpired means the agent presented the machine's
+	// current certificate after it had expired.
+	ConnectionCertificateExpired ConnectionStatus = "certificateExpired"
+)
+
+// Dialer is what the registry needs from the hub's dialer of agents
+// (agents.Dialer). Both methods are called from request goroutines and must
+// not block.
+type Dialer interface {
+	// Wake tells the dialer that the machine's record changed in a way that
+	// may start dialing it: it was registered, or got a new token. The
+	// registry calls it after the change is committed.
+	Wake(machineID string)
+	// Connection returns what the dialer last saw of the machine.
+	Connection(machineID string) ConnectionStatus
+}
 
 // Registration is what a caller supplies to register a machine.
 type Registration struct {
@@ -109,13 +152,16 @@ type Registry struct {
 	mainDatabase *sql.DB
 	auditLog     *audit.Log
 	now          func() time.Time
+	dialer       Dialer
 }
 
 // NewRegistry returns the registry stored in mainDatabase, which must
 // already be migrated, auditing to auditLog. now is the clock that token
-// expiry and machine state are judged by: time.Now outside tests.
-func NewRegistry(mainDatabase *sql.DB, auditLog *audit.Log, now func() time.Time) *Registry {
-	return &Registry{mainDatabase: mainDatabase, auditLog: auditLog, now: now}
+// expiry and machine state are judged by: time.Now outside tests. dialer is
+// woken for every machine that is registered or gets a new token, and
+// supplies the connection status that List turns into a state.
+func NewRegistry(mainDatabase *sql.DB, auditLog *audit.Log, now func() time.Time, dialer Dialer) *Registry {
+	return &Registry{mainDatabase: mainDatabase, auditLog: auditLog, now: now, dialer: dialer}
 }
 
 // Register validates registration, stores the machine with a new ID and
@@ -125,7 +171,8 @@ func NewRegistry(mainDatabase *sql.DB, auditLog *audit.Log, now func() time.Time
 // It returns an *InvalidRegistrationError for input that breaks the rules,
 // and an error wrapping ErrAddressTaken if the normalised address and port
 // are already registered. The audit entry is appended before the machine is
-// committed, so a machine is never stored unaudited.
+// committed, so a machine is never stored unaudited. Once it is committed
+// the dialer is woken, and starts dialing the machine.
 func (registry *Registry) Register(ctx context.Context, registration Registration, sourceIP string) (IssuedToken, error) {
 	normalized, invalidError := registration.normalize()
 	if invalidError != nil {
@@ -171,13 +218,19 @@ func (registry *Registry) Register(ctx context.Context, registration Registratio
 	if registerError != nil {
 		return IssuedToken{}, fmt.Errorf("registering a machine: %w", registerError)
 	}
+	registry.dialer.Wake(issued.MachineID)
 	return issued, nil
 }
 
 // IssueToken gives the machine a new enrollment token, valid for 15 minutes,
 // in place of its old one, which stops working whether or not it was used.
-// Nothing else about the machine changes. sourceIP is the caller's address,
-// for the audit entry ("" if unknown).
+// A rejection of the old token is cleared with it. The old token's hash is
+// kept until the next issue, so the dialer can tell an agent that still
+// holds the old token from one that holds a wrong one. Nothing else about the
+// machine changes: an enrolled machine keeps its certificate until an agent
+// enrolls with the new token. sourceIP is the caller's address, for the
+// audit entry ("" if unknown). Once the token is committed the dialer is
+// woken, so a machine it had stopped dialing is dialed again.
 //
 // It returns an error wrapping ErrNotFound if no machine has this ID. The
 // audit entry, which says whether a still-usable token was replaced, is
@@ -203,7 +256,7 @@ func (registry *Registry) IssueToken(ctx context.Context, machineID string, sour
 		// (SQLITE_BUSY) whenever another connection wrote in between. This
 		// one leaves the expiry and use time as they were, to return them.
 		scanError := transaction.QueryRowContext(ctx, `
-			UPDATE machines SET token_hash = ? WHERE id = ?
+			UPDATE machines SET previous_token_hash = token_hash, token_hash = ? WHERE id = ?
 			RETURNING display_name, address, port, token_expires_at, token_used_at`,
 			tokenHash, machineID).
 			Scan(&displayName, &address, &port, &replacedExpiresAt, &replacedUsedAt)
@@ -214,7 +267,8 @@ func (registry *Registry) IssueToken(ctx context.Context, machineID string, sour
 			return fmt.Errorf("replacing the token: %w", scanError)
 		}
 		_, updateError := transaction.ExecContext(ctx,
-			"UPDATE machines SET token_expires_at = ?, token_used_at = NULL WHERE id = ?", issued.ExpiresAt.UnixMilli(), machineID)
+			"UPDATE machines SET token_expires_at = ?, token_used_at = NULL, token_rejected_at = NULL WHERE id = ?",
+			issued.ExpiresAt.UnixMilli(), machineID)
 		if updateError != nil {
 			return fmt.Errorf("replacing the token: %w", updateError)
 		}
@@ -235,6 +289,7 @@ func (registry *Registry) IssueToken(ctx context.Context, machineID string, sour
 	if issueError != nil {
 		return IssuedToken{}, fmt.Errorf("issuing a token: %w", issueError)
 	}
+	registry.dialer.Wake(machineID)
 	return issued, nil
 }
 
@@ -242,9 +297,14 @@ func (registry *Registry) IssueToken(ctx context.Context, machineID string, sour
 // display name without regard to case, then by ID. The result is never nil.
 func (registry *Registry) List(ctx context.Context) (_ []Machine, listError error) {
 	rows, queryError := registry.mainDatabase.QueryContext(ctx, `
-		SELECT id, display_name, address, port, token_expires_at, last_seen_at,
+		SELECT id, display_name, address, port, token_expires_at, token_rejected_at, last_seen_at,
 			agent_version, agent_os, agent_os_version, agent_os_id, agent_architecture,
-			agent_hostname, agent_hardware_model, agent_cpu_model, agent_cpu_core_count
+			agent_hostname, agent_hardware_model, agent_cpu_model, agent_cpu_core_count,
+			EXISTS (SELECT 1 FROM agent_certificates
+				WHERE agent_certificates.machine_id = machines.id AND agent_certificates.role = 'current'),
+			EXISTS (SELECT 1 FROM agent_certificates
+				WHERE agent_certificates.machine_id = machines.id AND agent_certificates.role = 'current'
+					AND agent_certificates.first_presented_at IS NOT NULL)
 		FROM machines`)
 	if queryError != nil {
 		return nil, fmt.Errorf("listing machines: %w", queryError)
@@ -257,15 +317,24 @@ func (registry *Registry) List(ctx context.Context) (_ []Machine, listError erro
 
 	now := registry.now()
 	listed := []Machine{}
+	var storedFacts []facts
 	for rows.Next() {
-		machine, scanError := scanMachine(rows, now)
+		machine, stored, scanError := scanMachine(rows)
 		if scanError != nil {
 			return nil, scanError
 		}
 		listed = append(listed, machine)
+		storedFacts = append(storedFacts, stored)
 	}
 	if rowsError := rows.Err(); rowsError != nil {
 		return nil, fmt.Errorf("listing machines: %w", rowsError)
+	}
+	// After the rows are read, so the dialer isn't asked while a database
+	// connection is held.
+	for machineIndex := range listed {
+		stored := storedFacts[machineIndex]
+		stored.connection = registry.dialer.Connection(listed[machineIndex].ID)
+		listed[machineIndex].State = stateOf(stored, now)
 	}
 	// Sorted here, not in SQL: SQLite's NOCASE folds only ASCII letters.
 	slices.SortFunc(listed, func(first, second Machine) int {
@@ -277,18 +346,23 @@ func (registry *Registry) List(ctx context.Context) (_ []Machine, listError erro
 	return listed, nil
 }
 
-func scanMachine(rows *sql.Rows, now time.Time) (Machine, error) {
+// scanMachine reads one row of List's query: the machine without its state,
+// and the stored facts its state is decided from.
+func scanMachine(rows *sql.Rows) (Machine, facts, error) {
 	var machine Machine
+	var stored facts
 	var tokenExpiresAt int64
-	var lastSeenAt, cpuCoreCount sql.NullInt64
+	var tokenRejectedAt, lastSeenAt, cpuCoreCount sql.NullInt64
 	var version, operatingSystem, osVersion, osID, architecture, hostname, hardwareModel, cpuModel sql.NullString
-	scanError := rows.Scan(&machine.ID, &machine.DisplayName, &machine.Address, &machine.Port, &tokenExpiresAt, &lastSeenAt,
-		&version, &operatingSystem, &osVersion, &osID, &architecture, &hostname, &hardwareModel, &cpuModel, &cpuCoreCount)
+	scanError := rows.Scan(&machine.ID, &machine.DisplayName, &machine.Address, &machine.Port, &tokenExpiresAt, &tokenRejectedAt, &lastSeenAt,
+		&version, &operatingSystem, &osVersion, &osID, &architecture, &hostname, &hardwareModel, &cpuModel, &cpuCoreCount,
+		&stored.hasCertificate, &stored.certificatePresented)
 	if scanError != nil {
-		return Machine{}, fmt.Errorf("listing machines: %w", scanError)
+		return Machine{}, facts{}, fmt.Errorf("listing machines: %w", scanError)
 	}
 	machine.TokenExpiresAt = time.UnixMilli(tokenExpiresAt)
-	machine.State = stateOf(machine.TokenExpiresAt, now)
+	stored.tokenExpiresAt = machine.TokenExpiresAt
+	stored.tokenRejected = tokenRejectedAt.Valid
 	if lastSeenAt.Valid {
 		lastSeen := time.UnixMilli(lastSeenAt.Int64)
 		machine.LastSeen = &lastSeen
@@ -302,19 +376,62 @@ func scanMachine(rows *sql.Rows, now time.Time) (Machine, error) {
 			CPUModel: cpuModel.String, CPUCoreCount: int(cpuCoreCount.Int64),
 		}
 	}
-	return machine, nil
+	return machine, stored, nil
 }
 
-// stateOf is the one place a machine's state is decided, from stored facts
-// and the time, so nothing stale is ever stored. Until enrollment exists no
-// machine has a certificate, which leaves the token's expiry as the only
-// fact; the enrollment and connection tasks add the certificate and the
-// dialer's connection status here.
-func stateOf(tokenExpiresAt time.Time, now time.Time) State {
-	if now.Before(tokenExpiresAt) {
-		return StateAwaitingEnrollment
+// facts are what a machine's state is decided from: what is stored about
+// it, and what the dialer last saw.
+type facts struct {
+	// hasCertificate says the hub has issued the machine a certificate.
+	hasCertificate bool
+	// certificatePresented says the agent has presented that certificate in
+	// a verified handshake: the machine is enrolled, whatever became of its
+	// tokens since. Until then the certificate may not have arrived, as
+	// after an interrupted enrollment, and the machine is judged by its
+	// token.
+	certificatePresented bool
+	tokenExpiresAt       time.Time
+	// tokenRejected says an enrollment with the machine's token was refused
+	// and no new token was issued since. It is only ever stored for a
+	// machine that isn't enrolled.
+	tokenRejected bool
+	connection    ConnectionStatus
+}
+
+// stateOf is the one place a machine's state is decided, from stored facts,
+// the dialer's connection status and the time, so nothing stale is ever
+// stored.
+//
+// An enrolled machine's token doesn't count: used, expired or rejected, the
+// machine keeps its certificate and is down unless the dialer saw its agent
+// present a certificate it refused. A live connection is still down: a
+// machine is up once heartbeats are answered, which the connection task
+// adds here.
+func stateOf(stored facts, now time.Time) State {
+	if stored.certificatePresented {
+		switch stored.connection {
+		case ConnectionCertificateRejected:
+			return StateCertificateRejected
+		case ConnectionCertificateExpired:
+			return StateCertificateExpired
+		case ConnectionNone, ConnectionEstablished:
+		}
+		return StateDown
 	}
-	return StateTokenExpired
+	if stored.tokenRejected {
+		return StateTokenRejected
+	}
+	// A certificate was issued and not seen since: the hub is still dialing
+	// to find out whether it arrived, whatever the token's expiry.
+	if !stored.hasCertificate && !now.Before(stored.tokenExpiresAt) {
+		return StateTokenExpired
+	}
+	// Only a machine being dialed can have a certificate refused; the
+	// dialer forgets what it saw of one it has stopped dialing.
+	if stored.connection == ConnectionCertificateRejected {
+		return StateCertificateRejected
+	}
+	return StateAwaitingEnrollment
 }
 
 // newToken returns a new enrollment token as text (64 lower-case hex

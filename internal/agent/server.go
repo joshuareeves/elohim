@@ -47,9 +47,21 @@ var (
 // service that completes a TLS handshake only with a peer holding the
 // pinned hub key. Make one with NewServer and call Serve once.
 type Server struct {
+	// The RPCs without a handler yet answer codes.Unimplemented.
+	agentprotocol.UnimplementedAgentServer
+
 	grpcServer *grpc.Server
 	limiter    *RateLimiter
 	logger     *slog.Logger
+	// stateDirectory is where a delivered certificate is stored.
+	stateDirectory string
+	// state is the agent's state now: what LoadState returned, until an
+	// enrollment completes and replaces it. It is never nil.
+	state atomic.Pointer[State]
+	// completing is true while a CompleteEnrollment is storing its
+	// certificate, so two can't store at once and leave the state file and
+	// the state in memory apart.
+	completing atomic.Bool
 	// presented is the certificate the agent presents, read at every
 	// handshake, so a renewal takes effect on the next connection without a
 	// restart.
@@ -57,27 +69,33 @@ type Server struct {
 }
 
 // NewServer returns the agent's server for state, as loaded at start by
-// LoadState. A pending agent presents a self-signed certificate for its
-// key, built here; an enrolled one its certificate, whatever its validity
-// period: an expired certificate is still presented, because the hub
-// accepts it to renew.
+// LoadState from stateDirectory. A pending agent presents a self-signed
+// certificate for its key, built here; an enrolled one its certificate,
+// whatever its validity period: an expired certificate is still presented,
+// because the hub accepts it to renew.
+//
+// A pending agent serves only the enrollment RPCs. When the hub delivers
+// its certificate, the server stores it in stateDirectory and is an
+// enrolled agent from then on, without a restart.
 //
 // limiter decides which connection attempts are admitted before the TLS
 // handshake; pass NewRateLimiter(time.Now) outside tests.
-func NewServer(state State, limiter *RateLimiter, logger *slog.Logger) (*Server, error) {
-	return newServer(state, limiter, logger, handshakeTimeout)
+func NewServer(state State, stateDirectory string, limiter *RateLimiter, logger *slog.Logger) (*Server, error) {
+	return newServer(state, stateDirectory, limiter, logger, handshakeTimeout)
 }
 
 // newServer is NewServer with the handshake deadline and further gRPC
 // server options chosen by the caller, for tests.
 func newServer(
-	state State, limiter *RateLimiter, logger *slog.Logger, handshakeDeadline time.Duration, additionalOptions ...grpc.ServerOption,
+	state State, stateDirectory string, limiter *RateLimiter, logger *slog.Logger, handshakeDeadline time.Duration,
+	additionalOptions ...grpc.ServerOption,
 ) (*Server, error) {
 	certificate, certificateError := presentedCertificate(state, time.Now())
 	if certificateError != nil {
 		return nil, certificateError
 	}
-	server := &Server{limiter: limiter, logger: logger}
+	server := &Server{limiter: limiter, logger: logger, stateDirectory: stateDirectory}
+	server.state.Store(&state)
 	server.presented.Store(certificate)
 
 	tlsConfig, configError := agentprotocol.AgentTLSConfig(
@@ -90,11 +108,11 @@ func newServer(
 	serverOptions := append(agentprotocol.AgentServerOptions(),
 		grpc.Creds(credentials.NewTLS(tlsConfig)),
 		grpc.ConnectionTimeout(handshakeDeadline),
+		grpc.ChainUnaryInterceptor(server.allowUnaryCall),
+		grpc.ChainStreamInterceptor(server.allowStream),
 	)
 	server.grpcServer = grpc.NewServer(append(serverOptions, additionalOptions...)...)
-	// Unimplemented until the enrollment, connection and renewal tasks add
-	// the handlers: every RPC answers codes.Unimplemented.
-	agentprotocol.RegisterAgentServer(server.grpcServer, agentprotocol.UnimplementedAgentServer{})
+	agentprotocol.RegisterAgentServer(server.grpcServer, server)
 	return server, nil
 }
 
@@ -200,7 +218,7 @@ func Run(ctx context.Context, config RunConfig, logger *slog.Logger) error {
 	if loadError != nil {
 		return loadError
 	}
-	server, serverError := NewServer(state, NewRateLimiter(time.Now), logger)
+	server, serverError := NewServer(state, config.StateDirectory, NewRateLimiter(time.Now), logger)
 	if serverError != nil {
 		return serverError
 	}

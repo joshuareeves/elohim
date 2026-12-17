@@ -26,11 +26,16 @@ var ErrNoPeerVerification = errors.New("agentprotocol: no peer verification")
 // verification is off, because it rejects all three certificates an agent
 // may present: a pending agent's self-signed one, one named only by its
 // machine-ID URI, and an expired one presented only to renew. verifyAgent
-// runs on every handshake, after the agent proved it holds the certificate's
-// key, and must return an error unless
+// runs on every handshake and must return an error unless
 // ConnectionState.PeerCertificates[0] is acceptable for the machine being
 // dialed; the handshake then fails. PeerCertificates holds only what the
 // agent sent; VerifiedChains is always empty.
+//
+// verifyAgent must only accept or refuse, with no side effect: on the client
+// side of TLS 1.3 it runs before the agent has proven it holds the
+// certificate's key. crypto/tls checks that proof after verifyAgent returns,
+// and fails the handshake without it, so act on an acceptance only once the
+// connection is ready.
 //
 // It returns ErrNoCertificateSource or ErrNoPeerVerification when a
 // parameter is nil.

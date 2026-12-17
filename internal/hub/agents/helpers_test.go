@@ -1,0 +1,810 @@
+package agents
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/big"
+	"net"
+	"net/netip"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+
+	"elohim/internal/agent"
+	"elohim/internal/hub/audit"
+	"elohim/internal/hub/database"
+	"elohim/internal/hub/hubkeys"
+	"elohim/internal/hub/machines"
+	"elohim/internal/hub/vault"
+	"elohim/internal/shared/agentprotocol"
+)
+
+// Tests for spec m1/agent-enrollment; AC numbers refer to it. They run the
+// real dialer against agents on loopback only: the real agent server of
+// internal/agent, and for what a real agent never does, a fake one.
+
+// testTimeout bounds every wait in these tests.
+const testTimeout = 20 * time.Second
+
+// testRedialDelay is how long the dialer really waits between attempts in
+// these tests, whatever wait it chose.
+const testRedialDelay = 2 * time.Millisecond
+
+const testSourceIP = "192.0.2.7"
+
+// testClock is a clock the test moves by hand, read by the dialer's
+// goroutines.
+type testClock struct {
+	mutex   sync.Mutex // guards current
+	current time.Time
+}
+
+func (clock *testClock) now() time.Time {
+	clock.mutex.Lock()
+	defer clock.mutex.Unlock()
+	return clock.current
+}
+
+func (clock *testClock) advance(duration time.Duration) {
+	clock.mutex.Lock()
+	defer clock.mutex.Unlock()
+	clock.current = clock.current.Add(duration)
+}
+
+// lockedBuffer is a bytes.Buffer a logger in another goroutine can write to
+// while the test reads it.
+type lockedBuffer struct {
+	mutex  sync.Mutex // guards buffer
+	buffer bytes.Buffer
+}
+
+func (locked *lockedBuffer) Write(content []byte) (int, error) {
+	locked.mutex.Lock()
+	defer locked.mutex.Unlock()
+	return locked.buffer.Write(content)
+}
+
+func (locked *lockedBuffer) String() string {
+	locked.mutex.Lock()
+	defer locked.mutex.Unlock()
+	return locked.buffer.String()
+}
+
+// recordedWaits stands in for the dialer's timer: it records every wait the
+// dialer chose and ends it after testRedialDelay instead.
+type recordedWaits struct {
+	mutex  sync.Mutex // guards delays
+	delays []time.Duration
+}
+
+func (waits *recordedWaits) start(delay time.Duration) *time.Timer {
+	waits.mutex.Lock()
+	waits.delays = append(waits.delays, delay)
+	waits.mutex.Unlock()
+	return time.NewTimer(testRedialDelay)
+}
+
+func (waits *recordedWaits) all() []time.Duration {
+	waits.mutex.Lock()
+	defer waits.mutex.Unlock()
+	return append([]time.Duration(nil), waits.delays...)
+}
+
+// fakeResolver stands in for DNS: it answers a lookup with what resolve
+// returns for the hostname and the number of that lookup, from 1.
+type fakeResolver struct {
+	mutex   sync.Mutex // guards lookups and resolve
+	lookups map[string]int
+	resolve func(hostname string, lookup int) ([]netip.Addr, error)
+}
+
+func (resolver *fakeResolver) lookupIP(_ context.Context, hostname string) ([]netip.Addr, error) {
+	resolver.mutex.Lock()
+	defer resolver.mutex.Unlock()
+	resolver.lookups[hostname]++
+	if resolver.resolve == nil {
+		return nil, fmt.Errorf("no such host %s", hostname)
+	}
+	return resolver.resolve(hostname, resolver.lookups[hostname])
+}
+
+func (resolver *fakeResolver) lookupCount(hostname string) int {
+	resolver.mutex.Lock()
+	defer resolver.mutex.Unlock()
+	return resolver.lookups[hostname]
+}
+
+// testHub is the hub's side: the real dialer and registry over a migrated
+// elohim.db and audit.db, with real keys from a vault, a clock the test
+// moves, and the dialer's waits and lookups replaced.
+type testHub struct {
+	dialer       *Dialer
+	registry     *machines.Registry
+	clock        *testClock
+	mainDatabase *sql.DB
+	auditLog     *audit.Log
+	agentCA      *hubkeys.AgentCA
+	identity     *hubkeys.Identity
+	logs         *lockedBuffer
+	waits        *recordedWaits
+	resolver     *fakeResolver
+}
+
+// newTestHub returns a hub whose dialer isn't running yet.
+func newTestHub(test *testing.T) *testHub {
+	test.Helper()
+	testContext := context.Background()
+	directory := test.TempDir()
+	quietLogger := slog.New(slog.DiscardHandler)
+	mainDatabase := openDatabase(test, filepath.Join(directory, "elohim.db"))
+	migrateError := database.MigrateMain(testContext, mainDatabase, database.MainMigrations(), filepath.Join(directory, "snapshots"), quietLogger)
+	if migrateError != nil {
+		test.Fatal(migrateError)
+	}
+	auditDatabase := openDatabase(test, filepath.Join(directory, "audit.db"))
+	if migrateAuditError := database.MigrateAudit(testContext, auditDatabase, database.AuditMigrations(), quietLogger); migrateAuditError != nil {
+		test.Fatal(migrateAuditError)
+	}
+	auditLog := audit.New(auditDatabase)
+	keyVault, vaultError := vault.Open(testContext, mainDatabase, filepath.Join(directory, "master.key"), auditLog, quietLogger)
+	if vaultError != nil {
+		test.Fatal(vaultError)
+	}
+	agentCA, agentCAError := hubkeys.LoadOrCreateAgentCA(testContext, mainDatabase, keyVault, auditLog)
+	if agentCAError != nil {
+		test.Fatal(agentCAError)
+	}
+	identity, identityError := hubkeys.LoadOrCreateIdentity(testContext, mainDatabase, keyVault, auditLog)
+	if identityError != nil {
+		test.Fatal(identityError)
+	}
+
+	hub := &testHub{
+		// After the agent CA was created: its certificate isn't valid before.
+		clock:        &testClock{current: time.Now().Truncate(time.Second).Add(time.Minute)},
+		mainDatabase: mainDatabase, auditLog: auditLog, agentCA: agentCA, identity: identity,
+		logs: &lockedBuffer{}, waits: &recordedWaits{}, resolver: &fakeResolver{lookups: map[string]int{}},
+	}
+	dialer, dialerError := NewDialer(Config{
+		MainDatabase: mainDatabase, AuditLog: auditLog, AgentCA: agentCA, Identity: identity, Now: hub.clock.now,
+		LookupIP: hub.resolver.lookupIP,
+		Logger:   slog.New(slog.NewJSONHandler(hub.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	})
+	if dialerError != nil {
+		test.Fatal(dialerError)
+	}
+	dialer.startWait = hub.waits.start
+	hub.dialer = dialer
+	hub.registry = machines.NewRegistry(mainDatabase, auditLog, hub.clock.now, dialer)
+	return hub
+}
+
+// start runs the dialer until the returned function is called or the test
+// ends, whichever is first. Stopping fails the test if Run doesn't return.
+func (hub *testHub) start(test *testing.T) (stop func()) {
+	test.Helper()
+	runContext, cancelRun := context.WithCancel(context.Background())
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		hub.dialer.Run(runContext)
+	}()
+	var stopOnce sync.Once
+	stop = func() {
+		stopOnce.Do(func() {
+			cancelRun()
+			select {
+			case <-finished:
+			case <-time.After(testTimeout):
+				test.Errorf("the dialer didn't stop; the end of its log:\n%s", hub.logTail())
+			}
+		})
+	}
+	test.Cleanup(stop)
+	return stop
+}
+
+// startTestHub returns a hub whose dialer runs until the test ends.
+func startTestHub(test *testing.T) *testHub {
+	test.Helper()
+	hub := newTestHub(test)
+	hub.start(test)
+	return hub
+}
+
+func openDatabase(test *testing.T, path string) *sql.DB {
+	test.Helper()
+	pool, openError := database.Open(context.Background(), path)
+	if openError != nil {
+		test.Fatal(openError)
+	}
+	test.Cleanup(func() {
+		if closeError := pool.Close(); closeError != nil {
+			test.Errorf("closing %s: %v", path, closeError)
+		}
+	})
+	return pool
+}
+
+// register registers a machine at address and port.
+func (hub *testHub) register(test *testing.T, address string, port int) machines.IssuedToken {
+	test.Helper()
+	issued, registerError := hub.registry.Register(context.Background(),
+		machines.Registration{Address: address, Port: port, DisplayName: "Test machine"}, testSourceIP)
+	if registerError != nil {
+		test.Fatal(registerError)
+	}
+	return issued
+}
+
+// issueToken gives the machine a new token.
+func (hub *testHub) issueToken(test *testing.T, machineID string) machines.IssuedToken {
+	test.Helper()
+	issued, issueError := hub.registry.IssueToken(context.Background(), machineID, testSourceIP)
+	if issueError != nil {
+		test.Fatal(issueError)
+	}
+	return issued
+}
+
+// state returns the machine's state as the API lists it.
+func (hub *testHub) state(test *testing.T, machineID string) machines.State {
+	test.Helper()
+	listed, listError := hub.registry.List(context.Background())
+	if listError != nil {
+		test.Fatal(listError)
+	}
+	for _, machine := range listed {
+		if machine.ID == machineID {
+			return machine.State
+		}
+	}
+	test.Fatalf("machine %s isn't listed", machineID)
+	return ""
+}
+
+// auditRecords returns the audit entries of action, oldest first.
+func (hub *testHub) auditRecords(test *testing.T, action string) []audit.Record {
+	test.Helper()
+	records, readError := hub.auditLog.Read(context.Background(), 0, audit.MaxPageSize)
+	if readError != nil {
+		test.Fatal(readError)
+	}
+	var matching []audit.Record
+	for _, record := range records {
+		if record.Action == action {
+			matching = append(matching, record)
+		}
+	}
+	return matching
+}
+
+// wholeAuditLog returns every audit entry as text, to search for what must
+// never be in one.
+func (hub *testHub) wholeAuditLog(test *testing.T) string {
+	test.Helper()
+	records, readError := hub.auditLog.Read(context.Background(), 0, audit.MaxPageSize)
+	if readError != nil {
+		test.Fatal(readError)
+	}
+	return fmt.Sprintf("%+v", records)
+}
+
+// tokenTimes reads when the machine's token was used and rejected.
+func (hub *testHub) tokenTimes(test *testing.T, machineID string) (usedAt, rejectedAt sql.NullInt64) {
+	test.Helper()
+	scanError := hub.mainDatabase.QueryRowContext(context.Background(),
+		"SELECT token_used_at, token_rejected_at FROM machines WHERE id = ?", machineID).Scan(&usedAt, &rejectedAt)
+	if scanError != nil {
+		test.Fatal(scanError)
+	}
+	return usedAt, rejectedAt
+}
+
+// storedCertificateRow is a row of agent_certificates.
+type storedCertificateRow struct {
+	certificate []byte
+	fingerprint string
+	serial      string
+	notBefore   int64
+	notAfter    int64
+	agentCAID   string
+}
+
+// currentCertificate reads the machine's current certificate; found is
+// false when it has none.
+func (hub *testHub) currentCertificate(test *testing.T, machineID string) (row storedCertificateRow, found bool) {
+	test.Helper()
+	scanError := hub.mainDatabase.QueryRowContext(context.Background(), `
+		SELECT certificate, fingerprint, serial, not_before, not_after, agent_ca_id
+		FROM agent_certificates WHERE machine_id = ? AND role = 'current'`, machineID).
+		Scan(&row.certificate, &row.fingerprint, &row.serial, &row.notBefore, &row.notAfter, &row.agentCAID)
+	if errors.Is(scanError, sql.ErrNoRows) {
+		return storedCertificateRow{}, false
+	}
+	if scanError != nil {
+		test.Fatal(scanError)
+	}
+	return row, true
+}
+
+// execute runs a statement on elohim.db.
+func (hub *testHub) execute(test *testing.T, statement string, arguments ...any) {
+	test.Helper()
+	if _, executeError := hub.mainDatabase.ExecContext(context.Background(), statement, arguments...); executeError != nil {
+		test.Fatal(executeError)
+	}
+}
+
+// eventually waits until condition holds, and fails the test, with the
+// hub's log, if it doesn't within testTimeout.
+func (hub *testHub) eventually(test *testing.T, what string, condition func() bool) {
+	test.Helper()
+	deadline := time.Now().Add(testTimeout)
+	for time.Now().Before(deadline) {
+		if condition() {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	test.Fatalf("timed out waiting until %s; the end of the hub's log:\n%s", what, hub.logTail())
+}
+
+// logTail returns the last lines of the hub's log, for a failure message.
+func (hub *testHub) logTail() string {
+	const tailLines = 30
+	lines := strings.Split(strings.TrimSpace(hub.logs.String()), "\n")
+	return strings.Join(lines[max(0, len(lines)-tailLines):], "\n")
+}
+
+// loggedFor reports whether the hub logged message about the machine.
+func (hub *testHub) loggedFor(machineID, message string) bool {
+	return hub.loggedTimes(machineID, message) > 0
+}
+
+// loggedTimes counts the hub's log lines with message about the machine.
+func (hub *testHub) loggedTimes(machineID, message string) int {
+	count := 0
+	for line := range strings.SplitSeq(hub.logs.String(), "\n") {
+		if strings.Contains(line, fmt.Sprintf("%q", message)) && strings.Contains(line, machineID) {
+			count++
+		}
+	}
+	return count
+}
+
+// countingListener counts the connections it accepted that are still open
+// on the agent's side.
+type countingListener struct {
+	net.Listener
+	openConnections atomic.Int32
+}
+
+func (listener *countingListener) Accept() (net.Conn, error) {
+	connection, acceptError := listener.Listener.Accept()
+	if acceptError != nil {
+		return nil, acceptError
+	}
+	listener.openConnections.Add(1)
+	return &countedConnection{Conn: connection, listener: listener}, nil
+}
+
+// countedConnection tells its listener when the agent closes it, which the
+// agent does once the hub has closed its end.
+type countedConnection struct {
+	net.Conn
+	listener  *countingListener
+	closeOnce sync.Once
+}
+
+func (connection *countedConnection) Close() error {
+	connection.closeOnce.Do(func() { connection.listener.openConnections.Add(-1) })
+	return connection.Conn.Close()
+}
+
+// listenLoopback listens on a free loopback port.
+func listenLoopback(test *testing.T) (net.Listener, int) {
+	test.Helper()
+	return listenOn(test, 0)
+}
+
+// listenOn listens on a loopback port: a free one for 0, and otherwise one
+// an earlier agent of this test has stopped serving.
+func listenOn(test *testing.T, port int) (net.Listener, int) {
+	test.Helper()
+	listener, listenError := (&net.ListenConfig{}).Listen(context.Background(), "tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if listenError != nil {
+		test.Fatal(listenError)
+	}
+	return listener, listener.Addr().(*net.TCPAddr).Port
+}
+
+// closedPort returns a loopback port nothing listens on.
+func closedPort(test *testing.T) int {
+	test.Helper()
+	listener, port := listenLoopback(test)
+	if closeError := listener.Close(); closeError != nil {
+		test.Fatal(closeError)
+	}
+	return port
+}
+
+// neverLimited returns an agent rate limiter that admits every attempt: its
+// clock moves on a minute at each reading.
+func neverLimited() *agent.RateLimiter {
+	var mutex sync.Mutex // guards current
+	current := time.Now()
+	return agent.NewRateLimiter(func() time.Time {
+		mutex.Lock()
+		defer mutex.Unlock()
+		current = current.Add(time.Minute)
+		return current
+	})
+}
+
+// realAgent is the agent of internal/agent, serving its state folder on
+// loopback.
+type realAgent struct {
+	stateDirectory string
+	logs           *lockedBuffer
+	// stop ends the server and waits for it; the port is then free again.
+	stop func()
+}
+
+// enrollAgent runs the agent's enroll command on stateDirectory.
+func enrollAgent(test *testing.T, stateDirectory, hubPin, tokenText string) {
+	test.Helper()
+	token, parseError := agent.ParseToken(tokenText)
+	if parseError != nil {
+		test.Fatal(parseError)
+	}
+	if enrollError := agent.Enroll(agent.EnrollConfig{StateDirectory: stateDirectory, HubPin: hubPin, Token: token}); enrollError != nil {
+		test.Fatal(enrollError)
+	}
+}
+
+// serveAgent runs the real agent server on listener from the state in
+// stateDirectory, as the run command does, until stop or the test's end.
+func serveAgent(test *testing.T, stateDirectory string, listener net.Listener) *realAgent {
+	test.Helper()
+	state, loadError := agent.LoadState(stateDirectory)
+	if loadError != nil {
+		test.Fatal(loadError)
+	}
+	logs := &lockedBuffer{}
+	server, serverError := agent.NewServer(state, stateDirectory, neverLimited(), slog.New(slog.NewJSONHandler(logs, nil)))
+	if serverError != nil {
+		test.Fatal(serverError)
+	}
+	serveContext, stopServing := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(serveContext, listener) }()
+	var stopOnce sync.Once
+	stop := func() {
+		stopOnce.Do(func() {
+			stopServing()
+			if serveError := <-served; serveError != nil {
+				test.Errorf("the agent's Serve: %v", serveError)
+			}
+		})
+	}
+	test.Cleanup(stop)
+	return &realAgent{stateDirectory: stateDirectory, logs: logs, stop: stop}
+}
+
+// loadState reads the agent's state folder.
+func (real *realAgent) loadState(test *testing.T) agent.State {
+	test.Helper()
+	state, loadError := agent.LoadState(real.stateDirectory)
+	if loadError != nil {
+		test.Fatal(loadError)
+	}
+	return state
+}
+
+// enrolledAgent is a registered machine whose real agent has enrolled and
+// is connected.
+type enrolledAgent struct {
+	machineID string
+	port      int
+	token     machines.IssuedToken
+	agent     *realAgent
+}
+
+// enrollRealAgent registers a machine on a free loopback port, starts a
+// real agent enrolled with its pin and token, and waits until the hub has
+// enrolled it and connected with its certificate.
+func (hub *testHub) enrollRealAgent(test *testing.T) enrolledAgent {
+	test.Helper()
+	listener, port := listenLoopback(test)
+	issued := hub.register(test, "127.0.0.1", port)
+	stateDirectory := test.TempDir()
+	enrollAgent(test, stateDirectory, hub.identity.Pin, issued.Token)
+	running := serveAgent(test, stateDirectory, listener)
+	hub.eventually(test, "the hub is connected to the enrolled agent", func() bool {
+		return hub.dialer.Connection(issued.MachineID) == machines.ConnectionEstablished
+	})
+	return enrolledAgent{machineID: issued.MachineID, port: port, token: issued, agent: running}
+}
+
+// serveNewAgent enrolls a real agent with tokenText in a new state folder,
+// serves it on the loopback port, which an earlier agent has left, and
+// waits until the hub has enrolled it and connected with its certificate.
+func (hub *testHub) serveNewAgent(test *testing.T, machineID string, port int, tokenText string) *realAgent {
+	test.Helper()
+	listener, _ := listenOn(test, port)
+	stateDirectory := test.TempDir()
+	enrollAgent(test, stateDirectory, hub.identity.Pin, tokenText)
+	running := serveAgent(test, stateDirectory, listener)
+	hub.eventually(test, "the hub is connected to the agent enrolled with the new token", func() bool {
+		return hub.dialer.Connection(machineID) == machines.ConnectionEstablished
+	})
+	return running
+}
+
+// firstPresentedAt reads when the machine's current certificate was first
+// presented.
+func (hub *testHub) firstPresentedAt(test *testing.T, machineID string) sql.NullInt64 {
+	test.Helper()
+	var firstPresentedAt sql.NullInt64
+	scanError := hub.mainDatabase.QueryRowContext(context.Background(),
+		"SELECT first_presented_at FROM agent_certificates WHERE machine_id = ? AND role = 'current'", machineID).Scan(&firstPresentedAt)
+	if scanError != nil {
+		test.Fatal(scanError)
+	}
+	return firstPresentedAt
+}
+
+// fakeAgent is an agent that does what the test tells it to: it presents
+// any certificate and answers BeginEnrollment with anything. It accepts
+// every peer, and records what the hub did.
+type fakeAgent struct {
+	agentprotocol.UnimplementedAgentServer
+	// presented is the certificate for the next handshake.
+	presented *tls.Certificate
+	// begin answers BeginEnrollment; nil answers Unimplemented.
+	begin func() (*agentprotocol.BeginEnrollmentResponse, error)
+	// completeError fails CompleteEnrollment when it isn't nil.
+	completeError error
+	// onComplete, when it isn't nil, runs inside CompleteEnrollment, before
+	// the hub gets its answer.
+	onComplete func()
+	// refusing fails every handshake from when it is set: the agent is as
+	// good as gone, without its port being free for another.
+	refusing atomic.Bool
+
+	mutex sync.Mutex // guards the fields below
+	// handshakes counts the handshakes the hub began and the agent
+	// didn't refuse.
+	handshakes int
+	// calls counts the RPCs that reached the agent, by full method name.
+	calls map[string]int
+	// delivered are the certificates CompleteEnrollment received.
+	delivered [][]byte
+}
+
+func (fake *fakeAgent) BeginEnrollment(
+	ctx context.Context, request *agentprotocol.BeginEnrollmentRequest,
+) (*agentprotocol.BeginEnrollmentResponse, error) {
+	if fake.begin == nil {
+		return fake.UnimplementedAgentServer.BeginEnrollment(ctx, request)
+	}
+	return fake.begin()
+}
+
+func (fake *fakeAgent) CompleteEnrollment(
+	_ context.Context, request *agentprotocol.CompleteEnrollmentRequest,
+) (*agentprotocol.CompleteEnrollmentResponse, error) {
+	fake.mutex.Lock()
+	defer fake.mutex.Unlock()
+	if fake.onComplete != nil {
+		fake.onComplete()
+	}
+	if fake.completeError != nil {
+		return nil, fake.completeError
+	}
+	fake.delivered = append(fake.delivered, request.GetCertificate())
+	return &agentprotocol.CompleteEnrollmentResponse{}, nil
+}
+
+func (fake *fakeAgent) handshakeCount() int {
+	fake.mutex.Lock()
+	defer fake.mutex.Unlock()
+	return fake.handshakes
+}
+
+func (fake *fakeAgent) callCount(method string) int {
+	fake.mutex.Lock()
+	defer fake.mutex.Unlock()
+	return fake.calls[method]
+}
+
+func (fake *fakeAgent) totalCalls() int {
+	fake.mutex.Lock()
+	defer fake.mutex.Unlock()
+	total := 0
+	for _, count := range fake.calls {
+		total += count
+	}
+	return total
+}
+
+func (fake *fakeAgent) deliveredCertificates() [][]byte {
+	fake.mutex.Lock()
+	defer fake.mutex.Unlock()
+	return append([][]byte(nil), fake.delivered...)
+}
+
+// serveFakeAgent serves fake on listener, with the protocol's TLS policy
+// and no size limits of its own, until the returned function is called or
+// the test ends.
+func serveFakeAgent(test *testing.T, fake *fakeAgent, listener net.Listener) (stop func()) {
+	test.Helper()
+	fake.mutex.Lock()
+	fake.calls = map[string]int{}
+	fake.mutex.Unlock()
+	tlsConfig, configError := agentprotocol.AgentTLSConfig(
+		func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			if fake.refusing.Load() {
+				return nil, errors.New("the fake agent refuses handshakes")
+			}
+			fake.mutex.Lock()
+			defer fake.mutex.Unlock()
+			fake.handshakes++
+			return fake.presented, nil
+		},
+		func(tls.ConnectionState) error { return nil },
+	)
+	if configError != nil {
+		test.Fatal(configError)
+	}
+	countCalls := func(ctx context.Context, request any, call *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		fake.mutex.Lock()
+		fake.calls[call.FullMethod]++
+		fake.mutex.Unlock()
+		return handler(ctx, request)
+	}
+	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(tlsConfig)), grpc.ChainUnaryInterceptor(countCalls))
+	agentprotocol.RegisterAgentServer(server, fake)
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(listener) }()
+	var stopOnce sync.Once
+	stop = func() {
+		stopOnce.Do(func() {
+			server.Stop()
+			if serveError := <-served; serveError != nil {
+				test.Errorf("the fake agent's Serve: %v", serveError)
+			}
+		})
+	}
+	test.Cleanup(stop)
+	return stop
+}
+
+func newKey(test *testing.T) ed25519.PrivateKey {
+	test.Helper()
+	_, privateKey, generateError := ed25519.GenerateKey(rand.Reader)
+	if generateError != nil {
+		test.Fatal(generateError)
+	}
+	return privateKey
+}
+
+// selfSigned returns a self-signed certificate for key, as a pending agent
+// presents one.
+func selfSigned(test *testing.T, key crypto.Signer) *tls.Certificate {
+	test.Helper()
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(time.Now().UnixNano()),
+		Subject:      pkix.Name{CommonName: "pending agent"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+	}
+	encoded, createError := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	if createError != nil {
+		test.Fatal(createError)
+	}
+	return &tls.Certificate{Certificate: [][]byte{encoded}, PrivateKey: key}
+}
+
+// signingRequest returns a certificate signing request signed by key.
+func signingRequest(test *testing.T, key crypto.Signer) []byte {
+	test.Helper()
+	encoded, createError := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{}, key)
+	if createError != nil {
+		test.Fatal(createError)
+	}
+	return encoded
+}
+
+// issueFromCA signs a certificate for key with the hub's real agent CA,
+// starting from what the hub itself issues for machineID at the hub's
+// clock; change adjusts the template first. It is how a test makes the
+// certificates the hub never would.
+func (hub *testHub) issueFromCA(test *testing.T, machineID string, key crypto.Signer, change func(template *x509.Certificate)) *tls.Certificate {
+	test.Helper()
+	now := hub.clock.now()
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(time.Now().UnixNano()),
+		Subject:               pkix.Name{CommonName: machineID},
+		URIs:                  []*url.URL{machineName(machineID)},
+		NotBefore:             now,
+		NotAfter:              now.Add(agentCertificateLifetime),
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+	}
+	if change != nil {
+		change(template)
+	}
+	encoded, createError := x509.CreateCertificate(rand.Reader, template, hub.agentCA.Certificate, key.Public(), hub.agentCA.Signer)
+	if createError != nil {
+		test.Fatal(createError)
+	}
+	return &tls.Certificate{Certificate: [][]byte{encoded}, PrivateKey: key}
+}
+
+// leaf parses the certificate a peer presents.
+func leaf(test *testing.T, presented *tls.Certificate) *x509.Certificate {
+	test.Helper()
+	certificate, parseError := x509.ParseCertificate(presented.Certificate[0])
+	if parseError != nil {
+		test.Fatal(parseError)
+	}
+	return certificate
+}
+
+// tokenBytes decodes a token from the text the hub issued.
+func tokenBytes(test *testing.T, tokenText string) []byte {
+	test.Helper()
+	token, decodeError := hex.DecodeString(tokenText)
+	if decodeError != nil {
+		test.Fatal(decodeError)
+	}
+	return token
+}
+
+// wantNoToken fails the test if text contains the token: as its hex text,
+// its raw bytes or base64, or the start of any of them.
+func wantNoToken(test *testing.T, where, text, tokenText string) {
+	test.Helper()
+	token := tokenBytes(test, tokenText)
+	lowered := strings.ToLower(text)
+	forms := map[string]string{
+		"hex":        tokenText[:16],
+		"raw bytes":  string(token[:8]),
+		"base64":     base64.StdEncoding.EncodeToString(token)[:16],
+		"byte list":  strings.Trim(fmt.Sprint([]int{int(token[0]), int(token[1]), int(token[2]), int(token[3]), int(token[4]), int(token[5])}), "[]"),
+		"hash (hex)": hex.EncodeToString(sha256Of(token))[:16],
+	}
+	for form, fragment := range forms {
+		if strings.Contains(lowered, strings.ToLower(fragment)) {
+			test.Errorf("%s contains the token (%s): %s", where, form, text)
+		}
+	}
+}
+
+func sha256Of(content []byte) []byte {
+	digest := sha256.Sum256(content)
+	return digest[:]
+}

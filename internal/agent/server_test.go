@@ -116,12 +116,23 @@ type runningServer struct {
 }
 
 // startServer serves state on a loopback port until the test ends, and
-// fails the test if Serve returns an error.
+// fails the test if Serve returns an error. The server's state folder is a
+// new, empty one.
 func startServer(
 	test *testing.T, state State, limiter *RateLimiter, logger *slog.Logger, handshakeDeadline time.Duration, additionalOptions ...grpc.ServerOption,
 ) runningServer {
 	test.Helper()
-	server, serverError := newServer(state, limiter, logger, handshakeDeadline, additionalOptions...)
+	return startServerIn(test, state, test.TempDir(), limiter, logger, handshakeDeadline, additionalOptions...)
+}
+
+// startServerIn is startServer with the server's state folder chosen by the
+// test.
+func startServerIn(
+	test *testing.T, state State, stateDirectory string, limiter *RateLimiter, logger *slog.Logger, handshakeDeadline time.Duration,
+	additionalOptions ...grpc.ServerOption,
+) runningServer {
+	test.Helper()
+	server, serverError := newServer(state, stateDirectory, limiter, logger, handshakeDeadline, additionalOptions...)
 	if serverError != nil {
 		test.Fatal(serverError)
 	}
@@ -191,8 +202,30 @@ func heartbeat(client agentprotocol.AgentClient) error {
 	return callError
 }
 
+// beginEnrollment calls BeginEnrollment and returns the call's error.
+func beginEnrollment(client agentprotocol.AgentClient) error {
+	timeoutContext, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	_, callError := client.BeginEnrollment(timeoutContext, &agentprotocol.BeginEnrollmentRequest{})
+	return callError
+}
+
+// servedCall makes a call that an agent in this state serves, and returns
+// an error unless the call reached the agent's service: a pending agent
+// answers BeginEnrollment, and an enrolled one has no Heartbeat handler yet
+// and answers Unimplemented.
+func servedCall(client agentprotocol.AgentClient, enrolled bool) error {
+	if !enrolled {
+		return beginEnrollment(client)
+	}
+	if callError := heartbeat(client); status.Code(callError) != codes.Unimplemented {
+		return fmt.Errorf("call error = %w, want Unimplemented from the agent's service", callError)
+	}
+	return nil
+}
+
 // AC-10: the agent completes a handshake only with a peer whose key matches
-// the pin. The pinned hub's RPC reaches the (unimplemented) service; a peer
+// the pin. The pinned hub's RPC reaches the service; a peer
 // with a wrong key, with a certificate from the agent CA, with the hub's
 // certificate merely appended to its own, or with no certificate is
 // disconnected, and no handler runs for it. Pending and enrolled agents
@@ -251,9 +284,8 @@ func TestAgentCompletesAHandshakeOnlyWithThePinnedHubKey(test *testing.T) {
 
 			// The same server does serve the pinned hub, so the refusals
 			// above were about the key.
-			callError := heartbeat(dialAgent(test, running.address, hubTLSConfig(test, hub.presented(), nil)))
-			if status.Code(callError) != codes.Unimplemented {
-				test.Errorf("the pinned hub's call error = %v, want Unimplemented from the agent's service", callError)
+			if callError := servedCall(dialAgent(test, running.address, hubTLSConfig(test, hub.presented(), nil)), state.Enrolled()); callError != nil {
+				test.Errorf("the pinned hub's call: %v", callError)
 			}
 			if calls := handlerCalls.Load(); calls != 1 {
 				test.Errorf("%d handlers ran in all, want 1: the pinned hub's", calls)
@@ -294,8 +326,8 @@ func TestAgentPresentsItsCertificate(test *testing.T) {
 	pending := pendingState(test, hub.pin)
 	var seenAgent atomic.Pointer[x509.Certificate]
 	running := startServer(test, pending, neverLimited(), discardLogger(), handshakeTimeout)
-	if callError := heartbeat(dialAgent(test, running.address, hubTLSConfig(test, hub.presented(), &seenAgent))); status.Code(callError) != codes.Unimplemented {
-		test.Fatalf("call error = %v, want Unimplemented", callError)
+	if callError := servedCall(dialAgent(test, running.address, hubTLSConfig(test, hub.presented(), &seenAgent)), false); callError != nil {
+		test.Fatal(callError)
 	}
 	presented := seenAgent.Load()
 	if presentedKey, isEd25519 := presented.PublicKey.(ed25519.PublicKey); !isEd25519 || !presentedKey.Equal(pending.PrivateKey.Public()) {
@@ -320,8 +352,8 @@ func TestAgentPresentsItsCertificate(test *testing.T) {
 	}
 	enrolled.Certificate = expired
 	running = startServer(test, enrolled, neverLimited(), discardLogger(), handshakeTimeout)
-	if callError := heartbeat(dialAgent(test, running.address, hubTLSConfig(test, hub.presented(), &seenAgent))); status.Code(callError) != codes.Unimplemented {
-		test.Fatalf("call error = %v, want Unimplemented", callError)
+	if callError := servedCall(dialAgent(test, running.address, hubTLSConfig(test, hub.presented(), &seenAgent)), true); callError != nil {
+		test.Fatal(callError)
 	}
 	if !seenAgent.Load().Equal(expired) {
 		test.Error("the enrolled agent didn't present its stored certificate")
@@ -336,8 +368,8 @@ func TestCertificateIsReadAtEveryHandshake(test *testing.T) {
 	pending := pendingState(test, hub.pin)
 	running := startServer(test, pending, neverLimited(), discardLogger(), handshakeTimeout)
 	var seenAgent atomic.Pointer[x509.Certificate]
-	if callError := heartbeat(dialAgent(test, running.address, hubTLSConfig(test, hub.presented(), &seenAgent))); status.Code(callError) != codes.Unimplemented {
-		test.Fatalf("call error = %v, want Unimplemented", callError)
+	if callError := servedCall(dialAgent(test, running.address, hubTLSConfig(test, hub.presented(), &seenAgent)), false); callError != nil {
+		test.Fatal(callError)
 	}
 	first := seenAgent.Load()
 
@@ -348,8 +380,8 @@ func TestCertificateIsReadAtEveryHandshake(test *testing.T) {
 	}
 	running.server.presented.Store(replacement)
 
-	if callError := heartbeat(dialAgent(test, running.address, hubTLSConfig(test, hub.presented(), &seenAgent))); status.Code(callError) != codes.Unimplemented {
-		test.Fatalf("call error = %v, want Unimplemented", callError)
+	if callError := servedCall(dialAgent(test, running.address, hubTLSConfig(test, hub.presented(), &seenAgent)), false); callError != nil {
+		test.Fatal(callError)
 	}
 	if second := seenAgent.Load(); second.Equal(first) || !second.Equal(renewed.Certificate) {
 		test.Error("the next handshake didn't present the replaced certificate")
@@ -552,12 +584,11 @@ func TestRunServesThePinnedHubWhenPendingOrEnrolled(test *testing.T) {
 	for name, stateDirectory := range map[string]string{"pending": pendingDirectory, "enrolled": enrolledDirectory} {
 		test.Run(name, func(test *testing.T) {
 			address := startRun(test, stateDirectory)
-			callError := heartbeat(dialAgent(test, address, hubTLSConfig(test, hub.presented(), nil)))
-			if status.Code(callError) != codes.Unimplemented {
-				test.Errorf("the pinned hub's call error = %v, want Unimplemented from the agent's service", callError)
+			if callError := servedCall(dialAgent(test, address, hubTLSConfig(test, hub.presented(), nil)), name == "enrolled"); callError != nil {
+				test.Errorf("the pinned hub's call: %v", callError)
 			}
 			otherHub := newTestHub(test)
-			callError = heartbeat(dialAgent(test, address, hubTLSConfig(test, otherHub.presented(), nil)))
+			callError := heartbeat(dialAgent(test, address, hubTLSConfig(test, otherHub.presented(), nil)))
 			if status.Code(callError) != codes.Unavailable {
 				test.Errorf("another hub's call error = %v, want the connection refused (Unavailable)", callError)
 			}
@@ -568,7 +599,7 @@ func TestRunServesThePinnedHubWhenPendingOrEnrolled(test *testing.T) {
 // AC-9 (settled: run stops when told to): a stop that arrives before Serve
 // has begun is a clean stop, not an error.
 func TestServeReturnsNilWhenAlreadyCancelled(test *testing.T) {
-	server, serverError := NewServer(pendingState(test, validPin), neverLimited(), discardLogger())
+	server, serverError := NewServer(pendingState(test, validPin), test.TempDir(), neverLimited(), discardLogger())
 	if serverError != nil {
 		test.Fatal(serverError)
 	}
@@ -612,7 +643,7 @@ func TestRunFailsWithoutACertificateOrPendingEnrollment(test *testing.T) {
 // AC-3 (settled in review of task a): the real run server is created with
 // the protocol's size limits. It refuses a request over the limit with
 // ResourceExhausted, even from a hub that set no limit of its own, while a
-// request within the limit reaches the service.
+// request within the limit reaches the handler, which refuses its content.
 func TestRunRefusesAnOversizedMessage(test *testing.T) {
 	hub := newTestHub(test)
 	stateDirectory := test.TempDir()
@@ -632,7 +663,7 @@ func TestRunRefusesAnOversizedMessage(test *testing.T) {
 
 	_, callError = unlimitedHub.CompleteEnrollment(timeoutContext,
 		&agentprotocol.CompleteEnrollmentRequest{Certificate: make([]byte, agentprotocol.MaximumMessageBytes-16)})
-	if status.Code(callError) != codes.Unimplemented {
-		test.Errorf("request within the limit: call error = %v, want Unimplemented from the agent's service", callError)
+	if status.Code(callError) != codes.InvalidArgument {
+		test.Errorf("request within the limit: call error = %v, want InvalidArgument from the agent's handler", callError)
 	}
 }

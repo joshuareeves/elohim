@@ -8,10 +8,12 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"time"
 
+	"elohim/internal/hub/agents"
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
 	"elohim/internal/hub/demo"
@@ -59,7 +61,9 @@ func snapshotDirectory(dataDirectory string) string {
 // the master key file, and loads the agent CA and the hub identity, creating
 // whichever doesn't exist yet (first start). It verifies the stored manifest
 // of its release, if any, and then fetches it in the background until it has
-// a verified one (hubrelease), stopping that before it returns.
+// a verified one (hubrelease), stopping that before it returns. It dials
+// the agents of the registered machines in the background too (agents), and
+// closes those connections before it returns.
 //
 // It returns nil after a clean shutdown, including when ctx is cancelled
 // during startup (logged as interrupted), and an error if the hub couldn't
@@ -116,11 +120,27 @@ func run(ctx context.Context, config Config, logger *slog.Logger, source release
 		return unlessInterrupted(ctx, logger, migrateAuditError)
 	}
 	auditLog := audit.New(auditDatabase)
-	hubPin, keysError := loadKeys(ctx, config.MasterKeyFile, mainDatabase, auditLog, logger)
+	agentCA, identity, keysError := loadKeys(ctx, config.MasterKeyFile, mainDatabase, auditLog, logger)
 	if keysError != nil {
 		return unlessInterrupted(ctx, logger, keysError)
 	}
-	machineRegistry := machines.NewRegistry(mainDatabase, auditLog, time.Now)
+	agentDialer, dialerError := agents.NewDialer(agents.Config{
+		MainDatabase: mainDatabase, AuditLog: auditLog, AgentCA: agentCA, Identity: identity, Now: time.Now, Logger: logger,
+		LookupIP: func(ctx context.Context, hostname string) ([]netip.Addr, error) {
+			return net.DefaultResolver.LookupNetIP(ctx, "ip", hostname)
+		},
+	})
+	if dialerError != nil {
+		return dialerError
+	}
+	machineRegistry := machines.NewRegistry(mainDatabase, auditLog, time.Now, agentDialer)
+	// The machines registered in earlier runs; later ones are woken by the
+	// registry.
+	if wakeError := agentDialer.WakeAll(ctx); wakeError != nil {
+		return unlessInterrupted(ctx, logger, wakeError)
+	}
+	stopDialer := startDialer(ctx, agentDialer)
+	defer stopDialer()
 	// Buffered, so a settings change never waits for the fetcher.
 	releaseFilesURLChanged := make(chan struct{}, 1)
 	settingsStore := settings.NewStore(mainDatabase, auditLog, releaseFilesURLChanged)
@@ -166,7 +186,7 @@ func run(ctx context.Context, config Config, logger *slog.Logger, source release
 	warnIfReachableFromNetwork(logger, listener.Addr())
 	logger.Info("hub started", "version", version.String(), "address", listener.Addr().String())
 
-	return serveUntilDone(ctx, httpserver.New(logger, web.BuiltUI(), listener.Addr(), liveChannel, demoSource, machineRegistry, hubPin,
+	return serveUntilDone(ctx, httpserver.New(logger, web.BuiltUI(), listener.Addr(), liveChannel, demoSource, machineRegistry, identity.Pin,
 		settingsStore, releaseFetcher),
 		listener, drainTimeout, logger)
 }
@@ -205,28 +225,46 @@ func startReleaseFetcher(ctx context.Context, releaseFetcher *hubrelease.Fetcher
 	}
 }
 
+// startDialer runs the dialer of agents in the background and returns the
+// function that stops it and waits for its connections to close.
+func startDialer(ctx context.Context, agentDialer *agents.Dialer) func() {
+	dialerContext, cancelDialer := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		agentDialer.Run(dialerContext)
+	}()
+	return func() {
+		cancelDialer()
+		<-stopped
+	}
+}
+
 // loadKeys opens the vault and loads, or on first start creates, the agent
-// CA and the hub identity, logging the CA fingerprint and the hub pin. It
-// returns the pin, which registered machines' agents are started with; the
-// keys' own first users arrive with enrollment (spec m1/agent-enrollment).
-func loadKeys(ctx context.Context, masterKeyFile string, mainDatabase *sql.DB, auditLog *audit.Log, logger *slog.Logger) (string, error) {
+// CA and the hub identity, logging the CA fingerprint and the hub pin. The
+// CA signs the certificates of enrolling agents; the identity is the key the
+// hub proves itself with to agents, whose pin registered machines' agents
+// are started with.
+func loadKeys(
+	ctx context.Context, masterKeyFile string, mainDatabase *sql.DB, auditLog *audit.Log, logger *slog.Logger,
+) (*hubkeys.AgentCA, *hubkeys.Identity, error) {
 	keyVault, openVaultError := vault.Open(ctx, mainDatabase, masterKeyFile, auditLog, logger)
 	if openVaultError != nil {
-		return "", fmt.Errorf("opening the vault: %w", openVaultError)
+		return nil, nil, fmt.Errorf("opening the vault: %w", openVaultError)
 	}
 
 	agentCA, agentCAError := hubkeys.LoadOrCreateAgentCA(ctx, mainDatabase, keyVault, auditLog)
 	if agentCAError != nil {
-		return "", agentCAError
+		return nil, nil, agentCAError
 	}
 	logger.Info("agent CA ready", "id", agentCA.ID, "algorithm", string(agentCA.Algorithm), "fingerprint", agentCA.Fingerprint())
 
 	identity, identityError := hubkeys.LoadOrCreateIdentity(ctx, mainDatabase, keyVault, auditLog)
 	if identityError != nil {
-		return "", identityError
+		return nil, nil, identityError
 	}
 	logger.Info("hub identity ready", "id", identity.ID, "algorithm", string(identity.Algorithm), "pin", identity.Pin)
-	return identity.Pin, nil
+	return agentCA, identity, nil
 }
 
 // createDataDirectory creates the data directory, owner-only, if it's

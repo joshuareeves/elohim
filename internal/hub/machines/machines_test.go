@@ -32,11 +32,25 @@ func (clock *testClock) now() time.Time { return clock.current }
 
 func (clock *testClock) advance(duration time.Duration) { clock.current = clock.current.Add(duration) }
 
+// fakeDialer stands in for the hub's dialer: it records the machines the
+// registry woke, in order, and reports the connection status a test set.
+type fakeDialer struct {
+	woken       []string
+	connections map[string]ConnectionStatus
+}
+
+func (dialer *fakeDialer) Wake(machineID string) { dialer.woken = append(dialer.woken, machineID) }
+
+func (dialer *fakeDialer) Connection(machineID string) ConnectionStatus {
+	return dialer.connections[machineID]
+}
+
 // testRegistry is a registry over a migrated elohim.db and audit.db in a
-// fresh directory, with its clock.
+// fresh directory, with its clock and its dialer.
 type testRegistry struct {
 	*Registry
 	clock         *testClock
+	dialer        *fakeDialer
 	mainDatabase  *sql.DB
 	auditDatabase *sql.DB
 	auditLog      *audit.Log
@@ -58,8 +72,9 @@ func newTestRegistry(test *testing.T) testRegistry {
 	}
 	clock := &testClock{current: time.Date(2026, 12, 17, 9, 30, 0, 0, time.UTC)}
 	auditLog := audit.New(auditDatabase)
+	dialer := &fakeDialer{connections: map[string]ConnectionStatus{}}
 	return testRegistry{
-		Registry: NewRegistry(mainDatabase, auditLog, clock.now), clock: clock,
+		Registry: NewRegistry(mainDatabase, auditLog, clock.now, dialer), clock: clock, dialer: dialer,
 		mainDatabase: mainDatabase, auditDatabase: auditDatabase, auditLog: auditLog,
 	}
 }
@@ -704,5 +719,159 @@ func TestNothingIsStoredWithoutItsAuditEntry(test *testing.T) {
 	hashAfter, expiresAfter, _ := registry.storedToken(test, registered.MachineID)
 	if !bytes.Equal(hashAfter, hashBefore) || expiresAfter != expiresBefore {
 		test.Error("an unaudited token issue replaced the token")
+	}
+}
+
+// AC-6, AC-13, AC-14 (settled: machine state is computed): the state of
+// every combination of stored facts and connection status. An enrolled
+// machine's token never counts; a machine without a certificate is judged
+// by its token.
+func TestStateOf(test *testing.T) {
+	now := time.Date(2026, 12, 17, 9, 30, 0, 0, time.UTC)
+	live := now.Add(time.Minute)
+	expired := now
+	cases := map[string]struct {
+		stored facts
+		want   State
+	}{
+		"no certificate, live token":                       {facts{tokenExpiresAt: live}, StateAwaitingEnrollment},
+		"no certificate, expired token":                    {facts{tokenExpiresAt: expired}, StateTokenExpired},
+		"no certificate, rejected token":                   {facts{tokenExpiresAt: live, tokenRejected: true}, StateTokenRejected},
+		"no certificate, rejected and since expired token": {facts{tokenExpiresAt: expired, tokenRejected: true}, StateTokenRejected},
+		"no certificate, live token, certificate rejected": {
+			facts{tokenExpiresAt: live, connection: ConnectionCertificateRejected}, StateCertificateRejected,
+		},
+		// Ruled: a certificate no agent has presented doesn't make a machine
+		// enrolled. It is still dialed, so it awaits enrollment whatever its
+		// token's expiry, until its token is rejected.
+		"unseen certificate, expired token":  {facts{hasCertificate: true, tokenExpiresAt: expired}, StateAwaitingEnrollment},
+		"unseen certificate, live token":     {facts{hasCertificate: true, tokenExpiresAt: live}, StateAwaitingEnrollment},
+		"unseen certificate, rejected token": {facts{hasCertificate: true, tokenExpiresAt: expired, tokenRejected: true}, StateTokenRejected},
+		"enrolled, not connected":            {facts{hasCertificate: true, certificatePresented: true, tokenExpiresAt: expired}, StateDown},
+		"enrolled, not connected, new token out": {
+			facts{hasCertificate: true, certificatePresented: true, tokenExpiresAt: live}, StateDown,
+		},
+		// Settled: up needs heartbeats, which the connection task adds.
+		"enrolled, connected": {
+			facts{hasCertificate: true, certificatePresented: true, tokenExpiresAt: expired, connection: ConnectionEstablished}, StateDown,
+		},
+		"enrolled, certificate rejected": {
+			facts{hasCertificate: true, certificatePresented: true, tokenExpiresAt: expired, connection: ConnectionCertificateRejected},
+			StateCertificateRejected,
+		},
+		"enrolled, certificate expired": {
+			facts{hasCertificate: true, certificatePresented: true, tokenExpiresAt: expired, connection: ConnectionCertificateExpired},
+			StateCertificateExpired,
+		},
+	}
+	for name, stateCase := range cases {
+		if got := stateOf(stateCase.stored, now); got != stateCase.want {
+			test.Errorf("%s: state %s, want %s", name, got, stateCase.want)
+		}
+	}
+}
+
+// AC-6, AC-13 (settled: machine state is computed): List decides the state
+// from the machine's row, its current certificate and what the dialer last
+// saw, and a new token clears a rejection.
+func TestListComputesTheStateFromTheCertificateRejectionAndConnection(test *testing.T) {
+	registry := newTestRegistry(test)
+	registered := registry.mustRegister(test, "nas.example.com", 7475, "NAS")
+	checkState := func(when string, wantState State) {
+		test.Helper()
+		if listed := registry.mustList(test); len(listed) != 1 || listed[0].State != wantState {
+			test.Errorf("%s: listed %+v, want state %s", when, listed, wantState)
+		}
+	}
+
+	registry.execute(test, "UPDATE machines SET token_rejected_at = 1 WHERE id = ?", registered.MachineID)
+	checkState("with a stored rejection", StateTokenRejected)
+	if _, issueError := registry.IssueToken(context.Background(), registered.MachineID, testSourceIP); issueError != nil {
+		test.Fatal(issueError)
+	}
+	checkState("after a new token", StateAwaitingEnrollment)
+
+	// A certificate in another role isn't an enrollment.
+	registry.execute(test, "INSERT INTO agent_cas (id, algorithm, certificate, created_at) VALUES ('ca', 'ed25519', x'00', '')")
+	insertCertificate := `
+		INSERT INTO agent_certificates (machine_id, role, certificate, fingerprint, serial, not_before, not_after, agent_ca_id)
+		VALUES (?, ?, x'00', '', '', 0, 0, 'ca')`
+	registry.execute(test, insertCertificate, registered.MachineID, "other")
+	checkState("with a certificate that isn't current", StateAwaitingEnrollment)
+	registry.execute(test, insertCertificate, registered.MachineID, "current")
+	checkState("with a current certificate no agent has presented", StateAwaitingEnrollment)
+	registry.execute(test, "UPDATE machines SET token_rejected_at = 1 WHERE id = ?", registered.MachineID)
+	checkState("with an unpresented certificate and a rejected token", StateTokenRejected)
+	registry.execute(test, "UPDATE machines SET token_rejected_at = NULL WHERE id = ?", registered.MachineID)
+	registry.execute(test, "UPDATE agent_certificates SET first_presented_at = 1 WHERE role = 'current'")
+	checkState("with a current certificate the agent has presented", StateDown)
+	registry.clock.advance(24 * time.Hour)
+	checkState("with a current certificate, long after the token expired", StateDown)
+	registry.dialer.connections[registered.MachineID] = ConnectionCertificateRejected
+	checkState("when the dialer saw another certificate", StateCertificateRejected)
+	registry.dialer.connections[registered.MachineID] = ConnectionCertificateExpired
+	checkState("when the dialer saw the certificate expired", StateCertificateExpired)
+	registry.dialer.connections[registered.MachineID] = ConnectionEstablished
+	checkState("when the dialer is connected", StateDown)
+}
+
+// AC-12, AC-13 (settled: the dialer's wake-up): the registry wakes the
+// dialer for a machine once it is registered and once it has a new token,
+// after the commit, and not when nothing was stored.
+func TestRegistryWakesTheDialerAfterACommit(test *testing.T) {
+	registry := newTestRegistry(test)
+	registered := registry.mustRegister(test, "nas.example.com", 7475, "NAS")
+	if woken := registry.dialer.woken; len(woken) != 1 || woken[0] != registered.MachineID {
+		test.Fatalf("woken after a registration: %v, want the new machine", woken)
+	}
+	if _, issueError := registry.IssueToken(context.Background(), registered.MachineID, testSourceIP); issueError != nil {
+		test.Fatal(issueError)
+	}
+	if woken := registry.dialer.woken; len(woken) != 2 || woken[1] != registered.MachineID {
+		test.Fatalf("woken after a new token: %v, want the machine again", woken)
+	}
+
+	_, duplicateError := registry.Register(context.Background(), Registration{Address: "nas.example.com", Port: 7475, DisplayName: "NAS"}, testSourceIP)
+	_, unknownError := registry.IssueToken(context.Background(), strings.Repeat("a", 26), testSourceIP)
+	if duplicateError == nil || unknownError == nil {
+		test.Fatalf("a duplicate registration returned %v and a token for an unknown machine %v, want errors", duplicateError, unknownError)
+	}
+	if woken := registry.dialer.woken; len(woken) != 2 {
+		test.Errorf("woken after two refused requests: %v, want nothing more", woken)
+	}
+}
+
+// AC-13 (ruled: a superseded token isn't a rejection): issuing a token
+// keeps the hash of the token it replaces, and only that one, so the dialer
+// can tell an agent that still holds it.
+func TestIssueTokenKeepsThePreviousTokensHash(test *testing.T) {
+	registry := newTestRegistry(test)
+	registered := registry.mustRegister(test, "nas.example.com", 7475, "NAS")
+	previousHash := func() []byte {
+		test.Helper()
+		var hash []byte
+		scanError := registry.mainDatabase.QueryRowContext(context.Background(),
+			"SELECT previous_token_hash FROM machines WHERE id = ?", registered.MachineID).Scan(&hash)
+		if scanError != nil {
+			test.Fatal(scanError)
+		}
+		return hash
+	}
+	if hash := previousHash(); hash != nil {
+		test.Errorf("previous token hash after registration = %x, want none", hash)
+	}
+	firstHash, _, _ := registry.storedToken(test, registered.MachineID)
+	if _, issueError := registry.IssueToken(context.Background(), registered.MachineID, testSourceIP); issueError != nil {
+		test.Fatal(issueError)
+	}
+	if hash := previousHash(); !bytes.Equal(hash, firstHash) {
+		test.Error("the first token's hash wasn't kept as the previous one")
+	}
+	secondHash, _, _ := registry.storedToken(test, registered.MachineID)
+	if _, issueError := registry.IssueToken(context.Background(), registered.MachineID, testSourceIP); issueError != nil {
+		test.Fatal(issueError)
+	}
+	if hash := previousHash(); !bytes.Equal(hash, secondHash) {
+		test.Error("the second token's hash didn't replace the first as the previous one")
 	}
 }

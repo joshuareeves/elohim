@@ -35,6 +35,14 @@ type machineAPI struct {
 	auditLog     *audit.Log
 }
 
+// notDialing is a dialer that dials nothing: these tests are about the API
+// over the registry.
+type notDialing struct{}
+
+func (notDialing) Wake(string) {}
+
+func (notDialing) Connection(string) machines.ConnectionStatus { return machines.ConnectionNone }
+
 func newMachineAPI(test *testing.T) *machineAPI {
 	test.Helper()
 	testContext := context.Background()
@@ -50,7 +58,7 @@ func newMachineAPI(test *testing.T) *machineAPI {
 		test.Fatal(migrateAuditError)
 	}
 	api := &machineAPI{current: time.Date(2026, 12, 17, 9, 30, 0, 0, time.UTC), mainDatabase: mainDatabase, auditLog: audit.New(auditDatabase)}
-	registry := machines.NewRegistry(mainDatabase, api.auditLog, func() time.Time { return api.current })
+	registry := machines.NewRegistry(mainDatabase, api.auditLog, func() time.Time { return api.current }, notDialing{})
 	api.operations = operations{machines: registry, hubPin: fixturePin}
 	return api
 }

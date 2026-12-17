@@ -1,0 +1,282 @@
+package agents
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"database/sql"
+	"encoding/binary"
+	"log/slog"
+	"net/netip"
+	"sync"
+	"time"
+
+	"elohim/internal/hub/audit"
+	"elohim/internal/hub/hubkeys"
+	"elohim/internal/hub/machines"
+)
+
+const (
+	// initialBackoff and maximumBackoff bound the wait between two attempts
+	// to reach a machine: it starts at one second and doubles to a minute.
+	initialBackoff = time.Second
+	maximumBackoff = 60 * time.Second
+	// backoffJitter shortens each wait by up to this fraction, so machines
+	// that failed together aren't redialed together. Shortening keeps every
+	// wait within the two bounds.
+	backoffJitter = 0.2
+)
+
+// Config is what a Dialer is made from. Every field is required.
+type Config struct {
+	// MainDatabase is elohim.db, already migrated.
+	MainDatabase *sql.DB
+	AuditLog     *audit.Log
+	// AgentCA signs the certificates of enrolling agents, and is the only
+	// issuer whose certificates an agent may present.
+	AgentCA *hubkeys.AgentCA
+	// Identity is the key the hub proves itself with to agents.
+	Identity *hubkeys.Identity
+	// Now is the clock that tokens and certificates are judged by: time.Now
+	// outside tests.
+	Now func() time.Time
+	// LookupIP resolves a machine's registered hostname, at every attempt:
+	// net.DefaultResolver.LookupNetIP for "ip" outside tests.
+	LookupIP func(ctx context.Context, hostname string) ([]netip.Addr, error)
+	Logger   *slog.Logger
+}
+
+// Dialer keeps the hub connected to the agents of registered machines. It
+// dials every machine that should be dialed, enrolls an agent that presents
+// its machine's token, and accepts from an enrolled agent only its machine's
+// current certificate. Make one with NewDialer, queue the registered
+// machines with WakeAll, and call Run once.
+//
+// It is the machines.Dialer the registry is given: Wake and Connection are
+// safe to call from any goroutine at any time, and never block.
+type Dialer struct {
+	mainDatabase   *sql.DB
+	auditLog       *audit.Log
+	agentCA        *hubkeys.AgentCA
+	agentCARoots   *x509.CertPool
+	hubCertificate *tls.Certificate
+	now            func() time.Time
+	lookupIP       func(ctx context.Context, hostname string) ([]netip.Addr, error)
+	logger         *slog.Logger
+	// startWait starts the wait between two attempts: time.NewTimer, which
+	// tests replace to see each wait and to end it at once.
+	startWait func(delay time.Duration) *time.Timer
+
+	// wakeSignal tells Run that pendingWakes isn't empty. It holds one
+	// signal at most, so sending never blocks.
+	wakeSignal chan struct{}
+
+	mutex sync.Mutex // guards pendingWakes and connections
+	// pendingWakes are the machines woken since Run last looked.
+	pendingWakes map[string]struct{}
+	// connections is what the dialer last saw of each machine it dials. A
+	// machine it doesn't dial has no entry.
+	connections map[string]machines.ConnectionStatus
+}
+
+// NewDialer returns a dialer for config. It builds the certificate the hub
+// presents to agents from the identity key, and does nothing else until
+// Run.
+func NewDialer(config Config) (*Dialer, error) {
+	hubCertificate, certificateError := newHubCertificate(config.Identity)
+	if certificateError != nil {
+		return nil, certificateError
+	}
+	agentCARoots := x509.NewCertPool()
+	agentCARoots.AddCert(config.AgentCA.Certificate)
+	return &Dialer{
+		mainDatabase: config.MainDatabase, auditLog: config.AuditLog, agentCA: config.AgentCA, agentCARoots: agentCARoots,
+		hubCertificate: hubCertificate, now: config.Now, lookupIP: config.LookupIP, logger: config.Logger,
+		startWait:    time.NewTimer,
+		wakeSignal:   make(chan struct{}, 1),
+		pendingWakes: map[string]struct{}{},
+		connections:  map[string]machines.ConnectionStatus{},
+	}, nil
+}
+
+// Wake has the dialer look at a machine again now: it starts dialing one it
+// wasn't dialing, and redials at once one it was waiting to retry. The
+// registry calls it after registering a machine or issuing a token. A
+// machine that shouldn't be dialed isn't: the dialer reads its record before
+// every attempt. Before Run is called the machine is only queued.
+func (dialer *Dialer) Wake(machineID string) {
+	dialer.mutex.Lock()
+	dialer.pendingWakes[machineID] = struct{}{}
+	dialer.mutex.Unlock()
+	select {
+	case dialer.wakeSignal <- struct{}{}:
+	default:
+		// A signal is already waiting, and Run takes every queued machine
+		// when it gets it.
+	}
+}
+
+// WakeAll queues every registered machine, as Wake does. Call it at start,
+// before Run, so machines registered in an earlier run are dialed again. It
+// returns an error only if the machines can't be read.
+func (dialer *Dialer) WakeAll(ctx context.Context) error {
+	ids, listError := machineIDs(ctx, dialer.mainDatabase)
+	if listError != nil {
+		return listError
+	}
+	for _, id := range ids {
+		dialer.Wake(id)
+	}
+	return nil
+}
+
+// Connection returns what the dialer last saw of a machine:
+// machines.ConnectionNone for one it doesn't dial or hasn't reached.
+func (dialer *Dialer) Connection(machineID string) machines.ConnectionStatus {
+	dialer.mutex.Lock()
+	defer dialer.mutex.Unlock()
+	return dialer.connections[machineID]
+}
+
+// setConnection records what the dialer saw of a machine.
+func (dialer *Dialer) setConnection(machineID string, connection machines.ConnectionStatus) {
+	dialer.mutex.Lock()
+	defer dialer.mutex.Unlock()
+	if connection == machines.ConnectionNone {
+		delete(dialer.connections, machineID)
+		return
+	}
+	dialer.connections[machineID] = connection
+}
+
+// takePendingWakes returns the machines woken since it was last called.
+func (dialer *Dialer) takePendingWakes() map[string]struct{} {
+	dialer.mutex.Lock()
+	defer dialer.mutex.Unlock()
+	woken := dialer.pendingWakes
+	dialer.pendingWakes = map[string]struct{}{}
+	return woken
+}
+
+// Run dials machines until ctx is cancelled, then closes every connection,
+// waits for its goroutines and returns. Call it once.
+//
+// Each machine that is woken gets a goroutine of its own, which dials it
+// for as long as it should be dialed and then ends; a later Wake starts
+// another. Failures are logged, never returned: the dialer keeps trying.
+func (dialer *Dialer) Run(ctx context.Context) {
+	// wakeByMachine holds, for each machine with a running goroutine, the
+	// channel that ends its wait. Only this goroutine touches it.
+	wakeByMachine := map[string]chan struct{}{}
+	finished := make(chan string)
+	var machineLoops sync.WaitGroup
+	startLoop := func(machineID string) {
+		wake := make(chan struct{}, 1)
+		wakeByMachine[machineID] = wake
+		machineLoops.Go(func() {
+			dialer.dialMachine(ctx, machineID, wake)
+			select {
+			case finished <- machineID:
+			case <-ctx.Done():
+			}
+		})
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			machineLoops.Wait()
+			return
+		case <-dialer.wakeSignal:
+			for machineID := range dialer.takePendingWakes() {
+				wake, running := wakeByMachine[machineID]
+				if !running {
+					startLoop(machineID)
+					continue
+				}
+				select {
+				case wake <- struct{}{}:
+				default:
+					// It already has a wake-up it hasn't taken.
+				}
+			}
+		case machineID := <-finished:
+			wake := wakeByMachine[machineID]
+			delete(wakeByMachine, machineID)
+			select {
+			case <-wake:
+				// Woken after it decided to stop: its record changed since
+				// it last read it, so it starts again.
+				startLoop(machineID)
+			default:
+			}
+		}
+	}
+}
+
+// dialMachine dials one machine until it shouldn't be dialed any more or
+// ctx is cancelled. It reads the machine's record before every attempt, so
+// whatever changed since the last one counts.
+//
+// After a failed attempt it waits, from one second doubling to a minute,
+// with jitter; a wake-up ends the wait and starts the backoff over. After
+// an enrollment, delivered or not, it redials at once and leaves the backoff
+// as it was, and after a connection that had been established ends, the
+// backoff starts over.
+func (dialer *Dialer) dialMachine(ctx context.Context, machineID string, wake <-chan struct{}) {
+	logger := dialer.logger.With("machine", machineID)
+	// Whatever this goroutine saw is forgotten when it stops dialing.
+	defer dialer.setConnection(machineID, machines.ConnectionNone)
+	backoff := initialBackoff
+	var memory machineMemory
+	for ctx.Err() == nil {
+		result := attemptFailed
+		machine, found, loadError := loadMachine(ctx, dialer.mainDatabase, machineID)
+		switch {
+		case loadError != nil:
+			if ctx.Err() == nil {
+				logger.Error("reading the machine to dial failed", "error", loadError)
+			}
+		case !found || !machine.dialed(dialer.now()):
+			logger.Debug("not dialing: the machine has no certificate and no usable token, or isn't registered")
+			return
+		default:
+			result = dialer.attempt(ctx, machine, &memory)
+		}
+		switch result {
+		case attemptEnrolled, attemptUndelivered:
+			continue
+		case attemptDisconnected:
+			backoff = initialBackoff
+		case attemptFailed:
+		}
+
+		wait := dialer.startWait(jittered(backoff))
+		select {
+		case <-ctx.Done():
+			wait.Stop()
+			return
+		case <-wake:
+			wait.Stop()
+			backoff = initialBackoff
+		case <-wait.C:
+			backoff = min(2*backoff, maximumBackoff)
+		}
+	}
+}
+
+// jittered returns delay shortened by up to backoffJitter of itself, and
+// never below initialBackoff. The randomness isn't security-relevant;
+// crypto/rand is used because it needs no seeding and no exception from the
+// linters.
+func jittered(delay time.Duration) time.Duration {
+	var randomBytes [8]byte
+	// crypto/rand.Read never returns an error: it crashes the program
+	// instead (Go 1.24 and later).
+	_, _ = rand.Read(randomBytes[:])
+	// The top 53 bits make a float64 in [0, 1) with every value equally
+	// likely.
+	fraction := float64(binary.LittleEndian.Uint64(randomBytes[:])>>11) / (1 << 53)
+	return max(initialBackoff, time.Duration(float64(delay)*(1-backoffJitter*fraction)))
+}
