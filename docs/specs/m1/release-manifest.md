@@ -7,7 +7,7 @@ Signed releases: CI signs a release manifest, and the hub imports and verifies i
 ## Decisions
 
 - **Split from agent updates:** this spec is everything install-bundles needs; updating agents is [m1/agent-update](agent-update.md).
-- **A signed release manifest** ([ARCHITECTURE §14](../../ARCHITECTURE.md#14-technology-stack)): the version plus the SHA-256 of every artifact, signed with Ed25519 in minisign format. The signing key is held only on the internal CI runner, and its algorithm is recorded for the PQ migration (§9.6).
+- **A signed release manifest** ([ARCHITECTURE §14](../../ARCHITECTURE.md#14-technology-stack)): the version plus the SHA-256 of every artifact, signed with Ed25519 in minisign format. The signing key is held only as a GitHub Actions secret in the protected `release` environment ([ARCHITECTURE §15](../../ARCHITECTURE.md#15-development-process)), and its algorithm is recorded for the PQ migration (§9.6).
 - **The hub verifies a manifest before importing it.** Agents verify it again before installing an update (`m1/agent-update`).
 - **CI signs with the `minisign` CLI**, so the encrypted secret key file stays minisign's job and no Elohim code touches the signing key. A small Go command, `elohim-release`, only writes the manifest.
   - **Go only verifies, and only minisign's default prehashed signatures:** Ed25519 over the BLAKE2b-512 hash of the file, plus the signed trusted comment. BLAKE2b comes from `golang.org/x/crypto`, already a dependency (SSH, argon2). The legacy non-prehashed mode is rejected.
@@ -15,7 +15,7 @@ Signed releases: CI signs a release manifest, and the hub imports and verifies i
 - **The release public key is compiled into the hub and agent binaries**, from a key file in the repo. There's no runtime setting for it, so changing the hub's settings or environment can't change what counts as a genuine release, and the agent's check doesn't depend on the hub.
   - **Several trusted keys**, each with its minisign key ID and algorithm. Rotation: one release trusts the old and new keys, the next is signed with the new one. A PQ algorithm later arrives the same way.
   - **Tests** pass a generated test key to the verifier. A release build that embeds a test key fails.
-  - **The real key is created on the CI runner** (pre-production infrastructure). Until then builds embed no key, and verifying a real release fails.
+  - **The real key is created with `minisign` and stored as an Actions secret** (pre-production infrastructure). Until then builds embed no key, and verifying a real release fails.
   - **Defence in depth, not a new guarantee:** a hub that's misconfigured or partly compromised can only get agents to install signed builds. A fully compromised hub can command agents anyway.
 - **Lockstep releases:** a hub at version X uses the release X manifest and no other. One `vX.Y.Z` tag builds the hub, both agent packagings and one manifest (ARCHITECTURE §15). The hub accepts only a manifest whose signed version equals its own, so an older signed manifest can't be substituted. A hub built from source has no release, so it can't generate bundles; tests use a test key and a test registry.
   - **Why not independent versions now:** the need is an agent that can't be updated yet keeping working while the hub and other agents move on, which the protocol compatibility rule in [m1/agent-update](agent-update.md) covers. Independent versions would add listing releases at the distribution point and testing agents newer than the hub, for no current use.
@@ -56,7 +56,7 @@ Signed releases: CI signs a release manifest, and the hub imports and verifies i
 
 ## Out of scope
 
-- The CI release workflow and creating the real signing key, which are pre-production infrastructure on the CI runner.
+- The CI release workflow and creating the real signing key, which are pre-production infrastructure.
 - Updating agents ([m1/agent-update](agent-update.md)), and hub self-update and the hub image repository setting (M7).
 - Independent hub and agent versions, and module dependencies such as Caddy in the manifest (M5).
 - Any UI for the release status (`m1/host-screens`).
