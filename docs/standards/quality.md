@@ -13,7 +13,7 @@ Many rules are also enforced by tooling (see the last section). The reviewer sti
 
 **Descriptive names everywhere.** A reader should know what a name holds without reading its assignment.
 
-- **No single-letter or throwaway names**, including loop variables. The loop variable names what's being iterated.
+- **No single-letter or throwaway names**, including loop variables. The loop variable names what's being iterated. One exception: `x` and `y` for coordinates (pixel positions, as in SVG's own attributes), never for anything else, such as a scale.
   ```go
   // No
   for i := 0; i < len(hosts); i++ { ... }
@@ -27,7 +27,7 @@ Many rules are also enforced by tooling (see the last section). The reviewer sti
   - `id`;
   - `ctx`, **only** for the generic incoming "caller's context" parameter that a function receives and passes on (accepted like `args` in a C# `Main`);
   - `config` (universally understood);
-  - standard initialisms, written in Go's all-caps style: `URL`, `HTTP`, `IP`, `TLS`, `DNS`, `SSH`, `CA`, `API`, `JSON`, `ID`, `CSP`, `SQL`, `WAL`, `SHA`, `GCM`, `PKI`, `CPU`, `UI`, `TCP` (e.g. `hubURL`, `agentID`).
+  - standard initialisms, written in Go's all-caps style: `URL`, `HTTP`, `IP`, `TLS`, `DNS`, `SSH`, `CA`, `API`, `JSON`, `ID`, `CSP`, `SQL`, `WAL`, `SHA`, `GCM`, `PKI`, `CPU`, `UI`, `TCP`, `OS` (e.g. `hubURL`, `agentID`).
 
   Anything else is spelled out: `certificate`, not `cert`; `request`/`response`, not `req`/`resp`; `transaction`, not `tx`; `index`, not `idx`.
 - **Booleans are named as the answer to the question they check:** `found`, `exists`, `isCertificate`, `hasPendingUpdates`, `canRetry`, `channelOpen`. **Go's conventional `ok` is not used.**
