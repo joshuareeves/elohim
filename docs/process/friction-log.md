@@ -87,3 +87,10 @@ Review entries:
 - **Impact:** a large fix round. The developer ran on Sonnet for UI work and missed several style-guide rules and the TypeScript side of quality.md.
 - **Triage:** tooling (abbreviations in TypeScript: an ESLint rule like the Semgrep one) and review later (model choice for UI tasks).
 - **Action:** pending.
+
+### 2026-12-17: m1/vault-pki full review
+- **Spec:** m1/vault-pki
+- **What happened:** security 2 blocking / 3 warnings / 1 question; spec 2 blocking / 2 warnings; quality 4 blocking / 3 warnings / 3 questions. All three reviewers independently found the same flaw: a creation made durable before its audit entry, so an interrupted first start loses the entry and the backup warning. Ruled: audit before durable; callers audit vault use; the initialism allowlist is closed (consistent with `CSP` in ui-shell); small two-value sets are fine; §9 applies to tests. Spec amended in 2cc7843.
+- **Impact:** a fix round. The developer (Opus) produced far fewer style findings than ui-shell's (Sonnet); the blocking ones are design-level.
+- **Triage:** review later
+- **Action:** ask the user whether standard initialisms (CSP, PKI, GCM, SHA) should join the allowlist.
