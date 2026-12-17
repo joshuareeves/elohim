@@ -80,3 +80,10 @@ Review entries:
 - **Didn't:** it took the full review plus all 3 verification rounds; 2 of 4 fix rounds were abbreviation renames only. Review-added security behavior wasn't in the spec until the spec reviewer flagged it. Semgrep had been skipping test files.
 - **Improvement for next spec:** abbreviations fail `task check` (a Semgrep rule), not review. Agreed with the user; branch `tooling/abbreviation-rule`.
 - **CLAUDE.md:** no change.
+
+### 2026-12-17: m1/ui-shell foundation (AC 1–5) full review
+- **Spec:** m1/ui-shell
+- **What happened:** security 0 blocking / 3 warnings / 1 question; spec 7 blocking / 8 warnings / 2 questions; quality 5 blocking / 8 warnings / 3 questions. Orchestrator added 2 from the screenshots (the shell isn't full height on short pages; "1 days"). Two questions went to the user: the link blue (the guide reserves blue but gives no value) and Down-red for validation and load errors (the guide allows status hues outside health only for destructive buttons). Ruled: fixture routes ship in M1 builds and go before M2 (spec updated); `nav`, `csp`, `hex`, `crumbs` are abbreviations; `e2e` as a task or directory name is fine.
+- **Impact:** a large fix round. The developer ran on Sonnet for UI work and missed several style-guide rules and the TypeScript side of quality.md.
+- **Triage:** tooling (abbreviations in TypeScript: an ESLint rule like the Semgrep one) and review later (model choice for UI tasks).
+- **Action:** pending.
