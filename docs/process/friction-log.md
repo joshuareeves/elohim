@@ -130,3 +130,9 @@ Review entries:
 - **Impact:** two fix rounds; merged with nothing carried.
 - **Triage:** spec (the live client's hostile-data rules and the demo's gating weren't written down before the build).
 - **Action:** none pending. Noted for later specs: a records-over-time table layout (audit, alert history); half-open connection detection; the REST metrics path should apply the same label-name pattern (metrics-store).
+
+### 2026-12-17: Review: m1/ui-shell
+- **Went well:** all 14 ACs built and tested in four tasks (foundation, contracts, renderer, live); nothing carried past a merge (the foundation's color-check gap closed in task 10c). Reviewers caught real problems before they shipped: capabilities running on page load, a Retry that could run an action with empty input, the dev proxy reopening DNS rebinding, unbounded live series. Several were found by two or three reviewers independently.
+- **Didn't:** each task after the foundation ended with a "Settled in review" block in the spec's Decisions (bindings; capabilities and forms; live hostile-data rules and demo gating). The spec answered questions after the code, so each ruling cost a fix round. The orchestrator once passed the developer's report to reviewers (10b). The TypeScript abbreviation rule triaged as tooling in the foundation review is still open.
+- **Improvement for next spec:** a pre-build question pass. Before each task, the spec reviewer lists what a developer would have to guess at, and the orchestrator rules and records it in the spec first. Agreed with the user; `orchestration.md` step 3.3. Also do the TypeScript abbreviation rule before the next spec.
+- **CLAUDE.md:** no change.

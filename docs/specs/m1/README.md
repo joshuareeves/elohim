@@ -15,7 +15,7 @@ The M1 scope is in [ARCHITECTURE.md §16](../../ARCHITECTURE.md#16-roadmap). How
 | 7 | [`m1/metrics-collection`](metrics-collection.md) | Core collector on Linux and Windows (incl. temperatures and thresholds), streaming over the agent connection, bounded agent buffer with backfill | 3 | Agreed |
 | 8 | [`m1/metrics-store`](metrics-store.md) | Strict ingest limits, `MetricsStore` on SQLite, min/avg/max rollups, retention, downsampled queries (min/avg/max) | 3, 7 | Agreed |
 | 9 | [`m1/module-sdk`](module-sdk.md) | `Module` contract, agent enforces the enabled set, go-plugin gRPC adapter, protocol version negotiation, conformance suite | 3 | Agreed |
-| 10 | [`m1/ui-shell`](ui-shell.md) | UI shell, design tokens and bundled fonts, the style guide's shared components (list pattern, object page, banners, dialogs), catalog renderer and the panel types M1 needs, WebSocket live channel | 1 | In build |
+| 10 | [`m1/ui-shell`](ui-shell.md) | UI shell, design tokens and bundled fonts, the style guide's shared components (list pattern, object page, banners, dialogs), catalog renderer and the panel types M1 needs, WebSocket live channel | 1 | Done |
 | 11 | [`m1/host-screens`](host-screens.md) | Overview landing page, Hosts (tiles and table), host page with history and grouped temperatures, Add host flow with the bundle shown once | 6, 7, 8, 10 | Agreed |
 | 12 | [`m1/settings-screens`](settings-screens.md) | Settings (distribution point, hub address, zones, release status, developer mode) and the host Modules section: enable, configure, run capabilities incl. diagnostics | 4, 6, 9, 11 | Agreed |
 
