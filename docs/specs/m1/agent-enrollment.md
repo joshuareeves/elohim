@@ -51,6 +51,10 @@ The hub ↔ agent connection: registering a machine, enrolling its agent, and ke
   - **Times** are Unix milliseconds, absent when there's no value. The list is ordered by display name (case-insensitive), then ID; no pagination.
   - **Audit:** only successful registrations and token issues (`machine.registered`, `machine.token_issued`), with actor type `anonymous`, target the machine, and details of address, port and token expiry, never the token or its hash. Appended in the main-database transaction before the commit. Source IP from the request's remote address, never forwarded headers.
   - **Clock:** a `func() time.Time` passed to the machines package, which later tasks reuse.
+- **Settled in review of task b** *(2026-12-17)*:
+  - **Legacy numeric hostnames:** a last label that is all digits, or `0x` followed by hex digits (the WHATWG "ends in a number" rule), is refused unless the whole address is an IP, so `0x7f000001` can't register beside `127.0.0.1`.
+  - **Display names** also refuse line and paragraph separators (Zl, Zp) and U+FFFD, the replacement character an escaped lone surrogate decodes to.
+  - **No rate limit or machine cap on registration and token issue in M1:** these are admin endpoints, authenticated from M2 like every other; security.md's pre-authentication limits mean login, setup and agent enrollment. The M1 hub is development-only and binds to loopback by default.
 - **Settled before building task c (AC 8–11)** *(pre-build question pass, 2026-12-17)*:
   - **Formats:** token and pin as in task b, validated strictly. A validation error never echoes the token.
   - **Shared code:** task a's package also exports one function that computes the pin from a SubjectPublicKeyInfo, used by `hubkeys` and the agent. The agent compares pins in constant time, on the leaf certificate only.
