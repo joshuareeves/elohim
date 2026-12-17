@@ -52,6 +52,65 @@ paths:
           $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /api/v1/machines:
+    get:
+      operationId: listMachines
+      summary: Every registered machine, with its connection state.
+      description: >-
+        Ordered by display name (case-insensitive), then ID. Not paginated.
+        It never carries a token or a token's hash.
+      responses:
+        "200":
+          description: The registered machines.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MachineList"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      operationId: registerMachine
+      summary: Register a machine and create its one-time enrollment token.
+      description: >-
+        The response is the only time the token is returned: the hub keeps
+        only its hash. A body with an unknown field or a repeated name is
+        refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MachineRegistration"
+      responses:
+        "201":
+          $ref: "#/components/responses/EnrollmentCredentials"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/machines/{id}/token:
+    post:
+      operationId: issueMachineToken
+      summary: Issue a new enrollment token for a machine, replacing its old one.
+      description: >-
+        Works in any state. An enrolled machine keeps its certificate and
+        connection until an agent enrolls with the new token.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[a-z2-7]{26}$"
+      responses:
+        "200":
+          $ref: "#/components/responses/EnrollmentCredentials"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /api/v1/demo:
     get:
       operationId: getDemo
@@ -81,7 +140,131 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
+    EnrollmentCredentials:
+      description: What an agent needs to enroll. Never cached, since it holds the token.
+      headers:
+        Cache-Control:
+          description: Always "no-store".
+          required: true
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/EnrollmentCredentials"
   schemas:
+    MachineRegistration:
+      type: object
+      additionalProperties: false
+      required: [address, displayName]
+      # The hub decodes this itself, strictly (unknown fields and repeated
+      # names are refused, each wrong field is reported), which the generated
+      # decoder can't do.
+      x-go-type: json.RawMessage
+      properties:
+        address:
+          description: >-
+            An RFC 1123 hostname (ASCII, so Punycode for international names;
+            no trailing dot) or an IP literal without a zone. Stored
+            lower-cased, an IP in its canonical form.
+          type: string
+          maxLength: 253
+        port:
+          description: The agent's port.
+          type: integer
+          minimum: 1
+          maximum: 65535
+          default: 7475
+        displayName:
+          description: >-
+            1 to 64 characters, with no control or format characters and no
+            leading or trailing whitespace. Needn't be unique.
+          type: string
+          minLength: 1
+          maxLength: 64
+    EnrollmentCredentials:
+      description: >-
+        What the agent on a machine is started with to enroll. The token is
+        returned here and never again.
+      type: object
+      required: [machineId, pin, token, tokenExpiresAt]
+      properties:
+        machineId: { type: string }
+        pin:
+          description: The hub's public key pin.
+          type: string
+          pattern: "^sha256:[0-9a-f]{64}$"
+        token:
+          description: The one-time enrollment token.
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+        tokenExpiresAt: { type: integer, format: int64, description: Unix milliseconds. }
+    MachineList:
+      type: object
+      required: [machines]
+      properties:
+        machines:
+          type: array
+          items:
+            $ref: "#/components/schemas/Machine"
+    Machine:
+      type: object
+      required: [id, displayName, address, port, state, tokenExpiresAt]
+      properties:
+        id: { type: string }
+        displayName: { type: string }
+        address: { type: string }
+        port: { type: integer }
+        state:
+          $ref: "#/components/schemas/MachineState"
+        tokenExpiresAt:
+          description: When the machine's newest token expires or expired, in Unix milliseconds.
+          type: integer
+          format: int64
+        lastSeenAt:
+          description: >-
+            When the agent last answered, in Unix milliseconds; absent until
+            it has.
+          type: integer
+          format: int64
+        agent:
+          $ref: "#/components/schemas/AgentReport"
+    MachineState:
+      description: >-
+        The state of the hub's connection to the machine's agent.
+        awaitingEnrollment: registered, with a token that can still be used.
+        tokenExpired: never enrolled, and its token ran out.
+        tokenRejected: an enrollment attempt failed; a new token is needed.
+        down and up: enrolled, and not connected or connected.
+        certificateRejected: the agent presented a certificate that isn't
+        the machine's current one. certificateExpired: connected only to
+        renew.
+      type: string
+      enum:
+        - awaitingEnrollment
+        - tokenExpired
+        - tokenRejected
+        - down
+        - up
+        - certificateRejected
+        - certificateExpired
+    AgentReport:
+      description: >-
+        What the machine's agent reported about itself when it last
+        connected; absent until it has. Agent data, so untrusted: render it
+        as text only.
+      type: object
+      required: [version, os, architecture, hostname]
+      properties:
+        version: { type: string }
+        os: { type: string, description: A GOOS value. }
+        osVersion: { type: string }
+        osId: { type: string, description: "E.g. the ID from /etc/os-release." }
+        architecture: { type: string, description: A GOARCH value. }
+        hostname: { type: string }
+        hardwareModel: { type: string }
+        cpuModel: { type: string }
+        cpuCoreCount: { type: integer }
     Screen:
       description: >-
         A screen declaration, in the format of api/screen.schema.json (JSON
@@ -224,5 +407,21 @@ components:
           type: string
         status:
           type: integer
+        detail:
+          type: string
+        errors:
+          description: >-
+            On a 400, what's wrong with each field of the request body
+            (RFC 9457 §3).
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldError"
+    FieldError:
+      type: object
+      required: [pointer, detail]
+      properties:
+        pointer:
+          description: A JSON Pointer (RFC 6901) to the field in the request body.
+          type: string
         detail:
           type: string

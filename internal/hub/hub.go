@@ -18,6 +18,7 @@ import (
 	"elohim/internal/hub/httpserver"
 	"elohim/internal/hub/hubkeys"
 	"elohim/internal/hub/live"
+	"elohim/internal/hub/machines"
 	"elohim/internal/hub/vault"
 	"elohim/internal/shared/version"
 	"elohim/web"
@@ -89,9 +90,12 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) (runError erro
 	if migrateAuditError := database.MigrateAudit(ctx, auditDatabase, database.AuditMigrations(), logger); migrateAuditError != nil {
 		return unlessInterrupted(ctx, logger, migrateAuditError)
 	}
-	if keysError := loadKeys(ctx, config.MasterKeyFile, mainDatabase, audit.New(auditDatabase), logger); keysError != nil {
+	auditLog := audit.New(auditDatabase)
+	hubPin, keysError := loadKeys(ctx, config.MasterKeyFile, mainDatabase, auditLog, logger)
+	if keysError != nil {
 		return unlessInterrupted(ctx, logger, keysError)
 	}
+	machineRegistry := machines.NewRegistry(mainDatabase, auditLog, time.Now)
 
 	// Only the demo publishes to the live channel yet (ELOHIM_DEMO): real
 	// machine state, metric samples and module events join in later specs,
@@ -125,7 +129,8 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) (runError erro
 	warnIfReachableFromNetwork(logger, listener.Addr())
 	logger.Info("hub started", "version", version.String(), "address", listener.Addr().String())
 
-	return serveUntilDone(ctx, httpserver.New(logger, web.BuiltUI(), listener.Addr(), liveChannel, demoSource), listener, drainTimeout, logger)
+	return serveUntilDone(ctx, httpserver.New(logger, web.BuiltUI(), listener.Addr(), liveChannel, demoSource, machineRegistry, hubPin),
+		listener, drainTimeout, logger)
 }
 
 // startDemo starts the demo's fake live source, publishing to liveChannel,
@@ -148,26 +153,27 @@ func startDemo(ctx context.Context, liveChannel *live.Channel, logger *slog.Logg
 }
 
 // loadKeys opens the vault and loads, or on first start creates, the agent
-// CA and the hub identity, logging the CA fingerprint and the hub pin. Their
-// first users arrive with agent enrollment (spec m1/agent-enrollment).
-func loadKeys(ctx context.Context, masterKeyFile string, mainDatabase *sql.DB, auditLog *audit.Log, logger *slog.Logger) error {
+// CA and the hub identity, logging the CA fingerprint and the hub pin. It
+// returns the pin, which registered machines' agents are started with; the
+// keys' own first users arrive with enrollment (spec m1/agent-enrollment).
+func loadKeys(ctx context.Context, masterKeyFile string, mainDatabase *sql.DB, auditLog *audit.Log, logger *slog.Logger) (string, error) {
 	keyVault, openVaultError := vault.Open(ctx, mainDatabase, masterKeyFile, auditLog, logger)
 	if openVaultError != nil {
-		return fmt.Errorf("opening the vault: %w", openVaultError)
+		return "", fmt.Errorf("opening the vault: %w", openVaultError)
 	}
 
 	agentCA, agentCAError := hubkeys.LoadOrCreateAgentCA(ctx, mainDatabase, keyVault, auditLog)
 	if agentCAError != nil {
-		return agentCAError
+		return "", agentCAError
 	}
 	logger.Info("agent CA ready", "id", agentCA.ID, "algorithm", string(agentCA.Algorithm), "fingerprint", agentCA.Fingerprint())
 
 	identity, identityError := hubkeys.LoadOrCreateIdentity(ctx, mainDatabase, keyVault, auditLog)
 	if identityError != nil {
-		return identityError
+		return "", identityError
 	}
 	logger.Info("hub identity ready", "id", identity.ID, "algorithm", string(identity.Algorithm), "pin", identity.Pin)
-	return nil
+	return identity.Pin, nil
 }
 
 // createDataDirectory creates the data directory, owner-only, if it's

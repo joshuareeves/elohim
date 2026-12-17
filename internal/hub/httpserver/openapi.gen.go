@@ -8,6 +8,7 @@ package httpserver
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 
@@ -16,18 +17,125 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for MachineState.
+const (
+	AwaitingEnrollment  MachineState = "awaitingEnrollment"
+	CertificateExpired  MachineState = "certificateExpired"
+	CertificateRejected MachineState = "certificateRejected"
+	Down                MachineState = "down"
+	TokenExpired        MachineState = "tokenExpired"
+	TokenRejected       MachineState = "tokenRejected"
+	Up                  MachineState = "up"
+)
+
+// Valid indicates whether the value is a known member of the MachineState enum.
+func (e MachineState) Valid() bool {
+	switch e {
+	case AwaitingEnrollment:
+		return true
+	case CertificateExpired:
+		return true
+	case CertificateRejected:
+		return true
+	case Down:
+		return true
+	case TokenExpired:
+		return true
+	case TokenRejected:
+		return true
+	case Up:
+		return true
+	default:
+		return false
+	}
+}
+
+// AgentReport What the machine's agent reported about itself when it last connected; absent until it has. Agent data, so untrusted: render it as text only.
+type AgentReport struct {
+	// Architecture A GOARCH value.
+	Architecture  string  `json:"architecture"`
+	CpuCoreCount  *int    `json:"cpuCoreCount,omitempty"`
+	CpuModel      *string `json:"cpuModel,omitempty"`
+	HardwareModel *string `json:"hardwareModel,omitempty"`
+	Hostname      string  `json:"hostname"`
+
+	// Os A GOOS value.
+	Os string `json:"os"`
+
+	// OsId E.g. the ID from /etc/os-release.
+	OsId      *string `json:"osId,omitempty"`
+	OsVersion *string `json:"osVersion,omitempty"`
+	Version   string  `json:"version"`
+}
+
 // DemoHotSpot defines model for DemoHotSpot.
 type DemoHotSpot = demo.HotSpot
 
 // DemoState Everything the demo screen shows: each panel's binding picks its part with a JSON pointer. Made up by internal/hub/demo.
 type DemoState = demo.State
 
+// EnrollmentCredentials What the agent on a machine is started with to enroll. The token is returned here and never again.
+type EnrollmentCredentials struct {
+	MachineId string `json:"machineId"`
+
+	// Pin The hub's public key pin.
+	Pin string `json:"pin"`
+
+	// Token The one-time enrollment token.
+	Token string `json:"token"`
+
+	// TokenExpiresAt Unix milliseconds.
+	TokenExpiresAt int64 `json:"tokenExpiresAt"`
+}
+
+// FieldError defines model for FieldError.
+type FieldError struct {
+	Detail string `json:"detail"`
+
+	// Pointer A JSON Pointer (RFC 6901) to the field in the request body.
+	Pointer string `json:"pointer"`
+}
+
+// Machine defines model for Machine.
+type Machine struct {
+	Address string `json:"address"`
+
+	// Agent What the machine's agent reported about itself when it last connected; absent until it has. Agent data, so untrusted: render it as text only.
+	Agent       *AgentReport `json:"agent,omitempty"`
+	DisplayName string       `json:"displayName"`
+	Id          string       `json:"id"`
+
+	// LastSeenAt When the agent last answered, in Unix milliseconds; absent until it has.
+	LastSeenAt *int64 `json:"lastSeenAt,omitempty"`
+	Port       int    `json:"port"`
+
+	// State The state of the hub's connection to the machine's agent. awaitingEnrollment: registered, with a token that can still be used. tokenExpired: never enrolled, and its token ran out. tokenRejected: an enrollment attempt failed; a new token is needed. down and up: enrolled, and not connected or connected. certificateRejected: the agent presented a certificate that isn't the machine's current one. certificateExpired: connected only to renew.
+	State MachineState `json:"state"`
+
+	// TokenExpiresAt When the machine's newest token expires or expired, in Unix milliseconds.
+	TokenExpiresAt int64 `json:"tokenExpiresAt"`
+}
+
+// MachineList defines model for MachineList.
+type MachineList struct {
+	Machines []Machine `json:"machines"`
+}
+
+// MachineRegistration defines model for MachineRegistration.
+type MachineRegistration = json.RawMessage
+
+// MachineState The state of the hub's connection to the machine's agent. awaitingEnrollment: registered, with a token that can still be used. tokenExpired: never enrolled, and its token ran out. tokenRejected: an enrollment attempt failed; a new token is needed. down and up: enrolled, and not connected or connected. certificateRejected: the agent presented a certificate that isn't the machine's current one. certificateExpired: connected only to renew.
+type MachineState string
+
 // Problem RFC 9457 problem details. With type "about:blank", title is the HTTP status text. Detail never contains internal error text.
 type Problem struct {
 	Detail *string `json:"detail,omitempty"`
-	Status int     `json:"status"`
-	Title  string  `json:"title"`
-	Type   string  `json:"type"`
+
+	// Errors On a 400, what's wrong with each field of the request body (RFC 9457 §3).
+	Errors *[]FieldError `json:"errors,omitempty"`
+	Status int           `json:"status"`
+	Title  string        `json:"title"`
+	Type   string        `json:"type"`
 }
 
 // Screen A screen declaration, in the format of api/screen.schema.json (JSON Schema 2020-12, which OpenAPI 3.0 can't express in full). The UI's type for it is generated from that schema (web/src/api/screen.gen.ts).
@@ -38,11 +146,23 @@ type Version struct {
 	Version string `json:"version"`
 }
 
+// RegisterMachineJSONRequestBody defines body for RegisterMachine for application/json ContentType.
+type RegisterMachineJSONRequestBody = MachineRegistration
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// GetDemo The demo screen's data, from the hub's fake live source.
 	// (GET /api/v1/demo)
 	GetDemo(w http.ResponseWriter, r *http.Request)
+	// ListMachines Every registered machine, with its connection state.
+	// (GET /api/v1/machines)
+	ListMachines(w http.ResponseWriter, r *http.Request)
+	// RegisterMachine Register a machine and create its one-time enrollment token.
+	// (POST /api/v1/machines)
+	RegisterMachine(w http.ResponseWriter, r *http.Request)
+	// IssueMachineToken Issue a new enrollment token for a machine, replacing its old one.
+	// (POST /api/v1/machines/{id}/token)
+	IssueMachineToken(w http.ResponseWriter, r *http.Request, id string)
 	// GetScreen A screen's declaration, for the UI to render.
 	// (GET /api/v1/screens/{id})
 	GetScreen(w http.ResponseWriter, r *http.Request, id string)
@@ -65,6 +185,60 @@ func (siw *ServerInterfaceWrapper) GetDemo(w http.ResponseWriter, r *http.Reques
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetDemo(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListMachines operation middleware
+func (siw *ServerInterfaceWrapper) ListMachines(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMachines(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RegisterMachine operation middleware
+func (siw *ServerInterfaceWrapper) RegisterMachine(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RegisterMachine(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// IssueMachineToken operation middleware
+func (siw *ServerInterfaceWrapper) IssueMachineToken(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.IssueMachineToken(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -236,9 +410,21 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/version", wrapper.GetVersion)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/screens/{id}", wrapper.GetScreen)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/machines", wrapper.ListMachines)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/machines", wrapper.RegisterMachine)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/machines/{id}/token", wrapper.IssueMachineToken)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/demo", wrapper.GetDemo)
 
 	return m
+}
+
+type EnrollmentCredentialsResponseHeaders struct {
+	CacheControl string
+}
+type EnrollmentCredentialsJSONResponse struct {
+	Body EnrollmentCredentials
+
+	Headers EnrollmentCredentialsResponseHeaders
 }
 
 type ProblemApplicationProblemPlusJSONResponse Problem
@@ -286,6 +472,186 @@ type GetDemodefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response GetDemodefaultApplicationProblemPlusJSONResponse) VisitGetDemoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMachinesRequestObject struct {
+}
+
+type ListMachinesResponseObject interface {
+	VisitListMachinesResponse(w http.ResponseWriter) error
+}
+
+type ListMachines200JSONResponse MachineList
+
+func (response ListMachines200JSONResponse) VisitListMachinesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMachinesdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListMachinesdefaultApplicationProblemPlusJSONResponse) VisitListMachinesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterMachineRequestObject struct {
+	Body *RegisterMachineJSONRequestBody
+}
+
+type RegisterMachineResponseObject interface {
+	VisitRegisterMachineResponse(w http.ResponseWriter) error
+}
+
+type RegisterMachine201JSONResponse struct {
+	EnrollmentCredentialsJSONResponse
+}
+
+func (response RegisterMachine201JSONResponse) VisitRegisterMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Cache-Control", response.Headers.CacheControl, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Cache-Control: %w", err)
+		}
+		w.Header().Set("Cache-Control", v)
+	}
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterMachine400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response RegisterMachine400ApplicationProblemPlusJSONResponse) VisitRegisterMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterMachine409ApplicationProblemPlusJSONResponse Problem
+
+func (response RegisterMachine409ApplicationProblemPlusJSONResponse) VisitRegisterMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterMachinedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RegisterMachinedefaultApplicationProblemPlusJSONResponse) VisitRegisterMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IssueMachineTokenRequestObject struct {
+	Id string `json:"id"`
+}
+
+type IssueMachineTokenResponseObject interface {
+	VisitIssueMachineTokenResponse(w http.ResponseWriter) error
+}
+
+type IssueMachineToken200JSONResponse struct {
+	EnrollmentCredentialsJSONResponse
+}
+
+func (response IssueMachineToken200JSONResponse) VisitIssueMachineTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Cache-Control", response.Headers.CacheControl, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Cache-Control: %w", err)
+		}
+		w.Header().Set("Cache-Control", v)
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IssueMachineToken404ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response IssueMachineToken404ApplicationProblemPlusJSONResponse) VisitIssueMachineTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IssueMachineTokendefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response IssueMachineTokendefaultApplicationProblemPlusJSONResponse) VisitIssueMachineTokenResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -397,6 +763,15 @@ type StrictServerInterface interface {
 	// GetDemo The demo screen's data, from the hub's fake live source.
 	// (GET /api/v1/demo)
 	GetDemo(ctx context.Context, request GetDemoRequestObject) (GetDemoResponseObject, error)
+	// ListMachines Every registered machine, with its connection state.
+	// (GET /api/v1/machines)
+	ListMachines(ctx context.Context, request ListMachinesRequestObject) (ListMachinesResponseObject, error)
+	// RegisterMachine Register a machine and create its one-time enrollment token.
+	// (POST /api/v1/machines)
+	RegisterMachine(ctx context.Context, request RegisterMachineRequestObject) (RegisterMachineResponseObject, error)
+	// IssueMachineToken Issue a new enrollment token for a machine, replacing its old one.
+	// (POST /api/v1/machines/{id}/token)
+	IssueMachineToken(ctx context.Context, request IssueMachineTokenRequestObject) (IssueMachineTokenResponseObject, error)
 	// GetScreen A screen's declaration, for the UI to render.
 	// (GET /api/v1/screens/{id})
 	GetScreen(ctx context.Context, request GetScreenRequestObject) (GetScreenResponseObject, error)
@@ -464,6 +839,87 @@ func (sh *strictHandler) GetDemo(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetDemoResponseObject); ok {
 		if err := validResponse.VisitGetDemoResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListMachines operation middleware
+func (sh *strictHandler) ListMachines(w http.ResponseWriter, r *http.Request) {
+	var request ListMachinesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListMachines(ctx, request.(ListMachinesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListMachines")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListMachinesResponseObject); ok {
+		if err := validResponse.VisitListMachinesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RegisterMachine operation middleware
+func (sh *strictHandler) RegisterMachine(w http.ResponseWriter, r *http.Request) {
+	var request RegisterMachineRequestObject
+
+	var body RegisterMachineJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RegisterMachine(ctx, request.(RegisterMachineRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RegisterMachine")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RegisterMachineResponseObject); ok {
+		if err := validResponse.VisitRegisterMachineResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// IssueMachineToken operation middleware
+func (sh *strictHandler) IssueMachineToken(w http.ResponseWriter, r *http.Request, id string) {
+	var request IssueMachineTokenRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.IssueMachineToken(ctx, request.(IssueMachineTokenRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "IssueMachineToken")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(IssueMachineTokenResponseObject); ok {
+		if err := validResponse.VisitIssueMachineTokenResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

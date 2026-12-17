@@ -41,6 +41,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/machines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every registered machine, with its connection state.
+         * @description Ordered by display name (case-insensitive), then ID. Not paginated. It never carries a token or a token's hash.
+         */
+        get: operations["listMachines"];
+        put?: never;
+        /**
+         * Register a machine and create its one-time enrollment token.
+         * @description The response is the only time the token is returned: the hub keeps only its hash. A body with an unknown field or a repeated name is refused.
+         */
+        post: operations["registerMachine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/machines/{id}/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Issue a new enrollment token for a machine, replacing its old one.
+         * @description Works in any state. An enrolled machine keeps its certificate and connection until an agent enrolls with the new token.
+         */
+        post: operations["issueMachineToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/demo": {
         parameters: {
             query?: never;
@@ -65,6 +109,71 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        MachineRegistration: {
+            /** @description An RFC 1123 hostname (ASCII, so Punycode for international names; no trailing dot) or an IP literal without a zone. Stored lower-cased, an IP in its canonical form. */
+            address: string;
+            /**
+             * @description The agent's port.
+             * @default 7475
+             */
+            port: number;
+            /** @description 1 to 64 characters, with no control or format characters and no leading or trailing whitespace. Needn't be unique. */
+            displayName: string;
+        };
+        /** @description What the agent on a machine is started with to enroll. The token is returned here and never again. */
+        EnrollmentCredentials: {
+            machineId: string;
+            /** @description The hub's public key pin. */
+            pin: string;
+            /** @description The one-time enrollment token. */
+            token: string;
+            /**
+             * Format: int64
+             * @description Unix milliseconds.
+             */
+            tokenExpiresAt: number;
+        };
+        MachineList: {
+            machines: components["schemas"]["Machine"][];
+        };
+        Machine: {
+            id: string;
+            displayName: string;
+            address: string;
+            port: number;
+            state: components["schemas"]["MachineState"];
+            /**
+             * Format: int64
+             * @description When the machine's newest token expires or expired, in Unix milliseconds.
+             */
+            tokenExpiresAt: number;
+            /**
+             * Format: int64
+             * @description When the agent last answered, in Unix milliseconds; absent until it has.
+             */
+            lastSeenAt?: number;
+            agent?: components["schemas"]["AgentReport"];
+        };
+        /**
+         * @description The state of the hub's connection to the machine's agent. awaitingEnrollment: registered, with a token that can still be used. tokenExpired: never enrolled, and its token ran out. tokenRejected: an enrollment attempt failed; a new token is needed. down and up: enrolled, and not connected or connected. certificateRejected: the agent presented a certificate that isn't the machine's current one. certificateExpired: connected only to renew.
+         * @enum {string}
+         */
+        MachineState: "awaitingEnrollment" | "tokenExpired" | "tokenRejected" | "down" | "up" | "certificateRejected" | "certificateExpired";
+        /** @description What the machine's agent reported about itself when it last connected; absent until it has. Agent data, so untrusted: render it as text only. */
+        AgentReport: {
+            version: string;
+            /** @description A GOOS value. */
+            os: string;
+            osVersion?: string;
+            /** @description E.g. the ID from /etc/os-release. */
+            osId?: string;
+            /** @description A GOARCH value. */
+            architecture: string;
+            hostname: string;
+            hardwareModel?: string;
+            cpuModel?: string;
+            cpuCoreCount?: number;
+        };
         /** @description A screen declaration, in the format of api/screen.schema.json (JSON Schema 2020-12, which OpenAPI 3.0 can't express in full). The UI's type for it is generated from that schema (web/src/api/screen.gen.ts). */
         Screen: {
             [key: string]: unknown;
@@ -154,6 +263,13 @@ export interface components {
             title: string;
             status: number;
             detail?: string;
+            /** @description On a 400, what's wrong with each field of the request body (RFC 9457 §3). */
+            errors?: components["schemas"]["FieldError"][];
+        };
+        FieldError: {
+            /** @description A JSON Pointer (RFC 6901) to the field in the request body. */
+            pointer: string;
+            detail: string;
         };
     };
     responses: {
@@ -164,6 +280,17 @@ export interface components {
             };
             content: {
                 "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description What an agent needs to enroll. Never cached, since it holds the token. */
+        EnrollmentCredentials: {
+            headers: {
+                /** @description Always "no-store". */
+                "Cache-Control": string;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["EnrollmentCredentials"];
             };
         };
     };
@@ -215,6 +342,62 @@ export interface operations {
                     "application/json": components["schemas"]["Screen"];
                 };
             };
+            404: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    listMachines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The registered machines. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    registerMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MachineRegistration"];
+            };
+        };
+        responses: {
+            201: components["responses"]["EnrollmentCredentials"];
+            400: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    issueMachineToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["EnrollmentCredentials"];
             404: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };

@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"elohim/internal/hub/demo"
+	"elohim/internal/hub/machines"
 	"elohim/internal/hub/screens"
 	"elohim/internal/shared/version"
 )
@@ -17,6 +18,10 @@ type operations struct {
 	// demo is the demo's fake live source, or nil unless the hub was started
 	// with ELOHIM_DEMO.
 	demo *demo.Source
+	// machines is the registry behind the machine operations.
+	machines *machines.Registry
+	// hubPin is the hub identity's pin, which agents are started with.
+	hubPin string
 }
 
 func (operations) GetVersion(context.Context, GetVersionRequestObject) (GetVersionResponseObject, error) {

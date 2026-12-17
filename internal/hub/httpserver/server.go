@@ -9,6 +9,7 @@ import (
 
 	"elohim/internal/hub/demo"
 	"elohim/internal/hub/live"
+	"elohim/internal/hub/machines"
 )
 
 const (
@@ -27,7 +28,8 @@ const (
 // /api/, liveChannel's WebSocket at /api/v1/live, and the single-page UI in
 // uiFiles (the built web/dist) everywhere else. demoSource, when not nil,
 // is the demo's fake live source, which GET /api/v1/demo serves (only with
-// ELOHIM_DEMO). boundAddress is the
+// ELOHIM_DEMO). machineRegistry backs the machine operations, which hand out
+// hubPin, the hub identity's pin, with each enrollment token. boundAddress is the
 // listener's address: on loopback, requests must name it (or localhost) as
 // their Host, which blocks DNS rebinding.
 //
@@ -38,9 +40,13 @@ const (
 // closes liveChannel after it: Shutdown doesn't wait for live connections.
 // Handlers that hijack a connection for long-lived use must clear the read
 // deadline readTimeout leaves on it.
-func New(logger *slog.Logger, uiFiles fs.FS, boundAddress net.Addr, liveChannel *live.Channel, demoSource *demo.Source) *http.Server {
+func New(
+	logger *slog.Logger, uiFiles fs.FS, boundAddress net.Addr, liveChannel *live.Channel, demoSource *demo.Source,
+	machineRegistry *machines.Registry, hubPin string,
+) *http.Server {
+	api := operations{demo: demoSource, machines: machineRegistry, hubPin: hubPin}
 	return &http.Server{
-		Handler:           newHandler(logger, operations{demo: demoSource}, uiFiles, boundAddress, liveChannel),
+		Handler:           newHandler(logger, api, uiFiles, boundAddress, liveChannel),
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		IdleTimeout:       idleTimeout,
@@ -63,7 +69,7 @@ func newHandler(logger *slog.Logger, api StrictServerInterface, uiFiles fs.FS, b
 	apiRoutes.Handle("GET "+liveChannelPath, serveLiveChannel(liveChannel))
 
 	routes := http.NewServeMux()
-	routes.Handle("/api/", refuseCrossOriginRequests(problemsForUnmatchedRoutes(apiRoutes)))
+	routes.Handle("/api/", refuseCrossOriginRequests(rememberSourceIP(problemsForUnmatchedRoutes(apiRoutes))))
 	routes.Handle("/", serveUI(uiFiles))
 
 	return logRequests(logger,

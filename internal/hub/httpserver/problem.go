@@ -27,6 +27,15 @@ func newProblem(status int, detail string) Problem {
 	}
 }
 
+// newFieldsProblem returns the 400 problem for a request body with wrong
+// fields: fieldErrors points at each one. Their details are shown to API
+// clients and must not quote secrets.
+func newFieldsProblem(fieldErrors []FieldError) Problem {
+	problem := newProblem(http.StatusBadRequest, "The request body has invalid fields.")
+	problem.Errors = &fieldErrors
+	return problem
+}
+
 // writeProblem sends an RFC 9457 problem details response. detail is shown to
 // API clients, so it must never carry internal error text.
 func writeProblem(writer http.ResponseWriter, status int, detail string) {

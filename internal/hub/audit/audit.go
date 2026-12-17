@@ -24,12 +24,15 @@ const (
 	ActorUser ActorType = "user"
 	// ActorSystem is the hub acting on its own, e.g. at first start.
 	ActorSystem ActorType = "system"
+	// ActorAnonymous is whoever called the API while it has no users (M1):
+	// the entry has no actor ID or name, only the source IP.
+	ActorAnonymous ActorType = "anonymous"
 )
 
 // actorTypes are the accepted actor types. They're checked here rather than
 // with a CHECK constraint, because adding one to a constraint would mean
 // rebuilding the table, which the additive-only audit schema doesn't allow.
-var actorTypes = map[ActorType]struct{}{ActorUser: {}, ActorSystem: {}}
+var actorTypes = map[ActorType]struct{}{ActorUser: {}, ActorSystem: {}, ActorAnonymous: {}}
 
 // Result is the outcome of an audited action.
 type Result string

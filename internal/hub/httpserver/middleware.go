@@ -1,11 +1,13 @@
 package httpserver
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"runtime/debug"
 	"strings"
 	"time"
@@ -84,6 +86,33 @@ func hostWithoutPort(hostHeader string) string {
 	}
 	// No port: a bare name, or a bracketed IPv6 literal such as "[::1]".
 	return strings.TrimSuffix(strings.TrimPrefix(hostHeader, "["), "]")
+}
+
+// sourceIPKey is the context key of the request's source IP.
+type sourceIPKey struct{}
+
+// rememberSourceIP puts the address the request came from in its context,
+// for operations to record in audit entries (sourceIP). It's the
+// connection's remote address and never a forwarded header, which any
+// client can set.
+func rememberSourceIP(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		// A remote address that doesn't parse (net/http always sets an
+		// IP and port for TCP) leaves the source unknown: the entry is
+		// still written, with an empty source IP.
+		var source string
+		if remoteAddress, parseError := netip.ParseAddrPort(request.RemoteAddr); parseError == nil {
+			source = remoteAddress.Addr().Unmap().WithZone("").String()
+		}
+		next.ServeHTTP(writer, request.WithContext(context.WithValue(request.Context(), sourceIPKey{}, source)))
+	})
+}
+
+// sourceIP is the address the request behind ctx came from, or "" if it
+// isn't known.
+func sourceIP(ctx context.Context) string {
+	source, _ := ctx.Value(sourceIPKey{}).(string)
+	return source
 }
 
 // refuseCrossOriginRequests refuses state-changing (non-GET/HEAD/OPTIONS)

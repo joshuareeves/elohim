@@ -132,6 +132,7 @@ type ReadOperation = {
 const ReadOperationPaths: { [Operation in ReadOperation]: ReadPath<Operation> } = {
   getVersion: "/api/v1/version",
   getScreen: "/api/v1/screens/{id}",
+  listMachines: "/api/v1/machines",
   getDemo: "/api/v1/demo",
 };
 
