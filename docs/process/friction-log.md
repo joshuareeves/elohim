@@ -136,3 +136,10 @@ Review entries:
 - **Didn't:** each task after the foundation ended with a "Settled in review" block in the spec's Decisions (bindings; capabilities and forms; live hostile-data rules and demo gating). The spec answered questions after the code, so each ruling cost a fix round. The orchestrator once passed the developer's report to reviewers (10b). The TypeScript abbreviation rule triaged as tooling in the foundation review is still open.
 - **Improvement for next spec:** a pre-build question pass. Before each task, the spec reviewer lists what a developer would have to guess at, and the orchestrator rules and records it in the spec first. Agreed with the user; `orchestration.md` step 3.3. Also do the TypeScript abbreviation rule before the next spec.
 - **CLAUDE.md:** no change.
+
+### 2026-12-17: TypeScript naming rule (tooling from the ui-shell foundation review)
+- **Spec:** process (tooling)
+- **What happened:** the rule exposed gaps in the standard as it was built: the user ruled on SCREAMING_CASE (Pascal case instead), underscores (a lone `_` only), `T` + name for type parameters, no `I` prefix, and which constants are Pascal case. The `stat` panel name stays (contract term). Two of the orchestrator's own quality.md edits contradicted the standard (an `IList` exception against the warts rule; "sets" against the `new` exemption) and each cost a round.
+- **Impact:** a full review plus 4 verification rounds; the 4th approved past the cap by the user.
+- **Triage:** tooling (follow-up below); process: when writing a standards line from a user ruling, re-read the section it lands in for contradictions before committing.
+- **Action:** follow-up tooling task, accepted by the user at merge: lint the mirror direction (a Pascal-case module-level const whose value involves a call, `new` or function), and single-letter names in TypeScript (`id-length`, allowing `x`, `y`, `_`, `id`).
