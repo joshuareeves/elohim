@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { type ProblemState, stateTextClass, stateTintClass } from "./healthState";
+import { type ProblemState, StateTextClass, StateTintClass } from "./healthState";
 import ActionButton from "./ActionButton.vue";
 import IconGlyph from "./IconGlyph.vue";
 
@@ -21,9 +21,9 @@ defineEmits<{ action: [] }>();
   <div
     :role="severity === 'down' ? 'alert' : 'status'"
     class="flex items-center gap-3 rounded-card border px-4 py-3 text-body"
-    :class="stateTintClass[severity]"
+    :class="StateTintClass[severity]"
   >
-    <IconGlyph name="alert" :class="stateTextClass[severity]" />
+    <IconGlyph name="alert" :class="StateTextClass[severity]" />
     <p class="flex-1 text-text">{{ message }}</p>
     <ActionButton v-if="actionLabel" @click="$emit('action')">{{ actionLabel }}</ActionButton>
   </div>

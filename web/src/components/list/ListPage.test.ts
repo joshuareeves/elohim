@@ -5,12 +5,12 @@ import { h, nextTick } from "vue";
 import type { ListColumn, ListRow } from "../../lists/listModel";
 import ListPage from "./ListPage.vue";
 
-const columns: ListColumn[] = [
+const Columns: ListColumn[] = [
   { key: "kind", label: "Kind" },
   { key: "load", label: "Load" },
 ];
 
-const rows: ListRow[] = [
+const Rows: ListRow[] = [
   { id: "quiet", name: "quiet", state: "healthy", values: { kind: "Server", load: "5%" } },
   {
     id: "paused",
@@ -37,7 +37,7 @@ const rows: ListRow[] = [
   },
 ];
 
-const mounted: VueWrapper[] = [];
+const Mounted: VueWrapper[] = [];
 
 function mountList(overrides: Record<string, unknown> = {}) {
   const wrapper = mount(ListPage, {
@@ -45,13 +45,13 @@ function mountList(overrides: Record<string, unknown> = {}) {
     props: {
       listId: "test",
       itemName: "hosts",
-      columns,
-      rows,
+      columns: Columns,
+      rows: Rows,
       emptyMessage: "No hosts yet.",
       ...overrides,
     },
   });
-  mounted.push(wrapper);
+  Mounted.push(wrapper);
   return wrapper;
 }
 
@@ -82,8 +82,8 @@ describe("ListPage", () => {
   });
 
   afterEach(() => {
-    for (const wrapper of mounted) wrapper.unmount();
-    mounted.length = 0;
+    for (const wrapper of Mounted) wrapper.unmount();
+    Mounted.length = 0;
     document.body.innerHTML = "";
   });
 
@@ -349,8 +349,8 @@ describe("ListPage", () => {
 
   it("names each list's radio groups apart, so two lists on a page don't share one", async () => {
     // Ids are only unique within one app, so both lists go in the same one.
-    const properties = { itemName: "hosts", columns, rows, emptyMessage: "None." };
-    mounted.push(
+    const properties = { itemName: "hosts", columns: Columns, rows: Rows, emptyMessage: "None." };
+    Mounted.push(
       mount(
         {
           render: () => [

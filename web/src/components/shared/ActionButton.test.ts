@@ -3,14 +3,14 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import ActionButton from "./ActionButton.vue";
 
-const mounted: VueWrapper[] = [];
-const forms: HTMLFormElement[] = [];
+const Mounted: VueWrapper[] = [];
+const Forms: HTMLFormElement[] = [];
 
 afterEach(() => {
-  for (const wrapper of mounted) wrapper.unmount();
-  for (const form of forms) form.remove();
-  mounted.length = 0;
-  forms.length = 0;
+  for (const wrapper of Mounted) wrapper.unmount();
+  for (const form of Forms) form.remove();
+  Mounted.length = 0;
+  Forms.length = 0;
 });
 
 // AC-5: actions that don't apply are shown disabled, with the reason as a tooltip.
@@ -68,13 +68,13 @@ describe("ActionButton", () => {
       submissions += 1;
     });
     document.body.append(form);
-    forms.push(form);
+    Forms.push(form);
     const disabled = mount(ActionButton, {
       props: { type: "submit", disabledReason: "Fix the fields first." },
       slots: { default: "Save" },
       attachTo: form,
     });
-    mounted.push(disabled);
+    Mounted.push(disabled);
     await disabled.get("button").trigger("click");
     expect(submissions).toBe(0);
 
@@ -83,7 +83,7 @@ describe("ActionButton", () => {
       slots: { default: "Save" },
       attachTo: form,
     });
-    mounted.push(enabled);
+    Mounted.push(enabled);
     await enabled.get("button").trigger("click");
     expect(submissions).toBe(1);
   });

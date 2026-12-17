@@ -2,7 +2,7 @@
 import { computed } from "vue";
 
 import { formatValue } from "../../screens/values";
-import { type HealthState, isProblem, stateTextClass, stateWords } from "./healthState";
+import { type HealthState, isProblem, StateTextClass, StateWords } from "./healthState";
 
 /**
  * A meter for a ratio from 0 to 1 (CPU, memory, a disk). Meters are grey
@@ -17,7 +17,7 @@ const properties = withDefaults(
 
 const hasProblem = computed(() => isProblem(properties.state));
 const percent = computed(() => Math.min(100, Math.max(0, properties.ratio * 100)));
-const fillClass: Record<"down" | "critical" | "warning", string> = {
+const FillClass: Record<"down" | "critical" | "warning", string> = {
   down: "bg-down",
   critical: "bg-critical",
   warning: "bg-warning",
@@ -28,12 +28,12 @@ const fillClass: Record<"down" | "critical" | "warning", string> = {
   <div class="flex flex-col gap-1">
     <div class="flex items-baseline gap-2 text-secondary">
       <span class="text-text-secondary">{{ label }}</span>
-      <span v-if="hasProblem" class="font-medium" :class="stateTextClass[state]">{{
-        stateWords[state]
+      <span v-if="hasProblem" class="font-medium" :class="StateTextClass[state]">{{
+        StateWords[state]
       }}</span>
       <span
         class="ml-auto font-medium"
-        :class="hasProblem ? stateTextClass[state] : 'text-text-2'"
+        :class="hasProblem ? StateTextClass[state] : 'text-text-2'"
         >{{ formatValue(ratio, "ratio") }}</span
       >
     </div>
@@ -47,7 +47,7 @@ const fillClass: Record<"down" | "critical" | "warning", string> = {
     >
       <div
         class="h-full rounded-full"
-        :class="isProblem(state) ? fillClass[state] : 'bg-text-secondary'"
+        :class="isProblem(state) ? FillClass[state] : 'bg-text-secondary'"
         :style="{ width: `${percent}%` }"
       />
     </div>

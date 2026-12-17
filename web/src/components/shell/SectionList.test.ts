@@ -5,7 +5,7 @@ import { createMemoryHistory } from "vue-router";
 import { createAppRouter } from "../../router";
 import SectionList, { type Section } from "./SectionList.vue";
 
-const sections: Section[] = [
+const Sections: Section[] = [
   { id: "overview", label: "Overview" },
   { id: "disks", label: "Disks", group: "Hardware", badge: { count: 2, severity: "warning" } },
   { id: "memory", label: "Memory", group: "Hardware" },
@@ -14,7 +14,7 @@ const sections: Section[] = [
 
 function mountList(current: string) {
   return mount(SectionList, {
-    props: { sections, current },
+    props: { sections: Sections, current },
     global: { plugins: [createAppRouter(createMemoryHistory())] },
   });
 }

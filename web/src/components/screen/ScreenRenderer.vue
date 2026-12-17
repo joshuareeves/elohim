@@ -62,7 +62,7 @@ function gridPanels(sectionId: string): Panel[] {
 }
 
 // Tailwind generates only classes it finds spelled out, so each span is written in full.
-const spanClasses = [
+const SpanClasses = [
   "col-span-1",
   "col-span-2",
   "col-span-3",
@@ -115,7 +115,7 @@ const errorReason = computed(() => {
         <div
           v-for="panel in gridPanels(currentSection)"
           :key="panel.id"
-          :class="spanClasses[panel.layout.span - 1]"
+          :class="SpanClasses[panel.layout.span - 1]"
           :data-span="panel.layout.span"
         >
           <PanelHost :screen-id="screenId" :panel="panel" />

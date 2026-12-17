@@ -11,22 +11,22 @@ function reading(name: string, sensor: string, group: string, values: number[]):
   return { name, labels: { sensor, group }, points };
 }
 
-const temperature = "core.temperature_celsius";
-const high = "core.temperature_high_celsius";
-const critical = "core.temperature_critical_celsius";
+const TemperatureSeries = "core.temperature_celsius";
+const HighSeries = "core.temperature_high_celsius";
+const CriticalSeries = "core.temperature_critical_celsius";
 
 // AC-10: the internal grouped-temperatures panel.
 describe("groupTemperatures", () => {
   const series = [
-    reading(temperature, "Core 0", "cpu", [50, 60]),
-    reading(temperature, "Core 1", "CPU", [55, 52]),
-    reading(high, "Core 0", "cpu", [80]),
-    reading(high, "Core 1", "cpu", [80]),
-    reading(critical, "Core 0", "cpu", [100]),
-    reading(temperature, "nvme0", "storage", [40]),
-    reading(high, "nvme0", "storage", [70]),
-    reading(temperature, "acpitz", "", [35]),
-    reading(temperature, "mystery", "gpu", [45]),
+    reading(TemperatureSeries, "Core 0", "cpu", [50, 60]),
+    reading(TemperatureSeries, "Core 1", "CPU", [55, 52]),
+    reading(HighSeries, "Core 0", "cpu", [80]),
+    reading(HighSeries, "Core 1", "cpu", [80]),
+    reading(CriticalSeries, "Core 0", "cpu", [100]),
+    reading(TemperatureSeries, "nvme0", "storage", [40]),
+    reading(HighSeries, "nvme0", "storage", [70]),
+    reading(TemperatureSeries, "acpitz", "", [35]),
+    reading(TemperatureSeries, "mystery", "gpu", [45]),
   ];
   const grouped = groupTemperatures(series, "sensor", "group");
 
@@ -53,12 +53,12 @@ describe("groupTemperatures", () => {
     expect(grouped.thresholds).toEqual([]);
     const shared = groupTemperatures(
       [
-        reading(temperature, "Core 0", "cpu", [50]),
-        reading(high, "Core 0", "cpu", [80]),
-        reading(critical, "Core 0", "cpu", [100]),
-        reading(temperature, "nvme0", "storage", [40]),
-        reading(high, "nvme0", "storage", [70]),
-        reading(critical, "nvme0", "storage", [100]),
+        reading(TemperatureSeries, "Core 0", "cpu", [50]),
+        reading(HighSeries, "Core 0", "cpu", [80]),
+        reading(CriticalSeries, "Core 0", "cpu", [100]),
+        reading(TemperatureSeries, "nvme0", "storage", [40]),
+        reading(HighSeries, "nvme0", "storage", [70]),
+        reading(CriticalSeries, "nvme0", "storage", [100]),
       ],
       "sensor",
       "group",
@@ -68,7 +68,11 @@ describe("groupTemperatures", () => {
 
   // Labels come from agents: a label named like an inherited property is just a missing label.
   it("reads only a series' own labels", () => {
-    const sneaky: MetricsSeries = { name: temperature, labels: {}, points: [[0, 40, 39, 41]] };
+    const sneaky: MetricsSeries = {
+      name: TemperatureSeries,
+      labels: {},
+      points: [[0, 40, 39, 41]],
+    };
     const result = groupTemperatures([sneaky], "constructor", "toString");
     expect(result.groups[0]?.name).toBe("Board");
     expect(result.groups[0]?.sensors[0]?.name).toBe("Sensor");

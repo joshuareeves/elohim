@@ -5,7 +5,7 @@ import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vitest/config";
 
 /** The local hub's default listen address (docs/specs/m1/hub-skeleton.md). */
-export const localHubUrl = "http://127.0.0.1:8080";
+export const LocalHubUrl = "http://127.0.0.1:8080";
 
 /** Host names that only reach this machine, as a Host header writes them. */
 const loopbackNames = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -29,7 +29,7 @@ export function forwardOwnOrigin(proxyRequest: ClientRequest, request: IncomingM
     (origin.protocol === "http:" || origin.protocol === "https:") &&
     origin.host === host.host &&
     loopbackNames.has(host.hostname);
-  if (isOwnPage) proxyRequest.setHeader("Origin", localHubUrl);
+  if (isOwnPage) proxyRequest.setHeader("Origin", LocalHubUrl);
 }
 
 export default defineConfig({
@@ -47,14 +47,14 @@ export default defineConfig({
     // listed first so it's matched before the rest of /api.
     proxy: {
       "/api/v1/live": {
-        target: localHubUrl,
+        target: LocalHubUrl,
         changeOrigin: true,
         ws: true,
         configure(proxy) {
           proxy.on("proxyReqWs", forwardOwnOrigin);
         },
       },
-      "/api": { target: localHubUrl, changeOrigin: true },
+      "/api": { target: LocalHubUrl, changeOrigin: true },
     },
   },
   test: {

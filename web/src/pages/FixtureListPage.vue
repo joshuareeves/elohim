@@ -4,7 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 
 import ListPage from "../components/list/ListPage.vue";
 import PageFrame from "../components/shell/PageFrame.vue";
-import { exampleColumns, exampleRows } from "../fixtures/exampleRows";
+import { ExampleColumns, exampleRows } from "../fixtures/exampleRows";
 import type { ListRow } from "../lists/listModel";
 
 /**
@@ -29,7 +29,7 @@ function openRow(row: ListRow) {
     <ListPage
       list-id="fixture"
       item-name="examples"
-      :columns="exampleColumns"
+      :columns="ExampleColumns"
       :rows="exampleRows"
       :error-message="errorMessage"
       empty-message="No examples yet."

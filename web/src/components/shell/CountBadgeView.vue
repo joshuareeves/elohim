@@ -7,20 +7,20 @@ import type { CountBadge } from "./NavigationRail.vue";
  */
 defineProps<{ badge: CountBadge }>();
 
-const solidClass = {
+const SolidClass = {
   critical: "bg-critical text-page",
   warning: "bg-warning text-page",
   plain: "bg-selected text-text-2",
 };
-const spokenSeverity = { critical: "critical", warning: "warning", plain: "" };
+const SpokenSeverity = { critical: "critical", warning: "warning", plain: "" };
 </script>
 
 <template>
   <span
     class="inline-flex min-w-4 items-center justify-center rounded-full px-1 text-badge font-medium"
-    :class="solidClass[badge.severity]"
+    :class="SolidClass[badge.severity]"
   >
     <span aria-hidden="true">{{ badge.count }}</span>
-    <span class="sr-only">{{ badge.count }} {{ spokenSeverity[badge.severity] }}</span>
+    <span class="sr-only">{{ badge.count }} {{ SpokenSeverity[badge.severity] }}</span>
   </span>
 </template>

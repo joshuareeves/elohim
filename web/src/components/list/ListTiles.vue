@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { cellText, type ListColumn, type ListRow } from "../../lists/listModel";
-import { stateTextClass, stateTintClass } from "../shared/healthState";
+import { StateTextClass, StateTintClass } from "../shared/healthState";
 import IconGlyph, { type IconName } from "../shared/IconGlyph.vue";
 import ActionButton from "../shared/ActionButton.vue";
 import StateLabel from "../shared/StateLabel.vue";
@@ -21,7 +21,7 @@ defineEmits<{ rowAction: [row: ListRow] }>();
       :key="row.id"
       class="flex flex-col gap-3 rounded-card border p-3"
       :class="[
-        stateTintClass[row.state],
+        StateTintClass[row.state],
         row.state === 'off' ? 'text-text-secondary' : 'text-text-2',
       ]"
     >
@@ -29,8 +29,8 @@ defineEmits<{ rowAction: [row: ListRow] }>();
         <span
           class="flex size-control items-center justify-center rounded-card"
           :class="[
-            stateTintClass[row.state],
-            row.state === 'healthy' ? 'text-text-secondary' : stateTextClass[row.state],
+            StateTintClass[row.state],
+            row.state === 'healthy' ? 'text-text-secondary' : StateTextClass[row.state],
           ]"
         >
           <IconGlyph :name="icon" class="size-4" />
@@ -46,7 +46,7 @@ defineEmits<{ rowAction: [row: ListRow] }>();
       <p
         v-if="row.reason"
         class="text-secondary"
-        :class="row.state === 'off' ? 'text-text-secondary' : stateTextClass[row.state]"
+        :class="row.state === 'off' ? 'text-text-secondary' : StateTextClass[row.state]"
       >
         {{ row.reason }}
       </p>

@@ -19,7 +19,7 @@ export type IconName =
 
 defineProps<{ name: IconName }>();
 
-const paths: Record<IconName, string> = {
+const Paths: Record<IconName, string> = {
   overview: "M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z",
   hosts: "M4 5h16v5H4zM4 14h16v5H4zM7 7.5h.01M7 16.5h.01",
   settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6",
@@ -50,6 +50,6 @@ const paths: Record<IconName, string> = {
     aria-hidden="true"
     focusable="false"
   >
-    <path :d="paths[name]" />
+    <path :d="Paths[name]" />
   </svg>
 </template>

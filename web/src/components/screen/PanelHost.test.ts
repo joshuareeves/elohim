@@ -358,7 +358,7 @@ describe("a header action", () => {
   });
 });
 
-const echo = {
+const Echo = {
   kind: "capability",
   module: "diagnostics",
   capability: "echo",
@@ -370,7 +370,7 @@ const echo = {
 describe("Retry on a panel that runs a capability on demand", () => {
   it("never runs a form's capability", async () => {
     const runCapability = vi.fn(() => Promise.resolve({}));
-    const form: Panel = { ...galleryPanel("connection-check"), binding: echo };
+    const form: Panel = { ...galleryPanel("connection-check"), binding: Echo };
     const shown = await host(form, testSources({ runCapability }));
     shown.getComponent(PanelCard).vm.$emit("retry");
     await flushPromises();
@@ -384,7 +384,7 @@ describe("Retry on a panel that runs a capability on demand", () => {
       type: "headerAction",
       title: "Restart agent",
       layout: { span: 12 },
-      binding: echo,
+      binding: Echo,
     };
     const shown = await host(action, testSources({ runCapability }));
     shown.getComponent(HeaderActionPanel).vm.$emit("retry");
@@ -411,7 +411,7 @@ it("takes a capability's query options when its binding changes to one", async (
     type: "stat",
     title: "Echo",
     layout: { span: 4 },
-    binding: echo,
+    binding: Echo,
     options: { pointer: "/message" },
   };
   await vi.waitFor(() => {
@@ -454,7 +454,7 @@ it("lets a stale capability-bound panel load again from its notice", async () =>
     type: "stat",
     title: "Echo",
     layout: { span: 4 },
-    binding: echo,
+    binding: Echo,
     options: { pointer: "/message" },
   };
   wrapper = await mountWithScreens(

@@ -3,18 +3,18 @@ import type { MetricsPoint, MetricsSeries } from "../../screens/metrics";
 import type { ChartSeries } from "../chart/chartModel";
 
 /** The temperature series, and each sensor's own high and critical marks. */
-export const temperatureSeries = "core.temperature_celsius";
-const highSeries = "core.temperature_high_celsius";
-const criticalSeries = "core.temperature_critical_celsius";
+export const TemperatureSeries = "core.temperature_celsius";
+const HighSeries = "core.temperature_high_celsius";
+const CriticalSeries = "core.temperature_critical_celsius";
 
 /** The groups, in the order they're shown; a sensor in no known group is on the board. */
-const groupNames = new Map([
+const GroupNames = new Map([
   ["cpu", "CPU"],
   ["storage", "Storage"],
   ["network", "Network"],
   ["board", "Board"],
 ]);
-const boardGroup = "Board";
+const BoardGroup = "Board";
 
 /** One group's sensors, each its own series, with their distinct high and critical marks. */
 export interface SensorGroup {
@@ -118,21 +118,21 @@ export function groupTemperatures(
     const value = latestAverage(mark);
     if (value === undefined) continue;
     const sensorMarks = marks.get(sensor) ?? {};
-    if (mark.name === highSeries) sensorMarks.high = value;
-    else if (mark.name === criticalSeries) sensorMarks.critical = value;
+    if (mark.name === HighSeries) sensorMarks.high = value;
+    else if (mark.name === CriticalSeries) sensorMarks.critical = value;
     else continue;
     marks.set(sensor, sensorMarks);
   }
 
   const groups = new Map<string, GroupBeingBuilt>();
-  for (const groupName of groupNames.values())
+  for (const groupName of GroupNames.values())
     groups.set(groupName, { name: groupName, sensors: [], thresholds: [], seen: new Set() });
 
   for (const sensorSeries of series) {
-    if (sensorSeries.name !== temperatureSeries) continue;
+    if (sensorSeries.name !== TemperatureSeries) continue;
     const sensor = labelOf(sensorSeries, sensorLabel) ?? "Sensor";
     const groupName =
-      groupNames.get((labelOf(sensorSeries, groupLabel) ?? "").toLowerCase()) ?? boardGroup;
+      GroupNames.get((labelOf(sensorSeries, groupLabel) ?? "").toLowerCase()) ?? BoardGroup;
     const group = groups.get(groupName);
     if (group === undefined) continue;
     group.sensors.push({

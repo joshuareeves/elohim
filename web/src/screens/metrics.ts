@@ -30,7 +30,7 @@ export function matchesLabels(
 export type MetricsRange = NonNullable<MetricsBinding["range"]>;
 
 /** How far back each range reaches. */
-export const rangeMilliseconds: Record<MetricsRange, number> = {
+export const RangeMilliseconds: Record<MetricsRange, number> = {
   "1h": 3_600_000,
   "6h": 21_600_000,
   "24h": 86_400_000,
@@ -39,14 +39,14 @@ export const rangeMilliseconds: Record<MetricsRange, number> = {
 };
 
 /** The range a metrics binding shows before the user picks another (the host Overview's default). */
-export const defaultRange: MetricsRange = "1h";
+export const DefaultRange: MetricsRange = "1h";
 
 /**
  * How many points a chart asks for per series: the store's default. Sizing
  * it to the chart's pixel width would refetch on every resize; 300 is
  * already about one point per two pixels at the widest span.
  */
-export const pointsPerSeries = 300;
+export const PointsPerSeries = 300;
 
 /** A metrics history query for one machine: every series named, each filtered by the labels. */
 export interface MetricsQuery {

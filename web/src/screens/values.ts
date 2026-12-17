@@ -1,13 +1,13 @@
 import type { Unit } from "../api/screen.gen";
 import { type HealthState, type ProblemState } from "../components/shared/healthState";
-import { healthStates } from "../lists/listModel";
+import { HealthStates } from "../lists/listModel";
 
 // Panel data comes from the API, and much of it from agents (ARCHITECTURE §5):
 // every field a panel shows goes through one of these guards first, so a
 // value of the wrong type reads as absent instead of breaking the panel.
 
-const knownStates = new Set<string>(healthStates);
-const problemStates = new Set<string>(["down", "critical", "warning"]);
+const KnownStates = new Set<string>(HealthStates);
+const ProblemStates = new Set<string>(["down", "critical", "warning"]);
 
 /** A field as display text: strings as they are, finite numbers in digits; anything else is absent. */
 export function asText(value: unknown): string | undefined {
@@ -23,28 +23,28 @@ export function asFiniteNumber(value: unknown): number | undefined {
 
 /** A field as a health state, if it names one exactly ("down", "healthy"...). */
 export function asHealthState(value: unknown): HealthState | undefined {
-  return typeof value === "string" && knownStates.has(value) ? (value as HealthState) : undefined;
+  return typeof value === "string" && KnownStates.has(value) ? (value as HealthState) : undefined;
 }
 
 /** A field as a problem state (down, critical or warning), if it names one exactly. */
 export function asProblemState(value: unknown): ProblemState | undefined {
-  return typeof value === "string" && problemStates.has(value)
+  return typeof value === "string" && ProblemStates.has(value)
     ? (value as ProblemState)
     : undefined;
 }
 
 const numberFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
-const binaryUnits = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+const BinaryUnits = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
 
 function formatBytes(bytes: number): string {
   let scaled = bytes;
   let unitIndex = 0;
-  while (scaled >= 1024 && unitIndex < binaryUnits.length - 1) {
+  while (scaled >= 1024 && unitIndex < BinaryUnits.length - 1) {
     scaled /= 1024;
     unitIndex += 1;
   }
   const digits = unitIndex === 0 || scaled >= 10 ? 0 : 1;
-  return `${scaled.toFixed(digits)} ${binaryUnits[unitIndex] ?? ""}`;
+  return `${scaled.toFixed(digits)} ${BinaryUnits[unitIndex] ?? ""}`;
 }
 
 function formatDuration(seconds: number): string {

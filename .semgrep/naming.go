@@ -158,6 +158,13 @@ func boundaries() {
 	// ruleid: elohim-no-abbreviations
 	getenv := 1
 	_, _, _, _, _ = args, parsedArgs, ArgsFor, hubCert2, getenv
+	// ruleid: elohim-no-abbreviations
+	navItems := 1
+	// ruleid: elohim-no-abbreviations
+	hexDigest := 1
+	// ruleid: elohim-no-abbreviations
+	crumbs := 1
+	_, _, _ = navItems, hexDigest, crumbs
 
 	// ok: elohim-no-abbreviations
 	Argument := 1
@@ -179,6 +186,9 @@ func boundaries() {
 	config, id, hubURL := 1, 2, 3
 	_, _, _, _, _, _, _, _, _, _ = Argument, information, status, Statement, request, response, certificate, directory, hubDB, RESTful
 	_, _, _, _ = database, config, id, hubURL
+	// ok: elohim-no-abbreviations
+	breadcrumbs, navigation, hexadecimal := 1, 2, 3
+	_, _, _ = breadcrumbs, navigation, hexadecimal
 }
 
 // Go requires this name; the rule must not flag it.

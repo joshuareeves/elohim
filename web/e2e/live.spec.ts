@@ -10,7 +10,7 @@ import {
 
 // The panels of the demo screen (internal/hub/screens/core/demo.json): one
 // or more of every M1 panel type. The header action sits in the page header.
-const demoPanels = [
+const DemoPanels = [
   "open-hosts",
   "busy-banner",
   "fleet",
@@ -32,7 +32,7 @@ const frozenState = readFileSync("e2e/fixtures/demo-state.json", "utf8");
 // (src/fixtures/metricSeries.ts).
 const frozenMoment = Date.UTC(2026, 11, 1, 12, 0, 0);
 
-const indicatorText = "Live updates paused. Reconnecting…";
+const IndicatorText = "Live updates paused. Reconnecting…";
 
 interface DemoEvent {
   id: string;
@@ -79,7 +79,7 @@ test.describe("live demo", () => {
     const watch = await watchPage(page);
     await openDemo(page);
     // The banner is quiet while the made-up machine is healthy: it's there, empty.
-    for (const panelId of demoPanels) {
+    for (const panelId of DemoPanels) {
       if (panelId === "busy-banner")
         await expect(page.locator(`[data-panel="${panelId}"]`)).toBeAttached();
       else await expect(page.locator(`[data-panel="${panelId}"]`)).toBeVisible();
@@ -159,7 +159,7 @@ test.describe("live channel", () => {
       });
     });
     await openDemo(page);
-    const indicator = page.getByText(indicatorText);
+    const indicator = page.getByText(IndicatorText);
     await expect.poll(async () => (await shownEvent(page)) >= (await newestEvent(page))).toBe(true);
     await expect(indicator).toHaveCount(0);
 

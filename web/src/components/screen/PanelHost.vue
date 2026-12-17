@@ -14,7 +14,7 @@ import {
   useScreenDataSources,
 } from "../../screens/dataSources";
 import { appendSamples, type PanelLiveTopics, resolveLiveTopics } from "../../screens/liveUpdates";
-import { type MetricsSeries, pointsPerSeries, rangeMilliseconds } from "../../screens/metrics";
+import { type MetricsSeries, PointsPerSeries, RangeMilliseconds } from "../../screens/metrics";
 import { isPanelOf } from "../../screens/panelOptions";
 import { resolvePointer } from "../../screens/pointer";
 import BannerPanel from "../panels/BannerPanel.vue";
@@ -60,9 +60,9 @@ const sources = useScreenDataSources();
 
 const resolved = computed(() => resolveBinding(properties.panel, route.params));
 
-const actionTypes = new Set<PanelType>(["form", "headerAction"]);
+const ActionTypes = new Set<PanelType>(["form", "headerAction"]);
 const runsOnDemand = computed(
-  () => resolved.value.kind === "capability" && actionTypes.has(properties.panel.type),
+  () => resolved.value.kind === "capability" && ActionTypes.has(properties.panel.type),
 );
 const loadsOnMount = computed(
   () =>
@@ -88,9 +88,9 @@ async function load(binding: ResolvedBinding, signal: AbortSignal): Promise<Pane
           machineId: binding.machineId,
           series: binding.series,
           labels: binding.labels,
-          from: to - rangeMilliseconds[binding.range],
+          from: to - RangeMilliseconds[binding.range],
           to,
-          points: pointsPerSeries,
+          points: PointsPerSeries,
         },
         signal,
       );
@@ -215,7 +215,7 @@ function applyLiveEvent(topic: Topic, data: Record<string, unknown>, following: 
     topic.series,
     samples,
     binding.labels,
-    rangeMilliseconds[binding.range],
+    RangeMilliseconds[binding.range],
     Date.now(),
   );
   queryClient.setQueryData<PanelData>(queryKey.value, { ...current, series: appended.series });
@@ -235,7 +235,7 @@ const liveTopics = computed(() => resolveLiveTopics(properties.panel, route.para
 const liveTopicsKey = computed(() => JSON.stringify(liveTopics.value));
 watch(
   liveTopicsKey,
-  (_key, _previousKey, onCleanup) => {
+  (topicsKey, previousTopicsKey, onCleanup) => {
     const following = liveTopics.value;
     const stops: (() => void)[] = [];
     for (const topic of following.topics) {
@@ -257,10 +257,10 @@ watch(
 );
 onScopeDispose(live.onResubscribed(refetchInPlace));
 
-const listTypes = new Set<PanelType>(["table", "hostTiles", "needsAttention"]);
+const ListTypes = new Set<PanelType>(["table", "hostTiles", "needsAttention"]);
 const shapeProblem = computed(() => {
   const data = query.data.value?.data;
-  return listTypes.has(properties.panel.type) && data !== undefined && !Array.isArray(data)
+  return ListTypes.has(properties.panel.type) && data !== undefined && !Array.isArray(data)
     ? "The hub sent something other than a list."
     : undefined;
 });
@@ -304,7 +304,7 @@ const run = computed(() => {
   return (input: Record<string, unknown>) => sources.runCapability({ ...binding.request, input });
 });
 
-const framedTypes = new Set<PanelType>([
+const FramedTypes = new Set<PanelType>([
   "stat",
   "chart",
   "form",
@@ -354,7 +354,7 @@ function retry() {
     :title="shownTitle"
     :status="status"
     :error-reason="errorReason"
-    :framed="framedTypes.has(panel.type)"
+    :framed="FramedTypes.has(panel.type)"
     :quiet-while-loading="panel.type === 'banner'"
     :retry-disabled-reason="retryDisabledReason"
     :stale-reason="staleReason"

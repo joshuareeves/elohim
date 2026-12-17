@@ -11,7 +11,7 @@ export interface ChartColorClasses {
 // Tailwind generates only classes it finds spelled out, so every color's
 // classes are written in full. Each resolves to its token's custom property.
 /** The classes per series color; colors come only from the tokens. */
-export const chartColorClasses: Record<ChartColor, ChartColorClasses> = {
+export const ChartColorClasses: Record<ChartColor, ChartColorClasses> = {
   text: { stroke: "stroke-text", fill: "fill-text", background: "bg-text" },
   "text-2": { stroke: "stroke-text-2", fill: "fill-text-2", background: "bg-text-2" },
   "text-secondary": {
@@ -88,7 +88,7 @@ export const chartColorClasses: Record<ChartColor, ChartColorClasses> = {
 };
 
 /** A threshold line's stroke and its label's text: the status solid (style guide §2). */
-export const thresholdClasses: Record<ProblemState, { stroke: string; text: string }> = {
+export const ThresholdClasses: Record<ProblemState, { stroke: string; text: string }> = {
   down: { stroke: "stroke-down", text: "fill-down" },
   critical: { stroke: "stroke-critical", text: "fill-critical" },
   warning: { stroke: "stroke-warning", text: "fill-warning" },

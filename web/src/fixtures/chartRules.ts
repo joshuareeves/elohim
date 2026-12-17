@@ -1,6 +1,6 @@
 import type { Threshold, Unit } from "../api/screen.gen";
 import type { ChartSeries, SeriesKind } from "../components/chart/chartModel";
-import { identityColors } from "../components/shared/identity";
+import { IdentityColors } from "../components/shared/identity";
 import { syntheticPoints } from "./metricSeries";
 
 /** One chart on the chart fixture page: a rule of the style guide, and series that show it. */
@@ -13,8 +13,8 @@ export interface ChartRuleExample {
   thresholds: Threshold[];
 }
 
-const count = 120;
-const step = 30_000;
+const PointCount = 120;
+const StepMilliseconds = 30_000;
 
 function syntheticSeries(
   key: string,
@@ -24,8 +24,8 @@ function syntheticSeries(
   extra: Partial<ChartSeries> = {},
 ): ChartSeries {
   const points = syntheticPoints({
-    count,
-    stepMilliseconds: step,
+    count: PointCount,
+    stepMilliseconds: StepMilliseconds,
     base,
     swing: base * 0.15,
     spread: base * 0.2,
@@ -38,7 +38,7 @@ function syntheticSeries(
 function hosts(): ChartSeries[] {
   const names = ["docker1", "nas", "pihole", "router", "backup", "media", "build", "edge"];
   const series: ChartSeries[] = [];
-  for (const [hostIndex, color] of identityColors.entries()) {
+  for (const [hostIndex, color] of IdentityColors.entries()) {
     series.push(
       syntheticSeries(color, names[hostIndex] ?? color, 0.08 + hostIndex * 0.1, 40 + hostIndex, {
         identity: color,
@@ -73,8 +73,8 @@ export const chartRuleExamples: ChartRuleExample[] = [
         key: "cpu",
         name: "CPU",
         points: syntheticPoints({
-          count,
-          stepMilliseconds: step,
+          count: PointCount,
+          stepMilliseconds: StepMilliseconds,
           base: 0.3,
           swing: 0.1,
           spread: 0.2,

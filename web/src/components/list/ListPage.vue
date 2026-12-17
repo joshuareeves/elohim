@@ -2,22 +2,22 @@
 import { computed, reactive, ref, useId, watch } from "vue";
 
 import {
-  attentionSortKey,
+  AttentionSortKey,
   filterRows,
-  healthStates,
+  HealthStates,
   type ListColumn,
   type ListLayout,
   type ListRow,
   loadPreferences,
-  nameColumnKey,
+  NameColumnKey,
   pageOf,
-  pageSizes,
+  PageSizes,
   savePreferences,
   sortRows,
 } from "../../lists/listModel";
 import ActionButton from "../shared/ActionButton.vue";
 import DisclosureMenu from "../shared/DisclosureMenu.vue";
-import { type HealthState, stateWords } from "../shared/healthState";
+import { type HealthState, StateWords } from "../shared/healthState";
 import IconGlyph, { type IconName } from "../shared/IconGlyph.vue";
 import ListTable from "./ListTable.vue";
 import ListTiles from "./ListTiles.vue";
@@ -114,7 +114,7 @@ function clearFilters() {
 }
 
 function sortBy(columnKey: string) {
-  if (preferences.sortKey === columnKey && columnKey !== attentionSortKey) {
+  if (preferences.sortKey === columnKey && columnKey !== AttentionSortKey) {
     preferences.sortDirection =
       preferences.sortDirection === "ascending" ? "descending" : "ascending";
   } else {
@@ -130,8 +130,8 @@ function toggleHidden(hidden: Set<string>, columnKey: string) {
 
 const sortOptions = computed(() => {
   const options = [
-    { key: attentionSortKey, label: "Needs attention first" },
-    { key: nameColumnKey, label: "Name" },
+    { key: AttentionSortKey, label: "Needs attention first" },
+    { key: NameColumnKey, label: "Name" },
   ];
   for (const column of properties.columns) options.push({ key: column.key, label: column.label });
   return options;
@@ -175,7 +175,7 @@ const sortOptions = computed(() => {
         </label>
         <DisclosureMenu label="Status" icon="plus">
           <label
-            v-for="state in healthStates"
+            v-for="state in HealthStates"
             :key="state"
             class="flex h-8 items-center gap-2 px-2 text-body text-text-2"
           >
@@ -184,16 +184,16 @@ const sortOptions = computed(() => {
               :checked="statusFilter.has(state)"
               @change="toggleStatus(state)"
             />
-            {{ stateWords[state] }}
+            {{ StateWords[state] }}
           </label>
         </DisclosureMenu>
         <ActionButton
           v-for="state in statusFilter"
           :key="state"
-          :aria-label="`Remove filter Status: ${stateWords[state]}`"
+          :aria-label="`Remove filter Status: ${StateWords[state]}`"
           @click="toggleStatus(state)"
         >
-          Status: {{ stateWords[state] }}
+          Status: {{ StateWords[state] }}
           <IconGlyph name="close" />
         </ActionButton>
 
@@ -253,7 +253,7 @@ const sortOptions = computed(() => {
               />
               {{ option.label }}
             </label>
-            <template v-if="preferences.sortKey !== attentionSortKey">
+            <template v-if="preferences.sortKey !== AttentionSortKey">
               <label
                 class="flex h-8 items-center gap-2 border-t border-divider px-2 pt-2 text-body text-text-2"
               >
@@ -280,7 +280,7 @@ const sortOptions = computed(() => {
           <DisclosureMenu label="View" icon="view">
             <p class="px-2 py-1 text-secondary text-text-secondary">Rows per page</p>
             <label
-              v-for="size in pageSizes"
+              v-for="size in PageSizes"
               :key="size"
               class="flex h-8 items-center gap-2 px-2 text-body text-text-2"
             >

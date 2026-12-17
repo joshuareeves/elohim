@@ -51,18 +51,18 @@ export interface ScreenDataSources {
 
 // Bounds on a metrics answer: far more than any chart draws (300 points a
 // series), so only a broken or hostile answer reaches them.
-export const maximumSeries = 256;
-const maximumPoints = 10_000;
-const maximumLabels = 64;
+export const MaximumSeries = 256;
+const MaximumPoints = 10_000;
+const MaximumLabels = 64;
 
-const unreadableMetrics = "The hub sent metrics in a shape the UI can't read.";
+const UnreadableMetrics = "The hub sent metrics in a shape the UI can't read.";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function checkedPoint(value: unknown): MetricsPoint {
-  if (!Array.isArray(value) || value.length !== 4) throw new PanelLoadError(unreadableMetrics);
+  if (!Array.isArray(value) || value.length !== 4) throw new PanelLoadError(UnreadableMetrics);
   const [time, average, minimum, maximum] = value as unknown[];
   if (
     typeof time !== "number" ||
@@ -70,20 +70,20 @@ function checkedPoint(value: unknown): MetricsPoint {
     typeof minimum !== "number" ||
     typeof maximum !== "number"
   )
-    throw new PanelLoadError(unreadableMetrics);
+    throw new PanelLoadError(UnreadableMetrics);
 
   return [time, average, minimum, maximum];
 }
 
 function checkedLabels(value: unknown): Record<string, string> {
-  if (!isRecord(value)) throw new PanelLoadError(unreadableMetrics);
+  if (!isRecord(value)) throw new PanelLoadError(UnreadableMetrics);
   const entries = Object.entries(value);
-  if (entries.length > maximumLabels) throw new PanelLoadError(unreadableMetrics);
+  if (entries.length > MaximumLabels) throw new PanelLoadError(UnreadableMetrics);
   // A fresh object without a prototype: a label named __proto__ or
   // constructor is only ever a label.
   const labels = Object.create(null) as Record<string, string>;
   for (const [name, labelValue] of entries) {
-    if (typeof labelValue !== "string") throw new PanelLoadError(unreadableMetrics);
+    if (typeof labelValue !== "string") throw new PanelLoadError(UnreadableMetrics);
     labels[name] = labelValue;
   }
   return labels;
@@ -98,16 +98,16 @@ function checkedLabels(value: unknown): Record<string, string> {
  * but its checked values reaches a panel.
  */
 export function checkedMetricsSeries(answer: unknown): MetricsSeries[] {
-  if (!Array.isArray(answer) || answer.length > maximumSeries)
-    throw new PanelLoadError(unreadableMetrics);
+  if (!Array.isArray(answer) || answer.length > MaximumSeries)
+    throw new PanelLoadError(UnreadableMetrics);
 
   const series: MetricsSeries[] = [];
   for (const item of answer as unknown[]) {
     if (!isRecord(item) || typeof item.name !== "string" || !Array.isArray(item.points))
-      throw new PanelLoadError(unreadableMetrics);
+      throw new PanelLoadError(UnreadableMetrics);
 
     const rawPoints = item.points as unknown[];
-    if (rawPoints.length > maximumPoints) throw new PanelLoadError(unreadableMetrics);
+    if (rawPoints.length > MaximumPoints) throw new PanelLoadError(UnreadableMetrics);
     const points: MetricsPoint[] = [];
     for (const point of rawPoints) points.push(checkedPoint(point));
     series.push({ name: item.name, labels: checkedLabels(item.labels), points });
@@ -129,7 +129,7 @@ type ReadOperation = {
   [Operation in keyof operations]: ReadPath<Operation> extends never ? never : Operation;
 }[keyof operations];
 
-const readOperationPaths: { [Operation in ReadOperation]: ReadPath<Operation> } = {
+const ReadOperationPaths: { [Operation in ReadOperation]: ReadPath<Operation> } = {
   getVersion: "/api/v1/version",
   getScreen: "/api/v1/screens/{id}",
   getDemo: "/api/v1/demo",
@@ -137,8 +137,8 @@ const readOperationPaths: { [Operation in ReadOperation]: ReadPath<Operation> } 
 
 /** The path a binding's operation reads from, or undefined for an operation that isn't a GET in the contract. */
 export function readOperationPath(operation: string): string | undefined {
-  return Object.hasOwn(readOperationPaths, operation)
-    ? readOperationPaths[operation as ReadOperation]
+  return Object.hasOwn(ReadOperationPaths, operation)
+    ? ReadOperationPaths[operation as ReadOperation]
     : undefined;
 }
 

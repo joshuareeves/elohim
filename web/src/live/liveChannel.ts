@@ -63,16 +63,16 @@ export interface ClosableLiveChannel extends LiveChannel {
 // counts as a success, and starts the waits over, only once it has stayed
 // live longer than the next wait would be: a hub that accepts and then drops
 // every connection is retried ever more slowly too.
-const firstDelayMilliseconds = 1_000;
-const longestDelayMilliseconds = 30_000;
+const FirstDelayMilliseconds = 1_000;
+const LongestDelayMilliseconds = 30_000;
 
 // How long a subscribe may go unanswered before the socket counts as dead
 // (open, but the hub isn't answering) and is replaced.
-const answerTimeoutMilliseconds = 10_000;
+const AnswerTimeoutMilliseconds = 10_000;
 
 /** The wait before reconnecting after `failedAttempts` failures in a row, before the random cut. */
 function reconnectDelay(failedAttempts: number): number {
-  return Math.min(longestDelayMilliseconds, firstDelayMilliseconds * 2 ** failedAttempts);
+  return Math.min(LongestDelayMilliseconds, FirstDelayMilliseconds * 2 ** failedAttempts);
 }
 
 /** The live channel's address for a page at `location`: the same host, ws or wss to match http or https. */
@@ -116,11 +116,11 @@ export function createLiveChannel(url: string): ClosableLiveChannel {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
   }
 
-  // Waits up to answerTimeoutMilliseconds for the next answer due, if any.
+  // Waits up to AnswerTimeoutMilliseconds for the next answer due, if any.
   function awaitAnswers() {
     clearTimeout(answerTimer);
     answerTimer =
-      answersDue > 0 ? setTimeout(answersOverdue, answerTimeoutMilliseconds) : undefined;
+      answersDue > 0 ? setTimeout(answersOverdue, AnswerTimeoutMilliseconds) : undefined;
   }
 
   function subscribe(topic: Topic) {

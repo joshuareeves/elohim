@@ -12,7 +12,7 @@ import {
   formatValue,
   unitOfSeries,
 } from "../../screens/values";
-import { isProblem, stateTextClass } from "../shared/healthState";
+import { isProblem, StateTextClass } from "../shared/healthState";
 import StateLabel from "../shared/StateLabel.vue";
 
 /**
@@ -63,7 +63,7 @@ const shown = computed(() => {
     <p class="flex items-baseline gap-3">
       <span
         class="text-metric font-semibold"
-        :class="shown.state && isProblem(shown.state) ? stateTextClass[shown.state] : 'text-text'"
+        :class="shown.state && isProblem(shown.state) ? StateTextClass[shown.state] : 'text-text'"
         >{{ shown.text }}</span
       >
       <StateLabel v-if="shown.state && isProblem(shown.state)" :state="shown.state" />
@@ -71,7 +71,7 @@ const shown = computed(() => {
     <p
       v-if="shown.reason && shown.state && isProblem(shown.state)"
       class="text-secondary"
-      :class="stateTextClass[shown.state]"
+      :class="StateTextClass[shown.state]"
     >
       {{ shown.reason }}
     </p>

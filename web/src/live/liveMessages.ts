@@ -3,16 +3,16 @@ import type { MetricSample, ModuleEventData, Topic } from "../api/live.gen";
 // The hub's messages are API input (security.md): each is read field by
 // field against api/live.schema.json's shapes, and anything else is dropped.
 
-const machineIdPattern = /^[A-Za-z0-9_-]{1,64}$/;
-const seriesPattern = /^[a-z][a-z0-9_]{0,31}\.[a-z_][a-z0-9_]{0,127}$/;
-const moduleIdPattern = /^[a-z][a-z0-9_]{0,31}$/;
-const eventNamePattern = /^[a-z][a-z0-9_]{0,63}$/;
+const MachineIdPattern = /^[A-Za-z0-9_-]{1,64}$/;
+const SeriesPattern = /^[a-z][a-z0-9_]{0,31}\.[a-z_][a-z0-9_]{0,127}$/;
+const ModuleIdPattern = /^[a-z][a-z0-9_]{0,31}$/;
+const EventNamePattern = /^[a-z][a-z0-9_]{0,63}$/;
 // Bounds from the schema's MetricSamplesData.
-const maximumSamples = 256;
-const maximumLabels = 64;
-const maximumLabelLength = 256;
+const MaximumSamples = 256;
+const MaximumLabels = 64;
+const MaximumLabelLength = 256;
 // A label name, as the metrics store accepts it (MetricSample.labels).
-const labelNamePattern = /^[a-z_][a-z0-9_]{0,63}$/;
+const LabelNamePattern = /^[a-z_][a-z0-9_]{0,63}$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -37,13 +37,13 @@ export function topicKey(topic: Topic): string {
 export function readTopic(value: unknown): Topic | undefined {
   if (!isRecord(value)) return undefined;
   const { kind, machineId, series } = value;
-  if (typeof machineId !== "string" || !machineIdPattern.test(machineId)) return undefined;
+  if (typeof machineId !== "string" || !MachineIdPattern.test(machineId)) return undefined;
   switch (kind) {
     case "machineState":
     case "moduleEvents":
       return { kind, machineId };
     case "metricSamples":
-      return typeof series === "string" && seriesPattern.test(series)
+      return typeof series === "string" && SeriesPattern.test(series)
         ? { kind, machineId, series }
         : undefined;
     default:
@@ -89,12 +89,12 @@ export function readServerMessage(text: string): ServerMessage | undefined {
 function readLabels(value: unknown): Record<string, string> | undefined {
   if (!isRecord(value)) return undefined;
   const entries = Object.entries(value);
-  if (entries.length > maximumLabels) return undefined;
+  if (entries.length > MaximumLabels) return undefined;
   // Without a prototype, a label named __proto__ is only ever a label.
   const labels = Object.create(null) as Record<string, string>;
   for (const [name, labelValue] of entries) {
-    if (!labelNamePattern.test(name)) return undefined;
-    if (typeof labelValue !== "string" || labelValue.length > maximumLabelLength) return undefined;
+    if (!LabelNamePattern.test(name)) return undefined;
+    if (typeof labelValue !== "string" || labelValue.length > MaximumLabelLength) return undefined;
     labels[name] = labelValue;
   }
   return labels;
@@ -107,7 +107,7 @@ function readLabels(value: unknown): Record<string, string> | undefined {
  */
 export function readMetricSamples(data: Record<string, unknown>): MetricSample[] | undefined {
   const { samples } = data;
-  if (!Array.isArray(samples) || samples.length > maximumSamples) return undefined;
+  if (!Array.isArray(samples) || samples.length > MaximumSamples) return undefined;
   const samplesRead: MetricSample[] = [];
   for (const sample of samples as unknown[]) {
     if (!isRecord(sample)) return undefined;
@@ -126,7 +126,7 @@ export function readModuleEvent(
   data: Record<string, unknown>,
 ): Pick<ModuleEventData, "module" | "event"> | undefined {
   const { module, event } = data;
-  if (typeof module !== "string" || !moduleIdPattern.test(module)) return undefined;
-  if (typeof event !== "string" || !eventNamePattern.test(event)) return undefined;
+  if (typeof module !== "string" || !ModuleIdPattern.test(module)) return undefined;
+  if (typeof event !== "string" || !EventNamePattern.test(event)) return undefined;
   return { module, event };
 }

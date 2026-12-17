@@ -6,13 +6,13 @@ import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 import type { Section } from "../shell/SectionList.vue";
 import ObjectPage from "./ObjectPage.vue";
 
-const breadcrumbs = [
+const Breadcrumbs = [
   { label: "Fixtures" },
   { label: "List", to: "/fixtures/list" },
   { label: "example-01" },
 ];
 
-const mounted: VueWrapper[] = [];
+const Mounted: VueWrapper[] = [];
 
 // The page must be a routed component for its leave guard to register, so the
 // test routes to a small wrapper whose `dirty` the test controls.
@@ -33,7 +33,7 @@ async function mountPage(initial: {
           icon: "host",
           state: initial.state ?? "healthy",
           facts: ["Server", "Uptime 3 days"],
-          breadcrumbs,
+          breadcrumbs: Breadcrumbs,
           dirty: dirty.value,
           saveBlockedReason: initial.saveBlockedReason,
           sections: initial.sections,
@@ -61,7 +61,7 @@ async function mountPage(initial: {
     { render: () => h(RouterView) },
     { global: { plugins: [router] }, attachTo: document.body },
   );
-  mounted.push(wrapper);
+  Mounted.push(wrapper);
   await flushPromises();
   return { wrapper, router, dirty, events };
 }
@@ -80,8 +80,8 @@ function dialogButton(label: string): HTMLButtonElement {
 }
 
 afterEach(() => {
-  for (const wrapper of mounted) wrapper.unmount();
-  mounted.length = 0;
+  for (const wrapper of Mounted) wrapper.unmount();
+  Mounted.length = 0;
   document.body.innerHTML = "";
 });
 

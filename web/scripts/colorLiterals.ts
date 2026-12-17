@@ -11,7 +11,7 @@ export interface ColorLiteral {
 
 // CSS named colors. `transparent` and `currentcolor` are not here: they name no
 // color of their own, so they are allowed.
-const namedColors = new Set([
+const NamedColors = new Set([
   "aliceblue",
   "antiquewhite",
   "aqua",
@@ -164,26 +164,26 @@ const namedColors = new Set([
 
 // A hex color not glued to a word (so `&#123;` entities and `a#b` stay clear)
 // and not followed by more word characters (so `#add-item` is a selector).
-const hexadecimalColor = /(?<![\w&])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\w-])/gi;
-const colorFunction = /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\(/gi;
+const HexadecimalColor = /(?<![\w&])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\w-])/gi;
+const ColorFunction = /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\(/gi;
 // Tailwind's default palette is switched off in tokens.css, so a class like
 // bg-red-500 would silently do nothing; failing here tells the author why.
-const defaultPaletteClass =
+const DefaultPaletteClass =
   /\b(?:bg|text|border|fill|stroke|ring|divide|outline|from|via|to|accent|caret|shadow|decoration)-(?:white|black|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-\d{2,3})?\b/g;
 // Declarations whose value is or contains a color; the value is captured.
-const colorDeclaration =
+const ColorDeclaration =
   /(?:^|[;{\s"'])(?:[\w-]*color|fill|stroke|background[\w-]*|border[\w-]*|outline[\w-]*|box-shadow|text-shadow|filter)\s*:\s*([^;}"']*)/gi;
 // The same properties with a quoted value: d3's .attr("fill", "steelblue") and
 // .style("stroke", "white"), and object styles like { color: 'red' }. The key
 // (1) and the separator (2) are captured, then the value (3). The key starts
 // at a word boundary, so statusFilter is not a filter.
-const quotedColorValue =
+const QuotedColorValue =
   /["']?((?<![\w-])(?:[\w-]*color|fill|stroke|background[\w-]*|border[\w-]*|outline[\w-]*|box-shadow|text-shadow|filter))["']?\s*([,:])\s*["']([^"']*)["']/gi;
 
 // CSS properties whose name ends in "color", without hyphens and lower-cased
 // (so caret-color and caretColor are the same). Those starting with
 // background, border or outline are covered by prefix.
-const colorProperties = new Set([
+const ColorProperties = new Set([
   "color",
   "accentcolor",
   "caretcolor",
@@ -210,7 +210,7 @@ function isPaletteDataKey(key: string, separator: string): boolean {
   const property = key.toLowerCase().replaceAll("-", "");
   return (
     property.endsWith("color") &&
-    !colorProperties.has(property) &&
+    !ColorProperties.has(property) &&
     !/^(?:background|border|outline)/.test(property)
   );
 }
@@ -226,12 +226,12 @@ function readPaletteNames(): Set<string> {
 }
 const paletteNames = readPaletteNames();
 // SVG and HTML attributes that take a color.
-const colorAttribute =
+const ColorAttribute =
   /\s(?::)?(?:fill|stroke|color|stop-color|flood-color|lighting-color)\s*=\s*["']([a-z]+)["']/gi;
 // Tailwind arbitrary values: bg-[red], text-[white], [color:red].
-const arbitraryValue = /\b[\w-]+-\[([a-z]+)\]|\[[\w-]*color:\s*([a-z]+)\]/gi;
+const ArbitraryValue = /\b[\w-]+-\[([a-z]+)\]|\[[\w-]*color:\s*([a-z]+)\]/gi;
 // Where a `#word` is a link or reference, not a color: href="#face", url(#face).
-const hashReference =
+const HashReference =
   /(?:\b(?:xlink:)?href|\bto|\bid|\bfor|\bsrc)\s*=\s*["'][^"']*["']|url\(\s*["']?#[^)]*\)/gi;
 
 // Words that are part of a hyphenated name (fill-identity-teal) are token or
@@ -241,7 +241,7 @@ function namedColorsIn(text: string, allowed: Set<string> = new Set()): string[]
   for (const word of text.replace(/var\([^)]*\)/gi, "").match(/(?<![\w-])[a-z]+(?![\w-])/gi) ??
     []) {
     const lowered = word.toLowerCase();
-    if (namedColors.has(lowered) && !allowed.has(lowered)) found.push(word);
+    if (NamedColors.has(lowered) && !allowed.has(lowered)) found.push(word);
   }
 
   return found;
@@ -264,37 +264,37 @@ export function findColorLiterals(file: string, text: string): ColorLiteral[] {
     const matched: string[] = [];
     addMatches(
       matched,
-      line.replace(hashReference, (reference) => " ".repeat(reference.length)),
-      hexadecimalColor,
+      line.replace(HashReference, (reference) => " ".repeat(reference.length)),
+      HexadecimalColor,
     );
-    addMatches(matched, line, colorFunction);
-    addMatches(matched, line, defaultPaletteClass);
-    for (const match of line.matchAll(colorDeclaration))
+    addMatches(matched, line, ColorFunction);
+    addMatches(matched, line, DefaultPaletteClass);
+    for (const match of line.matchAll(ColorDeclaration))
       matched.push(...namedColorsIn(match[1] ?? ""));
-    for (const match of line.matchAll(quotedColorValue)) {
+    for (const match of line.matchAll(QuotedColorValue)) {
       const allowed = isPaletteDataKey(match[1] ?? "", match[2] ?? "") ? paletteNames : undefined;
       matched.push(...namedColorsIn(match[3] ?? "", allowed));
     }
-    for (const match of line.matchAll(colorAttribute))
+    for (const match of line.matchAll(ColorAttribute))
       matched.push(...namedColorsIn(match[1] ?? ""));
-    for (const match of line.matchAll(arbitraryValue))
+    for (const match of line.matchAll(ArbitraryValue))
       matched.push(...namedColorsIn(match[1] ?? match[2] ?? ""));
     for (const literal of matched) found.push({ file, line: lineIndex + 1, text: literal });
   }
   return found;
 }
 
-const checkedExtensions = new Set([".css", ".vue", ".ts", ".html", ".svg"]);
+const CheckedExtensions = new Set([".css", ".vue", ".ts", ".html", ".svg"]);
 // Token definitions are the one allowed home; the generated API types hold
 // strings from the OpenAPI document, not styling.
-const exemptFiles = new Set(["tokens.css", "api/openapi.gen.ts"]);
+const ExemptFiles = new Set(["tokens.css", "api/openapi.gen.ts"]);
 
 function listSourceFiles(directory: string): string[] {
   const files: string[] = [];
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) files.push(...listSourceFiles(path));
-    else if (checkedExtensions.has(entry.name.slice(entry.name.lastIndexOf(".")))) files.push(path);
+    else if (CheckedExtensions.has(entry.name.slice(entry.name.lastIndexOf(".")))) files.push(path);
   }
   return files;
 }
@@ -304,7 +304,7 @@ export function findColorLiteralsInDirectory(sourceDirectory: string): ColorLite
   const found: ColorLiteral[] = [];
   for (const path of listSourceFiles(sourceDirectory)) {
     const relativePath = relative(sourceDirectory, path);
-    if (exemptFiles.has(relativePath)) continue;
+    if (ExemptFiles.has(relativePath)) continue;
     found.push(...findColorLiterals(relativePath, readFileSync(path, "utf8")));
   }
   return found;

@@ -54,8 +54,8 @@ function latestSocket(): FakeWebSocket {
   return socket;
 }
 
-const cpu: Topic = { kind: "metricSamples", machineId: "nas", series: "core.cpu_usage_ratio" };
-const nasState: Topic = { kind: "machineState", machineId: "nas" };
+const CpuTopic: Topic = { kind: "metricSamples", machineId: "nas", series: "core.cpu_usage_ratio" };
+const NasState: Topic = { kind: "machineState", machineId: "nas" };
 
 let channel: ClosableLiveChannel;
 
@@ -79,16 +79,16 @@ afterEach(() => {
 describe("following topics", () => {
   it("opens the socket on the first follow, and subscribes once per topic", () => {
     expect(FakeWebSocket.opened).toHaveLength(0);
-    channel.follow(cpu, vi.fn());
-    channel.follow(cpu, vi.fn());
-    channel.follow(nasState, vi.fn());
+    channel.follow(CpuTopic, vi.fn());
+    channel.follow(CpuTopic, vi.fn());
+    channel.follow(NasState, vi.fn());
     const socket = latestSocket();
     expect(socket.url).toBe("ws://hub.test/api/v1/live");
     socket.open();
     expect(FakeWebSocket.opened).toHaveLength(1);
     expect(socket.sent).toEqual([
-      { type: "subscribe", topic: cpu },
-      { type: "subscribe", topic: nasState },
+      { type: "subscribe", topic: CpuTopic },
+      { type: "subscribe", topic: NasState },
     ]);
     channel.follow({ kind: "moduleEvents", machineId: "nas" }, vi.fn());
     expect(socket.sent).toHaveLength(3);
@@ -99,12 +99,12 @@ describe("following topics", () => {
     const first = vi.fn();
     const second = vi.fn();
     const other = vi.fn();
-    channel.follow(cpu, first);
-    channel.follow(cpu, second);
-    channel.follow(nasState, other);
+    channel.follow(CpuTopic, first);
+    channel.follow(CpuTopic, second);
+    channel.follow(NasState, other);
     const socket = latestSocket();
     socket.open();
-    socket.receive({ type: "event", topic: cpu, data: { samples: [] } });
+    socket.receive({ type: "event", topic: CpuTopic, data: { samples: [] } });
     expect(first).toHaveBeenCalledWith({ samples: [] });
     expect(second).toHaveBeenCalledWith({ samples: [] });
     expect(other).not.toHaveBeenCalled();
@@ -112,41 +112,41 @@ describe("following topics", () => {
 
   it("unsubscribes when the last follower leaves, and drops events that arrive after", () => {
     const listener = vi.fn();
-    const stopFirst = channel.follow(cpu, listener);
-    const stopSecond = channel.follow(cpu, vi.fn());
+    const stopFirst = channel.follow(CpuTopic, listener);
+    const stopSecond = channel.follow(CpuTopic, vi.fn());
     const socket = latestSocket();
     socket.open();
     stopFirst();
-    expect(socket.sent).toEqual([{ type: "subscribe", topic: cpu }]);
+    expect(socket.sent).toEqual([{ type: "subscribe", topic: CpuTopic }]);
     stopSecond();
-    expect(socket.sent[1]).toEqual({ type: "unsubscribe", topic: cpu });
+    expect(socket.sent[1]).toEqual({ type: "unsubscribe", topic: CpuTopic });
     expect(channel.followedCount.value).toBe(0);
     // An event published while the hub handled the unsubscribe.
-    socket.receive({ type: "unsubscribed", topic: cpu });
-    socket.receive({ type: "event", topic: cpu, data: { samples: [] } });
+    socket.receive({ type: "unsubscribed", topic: CpuTopic });
+    socket.receive({ type: "event", topic: CpuTopic, data: { samples: [] } });
     expect(listener).not.toHaveBeenCalled();
   });
 
   it("subscribes again to a topic followed again after it was dropped", () => {
-    channel.follow(cpu, vi.fn())();
+    channel.follow(CpuTopic, vi.fn())();
     const listener = vi.fn();
     const socket = latestSocket();
     socket.open();
-    channel.follow(cpu, listener);
-    expect(socket.sent).toEqual([{ type: "subscribe", topic: cpu }]);
-    socket.receive({ type: "event", topic: cpu, data: { samples: [] } });
+    channel.follow(CpuTopic, listener);
+    expect(socket.sent).toEqual([{ type: "subscribe", topic: CpuTopic }]);
+    socket.receive({ type: "event", topic: CpuTopic, data: { samples: [] } });
     expect(listener).toHaveBeenCalledOnce();
   });
 
   it("drops a message it can't read, saying so in the console", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const listener = vi.fn();
-    channel.follow(cpu, listener);
+    channel.follow(CpuTopic, listener);
     const socket = latestSocket();
     socket.open();
     socket.dispatchEvent(new MessageEvent("message", { data: "not json" }));
     socket.receive({ type: "event", topic: { kind: "metricSamples", machineId: "nas" }, data: {} });
-    socket.receive({ type: "event", topic: cpu, data: "not an object" });
+    socket.receive({ type: "event", topic: CpuTopic, data: "not an object" });
     expect(listener).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledTimes(3);
   });
@@ -160,26 +160,26 @@ describe("subscribe acknowledgments", () => {
     const cpuFirst = vi.fn();
     const cpuSecond = vi.fn();
     const stateFollower = vi.fn();
-    channel.follow(cpu, vi.fn(), cpuFirst);
-    channel.follow(cpu, vi.fn(), cpuSecond);
-    channel.follow(nasState, vi.fn(), stateFollower);
+    channel.follow(CpuTopic, vi.fn(), cpuFirst);
+    channel.follow(CpuTopic, vi.fn(), cpuSecond);
+    channel.follow(NasState, vi.fn(), stateFollower);
     const socket = latestSocket();
     socket.open();
     expect(cpuFirst).not.toHaveBeenCalled();
-    socket.receive({ type: "subscribed", topic: cpu });
+    socket.receive({ type: "subscribed", topic: CpuTopic });
     expect(cpuFirst).toHaveBeenCalledOnce();
     expect(cpuSecond).toHaveBeenCalledOnce();
     expect(stateFollower).not.toHaveBeenCalled();
   });
 
   it("does for a topic first followed on an open socket", () => {
-    channel.follow(cpu, vi.fn());
+    channel.follow(CpuTopic, vi.fn());
     const socket = latestSocket();
     socket.open();
     socket.acknowledgeSubscribes();
     const subscribed = vi.fn();
-    channel.follow(nasState, vi.fn(), subscribed);
-    socket.receive({ type: "subscribed", topic: nasState });
+    channel.follow(NasState, vi.fn(), subscribed);
+    socket.receive({ type: "subscribed", topic: NasState });
     expect(subscribed).toHaveBeenCalledOnce();
   });
 
@@ -187,7 +187,7 @@ describe("subscribe acknowledgments", () => {
     const subscribed = vi.fn();
     const resubscribed = vi.fn();
     channel.onResubscribed(resubscribed);
-    channel.follow(cpu, vi.fn(), subscribed);
+    channel.follow(CpuTopic, vi.fn(), subscribed);
     const first = latestSocket();
     first.open();
     first.acknowledgeSubscribes();
@@ -207,14 +207,14 @@ describe("reconnecting", () => {
   it("is live once every subscription is answered, without a refetch on the first connection", () => {
     const resubscribed = vi.fn();
     channel.onResubscribed(resubscribed);
-    channel.follow(cpu, vi.fn());
-    channel.follow(nasState, vi.fn());
+    channel.follow(CpuTopic, vi.fn());
+    channel.follow(NasState, vi.fn());
     expect(channel.state.value).toBe("connecting");
     const socket = latestSocket();
     socket.open();
-    socket.receive({ type: "subscribed", topic: cpu });
+    socket.receive({ type: "subscribed", topic: CpuTopic });
     expect(channel.state.value).toBe("connecting");
-    socket.receive({ type: "subscribed", topic: nasState });
+    socket.receive({ type: "subscribed", topic: NasState });
     expect(channel.state.value).toBe("live");
     expect(resubscribed).not.toHaveBeenCalled();
   });
@@ -222,8 +222,8 @@ describe("reconnecting", () => {
   it("after a drop, reconnects, subscribes again, and then has the panels refetch", () => {
     const resubscribed = vi.fn();
     channel.onResubscribed(resubscribed);
-    channel.follow(cpu, vi.fn());
-    channel.follow(nasState, vi.fn());
+    channel.follow(CpuTopic, vi.fn());
+    channel.follow(NasState, vi.fn());
     const first = latestSocket();
     first.open();
     first.acknowledgeSubscribes();
@@ -237,28 +237,28 @@ describe("reconnecting", () => {
     expect(second).not.toBe(first);
     second.open();
     expect(second.sent).toEqual([
-      { type: "subscribe", topic: cpu },
-      { type: "subscribe", topic: nasState },
+      { type: "subscribe", topic: CpuTopic },
+      { type: "subscribe", topic: NasState },
     ]);
     // Refetching before the hub has subscribed could miss a change in between.
-    second.receive({ type: "subscribed", topic: cpu });
+    second.receive({ type: "subscribed", topic: CpuTopic });
     expect(resubscribed).not.toHaveBeenCalled();
-    second.receive({ type: "subscribed", topic: nasState });
+    second.receive({ type: "subscribed", topic: NasState });
     expect(resubscribed).toHaveBeenCalledOnce();
     expect(channel.state.value).toBe("live");
   });
 
   it("counts a refusal as an answer, so one refused topic doesn't hold the rest back", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    channel.follow(cpu, vi.fn());
+    channel.follow(CpuTopic, vi.fn());
     const socket = latestSocket();
     socket.open();
-    socket.receive({ type: "refused", topic: cpu, reason: "Too many subscriptions." });
+    socket.receive({ type: "refused", topic: CpuTopic, reason: "Too many subscriptions." });
     expect(channel.state.value).toBe("live");
   });
 
   it("backs off twice as long after each failed attempt, up to 30 s, and starts over once live", () => {
-    channel.follow(cpu, vi.fn());
+    channel.follow(CpuTopic, vi.fn());
     latestSocket().drop();
     const delays: number[] = [];
     for (let attempt = 0; attempt < 7; attempt += 1) {
@@ -298,7 +298,7 @@ describe("reconnecting", () => {
   // Fix round 1, W3: a hub that accepts and drops every connection at once
   // isn't retried every second.
   it("keeps backing off while each connection drops as soon as it's live", () => {
-    channel.follow(cpu, vi.fn());
+    channel.follow(CpuTopic, vi.fn());
     const delays: number[] = [];
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const socket = latestSocket();
@@ -321,7 +321,7 @@ describe("reconnecting", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const resubscribed = vi.fn();
     channel.onResubscribed(resubscribed);
-    channel.follow(cpu, vi.fn());
+    channel.follow(CpuTopic, vi.fn());
     const silent = latestSocket();
     silent.open();
     vi.advanceTimersByTime(9_999);
@@ -340,20 +340,20 @@ describe("reconnecting", () => {
     expect(resubscribed).toHaveBeenCalledOnce();
 
     // A follow on the open socket is held to the same wait.
-    channel.follow(nasState, vi.fn());
+    channel.follow(NasState, vi.fn());
     vi.advanceTimersByTime(10_000);
     expect(next.readyState).toBe(FakeWebSocket.CLOSED);
   });
 
   it("keeps a socket that answers in time", () => {
-    channel.follow(cpu, vi.fn());
-    channel.follow(nasState, vi.fn());
+    channel.follow(CpuTopic, vi.fn());
+    channel.follow(NasState, vi.fn());
     const socket = latestSocket();
     socket.open();
     vi.advanceTimersByTime(9_000);
-    socket.receive({ type: "subscribed", topic: cpu });
+    socket.receive({ type: "subscribed", topic: CpuTopic });
     vi.advanceTimersByTime(9_000);
-    socket.receive({ type: "subscribed", topic: nasState });
+    socket.receive({ type: "subscribed", topic: NasState });
     vi.advanceTimersByTime(60_000);
     expect(socket.readyState).toBe(FakeWebSocket.OPEN);
     expect(FakeWebSocket.opened).toHaveLength(1);
@@ -361,7 +361,7 @@ describe("reconnecting", () => {
 
   it("waits a random part of each delay, at least half, so tabs don't retry together", () => {
     vi.spyOn(Math, "random").mockReturnValue(0);
-    channel.follow(cpu, vi.fn());
+    channel.follow(CpuTopic, vi.fn());
     latestSocket().drop();
     vi.advanceTimersByTime(499);
     expect(FakeWebSocket.opened).toHaveLength(1);
@@ -372,7 +372,7 @@ describe("reconnecting", () => {
   it("refetches after the first attempt fails, since the panels loaded without the channel", () => {
     const resubscribed = vi.fn();
     channel.onResubscribed(resubscribed);
-    channel.follow(cpu, vi.fn());
+    channel.follow(CpuTopic, vi.fn());
     latestSocket().drop();
     vi.advanceTimersByTime(1_000);
     const socket = latestSocket();
@@ -385,26 +385,26 @@ describe("reconnecting", () => {
   it("ignores what a socket it has replaced still delivers", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const listener = vi.fn();
-    channel.follow(cpu, listener);
+    channel.follow(CpuTopic, listener);
     const silent = latestSocket();
     silent.open();
     vi.advanceTimersByTime(10_000);
-    silent.receive({ type: "event", topic: cpu, data: { samples: [] } });
-    silent.receive({ type: "subscribed", topic: cpu });
+    silent.receive({ type: "event", topic: CpuTopic, data: { samples: [] } });
+    silent.receive({ type: "subscribed", topic: CpuTopic });
     expect(listener).not.toHaveBeenCalled();
     expect(channel.state.value).toBe("reconnecting");
   });
 
   it("follows nothing once closed", () => {
     channel.close();
-    const stop = channel.follow(cpu, vi.fn());
+    const stop = channel.follow(CpuTopic, vi.fn());
     expect(channel.followedCount.value).toBe(0);
     expect(FakeWebSocket.opened).toHaveLength(0);
     stop();
   });
 
   it("stops reconnecting once closed", () => {
-    channel.follow(cpu, vi.fn());
+    channel.follow(CpuTopic, vi.fn());
     const socket = latestSocket();
     channel.close();
     socket.drop();

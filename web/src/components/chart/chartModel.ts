@@ -11,8 +11,8 @@ import type { IdentityColor } from "../shared/identity";
 export type SeriesKind = NonNullable<ChartOptions["seriesKind"]> | "hosts";
 
 /** The dusty palette, for chart categories, in its fixed order. */
-export const dustyColors = ["oxblood", "mesa", "lavender", "sandstone", "scrub"] as const;
-type DustyColor = (typeof dustyColors)[number];
+export const DustyColors = ["oxblood", "mesa", "lavender", "sandstone", "scrub"] as const;
+type DustyColor = (typeof DustyColors)[number];
 
 /**
  * A series color, as the token it's drawn in: the neutrals for grey series,
@@ -48,18 +48,18 @@ export interface ChartLine {
 }
 
 /** The light grey of a lone series. */
-const lightGrey: ChartColor = "text-2";
+const LightGrey: ChartColor = "text-2";
 /**
  * Grey shades for parts of a whole, lightest first: three neutrals whose
  * lines and bands stay visible on a card, so at most three parts.
  */
-const greyShades = ["text", "text-2", "text-secondary"] as const satisfies ChartColor[];
+const GreyShades = ["text", "text-2", "text-secondary"] as const satisfies ChartColor[];
 /** The grey of "Other" and of a host whose color isn't known. */
-const otherGrey: ChartColor = "text-secondary";
+const OtherGrey: ChartColor = "text-secondary";
 /** At most this many categories get a dusty color; the rest are "Other" (style guide). */
-const maximumCategories = dustyColors.length;
+const MaximumCategories = DustyColors.length;
 /** The key of the merged "Other" line. */
-export const otherKey = "other";
+export const OtherKey = "other";
 
 function drawablePoints(points: MetricsPoint[]): ChartPoint[] {
   const drawable: ChartPoint[] = [];
@@ -110,7 +110,7 @@ function line(series: ChartSeries, color: ChartColor, mirrored = false): ChartLi
 }
 
 function otherLine(merged: ChartSeries[], color: ChartColor): ChartLine {
-  return { key: otherKey, name: "Other", color, mirrored: false, points: mergeIntoOther(merged) };
+  return { key: OtherKey, name: "Other", color, mirrored: false, points: mergeIntoOther(merged) };
 }
 
 function meanAverage(points: ChartPoint[]): number {
@@ -120,10 +120,10 @@ function meanAverage(points: ChartPoint[]): number {
 }
 
 function categoryLines(series: ChartSeries[]): ChartLine[] {
-  if (series.length <= maximumCategories) {
+  if (series.length <= MaximumCategories) {
     const lines: ChartLine[] = [];
     for (const [seriesIndex, category] of series.entries())
-      lines.push(line(category, `dusty-${dustyColors[seriesIndex] ?? "oxblood"}`));
+      lines.push(line(category, `dusty-${DustyColors[seriesIndex] ?? "oxblood"}`));
 
     return lines;
   }
@@ -133,22 +133,22 @@ function categoryLines(series: ChartSeries[]): ChartLine[] {
   for (const category of series) means.set(category, meanAverage(drawablePoints(category.points)));
   const ranked = [...series];
   ranked.sort((first, second) => (means.get(second) ?? 0) - (means.get(first) ?? 0));
-  const kept = new Set(ranked.slice(0, maximumCategories));
+  const kept = new Set(ranked.slice(0, MaximumCategories));
   const lines: ChartLine[] = [];
   const rest: ChartSeries[] = [];
   for (const category of series) {
     if (kept.has(category))
-      lines.push(line(category, `dusty-${dustyColors[lines.length] ?? "oxblood"}`));
+      lines.push(line(category, `dusty-${DustyColors[lines.length] ?? "oxblood"}`));
     else rest.push(category);
   }
-  lines.push(otherLine(rest, otherGrey));
+  lines.push(otherLine(rest, OtherGrey));
   return lines;
 }
 
 function partLines(series: ChartSeries[]): ChartLine[] {
   const lines: ChartLine[] = [];
   for (const [partIndex, part] of series.entries())
-    lines.push(line(part, greyShades[partIndex] ?? otherGrey));
+    lines.push(line(part, GreyShades[partIndex] ?? OtherGrey));
 
   return lines;
 }
@@ -167,16 +167,16 @@ export function prepareChart(series: ChartSeries[], kind: SeriesKind | undefined
   const resolved = kind ?? (series.length === 1 ? "single" : "categories");
   const [first, second] = series;
   if (resolved === "single" && first !== undefined && series.length === 1)
-    return [line(first, lightGrey)];
+    return [line(first, LightGrey)];
 
   if (resolved === "pair" && first !== undefined && second !== undefined && series.length === 2)
-    return [line(first, lightGrey), line(second, lightGrey, true)];
+    return [line(first, LightGrey), line(second, LightGrey, true)];
 
-  if (resolved === "partsOfWhole" && series.length <= greyShades.length) return partLines(series);
+  if (resolved === "partsOfWhole" && series.length <= GreyShades.length) return partLines(series);
   if (resolved === "hosts") {
     const lines: ChartLine[] = [];
     for (const host of series)
-      lines.push(line(host, host.identity ? `identity-${host.identity}` : otherGrey));
+      lines.push(line(host, host.identity ? `identity-${host.identity}` : OtherGrey));
 
     return lines;
   }

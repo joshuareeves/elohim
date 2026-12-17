@@ -2,11 +2,72 @@ import { defineConfigWithVueTs, vueTsConfigs } from "@vue/eslint-config-typescri
 import skipFormatting from "eslint-config-prettier/flat";
 import pluginVue from "eslint-plugin-vue";
 
+// Abbreviations banned in names (quality.md §1). Keep this list the same as
+// the one in the elohim-no-abbreviations rule in .semgrep/naming.yml, which
+// bans them in Go; scripts/namingRule.test.ts fails when the two differ. One
+// word is left out on purpose: "stat", which in the UI is the stat panel type
+// (ARCHITECTURE.md §8, api/screen.schema.json), a name the contract fixes.
+// prettier-ignore
+const abbreviations = [
+  "args", "arg", "info", "chmod", "chown", "mkdir", "getenv", "stdout", "stderr", "stdin", "cfg",
+  "conf", "req", "resp", "res", "tmp", "temp", "idx", "buf", "msg", "pkg", "dir", "dst", "src",
+  "num", "cnt", "val", "str", "fn", "cb", "ptr", "obj", "elem", "env", "addr", "conn", "db", "tx",
+  "cert", "priv", "pub", "der", "pem", "dist", "impl", "util", "init", "nav", "hex", "crumbs",
+];
+
+// The same regex as naming.yml's: a banned word as a whole camel-case word
+// (buf, bufSize, readBuf, Buf2 match; buffer, Argument, RESTful don't).
+// Its (?i:...) group needs Node 23 or later, hence engines in package.json.
+const abbreviationPattern = `^.*?(?:^|(?=[A-Z]))(?=[A-Za-z][a-z])(?i:(?:${abbreviations.join("|")}))(?:[A-Z0-9]|$)`;
+
+// Keys and members whose spelling an outside API fixes. Add a name here only
+// for that reason, with the API it comes from.
+// prettier-ignore
+const outsideNames = [
+  "queryFn", // TanStack Query's query option
+  "CONNECTING", "OPEN", "CLOSED", // WebSocket's ready-state constants, on test fakes
+];
+
+// A module-level const is Pascal case, like a property (quality.md §1):
+// written-out values, lists, patterns, lookup tables, sets and maps of
+// written-out values, and values derived from them (MaximumRetries,
+// DustyColors, new Set(["a", "b"]), Margin.top + 1). It stays camel case when
+// its value involves a function, or any call or new other than such a set or
+// map (queryClient, properties = defineProps(), new AbortController().signal).
+// A selector, because naming-convention can only tell values apart by type.
+const writtenOutCollection =
+  '[callee.name=/^(Set|Map)$/][arguments.length=1]:matches([arguments.0.type="ArrayExpression"], [arguments.0.type="Identifier"][arguments.0.name=/^[A-Z]/])';
+const computedPart = [
+  "ArrowFunctionExpression",
+  "FunctionExpression",
+  "CallExpression",
+  "TaggedTemplateExpression",
+  "ImportExpression",
+  `NewExpression:not(${writtenOutCollection})`,
+].join(", ");
+const constantInCamelCase =
+  ':matches(Program, ExportNamedDeclaration) > VariableDeclaration[kind="const"] > ' +
+  `VariableDeclarator[id.type="Identifier"][id.name=/^[a-z]/][init]:not(:has(${computedPart}))`;
+const nameRules = {
+  format: ["strictCamelCase", "StrictPascalCase"],
+  custom: { regex: abbreviationPattern, match: false },
+};
+
 // Rules mirror docs/standards/quality.md. Prettier owns formatting; the rules
 // re-enabled after skipFormatting are the owner's deliberate choices.
 export default defineConfigWithVueTs(
-  // src/api/*.gen.ts are generated from api/ (task generate).
-  { ignores: ["dist/**", "coverage/**", "test-results/**", ".e2e/**", "src/api/*.gen.ts"] },
+  // src/api/*.gen.ts are generated from api/ (task generate). The fixtures
+  // break rules on purpose; scripts/namingRule.test.ts lints them itself.
+  {
+    ignores: [
+      "dist/**",
+      "coverage/**",
+      "test-results/**",
+      ".e2e/**",
+      "src/api/*.gen.ts",
+      "src/testing/*.fixture.*",
+    ],
+  },
   pluginVue.configs["flat/recommended"],
   vueTsConfigs.strictTypeChecked,
   skipFormatting,
@@ -16,6 +77,67 @@ export default defineConfigWithVueTs(
       "no-nested-ternary": "error",
       "no-empty": "error",
       "@typescript-eslint/no-unnecessary-condition": "error",
+    },
+  },
+  {
+    // Names (quality.md §1): no abbreviations, and camel or Pascal case with
+    // no two capitals in a row (machineId, not machineID), which strict camel
+    // case enforces. That also rules out SCREAMING_CASE and underscores.
+    // vite.config.ts and playwright.config.ts stay out: nearly every key in
+    // them is the tool's own (outDir, testDir, env), not a name we chose.
+    files: ["src/**/*.{ts,vue}", "e2e/**/*.ts", "scripts/**/*.ts"],
+    rules: {
+      // Errors are named after what failed (openError), as in Go, where
+      // .semgrep/naming.yml bans err.
+      "id-denylist": ["error", "err"],
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: constantInCamelCase,
+          message:
+            "A module-level const is Pascal case, like a property (MaximumRetries), unless it holds a function or the result of a call or new (quality.md §1).",
+        },
+      ],
+      "@typescript-eslint/naming-convention": [
+        "error",
+        { selector: "default", ...nameRules },
+        {
+          // Keys that need quotes ("Content-Type", "aria-label",
+          // "onUpdate:modelValue") belong to an outside format, not to us.
+          selector: ["objectLiteralProperty", "objectLiteralMethod", "typeProperty"],
+          modifiers: ["requiresQuotes"],
+          format: null,
+        },
+        {
+          selector: ["objectLiteralProperty", "objectLiteralMethod", "classProperty"],
+          filter: { regex: `^(?:${outsideNames.join("|")})$`, match: true },
+          format: null,
+        },
+        {
+          // const { baseURL } = ... takes the source's property name, which is
+          // checked where it's declared (or is an outside API's). Renamed
+          // bindings ({ baseURL: hubOrigin }) are still checked.
+          selector: ["variable", "parameter"],
+          modifiers: ["destructured"],
+          format: null,
+        },
+        {
+          // A lone _ is the throwaway: an unused parameter before a used one.
+          selector: "parameter",
+          modifiers: ["unused"],
+          filter: { regex: "^_$", match: true },
+          format: null,
+        },
+        {
+          // The one allowed pair of capitals: T before a generic type
+          // parameter, followed by what the type is (TItem, TKey). The rest
+          // of the name is checked as usual.
+          selector: "typeParameter",
+          filter: { regex: "^T[A-Z]", match: true },
+          prefix: ["T"],
+          ...nameRules,
+        },
+      ],
     },
   },
 );

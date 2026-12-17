@@ -9,16 +9,16 @@ import { type ChartRuleExample, chartRuleExamples } from "../fixtures/chartRules
  * axe and screenshot baselines run against it). Hosts in their identity
  * colors only show here: no M1 binding yields host series yet.
  */
-const examples: (ChartRuleExample & { lines: ChartLine[] })[] = [];
+const Examples: (ChartRuleExample & { lines: ChartLine[] })[] = [];
 for (const example of chartRuleExamples)
-  examples.push({ ...example, lines: prepareChart(example.series, example.kind) });
+  Examples.push({ ...example, lines: prepareChart(example.series, example.kind) });
 </script>
 
 <template>
   <PageFrame title="Chart fixture">
     <div class="grid grid-cols-2 gap-3">
       <section
-        v-for="example in examples"
+        v-for="example in Examples"
         :key="example.id"
         :data-chart="example.id"
         class="flex flex-col gap-3 rounded-card border border-border bg-card p-4"

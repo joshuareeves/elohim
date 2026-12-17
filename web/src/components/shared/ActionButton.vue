@@ -26,7 +26,7 @@ const emit = defineEmits<{ click: [] }>();
 
 const reasonId = useId();
 
-const variantClass = {
+const VariantClass = {
   default: "border-border bg-card text-text-2 hover:border-border-strong",
   // The blue fill, with page-grey text like text on a status solid.
   primary:
@@ -48,7 +48,7 @@ function activate(event: MouseEvent) {
       :type="type"
       class="inline-flex h-control items-center gap-2 rounded-control border px-3 text-body"
       :class="[
-        variantClass[variant],
+        VariantClass[variant],
         disabledReason === undefined ? '' : 'cursor-not-allowed opacity-60',
       ]"
       :aria-disabled="disabledReason === undefined ? undefined : 'true'"

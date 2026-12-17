@@ -2,14 +2,14 @@ import type { ClientRequest, IncomingMessage } from "node:http";
 
 import { describe, expect, it, vi } from "vitest";
 
-import config, { forwardOwnOrigin, localHubUrl } from "../vite.config";
+import config, { forwardOwnOrigin, LocalHubUrl } from "../vite.config";
 
 // AC-16: in development, Vite proxies API calls to the local hub. AC-19: as
 // the hub's own Host, which a loopback hub requires.
 describe("Vite dev server", () => {
   it("proxies /api to the local hub, as its own Host", () => {
-    expect(localHubUrl).toBe("http://127.0.0.1:8080");
-    expect(config.server?.proxy?.["/api"]).toEqual({ target: localHubUrl, changeOrigin: true });
+    expect(LocalHubUrl).toBe("http://127.0.0.1:8080");
+    expect(config.server?.proxy?.["/api"]).toEqual({ target: LocalHubUrl, changeOrigin: true });
   });
 
   // ui-shell AC-13: npm run dev works with the live channel.
@@ -17,7 +17,7 @@ describe("Vite dev server", () => {
     const proxy = config.server?.proxy ?? {};
     expect(Object.keys(proxy)).toEqual(["/api/v1/live", "/api"]);
     expect(proxy["/api/v1/live"]).toMatchObject({
-      target: localHubUrl,
+      target: LocalHubUrl,
       changeOrigin: true,
       ws: true,
     });
@@ -40,7 +40,7 @@ describe("forwardOwnOrigin", () => {
     for (const host of ["localhost:5173", "LocalHost:5173", "127.0.0.1:5173", "[::1]:5173"]) {
       expect(handshake({ origin: `http://${host}`, host })).toHaveBeenCalledWith(
         "Origin",
-        localHubUrl,
+        LocalHubUrl,
       );
     }
   });

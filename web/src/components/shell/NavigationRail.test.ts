@@ -5,14 +5,14 @@ import { createMemoryHistory } from "vue-router";
 import { createAppRouter } from "../../router";
 import NavigationRail, { type NavigationItem } from "./NavigationRail.vue";
 
-const items: NavigationItem[] = [
+const Items: NavigationItem[] = [
   { label: "Overview", to: "/", icon: "overview" },
   { label: "Hosts", to: "/hosts", icon: "hosts", badge: { count: 3, severity: "critical" } },
 ];
 
 function mountRail() {
   return mount(NavigationRail, {
-    props: { items },
+    props: { items: Items },
     global: { plugins: [createAppRouter(createMemoryHistory())] },
   });
 }

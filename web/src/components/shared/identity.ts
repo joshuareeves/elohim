@@ -4,7 +4,7 @@
  * data (the API says a host's chip is "teal"); the colors are the
  * `identity-*` tokens.
  */
-export const identityColors = [
+export const IdentityColors = [
   "aqua",
   "violet",
   "pink",
@@ -16,19 +16,19 @@ export const identityColors = [
 ] as const;
 
 /** One of the identity palette's names. */
-export type IdentityColor = (typeof identityColors)[number];
+export type IdentityColor = (typeof IdentityColors)[number];
 
-const knownIdentityColors = new Set<string>(identityColors);
+const KnownIdentityColors = new Set<string>(IdentityColors);
 
 /** A field as an identity color name, if it names one exactly; host colors come from the API, so anything else reads as none. */
 export function asIdentityColor(value: unknown): IdentityColor | undefined {
-  return typeof value === "string" && knownIdentityColors.has(value)
+  return typeof value === "string" && KnownIdentityColors.has(value)
     ? (value as IdentityColor)
     : undefined;
 }
 
 /** Text color per identity color, for the ■ of a reference chip. */
-export const identityTextClass: Record<IdentityColor, string> = {
+export const IdentityTextClass: Record<IdentityColor, string> = {
   aqua: "text-identity-aqua",
   violet: "text-identity-violet",
   pink: "text-identity-pink",

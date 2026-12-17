@@ -5,18 +5,18 @@ import { createMemoryHistory } from "vue-router";
 import App from "./App.vue";
 import { createAppRouter } from "./router";
 
-const mounted: VueWrapper[] = [];
+const Mounted: VueWrapper[] = [];
 
 afterEach(() => {
-  for (const wrapper of mounted) wrapper.unmount();
-  mounted.length = 0;
+  for (const wrapper of Mounted) wrapper.unmount();
+  Mounted.length = 0;
 });
 
 async function mountAt(path: string) {
   const router = createAppRouter(createMemoryHistory());
   await router.push(path);
   const wrapper = mount(App, { global: { plugins: [router] }, attachTo: document.body });
-  mounted.push(wrapper);
+  Mounted.push(wrapper);
   await flushPromises();
   return { wrapper, router };
 }

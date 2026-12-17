@@ -1,6 +1,6 @@
 import type { MachineSource, Panel, ParameterSource } from "../api/screen.gen";
 import type { CapabilityRequest, OperationRequest } from "./dataSources";
-import { defaultRange, type MetricsRange } from "./metrics";
+import { DefaultRange, type MetricsRange } from "./metrics";
 
 /** The page's route parameters, as Vue Router gives them. */
 export type RouteParameters = Record<string, string | string[] | undefined>;
@@ -30,7 +30,7 @@ export type SourceValue = { value: string } | { missing: string };
  * Route values that would climb the hub's paths once a request puts them in
  * a path ("/api/v1/screens/.." is "/api/v1/"): read as missing.
  */
-const pathSegmentsThatMove = new Set([".", ".."]);
+const PathSegmentsThatMove = new Set([".", ".."]);
 
 /**
  * Resolves where a parameter or machine comes from against the page's route:
@@ -43,7 +43,7 @@ export function resolveSource(
 ): SourceValue {
   if ("value" in source) return { value: source.value };
   const value = route[source.route];
-  if (typeof value !== "string" || value === "" || pathSegmentsThatMove.has(value))
+  if (typeof value !== "string" || value === "" || PathSegmentsThatMove.has(value))
     return { missing: source.route };
 
   return { value };
@@ -88,7 +88,7 @@ export function resolveBinding(panel: Panel, route: RouteParameters): ResolvedBi
         machineId: machine.value,
         series: [...binding.series],
         labels: { ...binding.labels },
-        range: binding.range ?? defaultRange,
+        range: binding.range ?? DefaultRange,
       };
     }
     case "capability": {

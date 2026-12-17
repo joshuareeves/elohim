@@ -212,4 +212,7 @@ The reviewer still checks these rules; tooling catches the mechanical cases.
 - `strict` tsconfig;
 - `no-unnecessary-condition`, `no-empty`;
 - `curly: multi-or-nest`;
-- `no-nested-ternary`.
+- `no-nested-ternary`;
+- `naming-convention` (project config, `src/`, `e2e/` and `scripts/`): abbreviations (the Go rule's word list, kept in step by a test, except `stat`, the panel type), two capitals in a row (`machineID`, `IList`; `T` before a type parameter allowed, as in `TItem`), SCREAMING_CASE and underscores (a lone `_` unused parameter allowed) in declared names; names an outside format fixes (quoted keys, a short list in `eslint.config.js`, unrenamed destructuring) are exempt, and Vue template-only names are left to review;
+- `id-denylist`: variables named `err`;
+- `no-restricted-syntax` (project selector): a module-level `const` (including `<script setup>`'s top level) in camel case instead of Pascal case (`maximumRetries`), unless its value involves a function, or a call or `new` anywhere other than `new Set` or `new Map` of an array literal or a Pascal-case constant.

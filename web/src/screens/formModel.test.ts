@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { FormSchema } from "../api/screen.gen";
 import { fieldError, formFields, formPayload, initialValues } from "./formModel";
 
-const schema: FormSchema = {
+const Schema: FormSchema = {
   type: "object",
   properties: {
     name: { type: "string", title: "Name", minLength: 2, maxLength: 4 },
@@ -15,7 +15,7 @@ const schema: FormSchema = {
   },
   required: ["name", "port"],
 };
-const fields = formFields(schema);
+const fields = formFields(Schema);
 
 function field(name: string) {
   for (const candidate of fields) if (candidate.name === name) return candidate;

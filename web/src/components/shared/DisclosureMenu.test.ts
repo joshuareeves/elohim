@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import DisclosureMenu from "./DisclosureMenu.vue";
 
-const mounted: VueWrapper[] = [];
+const Mounted: VueWrapper[] = [];
 
 function mountMenu() {
   const wrapper = mount(DisclosureMenu, {
@@ -11,7 +11,7 @@ function mountMenu() {
     slots: { default: '<label><input type="checkbox" /> Wrap text</label>' },
     attachTo: document.body,
   });
-  mounted.push(wrapper);
+  Mounted.push(wrapper);
   return wrapper;
 }
 
@@ -20,8 +20,8 @@ function panel(): Element | null {
 }
 
 afterEach(() => {
-  for (const wrapper of mounted) wrapper.unmount();
-  mounted.length = 0;
+  for (const wrapper of Mounted) wrapper.unmount();
+  Mounted.length = 0;
   document.body.innerHTML = "";
 });
 

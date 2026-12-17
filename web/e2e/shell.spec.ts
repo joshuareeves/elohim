@@ -6,7 +6,7 @@ import {
   watchPage,
 } from "./support";
 
-const pages = [
+const Pages = [
   { path: "/", title: "Overview" },
   { path: "/hosts", title: "Hosts" },
   { path: "/settings", title: "Settings" },
@@ -108,7 +108,7 @@ test.describe("shell", () => {
 // AC-3: fonts ship with the app and nothing leaves the hub's origin; the
 // page also runs under the hub's CSP without a single violation.
 test.describe("self-contained UI", () => {
-  for (const { path } of pages) {
+  for (const { path } of Pages) {
     test(`${path} makes no request outside the hub's origin and breaks no CSP rule`, async ({
       page,
       baseURL,
@@ -209,7 +209,7 @@ test.describe("self-contained UI", () => {
 
 // Every page and state has to pass axe (the spec's accessibility layer).
 test.describe("accessibility", () => {
-  for (const { path } of pages) {
+  for (const { path } of Pages) {
     test(`${path} has no axe violations`, async ({ page }) => {
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();

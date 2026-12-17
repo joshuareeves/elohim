@@ -19,7 +19,7 @@ const properties = defineProps<{ text: string; label: string }>();
 // (Cc) but tab and newline, format characters (Cf: zero-width, bidi, soft
 // hyphen, tags...), line and paragraph separators, and the invisible letters
 // and marks the categories miss: Hangul fillers and variation selectors.
-const hiddenCategories =
+const HiddenCategories =
   /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115F\u1160\u3164\uFFA0\u180B-\u180D\u180F\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/u;
 
 /**
@@ -33,7 +33,7 @@ const hiddenCount = computed(() => {
   for (const [characterIndex, character] of characters.entries()) {
     if (character === "\t" || character === "\n") continue;
     if (character === "\r" && characters[characterIndex + 1] === "\n") continue;
-    if (hiddenCategories.test(character)) count += 1;
+    if (HiddenCategories.test(character)) count += 1;
   }
   return count;
 });

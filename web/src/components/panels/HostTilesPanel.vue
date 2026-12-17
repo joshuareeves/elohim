@@ -6,9 +6,9 @@ import { itemLinkPath } from "../../screens/links";
 import { optionsOf } from "../../screens/panelOptions";
 import { resolvePointer } from "../../screens/pointer";
 import { asFiniteNumber, asHealthState, asText, formatValue } from "../../screens/values";
-import { attentionRank, isProblem, stateTextClass, stateTintClass } from "../shared/healthState";
+import { AttentionRank, isProblem, StateTextClass, StateTintClass } from "../shared/healthState";
 import IconGlyph from "../shared/IconGlyph.vue";
-import InfoChip from "../shared/InfoChip.vue";
+import InformationalChip from "../shared/InformationalChip.vue";
 import MeterBar from "../shared/MeterBar.vue";
 import StateLabel from "../shared/StateLabel.vue";
 
@@ -73,7 +73,7 @@ const tiles = computed(() => {
   }
   shown.sort(
     (first, second) =>
-      attentionRank[first.state] - attentionRank[second.state] ||
+      AttentionRank[first.state] - AttentionRank[second.state] ||
       first.name.localeCompare(second.name),
   );
   return shown;
@@ -90,7 +90,7 @@ const tiles = computed(() => {
       :key="tile.id"
       class="flex flex-col gap-3 rounded-card border p-3"
       :class="[
-        stateTintClass[tile.state],
+        StateTintClass[tile.state],
         tile.state === 'off' ? 'text-text-secondary' : 'text-text-2',
       ]"
     >
@@ -98,8 +98,8 @@ const tiles = computed(() => {
         <span
           class="flex size-control items-center justify-center rounded-card"
           :class="[
-            stateTintClass[tile.state],
-            isProblem(tile.state) ? stateTextClass[tile.state] : 'text-text-secondary',
+            StateTintClass[tile.state],
+            isProblem(tile.state) ? StateTextClass[tile.state] : 'text-text-secondary',
           ]"
         >
           <IconGlyph name="host" />
@@ -120,7 +120,7 @@ const tiles = computed(() => {
       <p
         v-if="tile.reason"
         class="text-secondary"
-        :class="tile.state === 'off' ? 'text-text-secondary' : stateTextClass[tile.state]"
+        :class="tile.state === 'off' ? 'text-text-secondary' : StateTextClass[tile.state]"
       >
         {{ tile.reason }}
       </p>
@@ -139,7 +139,9 @@ const tiles = computed(() => {
         <span v-if="tile.temperature" class="text-text-secondary"
           >Hottest <span class="font-medium text-text-2">{{ tile.temperature }}</span></span
         >
-        <InfoChip v-if="tile.updateAvailable" class="ml-auto">↑ Update available</InfoChip>
+        <InformationalChip v-if="tile.updateAvailable" class="ml-auto"
+          >↑ Update available</InformationalChip
+        >
       </div>
     </li>
   </ul>

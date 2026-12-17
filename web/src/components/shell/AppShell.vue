@@ -3,7 +3,7 @@ import LiveIndicator from "./LiveIndicator.vue";
 import NavigationRail, { type NavigationItem } from "./NavigationRail.vue";
 
 /** The frame around every page: skip link, nav rail, the page itself, and the note that live updates have paused. */
-const navigationItems: NavigationItem[] = [
+const NavigationItems: NavigationItem[] = [
   { label: "Overview", to: "/", icon: "overview" },
   { label: "Hosts", to: "/hosts", icon: "hosts" },
   { label: "Settings", to: "/settings", icon: "settings" },
@@ -18,7 +18,7 @@ const navigationItems: NavigationItem[] = [
     >
       Skip to content
     </a>
-    <NavigationRail :items="navigationItems" />
+    <NavigationRail :items="NavigationItems" />
     <main id="main" class="min-w-0 flex-1 overflow-y-auto" tabindex="-1">
       <slot />
     </main>

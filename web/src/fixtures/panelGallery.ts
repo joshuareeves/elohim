@@ -5,7 +5,7 @@ import { fixtureEnd, syntheticPoints } from "./metricSeries";
 // Data for the panel gallery's panels (internal/hub/screens/core/panel-gallery.json),
 // by panel ID. Made up: names, addresses and versions are examples.
 
-const apiData = new Map<string, unknown>([
+const ApiData = new Map<string, unknown>([
   [
     "problem-banner",
     {
@@ -142,8 +142,8 @@ function series(
   return { name, labels, points };
 }
 
-const step = 30_000;
-const count = 120;
+const StepMilliseconds = 30_000;
+const PointCount = 120;
 
 const metricsData = new Map<string, MetricsSeries[]>([
   [
@@ -153,8 +153,8 @@ const metricsData = new Map<string, MetricsSeries[]>([
         "core.uptime_seconds",
         {},
         syntheticPoints({
-          count,
-          stepMilliseconds: step,
+          count: PointCount,
+          stepMilliseconds: StepMilliseconds,
           base: 1_209_600,
           swing: 0,
           spread: 0,
@@ -170,8 +170,8 @@ const metricsData = new Map<string, MetricsSeries[]>([
         "core.cpu_usage_ratio",
         {},
         syntheticPoints({
-          count,
-          stepMilliseconds: step,
+          count: PointCount,
+          stepMilliseconds: StepMilliseconds,
           base: 0.25,
           swing: 0.1,
           spread: 0.2,
@@ -189,8 +189,8 @@ const metricsData = new Map<string, MetricsSeries[]>([
         "core.network_receive_bytes_per_second",
         {},
         syntheticPoints({
-          count,
-          stepMilliseconds: step,
+          count: PointCount,
+          stepMilliseconds: StepMilliseconds,
           base: 2_400_000,
           swing: 900_000,
           spread: 1_200_000,
@@ -201,8 +201,8 @@ const metricsData = new Map<string, MetricsSeries[]>([
         "core.network_transmit_bytes_per_second",
         {},
         syntheticPoints({
-          count,
-          stepMilliseconds: step,
+          count: PointCount,
+          stepMilliseconds: StepMilliseconds,
           base: 700_000,
           swing: 300_000,
           spread: 500_000,
@@ -218,8 +218,8 @@ const metricsData = new Map<string, MetricsSeries[]>([
         "core.memory_used_bytes",
         {},
         syntheticPoints({
-          count,
-          stepMilliseconds: step,
+          count: PointCount,
+          stepMilliseconds: StepMilliseconds,
           base: 9e9,
           swing: 1e9,
           spread: 6e8,
@@ -230,8 +230,8 @@ const metricsData = new Map<string, MetricsSeries[]>([
         "core.memory_cached_bytes",
         {},
         syntheticPoints({
-          count,
-          stepMilliseconds: step,
+          count: PointCount,
+          stepMilliseconds: StepMilliseconds,
           base: 5e9,
           swing: 4e8,
           spread: 2e8,
@@ -242,8 +242,8 @@ const metricsData = new Map<string, MetricsSeries[]>([
         "core.memory_free_bytes",
         {},
         syntheticPoints({
-          count,
-          stepMilliseconds: step,
+          count: PointCount,
+          stepMilliseconds: StepMilliseconds,
           base: 2e9,
           swing: 6e8,
           spread: 3e8,
@@ -269,8 +269,8 @@ function diskSeries(): MetricsSeries[] {
   const all: MetricsSeries[] = [];
   for (const [mountIndex, [mountpoint, base]] of mounts.entries()) {
     const points = syntheticPoints({
-      count,
-      stepMilliseconds: step,
+      count: PointCount,
+      stepMilliseconds: StepMilliseconds,
       base,
       swing: base * 0.04,
       spread: base * 0.02,
@@ -295,8 +295,8 @@ function temperatureSeries(): MetricsSeries[] {
   for (const [sensorIndex, [sensor, group, base, high, critical]] of sensors.entries()) {
     const labels = { sensor, group };
     const points = syntheticPoints({
-      count,
-      stepMilliseconds: step,
+      count: PointCount,
+      stepMilliseconds: StepMilliseconds,
       base,
       swing: 4,
       spread: 3,
@@ -317,7 +317,7 @@ function temperatureSeries(): MetricsSeries[] {
 
 // Never settles until the query is cancelled, for the loading state.
 function pending(signal: AbortSignal): Promise<never> {
-  return new Promise((_resolve, reject) => {
+  return new Promise((_, reject) => {
     signal.addEventListener("abort", () => {
       reject(new Error("The fixture's query was cancelled."));
     });
@@ -334,7 +334,7 @@ export const panelGallerySources: ScreenDataSources = {
   fetchScreen: (id, signal) => hubDataSources.fetchScreen(id, signal),
   fetchOperation(request, signal) {
     if (request.panelId === "loading-example") return pending(signal);
-    return Promise.resolve(apiData.get(request.panelId));
+    return Promise.resolve(ApiData.get(request.panelId));
   },
   fetchMetrics(query, signal) {
     if (query.panelId === "failing-example")

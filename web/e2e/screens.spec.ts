@@ -47,7 +47,7 @@ async function openGallerySection(page: Page, section: string) {
 }
 
 // AC-10: every panel type, with fixture data, as the guide draws it.
-const panelsBySection: [section: string, panelIds: string[]][] = [
+const PanelsBySection: [section: string, panelIds: string[]][] = [
   [
     "public",
     [
@@ -70,7 +70,7 @@ const panelsBySection: [section: string, panelIds: string[]][] = [
 ];
 
 test.describe("panel gallery", () => {
-  for (const [section, panelIds] of panelsBySection) {
+  for (const [section, panelIds] of PanelsBySection) {
     test(`${section} panels match their baselines and pass axe`, async ({ page, baseURL }) => {
       const watch = await watchPage(page);
       await openGallerySection(page, section);

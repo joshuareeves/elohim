@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { MetricsPoint } from "../../screens/metrics";
-import { type ChartSeries, otherKey, prepareChart, spreadLabels } from "./chartModel";
+import { type ChartSeries, OtherKey, prepareChart, spreadLabels } from "./chartModel";
 
 function series(key: string, averages: number[], extra: Partial<ChartSeries> = {}): ChartSeries {
   const points: MetricsPoint[] = [];
@@ -87,7 +87,7 @@ describe("prepareChart", () => {
       "c:dusty-lavender",
       "d:dusty-sandstone",
       "e:dusty-scrub",
-      `${otherKey}:text-secondary`,
+      `${OtherKey}:text-secondary`,
     ]);
     const other = lines[5];
     expect(other?.name).toBe("Other");

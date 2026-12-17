@@ -4,11 +4,11 @@ import type { Panel, Screen } from "../api/screen.gen";
 import declaration from "../../../internal/hub/screens/core/panel-gallery.json";
 
 /** The panel gallery screen declaration. */
-export const galleryScreen = declaration as Screen;
+export const GalleryScreen = declaration as Screen;
 
 /** A panel of the gallery by ID; throws if there's none, so a renamed panel fails loudly. */
 export function galleryPanel(id: string): Panel {
-  for (const section of galleryScreen.sections)
+  for (const section of GalleryScreen.sections)
     for (const panel of section.panels) if (panel.id === id) return panel;
 
   throw new Error(`the panel gallery has no panel ${id}`);

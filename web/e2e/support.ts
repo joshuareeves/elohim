@@ -3,7 +3,7 @@ import { expect, type Page } from "@playwright/test";
 
 /** What a page did so far: its requests, and any Content Security Policy violation or console error. */
 export interface PageWatch {
-  requestedURLs: string[];
+  requestedUrls: string[];
   contentSecurityPolicyViolations: string[];
   consoleErrors: string[];
 }
@@ -14,11 +14,11 @@ export interface PageWatch {
  */
 export async function watchPage(page: Page): Promise<PageWatch> {
   const watch: PageWatch = {
-    requestedURLs: [],
+    requestedUrls: [],
     contentSecurityPolicyViolations: [],
     consoleErrors: [],
   };
-  page.on("request", (request) => watch.requestedURLs.push(request.url()));
+  page.on("request", (request) => watch.requestedUrls.push(request.url()));
   page.on("console", (message) => {
     if (message.type() === "error") watch.consoleErrors.push(message.text());
   });
@@ -44,7 +44,7 @@ export async function watchPage(page: Page): Promise<PageWatch> {
  */
 export function expectPageStayedWithinTheHub(watch: PageWatch, hubOrigin: string): void {
   const foreign: string[] = [];
-  for (const requested of watch.requestedURLs)
+  for (const requested of watch.requestedUrls)
     if (new URL(requested).origin !== hubOrigin) foreign.push(requested);
 
   expect(foreign).toEqual([]);

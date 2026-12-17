@@ -43,16 +43,16 @@ async function reconnect() {
   await flushPromises();
 }
 
-const nasState: Topic = { kind: "machineState", machineId: "nas" };
-const cpuTopic: Topic = { kind: "metricSamples", machineId: "nas", series: "core.cpu_usage_ratio" };
-const nasEvents: Topic = { kind: "moduleEvents", machineId: "nas" };
+const NasState: Topic = { kind: "machineState", machineId: "nas" };
+const CpuTopic: Topic = { kind: "metricSamples", machineId: "nas", series: "core.cpu_usage_ratio" };
+const NasEvents: Topic = { kind: "moduleEvents", machineId: "nas" };
 
 const versionStat: Panel = {
   ...galleryPanel("agent-version"),
   live: { topic: "machineState", machine: { value: "nas" } },
 };
 
-const cpuNow: Panel = {
+const CpuNow: Panel = {
   id: "cpu-now",
   type: "stat",
   title: "CPU now",
@@ -83,10 +83,10 @@ describe("a panel with a live topic", () => {
 
   it("appends metric samples to its series in place, without fetching again", async () => {
     const fetchMetrics = vi.fn(() => Promise.resolve(cpuHistory()));
-    const shown = await host(cpuNow, testSources({ fetchMetrics }));
+    const shown = await host(CpuNow, testSources({ fetchMetrics }));
     expect(shown.text()).toContain("20%");
 
-    live.emit(cpuTopic, { samples: [{ labels: {}, time: Date.now(), value: 0.57 }] });
+    live.emit(CpuTopic, { samples: [{ labels: {}, time: Date.now(), value: 0.57 }] });
     await flushPromises();
     expect(shown.text()).toContain("57%");
     expect(fetchMetrics).toHaveBeenCalledOnce();
@@ -95,10 +95,10 @@ describe("a panel with a live topic", () => {
   it("drops samples it can't read, and keeps what it shows", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const shown = await host(
-      cpuNow,
+      CpuNow,
       testSources({ fetchMetrics: () => Promise.resolve(cpuHistory()) }),
     );
-    live.emit(cpuTopic, { samples: [{ labels: {}, time: "now", value: 0.57 }] });
+    live.emit(CpuTopic, { samples: [{ labels: {}, time: "now", value: 0.57 }] });
     await flushPromises();
     expect(shown.text()).toContain("20%");
     expect(warn).toHaveBeenCalledOnce();
@@ -110,12 +110,12 @@ describe("a panel with a live topic", () => {
   it("says once in the console when it drops samples for their date", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const shown = await host(
-      cpuNow,
+      CpuNow,
       testSources({ fetchMetrics: () => Promise.resolve(cpuHistory()) }),
     );
     const hubAhead = Date.now() + 5 * 60_000;
     for (let second = 0; second < 3; second += 1) {
-      live.emit(cpuTopic, {
+      live.emit(CpuTopic, {
         samples: [{ labels: {}, time: hubAhead + second * 1000, value: 0.57 }],
       });
     }
@@ -136,7 +136,7 @@ describe("a panel with a live topic", () => {
         }),
       );
     const shown = await host(versionStat, testSources({ fetchOperation }));
-    live.emit(nasState, { state: "down" });
+    live.emit(NasState, { state: "down" });
     await flushPromises();
     expect(fetchOperation).toHaveBeenCalledTimes(2);
     expect(shown.text()).toContain("v1.0.0");
@@ -155,7 +155,7 @@ describe("a panel with a live topic", () => {
     };
     await host(
       {
-        ...cpuNow,
+        ...CpuNow,
         live: {
           topic: "metricSamples",
           machine: { value: "nas" },
@@ -183,17 +183,17 @@ describe("a panel with a live topic", () => {
       },
       testSources({ fetchOperation }),
     );
-    live.emit(nasEvents, { module: "docker", event: "snapshot_taken", time: 1, summary: "" });
-    live.emit(nasEvents, { module: "backup", event: "image_pulled", time: 1, summary: "" });
+    live.emit(NasEvents, { module: "docker", event: "snapshot_taken", time: 1, summary: "" });
+    live.emit(NasEvents, { module: "backup", event: "image_pulled", time: 1, summary: "" });
     await flushPromises();
     expect(fetchOperation).toHaveBeenCalledOnce();
-    live.emit(nasEvents, { module: "backup", event: "snapshot_taken", time: 1, summary: "" });
+    live.emit(NasEvents, { module: "backup", event: "snapshot_taken", time: 1, summary: "" });
     await flushPromises();
     expect(fetchOperation).toHaveBeenCalledTimes(2);
   });
 });
 
-const echo = {
+const Echo = {
   kind: "capability",
   module: "diagnostics",
   capability: "echo",
@@ -205,7 +205,7 @@ function answeredByTest() {
   const answers: ((answer: unknown) => void)[] = [];
   const signals: AbortSignal[] = [];
   const fetchOperation = vi.fn<ScreenDataSources["fetchOperation"]>(
-    (_request, signal) =>
+    (_, signal) =>
       new Promise((resolve) => {
         answers.push(resolve);
         signals.push(signal);
@@ -227,7 +227,7 @@ describe("refetches from events", () => {
     const shown = await host(versionStat, testSources({ fetchOperation }));
     await answer(0, "v1.0.0");
 
-    for (let event = 0; event < 5; event += 1) live.emit(nasState, { state: "down" });
+    for (let event = 0; event < 5; event += 1) live.emit(NasState, { state: "down" });
     await flushPromises();
     expect(fetchOperation).toHaveBeenCalledTimes(2);
     await answer(1, "v1.1.0");
@@ -235,7 +235,7 @@ describe("refetches from events", () => {
     // The events after the first asked for one more, now under way.
     expect(fetchOperation).toHaveBeenCalledTimes(3);
 
-    for (let event = 0; event < 5; event += 1) live.emit(nasState, { state: "up" });
+    for (let event = 0; event < 5; event += 1) live.emit(NasState, { state: "up" });
     await answer(2, "v1.2.0");
     expect(shown.text()).toContain("v1.2.0");
     await answer(3, "v1.3.0");
@@ -253,7 +253,7 @@ describe("once its topic's subscription is acknowledged", () => {
     const fetchOperation = vi.fn(() => Promise.resolve({ version: "v1.0.0" }));
     await host(versionStat, testSources({ fetchOperation }));
     expect(fetchOperation).toHaveBeenCalledOnce();
-    live.acknowledge(nasState);
+    live.acknowledge(NasState);
     await flushPromises();
     expect(fetchOperation).toHaveBeenCalledTimes(2);
   });
@@ -261,7 +261,7 @@ describe("once its topic's subscription is acknowledged", () => {
   it("a panel still on its first fetch fetches again once that's done, without aborting it", async () => {
     const { fetchOperation, signals, answer } = answeredByTest();
     const shown = await host(versionStat, testSources({ fetchOperation }));
-    live.acknowledge(nasState);
+    live.acknowledge(NasState);
     await flushPromises();
     expect(fetchOperation).toHaveBeenCalledOnce();
     await answer(0, "v1.0.0");
@@ -279,13 +279,13 @@ describe("once its topic's subscription is acknowledged", () => {
         type: "stat",
         title: "Echo",
         layout: { span: 4 },
-        binding: echo,
+        binding: Echo,
         options: { pointer: "/message" },
         live: { topic: "moduleEvents", machine: { value: "nas" } },
       },
       testSources({ runCapability }),
     );
-    live.acknowledge(nasEvents);
+    live.acknowledge(NasEvents);
     await flushPromises();
     expect(runCapability).toHaveBeenCalledOnce();
   });
@@ -309,12 +309,12 @@ describe("after the live channel reconnects", () => {
       type: "stat",
       title: "Echo",
       layout: { span: 4 },
-      binding: echo,
+      binding: Echo,
       options: { pointer: "/message" },
       live: { topic: "moduleEvents", machine: { value: "nas" } },
     };
     await host(capabilityStat, testSources({ runCapability }));
-    live.emit(nasEvents, { module: "diagnostics", event: "echoed", time: 1, summary: "" });
+    live.emit(NasEvents, { module: "diagnostics", event: "echoed", time: 1, summary: "" });
     await flushPromises();
     expect(runCapability).toHaveBeenCalledOnce();
     await reconnect();
@@ -326,12 +326,12 @@ describe("after the live channel reconnects", () => {
     await host(
       {
         ...galleryPanel("connection-check"),
-        binding: echo,
+        binding: Echo,
         live: { topic: "moduleEvents", machine: { value: "nas" } },
       },
       testSources({ runCapability }),
     );
-    live.emit(nasEvents, { module: "diagnostics", event: "echoed", time: 1, summary: "" });
+    live.emit(NasEvents, { module: "diagnostics", event: "echoed", time: 1, summary: "" });
     await reconnect();
     expect(runCapability).not.toHaveBeenCalled();
   });

@@ -10,7 +10,7 @@ import type { Section } from "../components/shell/SectionList.vue";
  * settings screens replace it. About shows the hub version, read through the
  * generated API client.
  */
-const sections: Section[] = [
+const Sections: Section[] = [
   { id: "general", label: "General" },
   { id: "about", label: "About" },
 ];
@@ -31,7 +31,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <PageFrame title="Settings" :sections="sections">
+  <PageFrame title="Settings" :sections="Sections">
     <template #default="{ currentSection }">
       <p v-if="currentSection === 'general'">The settings screens arrive with the settings spec.</p>
       <template v-else>

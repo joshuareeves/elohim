@@ -10,13 +10,13 @@ import {
   readOperationPath,
 } from "./dataSources";
 
-const requests: Request[] = [];
+const Requests: Request[] = [];
 
 function sourcesAnswering(answer: (request: Request) => Response | Promise<Response>) {
   const client = createClient<paths>({
     baseUrl: "http://hub.test",
     fetch: (request: Request) => {
-      requests.push(request);
+      Requests.push(request);
       return Promise.resolve(answer(request));
     },
   });
@@ -28,7 +28,7 @@ function json(body: unknown, status = 200, type = "application/json"): Response 
 }
 
 afterEach(() => {
-  requests.length = 0;
+  Requests.length = 0;
   vi.restoreAllMocks();
 });
 
@@ -43,7 +43,7 @@ describe("hub data sources", () => {
     await expect(sources.fetchScreen("overview", signal)).resolves.toMatchObject({
       id: "overview",
     });
-    expect(new URL(requests[0]?.url ?? "").pathname).toBe("/api/v1/screens/overview");
+    expect(new URL(Requests[0]?.url ?? "").pathname).toBe("/api/v1/screens/overview");
   });
 
   it("puts template parameters in the path and the rest in the query", async () => {
@@ -52,7 +52,7 @@ describe("hub data sources", () => {
       { panelId: "panel", operation: "getScreen", parameters: { id: "a b", extra: "1" } },
       signal,
     );
-    const url = new URL(requests[0]?.url ?? "");
+    const url = new URL(Requests[0]?.url ?? "");
     expect(url.pathname).toBe("/api/v1/screens/a%20b");
     expect(url.searchParams.get("extra")).toBe("1");
   });
@@ -67,7 +67,7 @@ describe("hub data sources", () => {
         signal,
       ),
     ).rejects.toThrow("The hub has no operation deleteEverything to read from.");
-    expect(requests).toHaveLength(0);
+    expect(Requests).toHaveLength(0);
   });
 
   it("turns a problem answer into a reason a person can read", async () => {
@@ -116,7 +116,7 @@ describe("hub data sources", () => {
         input: {},
       }),
     ).rejects.toThrow("The hub can't run module capabilities yet.");
-    expect(requests).toHaveLength(0);
+    expect(Requests).toHaveLength(0);
   });
 });
 
@@ -143,7 +143,7 @@ describe("checkedMetricsSeries", () => {
     ["labels that are a list", [{ ...good, labels: ["cpu"] }]],
     ["too many series", Array.from({ length: 257 }, () => good)],
     ["too many points", [{ ...good, points: Array.from({ length: 10_001 }, () => [0, 1, 1, 1]) }]],
-  ])("rejects %s with a reason", (_name, answer) => {
+  ])("rejects %s with a reason", (_, answer) => {
     expect(() => checkedMetricsSeries(answer)).toThrow(
       new PanelLoadError("The hub sent metrics in a shape the UI can't read."),
     );

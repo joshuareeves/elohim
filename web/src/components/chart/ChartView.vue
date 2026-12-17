@@ -6,8 +6,8 @@ import { computed, onBeforeUnmount, onMounted, ref, useId, useTemplateRef } from
 
 import type { Threshold, Unit } from "../../api/screen.gen";
 import { formatValue } from "../../screens/values";
-import { stateWords } from "../shared/healthState";
-import { chartColorClasses, thresholdClasses } from "./chartColors";
+import { StateWords } from "../shared/healthState";
+import { ChartColorClasses, ThresholdClasses } from "./chartColors";
 import { type ChartLine, type ChartPoint, spreadLabels } from "./chartModel";
 
 /**
@@ -25,15 +25,15 @@ const properties = defineProps<{
   label: string;
 }>();
 
-const height = 200;
-const margin = { top: 12, right: 128, bottom: 24, left: 56 };
-const innerHeight = height - margin.top - margin.bottom;
+const Height = 200;
+const Margin = { top: 12, right: 128, bottom: 24, left: 56 };
+const InnerHeight = Height - Margin.top - Margin.bottom;
 /** How far apart the end labels stay, at 12px text. */
-const labelGap = 16;
+const LabelGap = 16;
 /** Margin labels longer than this are cut, so they fit the right margin. */
-const maximumLabelLength = 16;
+const MaximumLabelLength = 16;
 /** Bands stay clearly visible behind their line (docs/research/downsampling). */
-const bandOpacity = 0.3;
+const BandOpacity = 0.3;
 
 const container = useTemplateRef<HTMLElement>("container");
 const width = ref(640);
@@ -48,7 +48,7 @@ onBeforeUnmount(() => {
   resizeObserver?.disconnect();
 });
 
-const innerWidth = computed(() => width.value - margin.left - margin.right);
+const innerWidth = computed(() => width.value - Margin.left - Margin.right);
 
 /** +1 above the axis, −1 for the mirrored line of a pair. */
 function direction(chartLine: ChartLine): number {
@@ -88,7 +88,7 @@ const valueScale = computed(() => {
   }
   for (const threshold of properties.thresholds) highest = Math.max(highest, threshold.value);
   if (lowest === highest) highest = lowest + 1;
-  return scaleLinear().domain([lowest, highest]).nice(4).range([innerHeight, 0]);
+  return scaleLinear().domain([lowest, highest]).nice(4).range([InnerHeight, 0]);
 });
 
 const valueTicks = computed(() => {
@@ -137,7 +137,7 @@ const drawn = computed(() => {
       .y1((point) => toY(sign * point.maximum));
     shapes.push({
       key: chartLine.key,
-      classes: chartColorClasses[chartLine.color],
+      classes: ChartColorClasses[chartLine.color],
       bandPath: band(chartLine.points) ?? "",
       linePath: averageLine(chartLine.points) ?? "",
     });
@@ -145,7 +145,7 @@ const drawn = computed(() => {
   return shapes;
 });
 
-function shortened(name: string, length = maximumLabelLength): string {
+function shortened(name: string, length = MaximumLabelLength): string {
   return name.length > length ? `${name.slice(0, length - 1)}…` : name;
 }
 
@@ -155,8 +155,8 @@ function shortened(name: string, length = maximumLabelLength): string {
  */
 function thresholdText(threshold: Threshold): string {
   const value = formatValue(threshold.value, properties.unit);
-  const name = threshold.label ?? stateWords[threshold.severity];
-  return `${shortened(name, Math.max(4, maximumLabelLength - value.length - 1))} ${value}`;
+  const name = threshold.label ?? StateWords[threshold.severity];
+  return `${shortened(name, Math.max(4, MaximumLabelLength - value.length - 1))} ${value}`;
 }
 
 const thresholdLines = computed(() => {
@@ -165,7 +165,7 @@ const thresholdLines = computed(() => {
     drawnThresholds.push({
       key: `threshold-${threshold.severity}-${String(threshold.value)}`,
       y: valueScale.value(threshold.value),
-      classes: thresholdClasses[threshold.severity],
+      classes: ThresholdClasses[threshold.severity],
       text: thresholdText(threshold),
     });
   }
@@ -192,7 +192,7 @@ const marginLabels = computed(() => {
     labels.push({
       key: `line-${chartLine.key}`,
       text: shortened(chartLine.name),
-      swatchClass: chartColorClasses[chartLine.color].fill,
+      swatchClass: ChartColorClasses[chartLine.color].fill,
       textClass: "fill-text-2",
       y: valueScale.value(direction(chartLine) * last.average),
     });
@@ -208,7 +208,7 @@ const marginLabels = computed(() => {
 
   const positions: number[] = [];
   for (const label of labels) positions.push(label.y);
-  const spread = spreadLabels(positions, labelGap, 0, innerHeight);
+  const spread = spreadLabels(positions, LabelGap, 0, InnerHeight);
   for (const [labelIndex, label] of labels.entries()) label.y = spread[labelIndex] ?? label.y;
   return labels;
 });
@@ -290,7 +290,7 @@ const readout = computed(() => {
     rows.push({
       key: chartLine.key,
       name: chartLine.name,
-      classes: chartColorClasses[chartLine.color],
+      classes: ChartColorClasses[chartLine.color],
       y: valueScale.value(direction(chartLine) * point.average),
       value: formatValue(point.average, properties.unit),
       range:
@@ -311,10 +311,10 @@ const readout = computed(() => {
 
 const readoutPosition = computed(() => {
   if (readout.value === undefined) return {};
-  const x = margin.left + readout.value.x;
+  const x = Margin.left + readout.value.x;
   return readout.value.onLeft
-    ? { right: `${String(width.value - x + 12)}px`, top: `${String(margin.top)}px` }
-    : { left: `${String(x + 12)}px`, top: `${String(margin.top)}px` };
+    ? { right: `${String(width.value - x + 12)}px`, top: `${String(Margin.top)}px` }
+    : { left: `${String(x + 12)}px`, top: `${String(Margin.top)}px` };
 });
 
 /** The latest value of each line, said in words for assistive technology. */
@@ -345,8 +345,8 @@ const instructionsId = useId();
     <p :id="instructionsId" class="sr-only">
       {{ summary }} Use the left and right arrow keys to read the values at each moment.
     </p>
-    <svg :width="width" :height="height" aria-hidden="true" class="block overflow-visible">
-      <g :transform="`translate(${margin.left},${margin.top})`">
+    <svg :width="width" :height="Height" aria-hidden="true" class="block overflow-visible">
+      <g :transform="`translate(${Margin.left},${Margin.top})`">
         <g class="text-secondary">
           <g v-for="tick in valueTicks" :key="`y${tick.y}`">
             <line :x1="0" :x2="innerWidth" :y1="tick.y" :y2="tick.y" class="stroke-divider" />
@@ -358,7 +358,7 @@ const instructionsId = useId();
             v-for="tick in timeTicks"
             :key="`x${tick.x}`"
             :x="tick.x"
-            :y="innerHeight + 18"
+            :y="InnerHeight + 18"
             text-anchor="middle"
             class="fill-text-secondary"
           >
@@ -379,7 +379,7 @@ const instructionsId = useId();
           <path
             :d="shape.bandPath"
             :class="shape.classes.fill"
-            :fill-opacity="bandOpacity"
+            :fill-opacity="BandOpacity"
             data-band
           />
           <path
@@ -444,7 +444,7 @@ const instructionsId = useId();
             :x1="readout.x"
             :x2="readout.x"
             :y1="0"
-            :y2="innerHeight"
+            :y2="InnerHeight"
             class="stroke-border-strong"
           />
           <circle
@@ -458,7 +458,7 @@ const instructionsId = useId();
         </g>
         <rect
           :width="innerWidth"
-          :height="innerHeight"
+          :height="InnerHeight"
           fill="none"
           pointer-events="all"
           @pointermove="hoverAt"

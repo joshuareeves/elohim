@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import {
-  attentionSortKey,
+  AttentionSortKey,
   countByState,
   defaultPreferences,
   filterRows,
@@ -34,7 +34,7 @@ const mixed = [
 // AC-4: default order is needs-attention-first; deliberately-off rows sort last.
 describe("sortRows", () => {
   it("puts the worst state first, deliberately-off last, and sorts by name within a state", () => {
-    expect(ids(sortRows(mixed, attentionSortKey, "ascending"))).toEqual([
+    expect(ids(sortRows(mixed, AttentionSortKey, "ascending"))).toEqual([
       "down-a",
       "critical-a",
       "warning-a",
@@ -57,7 +57,7 @@ describe("sortRows", () => {
 
   it("does not change the rows it is given", () => {
     const before = ids(mixed);
-    sortRows(mixed, attentionSortKey, "ascending");
+    sortRows(mixed, AttentionSortKey, "ascending");
     expect(ids(mixed)).toEqual(before);
   });
 });
@@ -157,7 +157,7 @@ describe("preferences", () => {
 
     const loaded = loadPreferences("hosts", ["kind"]);
     expect(loaded.layout).toBe("table");
-    expect(loaded.sortKey).toBe(attentionSortKey);
+    expect(loaded.sortKey).toBe(AttentionSortKey);
     expect(loaded.sortDirection).toBe("ascending");
     expect(loaded.pageSize).toBe(20);
     expect(loaded.hiddenColumns).toEqual(new Set(["kind"]));

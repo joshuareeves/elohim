@@ -50,7 +50,7 @@ describe("resolveLiveTopics", () => {
   });
 });
 
-const minute = 60_000;
+const Minute = 60_000;
 
 function cpuSeries(points: MetricsSeries["points"]): MetricsSeries {
   return { name: "core.cpu_usage_ratio", labels: {}, points };
@@ -59,51 +59,51 @@ function cpuSeries(points: MetricsSeries["points"]): MetricsSeries {
 // AC-13: metric samples append to a metrics panel's series, within its range.
 describe("appendSamples", () => {
   it("appends each sample as a raw point, leaving the given series as they are", () => {
-    const current = [cpuSeries([[10 * minute, 0.2, 0.1, 0.3]])];
+    const current = [cpuSeries([[10 * Minute, 0.2, 0.1, 0.3]])];
     const next = appendSamples(
       current,
       "core.cpu_usage_ratio",
-      [{ labels: {}, time: 11 * minute, value: 0.5 }],
+      [{ labels: {}, time: 11 * Minute, value: 0.5 }],
       {},
-      60 * minute,
-      11 * minute,
+      60 * Minute,
+      11 * Minute,
     ).series;
     expect(next[0]?.points).toEqual([
-      [10 * minute, 0.2, 0.1, 0.3],
-      [11 * minute, 0.5, 0.5, 0.5],
+      [10 * Minute, 0.2, 0.1, 0.3],
+      [11 * Minute, 0.5, 0.5, 0.5],
     ]);
     expect(current[0]?.points).toHaveLength(1);
   });
 
   it("skips a sample the series already has", () => {
-    const current = [cpuSeries([[10 * minute, 0.2, 0.2, 0.2]])];
+    const current = [cpuSeries([[10 * Minute, 0.2, 0.2, 0.2]])];
     const next = appendSamples(
       current,
       "core.cpu_usage_ratio",
-      [{ labels: {}, time: 10 * minute, value: 0.9 }],
+      [{ labels: {}, time: 10 * Minute, value: 0.9 }],
       {},
-      60 * minute,
-      10 * minute,
+      60 * Minute,
+      10 * Minute,
     ).series;
-    expect(next[0]?.points).toEqual([[10 * minute, 0.2, 0.2, 0.2]]);
+    expect(next[0]?.points).toEqual([[10 * Minute, 0.2, 0.2, 0.2]]);
   });
 
   it("drops points that fall out of the range", () => {
     const current = [
       cpuSeries([
         [0, 0.1, 0.1, 0.1],
-        [30 * minute, 0.2, 0.2, 0.2],
+        [30 * Minute, 0.2, 0.2, 0.2],
       ]),
     ];
     const next = appendSamples(
       current,
       "core.cpu_usage_ratio",
-      [{ labels: {}, time: 61 * minute, value: 0.3 }],
+      [{ labels: {}, time: 61 * Minute, value: 0.3 }],
       {},
-      60 * minute,
-      61 * minute,
+      60 * Minute,
+      61 * Minute,
     ).series;
-    expect(next[0]?.points.map((point) => point[0])).toEqual([30 * minute, 61 * minute]);
+    expect(next[0]?.points.map((point) => point[0])).toEqual([30 * Minute, 61 * Minute]);
   });
 
   it("matches samples to series by their labels, and starts a series for new ones the binding wants", () => {
@@ -112,29 +112,29 @@ describe("appendSamples", () => {
       [core0],
       "core.temperature_celsius",
       [
-        { labels: { sensor: "Core 0" }, time: minute, value: 50 },
-        { labels: { sensor: "nvme0" }, time: minute, value: 40 },
+        { labels: { sensor: "Core 0" }, time: Minute, value: 50 },
+        { labels: { sensor: "nvme0" }, time: Minute, value: 40 },
       ],
       {},
-      60 * minute,
-      minute,
+      60 * Minute,
+      Minute,
     ).series;
     expect(next).toEqual([
-      { ...core0, points: [[minute, 50, 50, 50]] },
+      { ...core0, points: [[Minute, 50, 50, 50]] },
       {
         name: "core.temperature_celsius",
         labels: { sensor: "nvme0" },
-        points: [[minute, 40, 40, 40]],
+        points: [[Minute, 40, 40, 40]],
       },
     ]);
 
     const filtered = appendSamples(
       [],
       "core.temperature_celsius",
-      [{ labels: { sensor: "nvme0" }, time: minute, value: 40 }],
+      [{ labels: { sensor: "nvme0" }, time: Minute, value: 40 }],
       { sensor: "Core 0" },
-      60 * minute,
-      minute,
+      60 * Minute,
+      Minute,
     ).series;
     expect(filtered).toEqual([]);
   });
@@ -147,7 +147,7 @@ describe("appendSamples", () => {
       "core.cpu_usage_ratio",
       [{ labels: {}, time: 10_000_000, value: 0.2 }],
       {},
-      30 * 24 * 60 * minute,
+      30 * 24 * 60 * Minute,
       10_000_000,
     ).series;
     expect(next[0]?.points).toHaveLength(10_000);
@@ -155,29 +155,29 @@ describe("appendSamples", () => {
   });
 
   // Event data is hostile: a stream of new label sets can't grow a panel
-  // past what a metrics answer may hold (maximumSeries).
+  // past what a metrics answer may hold (MaximumSeries).
   it("starts no series past the 256 a metrics answer may hold", () => {
     const current: MetricsSeries[] = [];
     for (let sensor = 0; sensor < 256; sensor += 1) {
       current.push({
         name: "core.temperature_celsius",
         labels: { sensor: `sensor${String(sensor)}` },
-        points: [[minute, 40, 40, 40]],
+        points: [[Minute, 40, 40, 40]],
       });
     }
     const next = appendSamples(
       current,
       "core.temperature_celsius",
       [
-        { labels: { sensor: "sensor999" }, time: 2 * minute, value: 41 },
-        { labels: { sensor: "sensor0" }, time: 2 * minute, value: 42 },
+        { labels: { sensor: "sensor999" }, time: 2 * Minute, value: 41 },
+        { labels: { sensor: "sensor0" }, time: 2 * Minute, value: 42 },
       ],
       {},
-      60 * minute,
-      2 * minute,
+      60 * Minute,
+      2 * Minute,
     ).series;
     expect(next).toHaveLength(256);
-    expect(next[0]?.points.map((point) => point[0])).toEqual([minute, 2 * minute]);
+    expect(next[0]?.points.map((point) => point[0])).toEqual([Minute, 2 * Minute]);
     expect(next.some((series) => series.labels.sensor === "sensor999")).toBe(false);
   });
 
@@ -187,13 +187,13 @@ describe("appendSamples", () => {
       [
         { ...stale, points: [[0, 40, 40, 40]] },
         { ...stale, labels: { sensor: "empty" } },
-        { ...stale, labels: { sensor: "Core 0" }, points: [[50 * minute, 45, 45, 45]] },
+        { ...stale, labels: { sensor: "Core 0" }, points: [[50 * Minute, 45, 45, 45]] },
       ],
       "core.temperature_celsius",
-      [{ labels: { sensor: "Core 0" }, time: 61 * minute, value: 46 }],
+      [{ labels: { sensor: "Core 0" }, time: 61 * Minute, value: 46 }],
       {},
-      60 * minute,
-      61 * minute,
+      60 * Minute,
+      61 * Minute,
     ).series;
     expect(next.map((series) => series.labels.sensor)).toEqual(["empty", "Core 0"]);
   });
@@ -209,13 +209,13 @@ describe("appendSamples", () => {
     const next = appendSamples(
       [highMark, { ...highMark, name: "core.temperature_celsius", points: [] }],
       "core.temperature_celsius",
-      [{ labels: { sensor: "Core 0" }, time: 61 * minute, value: 46 }],
+      [{ labels: { sensor: "Core 0" }, time: 61 * Minute, value: 46 }],
       {},
-      60 * minute,
-      61 * minute,
+      60 * Minute,
+      61 * Minute,
     ).series;
     expect(next[0]).toEqual(highMark);
-    expect(next[1]?.points).toEqual([[61 * minute, 46, 46, 46]]);
+    expect(next[1]?.points).toEqual([[61 * Minute, 46, 46, 46]]);
   });
 
   it("frees the place of a series that left the range for a new one", () => {
@@ -224,16 +224,16 @@ describe("appendSamples", () => {
       current.push({
         name: "core.temperature_celsius",
         labels: { sensor: `sensor${String(sensor)}` },
-        points: [[sensor === 0 ? 0 : 30 * minute, 40, 40, 40]],
+        points: [[sensor === 0 ? 0 : 30 * Minute, 40, 40, 40]],
       });
     }
     const next = appendSamples(
       current,
       "core.temperature_celsius",
-      [{ labels: { sensor: "new" }, time: 61 * minute, value: 41 }],
+      [{ labels: { sensor: "new" }, time: 61 * Minute, value: 41 }],
       {},
-      60 * minute,
-      61 * minute,
+      60 * Minute,
+      61 * Minute,
     ).series;
     expect(next).toHaveLength(256);
     expect(next[255]?.labels).toEqual({ sensor: "new" });
@@ -245,42 +245,42 @@ describe("appendSamples", () => {
       [],
       "core.cpu_usage_ratio",
       [
-        { labels: {}, time: 39 * minute, value: 0.1 },
-        { labels: {}, time: 102 * minute, value: 0.9 },
-        { labels: {}, time: 100 * minute, value: 0.4 },
-        { labels: { other: "x" }, time: 100 * minute, value: 0.4 },
+        { labels: {}, time: 39 * Minute, value: 0.1 },
+        { labels: {}, time: 102 * Minute, value: 0.9 },
+        { labels: {}, time: 100 * Minute, value: 0.4 },
+        { labels: { other: "x" }, time: 100 * Minute, value: 0.4 },
       ],
       { other: "y" },
-      60 * minute,
-      100 * minute,
+      60 * Minute,
+      100 * Minute,
     );
     expect(appended.samplesOutOfRange).toBe(2);
     expect(appended.series).toEqual([]);
   });
 
   it("drops samples dated before the range, or more than a minute after now", () => {
-    const now = 100 * minute;
+    const now = 100 * Minute;
     const next = appendSamples(
-      [cpuSeries([[50 * minute, 0.2, 0.2, 0.2]])],
+      [cpuSeries([[50 * Minute, 0.2, 0.2, 0.2]])],
       "core.cpu_usage_ratio",
       [
-        { labels: {}, time: 39 * minute, value: 0.1 },
-        { labels: {}, time: now + 2 * minute, value: 0.9 },
-        { labels: {}, time: now + minute, value: 0.4 },
+        { labels: {}, time: 39 * Minute, value: 0.1 },
+        { labels: {}, time: now + 2 * Minute, value: 0.9 },
+        { labels: {}, time: now + Minute, value: 0.4 },
       ],
       {},
-      60 * minute,
+      60 * Minute,
       now,
     ).series;
-    expect(next[0]?.points.map((point) => point[0])).toEqual([50 * minute, now + minute]);
+    expect(next[0]?.points.map((point) => point[0])).toEqual([50 * Minute, now + Minute]);
 
-    for (const time of [39 * minute, Number.MAX_SAFE_INTEGER]) {
+    for (const time of [39 * Minute, Number.MAX_SAFE_INTEGER]) {
       const started = appendSamples(
         [],
         "core.cpu_usage_ratio",
         [{ labels: {}, time, value: 0.9 }],
         {},
-        60 * minute,
+        60 * Minute,
         now,
       ).series;
       expect(started).toEqual([]);

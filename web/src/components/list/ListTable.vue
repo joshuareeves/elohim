@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import {
-  attentionSortKey,
+  AttentionSortKey,
   cellText,
   type ListColumn,
   type ListRow,
   type SortDirection,
-  nameColumnKey,
+  NameColumnKey,
 } from "../../lists/listModel";
-import { isProblem, stateTextClass, stateTintClass } from "../shared/healthState";
+import { isProblem, StateTextClass, StateTintClass } from "../shared/healthState";
 import ActionButton from "../shared/ActionButton.vue";
 import StateLabel from "../shared/StateLabel.vue";
 
@@ -37,12 +37,12 @@ defineEmits<{ sort: [columnKey: string]; rowAction: [row: ListRow] }>();
         <th
           scope="col"
           class="px-3 py-3 font-medium"
-          :aria-sort="sortKey === nameColumnKey ? sortDirection : undefined"
+          :aria-sort="sortKey === NameColumnKey ? sortDirection : undefined"
         >
           <button
             type="button"
             class="font-medium hover:text-text"
-            @click="$emit('sort', nameColumnKey)"
+            @click="$emit('sort', NameColumnKey)"
           >
             Name
           </button>
@@ -50,12 +50,12 @@ defineEmits<{ sort: [columnKey: string]; rowAction: [row: ListRow] }>();
         <th
           scope="col"
           class="px-3 py-3 font-medium"
-          :aria-sort="sortKey === attentionSortKey ? 'ascending' : undefined"
+          :aria-sort="sortKey === AttentionSortKey ? 'ascending' : undefined"
         >
           <button
             type="button"
             class="font-medium hover:text-text"
-            @click="$emit('sort', attentionSortKey)"
+            @click="$emit('sort', AttentionSortKey)"
           >
             State
           </button>
@@ -85,7 +85,7 @@ defineEmits<{ sort: [columnKey: string]; rowAction: [row: ListRow] }>();
         class="border-b"
         :class="[
           // A problem row keeps its tint when hovered; the others take the hover step.
-          isProblem(row.state) ? stateTintClass[row.state] : 'border-divider hover:bg-hover',
+          isProblem(row.state) ? StateTintClass[row.state] : 'border-divider hover:bg-hover',
           row.state === 'off' ? 'text-text-secondary' : 'text-text-2',
         ]"
       >
@@ -101,7 +101,7 @@ defineEmits<{ sort: [columnKey: string]; rowAction: [row: ListRow] }>();
           <p
             v-if="row.reason"
             class="text-secondary"
-            :class="row.state === 'off' ? 'text-text-secondary' : stateTextClass[row.state]"
+            :class="row.state === 'off' ? 'text-text-secondary' : StateTextClass[row.state]"
           >
             {{ row.reason }}
           </p>

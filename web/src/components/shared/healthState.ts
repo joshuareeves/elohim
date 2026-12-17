@@ -5,7 +5,7 @@ export type HealthState = "down" | "critical" | "warning" | "healthy" | "off";
 export type ProblemState = "down" | "critical" | "warning";
 
 /** The words that say each state: color is never the only signal. */
-export const stateWords: Record<HealthState, string> = {
+export const StateWords: Record<HealthState, string> = {
   down: "Down",
   critical: "Critical",
   warning: "Warning",
@@ -14,7 +14,7 @@ export const stateWords: Record<HealthState, string> = {
 };
 
 /** Sort position under "needs attention first": worst first, deliberately off last. */
-export const attentionRank: Record<HealthState, number> = {
+export const AttentionRank: Record<HealthState, number> = {
   down: 0,
   critical: 1,
   warning: 2,
@@ -23,7 +23,7 @@ export const attentionRank: Record<HealthState, number> = {
 };
 
 /** Text color per state: the status solid, grey for deliberately off. */
-export const stateTextClass: Record<HealthState, string> = {
+export const StateTextClass: Record<HealthState, string> = {
   down: "text-down",
   critical: "text-critical",
   warning: "text-warning",
@@ -36,7 +36,7 @@ export const stateTextClass: Record<HealthState, string> = {
  * guide §4); healthy and off use the plain card, so only use it for tiles,
  * cards and banners (table rows use `isProblem` and divider lines).
  */
-export const stateTintClass: Record<HealthState, string> = {
+export const StateTintClass: Record<HealthState, string> = {
   down: "bg-down-tint border-down-border",
   critical: "bg-critical-tint border-critical-border",
   warning: "bg-warning-tint border-warning-border",

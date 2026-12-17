@@ -6,7 +6,7 @@ import { itemLinkPath } from "../../screens/links";
 import { optionsOf } from "../../screens/panelOptions";
 import { resolvePointer } from "../../screens/pointer";
 import { asProblemState, asText } from "../../screens/values";
-import { attentionRank, stateTextClass, stateTintClass } from "../shared/healthState";
+import { AttentionRank, StateTextClass, StateTintClass } from "../shared/healthState";
 import HostChip from "../shared/HostChip.vue";
 import { asIdentityColor } from "../shared/identity";
 import StateLabel from "../shared/StateLabel.vue";
@@ -41,7 +41,7 @@ const problems = computed(() => {
       link: options.value.link ? itemLinkPath(options.value.link, item) : undefined,
     });
   }
-  shown.sort((first, second) => attentionRank[first.severity] - attentionRank[second.severity]);
+  shown.sort((first, second) => AttentionRank[first.severity] - AttentionRank[second.severity]);
   return shown;
 });
 </script>
@@ -55,10 +55,10 @@ const problems = computed(() => {
       v-for="problem in problems"
       :key="problem.key"
       class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-card border px-3 py-2"
-      :class="stateTintClass[problem.severity]"
+      :class="StateTintClass[problem.severity]"
     >
       <StateLabel :state="problem.severity" />
-      <span class="min-w-0 flex-1" :class="stateTextClass[problem.severity]">{{
+      <span class="min-w-0 flex-1" :class="StateTextClass[problem.severity]">{{
         problem.reason
       }}</span>
       <HostChip

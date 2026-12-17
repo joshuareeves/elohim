@@ -52,7 +52,7 @@ describe("CodeBlock", () => {
     ["a halfwidth Hangul filler", "abc\uFFA0def"],
     ["a line separator", "abc\u2028def"],
     ["a paragraph separator", "abc\u2029def"],
-  ])("flags %s", (_name, text) => {
+  ])("flags %s", (_, text) => {
     expect(block(text).get("[data-hidden-characters]").text()).toContain(
       "This text holds a character that doesn't show, so what you copy differs from what you read.",
     );

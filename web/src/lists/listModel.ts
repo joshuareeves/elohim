@@ -1,4 +1,4 @@
-import { attentionRank, type HealthState } from "../components/shared/healthState";
+import { AttentionRank, type HealthState } from "../components/shared/healthState";
 
 /** One row of a list: what every layout (table, tiles) needs to show it and sort it. */
 export interface ListRow {
@@ -24,9 +24,9 @@ export type ListLayout = "table" | "tiles";
 /** Direction of a column sort; "needs attention first" has no direction. */
 export type SortDirection = "ascending" | "descending";
 /** The sort key for "Needs attention first"; every other sort key is a column key. */
-export const attentionSortKey = "attention";
+export const AttentionSortKey = "attention";
 /** The column key of the row name, the one column every list has. */
-export const nameColumnKey = "name";
+export const NameColumnKey = "name";
 
 /** What a user chose for one list; remembered per list (see `loadPreferences`). */
 export interface ListPreferences {
@@ -43,7 +43,7 @@ export interface ListPreferences {
 }
 
 /** The rows-per-page choices in the View menu. */
-export const pageSizes = [10, 20, 50];
+export const PageSizes = [10, 20, 50];
 
 /**
  * What a list starts with. Treat it as read-only: `loadPreferences` returns
@@ -52,7 +52,7 @@ export const pageSizes = [10, 20, 50];
  */
 export const defaultPreferences: ListPreferences = {
   layout: "table",
-  sortKey: attentionSortKey,
+  sortKey: AttentionSortKey,
   sortDirection: "ascending",
   pageSize: 20,
   hiddenColumns: new Set(),
@@ -61,7 +61,7 @@ export const defaultPreferences: ListPreferences = {
 };
 
 /** The states in the order the summary strip and the Status filter list them. */
-export const healthStates: HealthState[] = ["down", "critical", "warning", "healthy", "off"];
+export const HealthStates: HealthState[] = ["down", "critical", "warning", "healthy", "off"];
 
 /** Rows per state, for the summary strip; every state is present, possibly as 0. */
 export function countByState(rows: ListRow[]): Record<HealthState, number> {
@@ -90,7 +90,7 @@ export function filterRows(rows: ListRow[], search: string, states: Set<HealthSt
 
 /** The text a row shows under a column; the name is the one column every list has. */
 export function cellText(row: ListRow, columnKey: string): string {
-  return columnKey === nameColumnKey ? row.name : (row.values[columnKey] ?? "");
+  return columnKey === NameColumnKey ? row.name : (row.values[columnKey] ?? "");
 }
 
 function rowText(row: ListRow): string {
@@ -108,10 +108,10 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "bas
  */
 export function sortRows(rows: ListRow[], sortKey: string, direction: SortDirection): ListRow[] {
   const sorted = [...rows];
-  if (sortKey === attentionSortKey) {
+  if (sortKey === AttentionSortKey) {
     sorted.sort(
       (first, second) =>
-        attentionRank[first.state] - attentionRank[second.state] ||
+        AttentionRank[first.state] - AttentionRank[second.state] ||
         collator.compare(first.name, second.name),
     );
     return sorted;
@@ -177,11 +177,11 @@ export function loadPreferences(listId: string, columnKeys: string[]): ListPrefe
   if (typeof stored !== "object" || stored === null) return preferences;
   const record = stored as Record<string, unknown>;
   const known = new Set(columnKeys);
-  const sortable = new Set([nameColumnKey, ...columnKeys]);
+  const sortable = new Set([NameColumnKey, ...columnKeys]);
 
   if (record.layout === "table" || record.layout === "tiles") preferences.layout = record.layout;
   if (
-    record.sortKey === attentionSortKey ||
+    record.sortKey === AttentionSortKey ||
     (typeof record.sortKey === "string" && sortable.has(record.sortKey))
   )
     preferences.sortKey = record.sortKey;
@@ -189,7 +189,7 @@ export function loadPreferences(listId: string, columnKeys: string[]): ListPrefe
   if (record.sortDirection === "ascending" || record.sortDirection === "descending")
     preferences.sortDirection = record.sortDirection;
 
-  if (typeof record.pageSize === "number" && pageSizes.includes(record.pageSize))
+  if (typeof record.pageSize === "number" && PageSizes.includes(record.pageSize))
     preferences.pageSize = record.pageSize;
 
   for (const key of onlyStrings(record.hiddenColumns))

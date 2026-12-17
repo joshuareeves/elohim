@@ -5,7 +5,7 @@ import type { Panel } from "../../api/screen.gen";
 import { optionsOf } from "../../screens/panelOptions";
 import { resolvePointer } from "../../screens/pointer";
 import { asFiniteNumber, asText, formatValue } from "../../screens/values";
-import { stateTextClass } from "../shared/healthState";
+import { StateTextClass } from "../shared/healthState";
 
 /**
  * The summary strip panel: key figures in a row, such as counts by state
@@ -30,7 +30,7 @@ const figures = computed(() => {
     shown.push({
       label: item.label,
       text,
-      textClass: highlighted && item.state ? stateTextClass[item.state] : "text-text",
+      textClass: highlighted && item.state ? StateTextClass[item.state] : "text-text",
     });
   }
   return shown;

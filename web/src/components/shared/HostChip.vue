@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { type IdentityColor, identityTextClass } from "./identity";
-import InfoChip from "./InfoChip.vue";
+import { type IdentityColor, IdentityTextClass } from "./identity";
+import InformationalChip from "./InformationalChip.vue";
 
 /**
  * A reference chip (■ name) where another object points at a host: the ■
@@ -13,13 +13,13 @@ defineProps<{ name: string; color?: IdentityColor; to?: string }>();
 </script>
 
 <template>
-  <InfoChip>
-    <span aria-hidden="true" :class="color ? identityTextClass[color] : 'text-text-secondary'"
+  <InformationalChip>
+    <span aria-hidden="true" :class="color ? IdentityTextClass[color] : 'text-text-secondary'"
       >■</span
     >
     <RouterLink v-if="to" :to="to" class="text-link hover:text-link-hover hover:underline">{{
       name
     }}</RouterLink>
     <span v-else>{{ name }}</span>
-  </InfoChip>
+  </InformationalChip>
 </template>

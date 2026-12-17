@@ -308,7 +308,7 @@ describe("header action", () => {
     let finish: (reason: unknown) => void = () => undefined;
     const runCapability = vi.fn(
       () =>
-        new Promise((_resolve, reject) => {
+        new Promise((_, reject) => {
           finish = reject;
         }),
     );
