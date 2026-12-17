@@ -1,0 +1,104 @@
+# `task check` is the single definition of green (ARCHITECTURE.md §15).
+# The pre-push hook runs it; CI runs it again. Run inside Linux (WSL on Windows).
+version: "3"
+
+vars:
+  CLAUDE_MD_BUDGET: 100
+  # Release targets per binary (ARCHITECTURE.md §2.2).
+  HUB_TARGETS: linux/amd64 linux/arm64
+  AGENT_TARGETS: linux/amd64 linux/arm64 windows/amd64
+  CLI_TARGETS: linux/amd64 linux/arm64 windows/amd64 darwin/amd64 darwin/arm64
+
+tasks:
+  check:
+    desc: Run every gate. Green here means green in CI.
+    cmds:
+      - task: claude-md-budget
+      - task: go-format
+      - task: go-lint
+      - task: go-test
+      - task: go-build
+      - task: web-install
+      - task: web-check
+      - task: semgrep-test
+      - task: semgrep
+      - task: govulncheck
+      - task: osv-scanner
+      - task: gitleaks
+
+  hooks:
+    desc: Enable the repo's git hooks (pre-push runs task check). Once per clone.
+    cmds:
+      - git config core.hooksPath .githooks
+
+  claude-md-budget:
+    desc: Fail if CLAUDE.md grows past its line budget.
+    cmds:
+      - |
+        lines=$(wc -l < CLAUDE.md)
+        if [ "$lines" -gt {{.CLAUDE_MD_BUDGET}} ]; then
+          echo "CLAUDE.md is $lines lines; the budget is {{.CLAUDE_MD_BUDGET}}. Trim or retire lessons (docs/process/friction-log.md)."
+          exit 1
+        fi
+
+  go-format:
+    desc: Fail if any Go file isn't gofmt/goimports-formatted.
+    cmds:
+      - golangci-lint fmt --diff ./...
+
+  go-lint:
+    cmds:
+      - golangci-lint run ./...
+
+  go-test:
+    desc: Unit tests with the race detector.
+    cmds:
+      - go test -race ./...
+
+  go-build:
+    desc: Cross-compile every binary for every release target.
+    cmds:
+      - for: { var: HUB_TARGETS, split: " " }
+        cmd: GOOS={{dir .ITEM}} GOARCH={{base .ITEM}} CGO_ENABLED=0 go build -o /dev/null ./cmd/elohim-hub
+      - for: { var: AGENT_TARGETS, split: " " }
+        cmd: GOOS={{dir .ITEM}} GOARCH={{base .ITEM}} CGO_ENABLED=0 go build -o /dev/null ./cmd/elohim-agent
+      - for: { var: CLI_TARGETS, split: " " }
+        cmd: GOOS={{dir .ITEM}} GOARCH={{base .ITEM}} CGO_ENABLED=0 go build -o /dev/null ./cmd/elohim
+
+  web-install:
+    dir: web
+    sources: [package.json, package-lock.json]
+    cmds:
+      - npm ci --no-fund --no-audit
+
+  web-check:
+    dir: web
+    cmds:
+      - npm run -s format:check
+      - npm run -s lint
+      - npm run -s typecheck
+      - npm run -s test
+      - npm run -s build
+
+  semgrep-test:
+    desc: Verify the project's own Semgrep rules against their test cases.
+    cmds:
+      - semgrep --test --metrics=off --config .semgrep/naming.yml .semgrep/naming.go
+
+  semgrep:
+    cmds:
+      - semgrep scan --metrics=off --error --quiet --config .semgrep --exclude .semgrep
+
+  govulncheck:
+    cmds:
+      - govulncheck ./...
+
+  osv-scanner:
+    desc: Known vulnerabilities in Go and npm dependencies (lockfiles).
+    cmds:
+      - osv-scanner scan source --recursive --lockfile go.mod --lockfile web/package-lock.json .
+
+  gitleaks:
+    desc: Secrets anywhere in git history.
+    cmds:
+      - gitleaks git --no-banner --redact .

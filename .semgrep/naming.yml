@@ -1,0 +1,45 @@
+# Project naming rules that varnamelen can't express (quality.md §1).
+# Tests for these rules live next to them in naming.go (task semgrep-test).
+rules:
+  - id: elohim-descriptive-error-and-boolean-names
+    languages: [go]
+    severity: ERROR
+    message: >-
+      '$NAME' is not allowed as a variable name (quality.md §1). Name errors after
+      what failed (openError), booleans as the answer to their question (found,
+      isCertificate), and never shadow the built-in 'error' or the 'context' package.
+    patterns:
+      - pattern-either:
+          - pattern: $NAME := $VALUE
+          - pattern: $NAME, $OTHER := $VALUE
+          - pattern: $OTHER, $NAME := $VALUE
+          - pattern: var $NAME $TYPE
+          - pattern: var $NAME = $VALUE
+          - pattern: var $NAME $TYPE = $VALUE
+          - pattern: |
+              if $NAME := $VALUE; $COND {
+                ...
+              }
+          - pattern: |
+              if $OTHER, $NAME := $VALUE; $COND {
+                ...
+              }
+          - pattern: |
+              if $NAME, $OTHER := $VALUE; $COND {
+                ...
+              }
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: ^(err|ok|error|context)$
+
+  - id: elohim-ctx-only-as-parameter
+    languages: [go]
+    severity: ERROR
+    message: >-
+      'ctx' is reserved for the passed-through context parameter (quality.md §1).
+      Name a context you create after what it scopes, e.g. timeoutContext.
+    pattern-either:
+      - pattern: ctx := $VALUE
+      - pattern: ctx, $CANCEL := $VALUE
+      - pattern: var ctx $TYPE
+      - pattern: var ctx = $VALUE

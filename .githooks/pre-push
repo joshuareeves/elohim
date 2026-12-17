@@ -1,0 +1,10 @@
+#!/bin/sh
+# Runs the full gate before anything leaves this machine (ARCHITECTURE.md §15).
+# Never bypass with --no-verify (CLAUDE.md). Enable once per clone: task hooks
+set -eu
+repo=$(git rev-parse --show-toplevel)
+case "$(uname -s)" in
+  Linux*) cd "$repo" && exec task check ;;
+  # Git for Windows: the toolchain lives in WSL, so run the gate there.
+  *) exec wsl.exe -d Debian -- bash -lc "cd \"\$(wslpath '$repo')\" && task check" ;;
+esac

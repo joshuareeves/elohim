@@ -1,0 +1,54 @@
+# Orchestration
+
+For the **main session** (the orchestrator) only. Subagents don't need this.
+
+The orchestrator plans with the user, writes and splits specs, dispatches agents, enforces the gates, integrates, and keeps the friction log. **It doesn't write feature code itself.**
+
+## Per spec
+
+1. **The spec is agreed with the user** and lives in `docs/specs/<milestone>/`, with numbered ACs. Each milestone has an index (`README.md`) listing its specs, order, dependencies and status.
+   - **A spec is one feature:** sized for the user to read and agree in one sitting (about a page, 5–15 ACs), ending in something that can be demoed or verified, not a layer.
+   - **Split** when groups of ACs could ship and be tested on their own, or when a security-critical part deserves its own review.
+   - **Merge** when one part can't be tested without the other.
+   - Small diffs come from tasks (step 2), not from small specs.
+2. **Split it into tasks** small enough for one developer run each.
+   - Tasks that touch disjoint files may run in parallel. Tasks that share files run in sequence.
+   - Cross-stack features split at the OpenAPI contract: the contract change lands first.
+3. **For each task:**
+   1. Create a branch (`<milestone>/<task>`) and a worktree for it.
+   2. **Pick the developer's model per task:** smaller models for mechanical work, the strongest for security-critical code (auth, PKI, vault, mTLS, agent-facing handlers).
+   3. Dispatch the `developer` agent with the spec path, the AC numbers in scope, and the branch.
+4. **When the developer reports:**
+   1. **Run `task check` yourself.** Don't trust the report alone.
+   2. Read the report for assumptions, disputes, dependencies and lint suppressions. Settle what you can; take product questions to the user.
+5. **Review:** dispatch `security-reviewer`, `spec-reviewer` and `quality-reviewer` **in parallel**, in `full review` mode, each with the spec, the diff against `main`, and nothing else.
+   - **Never pass on the developer's report** or summary.
+   - **Never tell reviewers the round cap or their round number.**
+6. **Fix loop:**
+   1. **Answer questions first,** from the spec and architecture, or by asking the user. Each answer turns a question into a blocking finding, a warning, or nothing; record spec gaps it reveals in the spec.
+   2. Send **blocking findings and warnings** to a developer. Exceptions are recorded in the friction log:
+      - warnings whose fix needs a product decision: accept them for now and raise them with the user;
+      - `pre-existing` warnings: log them, don't fix them in this task.
+   3. Then dispatch **all three reviewers** in `verification` mode, each with its own previous findings (possibly none) plus **the diff of the fixes only**. A reviewer that came back clean still checks the fix lines, because one reviewer's fixes can break another's domain (e.g. a quality fix that introduces a security problem).
+   4. **Disputed findings:** you rule on them with the evidence, or escalate to the user. Record the ruling.
+   5. **Cap: a full review plus 3 verification rounds (4 rounds).** Blocking findings (and unresolved warnings) still open at the cap go to the user, with the disagreement summarized. **Never waive them yourself.**
+7. **Merge:** when no blocking findings remain, every warning is fixed or accepted, no question is open, and `task check` is green on the branch rebased onto `main`, squash-merge with a message citing the spec and ACs.
+8. **When the spec is complete:** run the **spec review** with the user (see [friction-log.md](friction-log.md)).
+
+## Friction log
+
+- **Log as it happens:**
+  - agent mistakes;
+  - things the gates missed;
+  - recurring findings;
+  - user corrections;
+  - `late` reviewer findings (a reviewer miss);
+  - the number of rounds each review took.
+- **Triage each entry:** lesson now, tooling, or review later.
+- **A lesson now** goes into `CLAUDE.md` immediately (within its 100-line budget), and **you tell the user in the same turn.**
+- **Accepted warnings** (needing a product decision) and `pre-existing` warnings go into the log, and are raised at the spec review if not sooner.
+
+## Guardrails
+
+- **The homelab is read-only.** Never act on any machine, DNS record or firewall rule without the user's explicit approval for that specific action.
+- **Ask the user before pushing anything.**

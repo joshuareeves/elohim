@@ -1,0 +1,73 @@
+# Security review checklist
+
+> **Audience:** the security reviewer (enforce it) and developer agents (follow it).
+> It applies the threat model in [ARCHITECTURE.md](../ARCHITECTURE.md) §5 and the security design in §9, alongside the OWASP Top 10.
+>
+> **Severity:** every item is **blocking**.
+>
+> This is a starting point. Add to it as features land.
+
+## Untrusted input
+
+**All agent data is hostile, regardless of zone (§5).** That covers metrics, names, labels, logs, module output and errors. So is API input, and anything decoded from JSON, YAML or files.
+
+- **Validated at the boundary:** type, length, character set and range. Validation sits in the hub's agent-facing and API-facing layers, not scattered through the code.
+- **Never interpreted as instructions:** agent data never selects a code path that acts on *another* machine, and never becomes a command, query or template.
+- **Rendered safely:**
+  - Vue templates only. **No `v-html`**, and no `innerHTML`/`outerHTML`.
+  - No building HTML strings.
+  - Terminal output (xterm.js) is the one sanctioned raw channel, and it never feeds back into the DOM.
+
+## Injection
+
+**Values are never built into executable strings.**
+
+| Context | Required |
+|---|---|
+| SQL | Parameterized queries only. No `fmt.Sprintf` into SQL, including `ORDER BY`/column names: allowlist those. |
+| Shell / processes | `exec.Command(name, args...)` with an argument list. **Never** `sh -c` with interpolated values. |
+| HTML | `html/template` (auto-escaping) in Go; Vue templates in the UI. |
+| File paths | `filepath.Join` plus a containment check (resolved path must stay under its root), for any path that includes input. |
+| sshd / Caddy / systemd config | Generated from typed structures with values validated or escaped for that format. No string templates of untrusted values. |
+| Logs | Untrusted values are logged as structured fields, never formatted into the message (prevents log injection). |
+
+## Authority
+
+- **Agents only speak for themselves (§5).**
+  - Identity comes from the mTLS certificate, never from a field in the message.
+  - A message about any machine other than the sender is rejected.
+- **The agent → hub direction is report-only.** No agent message can trigger a hub action on another machine, a signing, or a secret release.
+- **Every API endpoint checks a permission** (§9.1), not just "is logged in". Sensitive actions require step-up re-authentication.
+- **Secrets go only to the agent that owns them** (e.g. a module's API key), and never to DMZ hosts beyond their own certificates.
+
+## Secrets and keys
+
+- **Never in logs, errors, API responses, URLs, or the audit log body.** Redact them.
+- **The DNS provider credential never leaves the hub.**
+- **Keys are generated with `crypto/rand`.** No `math/rand` anywhere near security.
+- **Comparisons of tokens, MACs and hashes use `subtle.ConstantTimeCompare`.**
+- **No hardcoded credentials, keys or test secrets in code.** Gitleaks enforces this.
+
+## Cryptography
+
+- **Use vetted libraries only:** the Go standard library, `x/crypto`, `go-webauthn`, `lego`. No hand-rolled crypto, and no novel constructions.
+- **TLS 1.3 only on hub ↔ agent, with `X25519MLKEM768` required** (§9.6).
+- **No `InsecureSkipVerify`** outside tests.
+- **SSH:** agent forwarding is never enabled. Certificates are limited to the role's principals and a short lifetime.
+- **Algorithms aren't hardcoded where §9.6 requires agility** (CA algorithms).
+
+## Web
+
+- **Cookies:** `Secure`, `HttpOnly`, `SameSite=Strict`.
+- **CSRF protection** on every state-changing request.
+- **A strict CSP** (`default-src 'self'`, no inline scripts).
+- **Security headers** are set (HSTS once TLS is confirmed, `X-Content-Type-Options`, frame-ancestors).
+- **Pre-authentication endpoints** (login, setup, agent enrollment) are rate-limited. They return uniform errors (no user enumeration) and cap request sizes.
+- **Request bodies are size-limited everywhere** (`http.MaxBytesReader`).
+
+## Audit
+
+**Every security-relevant action writes an audit entry:** logins and failures, step-ups, role changes, signings, secret reads, enablement changes, CA rotation, TLS changes.
+
+- Each entry records the actor, target, outcome and time.
+- No code path performs these actions without auditing them.

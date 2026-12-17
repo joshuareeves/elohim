@@ -1,0 +1,63 @@
+# Linters backing docs/standards/quality.md and security.md. The reviewer
+# still checks every rule; these catch the mechanical cases.
+version: "2"
+
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - bodyclose
+    - contextcheck
+    - depguard
+    - errorlint
+    - gocritic
+    - gosec
+    - noctx
+    - prealloc
+    - revive
+    - rowserrcheck
+    - sqlclosecheck
+    - varnamelen
+  settings:
+    varnamelen:
+      # quality.md §1: descriptive names everywhere, including receivers,
+      # loop variables and returns. Only these short names are allowed.
+      min-name-length: 3
+      check-receiver: true
+      check-return: true
+      check-type-param: true
+      ignore-names:
+        - id
+        - ctx
+    revive:
+      rules:
+        - name: exported # quality.md §2: doc comments on exported names
+        - name: package-comments
+    depguard:
+      rules:
+        banned-packages:
+          deny:
+            - pkg: github.com/samber/lo
+              desc: LINQ-style helpers are banned (quality.md §3)
+        extensions-use-sdk-only:
+          files:
+            - "**/extensions/**"
+          deny:
+            - pkg: elohim/internal
+              desc: extensions may import only elohim/sdk (ARCHITECTURE.md §8)
+        sdk-stands-alone:
+          files:
+            - "**/sdk/**"
+          deny:
+            - pkg: elohim/internal
+              desc: the SDK must not depend on internals (ARCHITECTURE.md §8)
+            - pkg: elohim/extensions
+              desc: the SDK must not depend on extensions (ARCHITECTURE.md §8)
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - elohim

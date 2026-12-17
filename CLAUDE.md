@@ -1,0 +1,59 @@
+# Elohim
+
+A single-pane-of-glass monitoring and management app for home-lab servers. It's a Go hub, an agent on each machine, and a Vue UI.
+
+> **Keep this file lean.** It holds behavior and pointers, not project documentation or code details.
+> A line belongs here only if it applies to most tasks, prevents an observed or known mistake, and no tool can enforce it. Everything else goes in `docs/`.
+> **Budget: 100 lines** (enforced by `task check`). New lessons come through [docs/process/friction-log.md](docs/process/friction-log.md).
+
+## How to work
+
+**Think before coding.**
+- State your assumptions.
+- If the request allows several interpretations, name them and pick one deliberately.
+- If something is unclear and you can't ask, choose the most conservative reading and **flag it in your report**. Don't guess silently.
+- Push back, with reasons, when a simpler approach exists.
+
+**Simplicity first.**
+- Write the minimum code that meets the spec.
+- No speculative features, no abstractions for single-use code, no configurability nobody asked for, no handling of impossible states.
+- If it feels overbuilt, it is.
+
+**Surgical changes.**
+- Touch only what the task needs.
+- Don't "improve" adjacent code, comments or formatting.
+- Remove only what your own change orphaned. Mention other dead code in your report instead of deleting it.
+- Every changed line should trace back to the task.
+
+**Goal-driven.**
+- Turn the task into checks that can be verified: each acceptance criterion gets a test that fails without the change.
+- Work until those checks and `task check` pass.
+
+## Where things are
+
+| Need | Read |
+|---|---|
+| Design, decisions, scope | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (only the sections your task touches) |
+| UI look and behavior | [docs/design/ui-style-guide.md](docs/design/ui-style-guide.md) |
+| Code standards (blocking) | [docs/standards/quality.md](docs/standards/quality.md) |
+| Security checklist (blocking) | [docs/standards/security.md](docs/standards/security.md) |
+| What to build | the spec you were given, in `docs/specs/` |
+| Orchestrating work (main session only) | [docs/process/orchestration.md](docs/process/orchestration.md) |
+
+## Done means
+
+- **`task check` is green.** Run it yourself; never claim success without it.
+- Every acceptance criterion is implemented and covered by a test.
+- Your report says what changed, which test covers which criterion, your assumptions, and anything left undone.
+
+## Never
+
+- **Act on real machines.** `../elohim-homelab/homelab.md` (private companion repo, cloned beside this one) describes production hosts: read it, don't act on it. Tests use containers and fixtures only.
+- Skip or weaken gates: no `--no-verify`, no disabled tests, and no `//nolint` or ESLint disables without a comment explaining why (reported to the orchestrator).
+- Add a dependency without stating why in your report.
+- Edit this file, `docs/standards/`, specs or agent definitions unless that is your task. Propose changes in your report. Exception: keep the table in **Where things are** current when you add, move or rename docs.
+- Push to a remote.
+
+## Lessons
+
+*(Corrections for mistakes actually observed. Each one cites its friction-log entry. Empty until development starts.)*

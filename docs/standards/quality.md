@@ -1,0 +1,213 @@
+# Code quality standard
+
+> **Audience:** developer agents (follow it) and the quality reviewer (enforce it).
+> These are the project owner's review rules. Where they conflict with common Go or TypeScript convention, **these rules win**, except where the language or the formatter makes something impossible (see "Decided by the language").
+>
+> **Severity:** every rule here is a **blocking** finding unless marked *(warning)*.
+
+Many rules are also enforced by tooling (see the last section). The reviewer still checks them, because linters miss cases.
+
+---
+
+## 1. Names: code documents itself
+
+**Descriptive names everywhere.** A reader should know what a name holds without reading its assignment.
+
+- **No single-letter or throwaway names**, including loop variables. The loop variable names what's being iterated.
+  ```go
+  // No
+  for i := 0; i < len(hosts); i++ { ... }
+  for _, h := range hosts { ... }
+  // Yes
+  for _, host := range hosts { ... }
+  for attempt := 1; attempt <= maxAttempts; attempt++ { ... }
+  for hostIndex, host := range hosts { ... } // when the index is actually used
+  ```
+- **No abbreviations**, except this allowlist:
+  - `id`;
+  - `ctx`, **only** for the generic incoming "caller's context" parameter that a function receives and passes on (accepted like `args` in a C# `Main`);
+  - `config` (universally understood);
+  - standard initialisms, written in Go's all-caps style: `URL`, `HTTP`, `IP`, `TLS`, `DNS`, `SSH`, `CA`, `API`, `JSON`, `ID` (e.g. `hubURL`, `agentID`).
+
+  Anything else is spelled out: `certificate`, not `cert`; `request`/`response`, not `req`/`resp`; `transaction`, not `tx`; `index`, not `idx`.
+- **Booleans are named as the answer to the question they check:** `found`, `exists`, `isCertificate`, `hasPendingUpdates`, `canRetry`, `channelOpen`. **Go's conventional `ok` is not used.**
+  ```go
+  // No
+  machine, ok := machinesByName[hostname]
+  // Yes
+  machine, found := machinesByName[hostname]
+  certificate, isCertificate := value.(*Certificate)
+  update, channelOpen := <-updates
+  ```
+- **Errors are named after what failed:** `openError`, `enrollError`, `parseError`. **Not `err`** (and never `error`, which would hide Go's built-in type).
+  ```go
+  if enrollError := agent.Enroll(token); enrollError != nil {
+      return fmt.Errorf("enrolling %s: %w", hostname, enrollError)
+  }
+  ```
+- **Contexts that a function creates are named after what they scope:** `timeoutContext`, `shutdownContext`, `requestContext`. Never `context`, which would hide the package. Only the passed-through parameter is `ctx`.
+- **Indexes say what they index** when there's more than one loop or the meaning isn't obvious: `hostIndex`, `outletIndex`. A lone, obvious loop may use `index`.
+  - **Prefer ranging over values, which needs no index at all:** `for _, value := range values { total += value }`.
+  - **No hand-maintained counters beside a `range` loop.** `range` already yields the index: `for hostIndex, host := range hosts`.
+  - **Fallback:** when no good name for what's being indexed exists, name the variable after **what the loop is doing**: `for addLoop := range len(values)`.
+  - **Labels** (for `break`/`continue` across nested loops) are always named after what the loop does: `scanHosts:`.
+- **Method receivers are named after their type, in full:** `func (hub *Hub)`, `func (store *MetricsStore)`. This deliberately overrides Go's one-or-two-letter receiver convention.
+- **No warts:**
+  - no type in the name (`machinesList`, `nameStr`, `pAgent`);
+  - no accessibility markers (`_private`, `m_field`). Go encodes visibility in capitalization;
+  - no `I` prefix on interfaces and no `Impl` suffix on implementations.
+- **No package stutter** (Go): `agent.Config`, not `agent.AgentConfig`.
+- **Readability beats convention.** When a convention makes code harder to read, break it and say why in the review.
+
+## 2. Comments explain why
+
+- **Never restate what the code does.**
+  ```go
+  // No
+  next := current + 1 // add one to current
+  // Yes
+  next := current + 1 // the UPS API numbers outlets from 1
+  ```
+- **Inline comments are for reasoning:** a non-obvious constraint, an external quirk, a rejected alternative, a security consideration.
+- **Doc comments** (on every exported Go name; TSDoc on exported TypeScript) state the **contract and when to use it**:
+  - what it does, in terms of the caller's goal;
+  - **when to call it rather than the obvious alternative**;
+  - inputs that matter, errors returned, side effects, concurrency safety.
+
+  A doc comment that only rephrases the function's name as a sentence fails review.
+  ```go
+  // No
+  // RenewCertificate renews the certificate.
+
+  // Yes
+  // RenewCertificate requests a new agent certificate over the live connection,
+  // keeping the agent's existing key. Call it from the renewal scheduler; for a
+  // compromised or rotated key use Reenroll instead, which generates a new key.
+  // Returns ErrAgentOffline if the agent has no live connection.
+  ```
+
+## 3. Explicit loops and algorithmic cost
+
+- **Loops are explicit in final code.** Helpers that hide iteration (`slices.Contains`, `slices.IndexFunc`, JS `.filter().map()` chains) are fine while drafting, but final code makes the cost visible.
+  - Allowed: a single, standalone helper call where the cost is obvious and it isn't inside another loop (e.g. one `slices.Sort`).
+  - **LINQ-style libraries are banned** in Go (e.g. `samber/lo`, enforced by `depguard`).
+  - Query builders that run inside the database are exempt: the "loop" happens in the database.
+- **Watch the shape of the work:**
+  - nested loops that multiply work (accidental cartesian products);
+  - several passes over the same data where one pass would do;
+  - linear lookups inside a loop where a map would make them constant-time;
+  - hidden loops (helpers) inside explicit loops.
+- **Be sensible, not clever.** Don't micro-optimize at the cost of readability. The target is "no accidental O(n²)", not hand-tuned algorithms.
+- **Preallocate when the size is known:** `make([]Machine, 0, len(rows))`.
+
+## 4. The right collection
+
+Pick the collection for how it's used:
+
+| Need | Go | TypeScript |
+|---|---|---|
+| Ordered list | slice | array |
+| Lookup by key | `map[K]V` | `Map` |
+| Membership / uniqueness | `map[T]struct{}` (set) | `Set` |
+
+- **A slice plus a contains-check before every append is a set,** written wrong. Use a map-backed set.
+- **A slice of key/value structs that gets scanned for a key is a map,** written wrong.
+- The reverse also fails review: a map where order matters, or for a tiny fixed list.
+
+## 5. Nil and null: initialize, then trust
+
+- **Collections are never nil when owned by a struct.** Initialize maps (and slices that are exposed) in the constructor.
+  - **Go maps must be initialized:** writing to a nil map panics.
+  - **Nil slices are safe** to `len`, `range` and `append`. Don't nil-check a slice before looping over it.
+- **No redundant null checks.** Before adding a check, find out whether the value can be nil. If it can't, don't check.
+- **Do check what can legitimately be nil:** optional pointers, results of lookups, values from outside the process (agent data, API input, decoded JSON).
+- **API JSON uses `[]`, never `null`, for empty collections.** The TypeScript side never null-checks an array.
+- **TypeScript:** `strict` mode is on. Don't add optional chaining or `?? []` to values the types say can't be null (`no-unnecessary-condition`).
+
+## 6. Errors are not flow control
+
+- **Never swallow an error.**
+  - Go: no `_ = doThing()` and no empty `if saveError != nil {}`. Discarding an error requires a comment stating why it's safe.
+  - TypeScript: no empty `catch`. A `catch` that deliberately ignores must say why.
+- **`panic`/`recover` (Go) and `throw` (TS) are not control flow.** Panics are for programmer bugs and impossible states only.
+- **Wrap errors with context** (Go): `fmt.Errorf("enrolling %s: %w", hostname, enrollError)`. Compare with `errors.Is`/`errors.As`, never by string.
+- **Handle an error once:** either handle it, or wrap and return it. Don't log *and* return the same error.
+
+## 7. Clean up what you acquire
+
+- **`defer` the cleanup immediately after a successful acquire,** after the error check:
+  ```go
+  file, openError := os.Open(path)
+  if openError != nil {
+      return fmt.Errorf("opening %s: %w", path, openError)
+  }
+  defer file.Close()
+  ```
+- **No `defer` inside loops.** It runs when the *function* returns. Move the loop body into its own function.
+- **Check `Close()` errors on anything written** (files, uploads). A failed close can mean lost data.
+- **HTTP response bodies are always closed.** Database rows are always closed and `rows.Err()` checked.
+- **Every goroutine has a defined way to stop** (context cancellation or a closed channel) and an owner that waits for it. Leaked goroutines fail review.
+- **Every `context.WithCancel`/`WithTimeout` has its `cancel` called** (usually `defer cancel()`).
+
+## 8. Concurrency
+
+- **`context.Context` is the cancellation token.**
+  - It's the first parameter (`ctx`) of anything that does I/O, blocks, or may run long.
+  - It's passed through, never replaced with `context.Background()` mid-chain (only at true roots: `main`, top-level schedulers, tests).
+  - Long loops check `ctx.Err()`. Blocking waits also `select` on `ctx.Done()`.
+- **Shared mutable state is protected.**
+  - Guard it with `sync.Mutex`/`sync.RWMutex`, kept next to the data it guards, with a comment naming what it protects.
+  - Or don't share: hand data between goroutines over channels.
+  - **Go maps are not safe for concurrent writes.** That's a crash, not just corruption.
+  - `sync.Map` is only for its documented cases (write-once/read-many keys, disjoint key sets). It's not a general concurrent map.
+- **Hold locks briefly.** No I/O, network calls or channel sends while holding a lock.
+- **Tests run with the race detector** (`go test -race`, in `task check`).
+
+## 9. Strings
+
+- **Use `fmt.Sprintf` when building a string from values**, for readability (Go has no interpolation). TypeScript uses template literals.
+- **Use `strings.Builder` when building in a loop.** No `+=` in loops (same as `StringBuilder` in C#).
+- **Use `strings.Join` for lists.**
+- A simple `a + b` of two strings is fine.
+- Injection (SQL, shell, HTML, paths) is a **security** finding; see [security.md](security.md).
+
+---
+
+## Decided by the language or the formatter
+
+These preferences were considered and **don't apply**, because the language or its formatter decides:
+
+| Preference | Go | TypeScript / Vue |
+|---|---|---|
+| No braces around one-line bodies | Impossible: braces are mandatory syntax | **Applied:** ESLint `curly: ["error", "multi-or-nest"]` |
+| Opening brace on its own line | Impossible: automatic semicolon insertion makes it a compile error | Same line (Prettier has no option for it, and JS-family code uses same-line braces) |
+| Ternary operator | Doesn't exist. Use `if`/`else` | Allowed, **never nested** |
+| Formatting in general | `gofmt`/`goimports`, non-negotiable | Prettier, project config |
+
+---
+
+## Enforced by tooling (part of `task check`)
+
+The reviewer still checks these rules; tooling catches the mechanical cases.
+
+**Go (`golangci-lint`):**
+
+| Linter | What it catches |
+|---|---|
+| `varnamelen` | Short names (allowlist: `id`, `ctx`) |
+| Semgrep (project rules) | Variables named `err`, `ok`, `error` or `context`; `ctx` used for anything but a context parameter |
+| `errcheck`, `errorlint` | Swallowed and mis-compared errors |
+| `bodyclose`, `sqlclosecheck`, `rowserrcheck` | Unclosed HTTP bodies and database rows |
+| `contextcheck`, `noctx` | Broken context propagation |
+| `prealloc` | Missed preallocation |
+| `revive` (`exported`) | Missing doc comments |
+| `depguard` | Banned packages (e.g. `samber/lo`); `extensions/` must not import `internal/` |
+| `gocritic`, `staticcheck`, `gosec` | General correctness and security |
+| `go vet` | Includes `lostcancel` |
+| `go test -race` | Data races |
+
+**TypeScript (ESLint, strict `typescript-eslint`):**
+- `strict` tsconfig;
+- `no-unnecessary-condition`, `no-empty`;
+- `curly: multi-or-nest`;
+- `no-nested-ternary`.

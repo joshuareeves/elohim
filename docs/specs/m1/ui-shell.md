@@ -1,0 +1,68 @@
+# Spec m1/ui-shell
+
+**Status:** Agreed · **Milestone:** M1 · **Depends on:** [m1/hub-skeleton](hub-skeleton.md) · [M1 index](README.md)
+
+The UI foundation every screen is built on: the app shell, design tokens and bundled fonts, the shared components the style guide defines, the catalog renderer with the panel types M1 needs, and the WebSocket live channel. It ends in a demo screen declared from panels, with live data from a fake source. The M1 screens themselves are [m1/host-screens](host-screens.md). M1 has no sign-in (M2), so the UI, like the API, is unauthenticated and served on localhost.
+
+## Decisions
+
+- **Split from the host screens:** together they'd be about 25–30 ACs; the shell is testable alone against a fixture screen and fake data, can start once the hub skeleton is merged, and every later module screen reuses it.
+- **Embedded SPA** served by the hub, a client of the public API only, through the generated TypeScript client ([ARCHITECTURE §12](../../ARCHITECTURE.md#12-ui)). Vue 3 (`<script setup lang="ts">`), Vite, Pinia, Vue Router, TanStack Query, Tailwind, Reka UI primitives wrapped in Elohim's own components, D3 for every chart.
+- **Every rule in the [UI style guide](../../design/ui-style-guide.md) applies:** colors and their reserved meanings, the list pattern, object pages, the type scale, spacing and neutrals. Fonts ship with the app.
+- **Screens are declared from the panel catalog** (ARCHITECTURE §8): core screens too, using internal panel types where no module needs them yet. Only the shell (and later sign-in, first-run setup and step-up) is hand-built.
+- **Live updates over WebSocket: one socket per browser tab, carrying topic subscriptions; on reconnect the UI re-subscribes and refetches over REST.** The channel only says what changed since the page loaded; anything missed while disconnected is in the REST API, so the hub keeps no replay buffer per client.
+  - **M1 topics:** machine state (up/down, enrollment progress, update state), new metric samples per machine and series as they're stored, module events per machine.
+  - **Messages are JSON with a JSON Schema** in `api/`, with generated TypeScript types; OpenAPI can't describe a WebSocket well.
+  - **Safety from the start:** the hub checks the `Origin` header (no cross-site WebSocket hijacking once M2 adds cookies), limits subscriptions per connection and message size, and disconnects a client too slow for its bounded queue.
+  - **Why one per tab:** a socket belongs to the page that opened it; sharing one across tabs needs a SharedWorker (not on Chrome for Android) or leader election between tabs, to save a few idle connections. Unlike SSE on HTTP/1.1, WebSockets don't count against the browser's six connections per host. Server-sent events were the alternative, but subscriptions would need a REST call per change.
+- **Screens are declarations, as data, in one format for core and modules:** sections, and in each a list of panels with their catalog type, options, data binding and **layout** (order and size). Core and module declarations pass the same schema check and the same renderer, so a gap in the catalog shows up in the core instead of being worked around in Vue code.
+  - **Bindings say where data comes from, not how to fetch it:** an API operation from the OpenAPI contract (parameters from the route, e.g. the machine ID), a metrics query (`core.cpu_usage_ratio`, labels, range), or a live topic. The renderer fetches through TanStack Query and the generated client; fields are picked with JSON pointers.
+  - **Module bindings are scoped** to the module's own capabilities, metrics namespace and events. Core bindings may use any API operation.
+  - **Why layout is in the declaration:** it opens the way to customizing screens, the Overview first, by changing data (files or database entries) instead of code and a build. No customization in M1.
+- **The hub serves every declaration as JSON:** core screens from defaults embedded in the hub binary, module screens from `Describe`. The UI fetches a screen from the API and renders it, so core and module screens take the same path, and customization later is a database override served instead of the embedded default (with reset to default for free).
+  - **Checking without TypeScript authoring:** the declaration format has a JSON Schema, and the UI's TypeScript types are generated from it; `task check` validates every embedded declaration against it and confirms every binding names a real OpenAPI operation or a known metric. A typo fails the build, not the page.
+
+- **UI correctness comes from checks on the rendered page,** since nobody reviews the Vue code closely. Four layers, all in `task check`:
+  - **component tests** (Vitest) for each panel type and shared component, including empty, loading, error and problem states;
+  - **end-to-end tests** (Playwright) against a real hub binary with in-process fake agents, in **Chromium and Firefox**; **WebKit** joins with the phone pass;
+  - **accessibility checks** (axe-core in those runs) on every screen: contrast, labels, roles, keyboard focus;
+  - **screenshot baselines** per panel type and screen, per browser, with fixture data; bundled fonts and pinned browsers keep them stable. The developer attaches the screenshots to their report.
+  - It matches how the user's team tests at work.
+- **Panel types M1 builds** (what the M1 screens need): public: summary strip, table (table and tile layouts), stat, chart, form (from JSON Schema), banner, code (read-only, with copy), header action; internal: host tiles, Needs attention, Hot spots, grouped temperatures.
+
+## Acceptance criteria
+
+### Shell and foundation
+
+1. The shell has the nav rail (Overview, Hosts and Settings in M1) with tooltips, expandable labels and badges, a vertical section list for pages with sections, breadcrumbs on object pages, and a not-found page for unknown routes.
+2. The style guide's tokens (neutrals, status, identity and dusty palettes, type scale, spacing, corners, elevation) are the Tailwind theme. `task check` fails on a color literal anywhere in `web/src` outside the token definitions.
+3. Roboto and Roboto Mono ship as woff2 files served by the hub, with `font-display: swap`, the fallback stacks and tabular numbers. End-to-end tests assert that no request leaves the hub's origin.
+4. The list pattern is one component: summary strip, search, filter chips, and a toolbar with paging, the table/tile toggle (where the list allows it), Sort by (tiles only) and View. Choices are remembered per list (in the browser in M1). Default order is needs-attention-first; problem rows are tinted, say their state in words and give a one-line reason; deliberately-off rows are grey and sort last.
+5. The object page pattern: a header (icon, name, state, key facts, actions), editing in place with a sticky Save/Discard bar, a prompt before leaving with unsaved changes, inline validation, banners with their fix action, confirmation dialogs, and disabled actions with the reason as a tooltip.
+
+### Declarations and renderer
+
+6. The declaration format (screens, sections, panels with type, options, binding and layout) has a JSON Schema in `api/`, and the UI's TypeScript types are generated from it. The hub serves declarations from `GET /api/v1/screens/{id}`, core screens from defaults embedded in the binary. (Module screens from `Describe` are wired up in `m1/settings-screens`, once `m1/module-sdk` exists.)
+7. `task check` validates every embedded declaration against the schema and checks that every API binding names an OpenAPI operation and every metrics binding a known core series. The hub has a validator for module declarations that does the same at runtime and rejects an invalid one whole, with the reason, instead of rendering part of it; it's tested with fixture declarations.
+8. The renderer lays out sections and panels as declared (a 12-column grid with spans), fetches through TanStack Query and the generated client, and picks fields with JSON pointers. Each panel has its own loading, empty and error states, and one failing panel doesn't break the screen.
+9. A module declaration that binds to anything outside its own capabilities, metrics namespace or events is rejected, tested with fixture declarations.
+
+### Panel types
+
+10. The M1 panel types (Decisions) exist, each with component tests for its states and a screenshot baseline. The form panel renders a JSON Schema with inline validation; the code panel is read-only with a copy button.
+11. The chart panel (D3) follows the style guide's chart rules: one series light grey, pairs mirrored around the axis, parts of a whole in grey shades, hosts in their identity colors, other categories in the dusty palette (at most five, the rest as "Other"), thresholds dashed in their status color, and direct labels at the end of each line. It draws the min/max band the metrics-store spike settles on, and shows values on hover with tabular numbers.
+
+### Live channel
+
+12. `/api/v1/live` accepts a WebSocket only from the hub's own origin (another origin is refused, tested). Clients subscribe and unsubscribe to topics, with limits on subscriptions per connection and message size, and a client that can't keep up with its bounded queue is disconnected. Messages have a JSON Schema in `api/` with generated TypeScript types.
+13. Panels bound to a live topic update in place. When the socket drops, a quiet indicator says so; the UI reconnects with backoff, subscribes again and refetches what's on screen. Tested by killing the socket and checking that values catch up.
+
+### Demo and end-to-end
+
+14. A demo screen, declared from panels and fed by a fake live source, uses every M1 panel type. Playwright runs it in Chromium and Firefox: it renders, axe-core reports no violations, and the screenshots match their per-browser baselines.
+
+## Out of scope
+
+- The M1 screens themselves ([m1/host-screens](host-screens.md), [m1/settings-screens](settings-screens.md)), and wiring real producers to the live topics.
+- The command palette, phone layouts and WebKit (the phone pass), a light theme, and customizing screens.
+- Sign-in and per-user preferences (M2).

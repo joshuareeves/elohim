@@ -1,0 +1,4 @@
+# Normalize all text files to LF, in the repo and in working copies,
+# regardless of the local core.autocrlf setting. Elohim builds and runs
+# on Linux; CRLF breaks shell scripts and container files.
+* text=auto eol=lf

@@ -1,0 +1,51 @@
+# --- Build output ---
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+coverage.*
+.task/
+
+# --- Go ---
+go.work
+go.work.sum
+
+# --- Frontend (web/) ---
+node_modules/
+web/dist/
+.vite/
+*.tsbuildinfo
+
+# --- Secrets and keys: never commit ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# --- Local data (SQLite databases, WAL files) ---
+/data/
+*.db
+*.sqlite
+*.sqlite3
+*-wal
+*-shm
+
+# --- Logs ---
+*.log
+
+# --- Editors and IDEs ---
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+
+# --- OS clutter ---
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Claude Code: personal settings (agents and shared settings are committed) ---
+.claude/settings.local.json
