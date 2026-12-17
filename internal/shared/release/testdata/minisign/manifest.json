@@ -1,0 +1,44 @@
+{
+  "formatVersion": 1,
+  "version": "0.0.1-fixture",
+  "artifacts": [
+    {
+      "component": "agent",
+      "kind": "binary",
+      "os": "linux",
+      "architecture": "amd64",
+      "fileName": "elohim-agent-linux-amd64",
+      "sha256": "c1b07e8c194a034077915b1d716bab375f318c07090ecef6134ba133f6fc9847",
+      "agentProtocolMajor": 1
+    },
+    {
+      "component": "agent",
+      "kind": "binary",
+      "os": "linux",
+      "architecture": "arm64",
+      "fileName": "elohim-agent-linux-arm64",
+      "sha256": "368c938b44845e00475cfdd2736ae932b583d7a01dde741ef58c97540a79b64b",
+      "agentProtocolMajor": 1
+    },
+    {
+      "component": "agent",
+      "kind": "binary",
+      "os": "windows",
+      "architecture": "amd64",
+      "fileName": "elohim-agent-windows-amd64.exe",
+      "sha256": "d2c4debba8b5284da25c0ae54910f4faeee3b22e0835e8c56606d79b32746461",
+      "agentProtocolMajor": 1
+    },
+    {
+      "component": "agent",
+      "kind": "image",
+      "digest": "sha256:afc6f485b4adaa50e7deacb132e60a8db45e22d23d75aaf14ffceb9b5105bc1e",
+      "agentProtocolMajor": 1
+    },
+    {
+      "component": "hub",
+      "kind": "image",
+      "digest": "sha256:4c70773068a908843c14d66d852d2bb69ce88593a6d749db472c778d3728c3ec"
+    }
+  ]
+}
