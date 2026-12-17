@@ -50,6 +50,7 @@ Signed releases: CI signs a release manifest, and the hub imports and verifies i
   - **Agent image repository:** an explicit registry host (optional port, so `localhost:5000` works), lower-case path components per the OCI distribution name grammar, no tag or digest. Checked by our own pattern; no dependency.
   - **Storage:** a table keyed by release version, holding manifest bytes, signature bytes, key ID and fetch time; older versions' rows are kept. The stored copy is verified before the hub serves, and the fetch loop runs in the background and stops with the hub. `GET /api/v1/release` also returns when a verified release was fetched (for `m1/settings-screens`).
   - **Audit deduplication** is in memory, keyed on the failure reason, so a restart may write one more entry. A stored copy that fails verification is audited, marked as stored. Re-verifying the stored copy at start writes no import entry. A response over its size cap is a parsing failure; HTTP status and transport errors are network errors.
+  - **A settings change wakes the fetcher** (ruled by the owner): changing the release files URL starts an attempt at once and resets the backoff, so a hub started before the setting was made doesn't wait up to an hour. An internal signal, not an API.
   - **Defaults:** backoff doubles from 10 s to 1 h with ±20% jitter; 30 s timeout per file; at most 10 redirects, each HTTPS; the HTTP client is injected for tests; production uses the system roots and proxy variables. Artifact entries in the API carry only AC 10's fields.
 
 ## Acceptance criteria
