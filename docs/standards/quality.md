@@ -195,7 +195,7 @@ The reviewer still checks these rules; tooling catches the mechanical cases.
 | Linter | What it catches |
 |---|---|
 | `varnamelen` | Short names (allowlist: `id`, `ctx`) |
-| Semgrep (project rules) | Variables named `err`, `ok`, `error` or `context`; `ctx` used for anything but a context parameter |
+| Semgrep (project rules) | Variables named `err`, `ok`, `error` or `context`; `ctx` used for anything but a context parameter; abbreviations (a word list in `.semgrep/naming.yml`) in declared Go identifiers, except named results and interface or function-type parameters, which review still checks |
 | `errcheck`, `errorlint` | Swallowed and mis-compared errors |
 | `bodyclose`, `sqlclosecheck`, `rowserrcheck` | Unclosed HTTP bodies and database rows |
 | `contextcheck`, `noctx` | Broken context propagation |
