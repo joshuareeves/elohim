@@ -73,7 +73,7 @@ Review entries:
 - **What happened:** round 2: security and spec clean; quality 1 blocking left (`chmodError` renamed in code but not in two tests). Round 3: the developer swept for syscall-style abbreviations (`statError`, a `stdout` field) and, on a ruling, `info`; all three reviewers clean. Total: a full review plus 3 verification rounds, at the cap with nothing open. The orchestrator fixed two comment lines the rename had garbled.
 - **Impact:** of 4 fix rounds, 2 were for abbreviations alone.
 - **Triage:** tooling
-- **Action:** proposed: a Semgrep rule that rejects common abbreviations in Go identifiers (`args`, `info`, `stat`, `chmod`, `mkdir`, `stdout`, `cfg`, `req`, `resp`, `tmp`, `idx`, …) so they fail `task check` instead of review. Not yet built.
+- **Action:** a Semgrep rule (`elohim-no-abbreviations`) now rejects common abbreviations in Go identifiers, so they fail `task check` instead of review. Not covered: named results, interface and function-type parameter names, TypeScript.
 
 ### 2026-12-17: Review: m1/hub-skeleton
 - **Went well:** all 19 ACs implemented and tested; the security review closed DNS rebinding, cross-site requests and loose data-directory modes in the foundation every later spec builds on; no disputed findings.
