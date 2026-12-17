@@ -1,0 +1,661 @@
+// Package live is the hub's live channel: the WebSocket at /api/v1/live over
+// which the UI learns what changed since it loaded a page
+// (docs/specs/m1/ui-shell.md). A client subscribes to topics; the parts of
+// the hub where things change publish to them. There's no replay: a client
+// that reconnects subscribes again and refetches over the REST API. The
+// messages are api/live.schema.json. Start from NewChannel.
+package live
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"runtime/debug"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/santhosh-tekuri/jsonschema/v6"
+
+	"elohim/api"
+	"elohim/internal/hub/strictjson"
+)
+
+const (
+	// maxConnections caps the live connections served at once. Each open
+	// page holds one, and a home lab has a handful of people.
+	maxConnections = 256
+	// maxSubscriptions caps the topics one connection holds. A host page
+	// with every chart's detail open follows about 80 series; the Overview
+	// a few topics per host.
+	maxSubscriptions = 256
+	// maxClientMessageSize caps a client's message, in bytes. A subscribe
+	// with the longest topic the schema allows is under 400.
+	maxClientMessageSize = 4 << 10
+	// outboxCapacity is how many messages wait for a slow client before it's
+	// disconnected. A metrics batch publishes one event per series, so a
+	// host page may get about 80 at once.
+	outboxCapacity = 256
+	// writeTimeout bounds sending one message, so a client that stops
+	// reading can't hold its connection open forever.
+	writeTimeout = 10 * time.Second
+	// pingInterval is how often the hub pings each connection. A ping not
+	// answered within pingTimeout ends the connection, so a peer that's
+	// gone without closing (a sleeping laptop, a dropped network) doesn't
+	// hold its slot.
+	pingInterval = 30 * time.Second
+	pingTimeout  = pingInterval
+)
+
+// liveSchemaURL names live.schema.json inside the schema compiler; it appears
+// in schema errors, and is never fetched.
+const liveSchemaURL = "urn:elohim:api:live.schema.json"
+
+// TopicKind is one of the M1 topic kinds, as live.schema.json spells them.
+type TopicKind string
+
+// The M1 topic kinds, each per machine.
+const (
+	// MachineState is a machine's state: up or down, enrollment progress,
+	// update state.
+	MachineState TopicKind = "machineState"
+	// MetricSamples are new samples of one series of a machine, as they're
+	// stored. Topic.Series names the series.
+	MetricSamples TopicKind = "metricSamples"
+	// ModuleEvents are the events of the modules on a machine.
+	ModuleEvents TopicKind = "moduleEvents"
+)
+
+// Topic is what a subscription follows. Topics are compared whole, so a
+// publisher must fill in exactly the fields its kind has: Series only for
+// MetricSamples (as namespace.name, such as core.cpu_usage_ratio).
+type Topic struct {
+	Kind      TopicKind `json:"kind"`
+	MachineID string    `json:"machineId"`
+	Series    string    `json:"series,omitempty"`
+}
+
+// Message types, as live.schema.json spells them.
+const (
+	subscribeType    = "subscribe"
+	unsubscribeType  = "unsubscribe"
+	subscribedType   = "subscribed"
+	unsubscribedType = "unsubscribed"
+	refusedType      = "refused"
+	eventType        = "event"
+)
+
+// Why the hub refuses a subscribe or unsubscribe.
+const (
+	unknownTopicRefusal = "The hub serves no such topic: it doesn't match the live channel's Topic schema."
+)
+
+// closeReason is why the hub ends a connection: the close code and text the
+// client receives. It's an error so it can be the cause a connection's
+// context is cancelled with, alone or wrapped with what led to it.
+type closeReason struct {
+	status websocket.StatusCode
+	text   string
+}
+
+func (reason *closeReason) Error() string {
+	return reason.text
+}
+
+// Why the hub ends a connection. Each text fits the 123 bytes a close
+// message allows.
+var (
+	tooSlowReason        = &closeReason{websocket.StatusPolicyViolation, "Too slow: this connection's queue of events is full."}
+	invalidMessageReason = &closeReason{websocket.StatusPolicyViolation, "A message doesn't match the live channel's schema."}
+	binaryMessageReason  = &closeReason{websocket.StatusUnsupportedData, "Messages are JSON text, not binary."}
+	shuttingDownReason   = &closeReason{websocket.StatusGoingAway, "The hub is shutting down."}
+	internalErrorReason  = &closeReason{websocket.StatusInternalError, "The hub hit an internal error."}
+)
+
+// Channel is the live channel: its clients, what each subscribes to, and
+// the publish point the rest of the hub sends changes through. It's safe for
+// concurrent use. The hub creates one, serves it at /api/v1/live, and closes
+// it at shutdown.
+type Channel struct {
+	logger         *slog.Logger
+	envelopeSchema *jsonschema.Schema
+	topicSchema    *jsonschema.Schema
+	// maxConnections, pingInterval and pingTimeout are the package
+	// constants; tests lower them.
+	maxConnections int
+	pingInterval   time.Duration
+	pingTimeout    time.Duration
+	// closing is closed by Close, which ends every connection.
+	closing chan struct{}
+	// abandoning is closed when Close's context ends, which drops the
+	// connections still closing without waiting for their peers.
+	abandoning     chan struct{}
+	abandoningOnce sync.Once
+	// connections counts the connections being served, for Close to wait on.
+	connections sync.WaitGroup
+
+	// mutex guards subscribers, connectionCount, closed, and every client's
+	// topics.
+	mutex sync.Mutex
+	// subscribers holds each topic's subscribed clients.
+	subscribers map[Topic]map[*subscriber]struct{}
+	// connectionCount is how many connections are being served.
+	connectionCount int
+	// closed is set by Close: no connection is accepted after it.
+	closed bool
+}
+
+// subscriber is one connected client's subscription state.
+type subscriber struct {
+	// outbox holds the messages waiting to be written, in order. It's never
+	// closed: the writer stops when the connection's context ends.
+	outbox chan []byte
+	// topics are the client's subscriptions, guarded by Channel.mutex.
+	topics map[Topic]struct{}
+	// disconnect ends the connection, with the reason as its cause.
+	disconnect context.CancelCauseFunc
+}
+
+// NewChannel returns a live channel with no clients. The caller closes it
+// when the hub stops. An error means the embedded message schema is broken,
+// which task check catches first.
+func NewChannel(logger *slog.Logger) (*Channel, error) {
+	document, parseError := strictjson.Parse(api.LiveSchema())
+	if parseError != nil {
+		return nil, fmt.Errorf("decoding the live channel schema: %w", parseError)
+	}
+	compiler := jsonschema.NewCompiler()
+	if addError := compiler.AddResource(liveSchemaURL, document); addError != nil {
+		return nil, fmt.Errorf("loading the live channel schema: %w", addError)
+	}
+	envelopeSchema, compileError := compiler.Compile(liveSchemaURL + "#/$defs/ClientMessageEnvelope")
+	if compileError != nil {
+		return nil, fmt.Errorf("compiling the live channel schema's message envelope: %w", compileError)
+	}
+	topicSchema, compileTopicError := compiler.Compile(liveSchemaURL + "#/$defs/Topic")
+	if compileTopicError != nil {
+		return nil, fmt.Errorf("compiling the live channel schema's topic: %w", compileTopicError)
+	}
+	return &Channel{
+		logger:         logger,
+		envelopeSchema: envelopeSchema,
+		topicSchema:    topicSchema,
+		maxConnections: maxConnections,
+		pingInterval:   pingInterval,
+		pingTimeout:    pingTimeout,
+		closing:        make(chan struct{}),
+		abandoning:     make(chan struct{}),
+		subscribers:    map[Topic]map[*subscriber]struct{}{},
+	}, nil
+}
+
+// Publish sends data, as an event on topic, to every client subscribed to
+// it. It's the live channel's one way in: the parts of the hub that change
+// machine state, store metric samples or forward module events call it as
+// they do. It never blocks on a client: one whose queue is full is
+// disconnected as too slow, and the others still get the event.
+//
+// data must encode as a JSON object, whose fields the topic kind's spec
+// defines. Publish returns an error, and sends nothing, if it doesn't.
+func (channel *Channel) Publish(topic Topic, data any) error {
+	encodedData, marshalError := json.Marshal(data)
+	if marshalError != nil {
+		return fmt.Errorf("encoding %s event data: %w", topic.Kind, marshalError)
+	}
+	if !bytes.HasPrefix(encodedData, []byte("{")) {
+		return fmt.Errorf("%s event data must encode as a JSON object, not %.20s", topic.Kind, encodedData)
+	}
+	message := encode(eventMessage{Type: eventType, Topic: topic, Data: encodedData})
+
+	// Sends happen outside the lock; a client that unsubscribes meanwhile
+	// may still get this event (live.schema.json says so).
+	channel.mutex.Lock()
+	recipients := make([]*subscriber, 0, len(channel.subscribers[topic]))
+	for recipient := range channel.subscribers[topic] {
+		recipients = append(recipients, recipient)
+	}
+	channel.mutex.Unlock()
+	for _, recipient := range recipients {
+		recipient.send(message)
+	}
+	return nil
+}
+
+// Serve takes over request's connection as a live-channel WebSocket and
+// serves it until the client leaves, is disconnected, or the channel closes.
+// It returns only then. The caller checks the request's Origin first; Serve
+// checks the WebSocket handshake, and writes a plain HTTP error for one it
+// refuses: 503 once the channel is closed or while it serves
+// maxConnections connections.
+func (channel *Channel) Serve(writer http.ResponseWriter, request *http.Request) {
+	if !channel.admit() {
+		http.Error(writer, "The live channel isn't taking connections now.", http.StatusServiceUnavailable)
+		return
+	}
+	defer channel.release()
+
+	// With no options, the library checks the Origin too (it must name the
+	// request's own host), behind the caller's check.
+	takeover := &takeoverWriter{ResponseWriter: writer}
+	connection, acceptError := websocket.Accept(takeover, request, nil)
+	if acceptError != nil {
+		// Accept has already answered the request.
+		channel.logger.Info("refused a live channel handshake", "error", acceptError)
+		return
+	}
+	connection.SetReadLimit(maxClientMessageSize)
+	channel.serveConnection(request.Context(), connection, takeover.taken)
+}
+
+// admit counts a new connection in, and reports whether it may be served:
+// the channel is open and below its connection limit. A connection admitted
+// is released when it ends.
+func (channel *Channel) admit() bool {
+	channel.mutex.Lock()
+	defer channel.mutex.Unlock()
+	if channel.closed || channel.connectionCount >= channel.maxConnections {
+		return false
+	}
+	channel.connectionCount++
+	channel.connections.Add(1)
+	return true
+}
+
+// release counts an admitted connection out.
+func (channel *Channel) release() {
+	channel.mutex.Lock()
+	channel.connectionCount--
+	channel.mutex.Unlock()
+	channel.connections.Done()
+}
+
+// Close disconnects every client, telling each the hub is going away, and
+// waits for their connections to end. A peer that doesn't answer the close
+// can hold its connection for the close handshake's few seconds; when ctx
+// ends, the connections still open are dropped without waiting. Call it
+// after the HTTP server has stopped taking requests: http.Server.Shutdown
+// doesn't wait for connections that were taken over. Closing again only
+// waits.
+func (channel *Channel) Close(ctx context.Context) {
+	channel.mutex.Lock()
+	if !channel.closed {
+		channel.closed = true
+		close(channel.closing)
+	}
+	channel.mutex.Unlock()
+	stopAbandoning := context.AfterFunc(ctx, func() {
+		channel.abandoningOnce.Do(func() { close(channel.abandoning) })
+	})
+	defer stopAbandoning()
+	channel.connections.Wait()
+}
+
+// serveConnection runs one connection: a goroutine reads the client's
+// messages and another pings it, while this one writes the client's queue,
+// until any of them ends the connection, or ctx (the request's) ends, or the
+// channel closes. Then it logs why, closes the connection with the reason,
+// and drops the client's subscriptions. underlying is the network
+// connection beneath connection, which Close drops when its context ends.
+func (channel *Channel) serveConnection(ctx context.Context, connection *websocket.Conn, underlying net.Conn) {
+	connectionContext, disconnect := context.WithCancelCause(ctx)
+	defer disconnect(nil)
+	client := &subscriber{
+		outbox:     make(chan []byte, outboxCapacity),
+		topics:     map[Topic]struct{}{},
+		disconnect: disconnect,
+	}
+	defer channel.unsubscribeAll(client)
+
+	// The workers all end by the time serveConnection returns: the reader
+	// and pinger once the connection is closed, the watcher once closed is.
+	closed := make(chan struct{})
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	defer close(closed)
+	workers.Go(func() {
+		channel.watchClosing(connectionContext, closed, underlying, disconnect)
+	})
+	workers.Go(func() {
+		// Reads don't end with connectionContext: cancelling a read closes
+		// the connection at once, which would cut off the close message
+		// below. Closing the connection ends the read instead.
+		readGuarded(disconnect, func() error {
+			return channel.readMessages(context.WithoutCancel(connectionContext), connection, client)
+		})
+	})
+	workers.Go(func() {
+		disconnect(channel.pingUntilDone(connectionContext, connection))
+	})
+	writeMessages(connectionContext, connection, client)
+	// Stop queueing events for the client now, not after the close
+	// handshake; the deferred call catches a subscribe read meanwhile.
+	channel.unsubscribeAll(client)
+
+	cause := context.Cause(connectionContext)
+	channel.logDisconnect(cause)
+	status, text := websocket.StatusNormalClosure, ""
+	if reason, isCloseReason := errors.AsType[*closeReason](cause); isCloseReason {
+		status, text = reason.status, reason.text
+	}
+	// The connection may already be gone (the client left, or a write was
+	// cut off); either way it's closed after this, which is all that matters.
+	_ = connection.Close(status, text)
+}
+
+// watchClosing disconnects the client when the channel closes. Then, if
+// Close's context ends before the connection has closed, it drops the
+// network connection rather than wait on the peer: the WebSocket's own
+// close can't be cut short once it has started.
+func (channel *Channel) watchClosing(ctx context.Context, closed <-chan struct{}, underlying net.Conn, disconnect context.CancelCauseFunc) {
+	select {
+	case <-channel.closing:
+		disconnect(shuttingDownReason)
+	case <-ctx.Done():
+	}
+	select {
+	case <-channel.abandoning:
+		_ = underlying.Close() // dropping it is the point; there's no one to tell
+	case <-closed:
+	}
+}
+
+// readGuarded runs read and disconnects with what it returns. A panic in
+// read, which is a bug, disconnects with internalErrorReason instead of
+// taking down the hub, carrying the panic and its stack for the log.
+func readGuarded(disconnect context.CancelCauseFunc, read func() error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			disconnect(fmt.Errorf("%w (reading panicked: %v)\n%s", internalErrorReason, recovered, debug.Stack()))
+		}
+	}()
+	disconnect(read())
+}
+
+// logDisconnect logs, once, why a connection ended. A shutdown isn't
+// logged, and a client that closed the connection itself only at debug
+// level: both are routine.
+func (channel *Channel) logDisconnect(cause error) {
+	reason, isCloseReason := errors.AsType[*closeReason](cause)
+	switch {
+	case reason == shuttingDownReason:
+	case reason == internalErrorReason:
+		channel.logger.Error("a live channel connection failed", "error", cause)
+	case isCloseReason:
+		channel.logger.Info("disconnected a live channel client", "cause", cause)
+	case isClientClose(cause):
+		channel.logger.Debug("a live channel client closed its connection", "cause", cause)
+	default:
+		channel.logger.Info("a live channel connection broke", "error", cause)
+	}
+}
+
+// isClientClose reports whether cause is the client closing the connection
+// normally, as a page does when it's left.
+func isClientClose(cause error) bool {
+	status := websocket.CloseStatus(cause)
+	return status == websocket.StatusNormalClosure || status == websocket.StatusGoingAway
+}
+
+// pingUntilDone pings the client every pingInterval until ctx ends, and
+// returns why it stopped: a ping that wasn't answered within pingTimeout,
+// or ctx's end.
+func (channel *Channel) pingUntilDone(ctx context.Context, connection *websocket.Conn) error {
+	ticker := time.NewTicker(channel.pingInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-ticker.C:
+		}
+		pingContext, cancelPing := context.WithTimeout(ctx, channel.pingTimeout)
+		pingError := connection.Ping(pingContext)
+		cancelPing()
+		if pingError != nil {
+			return fmt.Errorf("pinging a live channel client: %w", pingError)
+		}
+	}
+}
+
+// readMessages handles the client's messages until the connection ends or
+// the client breaks the protocol, and returns why it stopped.
+func (channel *Channel) readMessages(ctx context.Context, connection *websocket.Conn, client *subscriber) error {
+	for {
+		messageType, message, readError := connection.Read(ctx)
+		if readError != nil {
+			return fmt.Errorf("reading from a live channel client: %w", readError)
+		}
+		if messageType != websocket.MessageText {
+			return binaryMessageReason
+		}
+		request, parseError := channel.parseClientMessage(message)
+		if parseError != nil {
+			return fmt.Errorf("%w (%w)", invalidMessageReason, parseError)
+		}
+		channel.handle(client, request)
+	}
+}
+
+// clientMessage is a subscribe or unsubscribe message.
+type clientMessage struct {
+	Type string
+	// sentTopic is the topic as the client sent it, re-encoded.
+	sentTopic json.RawMessage
+	// isTopicValid reports whether sentTopic matches the schema's Topic, so
+	// topic holds it.
+	isTopicValid bool
+	topic        Topic
+}
+
+// parseClientMessage checks a client's message against the schema's
+// ClientMessageEnvelope, and its topic against Topic. An error means the
+// message breaks the protocol; a topic that isn't valid is only marked, to
+// be refused.
+func (channel *Channel) parseClientMessage(message []byte) (clientMessage, error) {
+	instance, parseError := strictjson.Parse(message)
+	if parseError != nil {
+		return clientMessage{}, fmt.Errorf("the message isn't valid JSON: %w", parseError)
+	}
+	if schemaError := channel.envelopeSchema.Validate(instance); schemaError != nil {
+		return clientMessage{}, fmt.Errorf("the message doesn't match the schema: %w", schemaError)
+	}
+	// The envelope schema guarantees an object with a string type and an
+	// object topic.
+	envelope, _ := instance.(map[string]any)
+	messageType, _ := envelope["type"].(string)
+	sentTopic, marshalError := json.Marshal(envelope["topic"])
+	if marshalError != nil {
+		// The topic holds only what JSON decoding produces, which encodes.
+		return clientMessage{}, fmt.Errorf("re-encoding a topic: %w", marshalError)
+	}
+	parsed := clientMessage{Type: messageType, sentTopic: sentTopic}
+	if channel.topicSchema.Validate(envelope["topic"]) != nil {
+		return parsed, nil
+	}
+	if unmarshalError := json.Unmarshal(sentTopic, &parsed.topic); unmarshalError != nil {
+		// sentTopic was just encoded from a topic that matched the schema,
+		// so this is a bug.
+		return clientMessage{}, fmt.Errorf("decoding a topic that matched the schema: %w", unmarshalError)
+	}
+	parsed.isTopicValid = true
+	return parsed, nil
+}
+
+// handle carries out a client's subscribe or unsubscribe, and answers it.
+func (channel *Channel) handle(client *subscriber, request clientMessage) {
+	if !request.isTopicValid {
+		client.send(encode(refusedMessage{Type: refusedType, Topic: request.sentTopic, Reason: unknownTopicRefusal}))
+		return
+	}
+	switch request.Type {
+	case subscribeType:
+		if !channel.subscribe(client, request.topic) {
+			client.send(encode(refusedMessage{
+				Type:   refusedType,
+				Topic:  request.topic,
+				Reason: fmt.Sprintf("This connection already holds the most subscriptions it may (%d).", maxSubscriptions),
+			}))
+			return
+		}
+		client.send(encode(acknowledgment{Type: subscribedType, Topic: request.topic}))
+	case unsubscribeType:
+		channel.unsubscribe(client, request.topic)
+		client.send(encode(acknowledgment{Type: unsubscribedType, Topic: request.topic}))
+	}
+}
+
+// subscribe adds topic to the client's subscriptions, and reports whether
+// the client holds it now: false if the client is at maxSubscriptions.
+func (channel *Channel) subscribe(client *subscriber, topic Topic) bool {
+	channel.mutex.Lock()
+	defer channel.mutex.Unlock()
+	if _, held := client.topics[topic]; held {
+		return true
+	}
+	if len(client.topics) >= maxSubscriptions {
+		return false
+	}
+	client.topics[topic] = struct{}{}
+	topicSubscribers, found := channel.subscribers[topic]
+	if !found {
+		topicSubscribers = map[*subscriber]struct{}{}
+		channel.subscribers[topic] = topicSubscribers
+	}
+	topicSubscribers[client] = struct{}{}
+	return true
+}
+
+// unsubscribe removes topic from the client's subscriptions, if it held it.
+func (channel *Channel) unsubscribe(client *subscriber, topic Topic) {
+	channel.mutex.Lock()
+	defer channel.mutex.Unlock()
+	channel.removeLocked(client, topic)
+}
+
+// unsubscribeAll removes every subscription of a client whose connection
+// has ended.
+func (channel *Channel) unsubscribeAll(client *subscriber) {
+	channel.mutex.Lock()
+	defer channel.mutex.Unlock()
+	for topic := range client.topics {
+		channel.removeLocked(client, topic)
+	}
+}
+
+// removeLocked removes one subscription. The caller holds channel.mutex.
+func (channel *Channel) removeLocked(client *subscriber, topic Topic) {
+	delete(client.topics, topic)
+	topicSubscribers := channel.subscribers[topic]
+	delete(topicSubscribers, client)
+	if len(topicSubscribers) == 0 {
+		delete(channel.subscribers, topic)
+	}
+}
+
+// send queues a message for the client without waiting. A client whose
+// queue is full can't keep up, so it's disconnected instead.
+func (subscriber *subscriber) send(message []byte) {
+	select {
+	case subscriber.outbox <- message:
+	default:
+		subscriber.disconnect(tooSlowReason)
+	}
+}
+
+// writeMessages writes the client's queued messages in order until ctx ends
+// or a write fails, which disconnects the client.
+func writeMessages(ctx context.Context, connection *websocket.Conn, client *subscriber) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case message := <-client.outbox:
+			if writeError := writeMessage(ctx, connection, message); writeError != nil {
+				client.disconnect(writeError)
+				return
+			}
+		}
+	}
+}
+
+// writeMessage writes one message within writeTimeout. A write cut off by
+// ctx or the timeout closes the connection on the spot, so the close code
+// the client gets is best-effort: a client disconnected while a write to it
+// is stuck (as a slow one's is) may see the connection drop without one.
+func writeMessage(ctx context.Context, connection *websocket.Conn, message []byte) error {
+	writeContext, cancelWrite := context.WithTimeout(ctx, writeTimeout)
+	defer cancelWrite()
+	if writeError := connection.Write(writeContext, websocket.MessageText, message); writeError != nil {
+		return fmt.Errorf("writing to a live channel client: %w", writeError)
+	}
+	return nil
+}
+
+// acknowledgment answers a subscribe ("subscribed") or unsubscribe
+// ("unsubscribed").
+type acknowledgment struct {
+	Type  string `json:"type"`
+	Topic Topic  `json:"topic"`
+}
+
+// refusedMessage answers a subscribe or unsubscribe the hub didn't carry
+// out. Topic is a Topic, or the topic as sent when it isn't one.
+type refusedMessage struct {
+	Type   string `json:"type"`
+	Topic  any    `json:"topic"`
+	Reason string `json:"reason"`
+}
+
+// eventMessage carries a change on a topic.
+type eventMessage struct {
+	Type  string          `json:"type"`
+	Topic Topic           `json:"topic"`
+	Data  json.RawMessage `json:"data"`
+}
+
+// encode marshals one of the hub's own messages. They hold only strings,
+// topics and already-encoded JSON, which always marshal.
+func encode(message any) []byte {
+	encoded, marshalError := json.Marshal(message)
+	if marshalError != nil {
+		panic(fmt.Sprintf("encoding a live channel message: %v", marshalError))
+	}
+	return encoded
+}
+
+// takeoverWriter lets websocket.Accept take over the connection, and clears
+// the read deadline http.Server's ReadTimeout left on it: a live connection
+// lasts as long as its page, and a deadline left set would cut it off
+// (docs/specs/m1/hub-skeleton.md AC 12). It keeps the connection taken.
+type takeoverWriter struct {
+	http.ResponseWriter
+	// taken is the connection taken over, once Hijack has succeeded.
+	taken net.Conn
+}
+
+// Hijack takes over the connection through the wrapped writers, and clears
+// its read deadline.
+func (writer *takeoverWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	connection, buffered, hijackError := http.NewResponseController(writer.ResponseWriter).Hijack()
+	if hijackError != nil {
+		return nil, nil, fmt.Errorf("taking over the connection: %w", hijackError)
+	}
+	if deadlineError := connection.SetReadDeadline(time.Time{}); deadlineError != nil {
+		return nil, nil, errors.Join(
+			fmt.Errorf("clearing the read deadline: %w", deadlineError),
+			connection.Close())
+	}
+	writer.taken = connection
+	return connection, buffered, nil
+}
+
+// Unwrap lets http.ResponseController reach the writers underneath.
+func (writer *takeoverWriter) Unwrap() http.ResponseWriter {
+	return writer.ResponseWriter
+}

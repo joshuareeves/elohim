@@ -1,0 +1,680 @@
+package live
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/santhosh-tekuri/jsonschema/v6"
+
+	"elohim/api"
+)
+
+// testTimeout bounds every wait on the network in these tests.
+const testTimeout = 10 * time.Second
+
+// startChannel serves a new channel over HTTP and returns it with its
+// WebSocket URL. The channel is closed, and the server stopped, when the
+// test ends.
+func startChannel(test *testing.T) (*Channel, string) {
+	test.Helper()
+	channel := newTestChannel(test, slog.New(slog.DiscardHandler))
+	return channel, serveChannel(test, channel)
+}
+
+// newTestChannel returns a new channel that logs to logger. Tests may lower
+// its limits before serving it.
+func newTestChannel(test *testing.T, logger *slog.Logger) *Channel {
+	test.Helper()
+	channel, newError := NewChannel(logger)
+	if newError != nil {
+		test.Fatal(newError)
+	}
+	return channel
+}
+
+// serveChannel serves channel over HTTP and returns its WebSocket URL. The
+// channel is closed, and the server stopped, when the test ends.
+func serveChannel(test *testing.T, channel *Channel) string {
+	test.Helper()
+	server := httptest.NewServer(http.HandlerFunc(channel.Serve))
+	test.Cleanup(server.Close)
+	// Runs before server.Close: the server doesn't wait for taken-over
+	// connections, the channel does.
+	test.Cleanup(func() {
+		closeContext, cancelClose := context.WithTimeout(context.Background(), testTimeout)
+		defer cancelClose()
+		channel.Close(closeContext)
+	})
+	return "ws" + strings.TrimPrefix(server.URL, "http")
+}
+
+// dial opens a client connection, closed when the test ends.
+func dial(test *testing.T, url string) *websocket.Conn {
+	test.Helper()
+	dialContext, cancelDial := context.WithTimeout(context.Background(), testTimeout)
+	defer cancelDial()
+	connection, response, dialError := websocket.Dial(dialContext, url, nil)
+	closeBody(test, response)
+	if dialError != nil {
+		test.Fatalf("dialing the live channel: %v", dialError)
+	}
+	test.Cleanup(func() {
+		// The test may have ended the connection already; either way it's
+		// closed after this.
+		_ = connection.CloseNow()
+	})
+	return connection
+}
+
+// closeBody closes a handshake response's body. After a successful handshake
+// the library has already taken it (it's nil), and a failed dial may have no
+// response at all.
+func closeBody(test *testing.T, response *http.Response) {
+	test.Helper()
+	if response == nil || response.Body == nil {
+		return
+	}
+	if closeError := response.Body.Close(); closeError != nil {
+		test.Error(closeError)
+	}
+}
+
+// send writes one text message.
+func send(test *testing.T, connection *websocket.Conn, message string) {
+	test.Helper()
+	writeContext, cancelWrite := context.WithTimeout(context.Background(), testTimeout)
+	defer cancelWrite()
+	if writeError := connection.Write(writeContext, websocket.MessageText, []byte(message)); writeError != nil {
+		test.Fatalf("sending %s: %v", message, writeError)
+	}
+}
+
+// serverMessageSchema is live.schema.json's ServerMessage, which every
+// message the hub sends must match.
+var serverMessageSchema = func() *jsonschema.Schema {
+	document, decodeError := jsonschema.UnmarshalJSON(bytes.NewReader(api.LiveSchema()))
+	if decodeError != nil {
+		panic(decodeError)
+	}
+	compiler := jsonschema.NewCompiler()
+	if addError := compiler.AddResource(liveSchemaURL, document); addError != nil {
+		panic(addError)
+	}
+	return compiler.MustCompile(liveSchemaURL + "#/$defs/ServerMessage")
+}()
+
+// receivedMessage is any message the hub sends. Topic stays encoded: a
+// refusal may echo a topic that isn't a Topic.
+type receivedMessage struct {
+	Type   string          `json:"type"`
+	Topic  json.RawMessage `json:"topic"`
+	Reason string          `json:"reason"`
+	Data   json.RawMessage `json:"data"`
+}
+
+// receive reads the next message, checks it against the schema, and decodes
+// it.
+func receive(test *testing.T, connection *websocket.Conn) receivedMessage {
+	test.Helper()
+	readContext, cancelRead := context.WithTimeout(context.Background(), testTimeout)
+	defer cancelRead()
+	messageType, message, readError := connection.Read(readContext)
+	if readError != nil {
+		test.Fatalf("reading from the live channel: %v", readError)
+	}
+	if messageType != websocket.MessageText {
+		test.Fatalf("got a %v message, want text", messageType)
+	}
+	instance, decodeError := jsonschema.UnmarshalJSON(bytes.NewReader(message))
+	if decodeError != nil {
+		test.Fatalf("message %s isn't JSON: %v", message, decodeError)
+	}
+	if schemaError := serverMessageSchema.Validate(instance); schemaError != nil {
+		test.Fatalf("message %s doesn't match the schema's ServerMessage: %v", message, schemaError)
+	}
+	var received receivedMessage
+	if unmarshalError := json.Unmarshal(message, &received); unmarshalError != nil {
+		test.Fatal(unmarshalError)
+	}
+	return received
+}
+
+// expect reads the next message and checks its type and topic.
+func expect(test *testing.T, connection *websocket.Conn, wantType string, wantTopic Topic) receivedMessage {
+	test.Helper()
+	received := receive(test, connection)
+	var topic Topic
+	if decodeError := json.Unmarshal(received.Topic, &topic); decodeError != nil || received.Type != wantType || topic != wantTopic {
+		test.Fatalf("got a %q message on %s, want %q on %+v", received.Type, received.Topic, wantType, wantTopic)
+	}
+	return received
+}
+
+// subscribeMessage returns a client message about topic.
+func subscribeMessage(messageType string, topic Topic) string {
+	encoded, marshalError := json.Marshal(struct {
+		Type  string `json:"type"`
+		Topic Topic  `json:"topic"`
+	}{messageType, topic})
+	if marshalError != nil {
+		panic(marshalError)
+	}
+	return string(encoded)
+}
+
+// subscribe subscribes to topic and waits for the acknowledgment.
+func subscribe(test *testing.T, connection *websocket.Conn, topic Topic) {
+	test.Helper()
+	send(test, connection, subscribeMessage(subscribeType, topic))
+	expect(test, connection, subscribedType, topic)
+}
+
+// expectClosed reads until the connection ends and checks the close code
+// the hub sent.
+func expectClosed(test *testing.T, connection *websocket.Conn, wantStatus websocket.StatusCode) {
+	test.Helper()
+	readContext, cancelRead := context.WithTimeout(context.Background(), testTimeout)
+	defer cancelRead()
+	_, _, readError := connection.Read(readContext)
+	if status := websocket.CloseStatus(readError); status != wantStatus {
+		test.Fatalf("the connection ended with %v (status %v), want close status %v", readError, status, wantStatus)
+	}
+}
+
+// subscriberCount is how many clients follow topic.
+func (channel *Channel) subscriberCount(topic Topic) int {
+	channel.mutex.Lock()
+	defer channel.mutex.Unlock()
+	return len(channel.subscribers[topic])
+}
+
+var (
+	machineOneState   = Topic{Kind: MachineState, MachineID: "machine-1"}
+	machineTwoState   = Topic{Kind: MachineState, MachineID: "machine-2"}
+	machineOneCPU     = Topic{Kind: MetricSamples, MachineID: "machine-1", Series: "core.cpu_usage_ratio"}
+	machineOneModules = Topic{Kind: ModuleEvents, MachineID: "machine-1"}
+)
+
+// AC-12: a client gets the events of the topics it subscribes to, each kind
+// of topic, and nothing else; after unsubscribing, none from that topic.
+func TestClientsGetEventsOfTheirTopicsOnly(test *testing.T) {
+	channel, url := startChannel(test)
+	connection := dial(test, url)
+
+	for _, topic := range []Topic{machineOneState, machineOneCPU, machineOneModules} {
+		subscribe(test, connection, topic)
+	}
+	if publishError := channel.Publish(machineTwoState, map[string]string{"state": "down"}); publishError != nil {
+		test.Fatal(publishError)
+	}
+	for _, topic := range []Topic{machineOneState, machineOneCPU, machineOneModules} {
+		data := map[string]string{"published": string(topic.Kind)}
+		if publishError := channel.Publish(topic, data); publishError != nil {
+			test.Fatal(publishError)
+		}
+		// The machine-2 event isn't delivered: this is the next message.
+		event := expect(test, connection, eventType, topic)
+		if want := fmt.Sprintf(`{"published":%q}`, topic.Kind); string(event.Data) != want {
+			test.Errorf("event data %s, want %s", event.Data, want)
+		}
+	}
+
+	send(test, connection, subscribeMessage(unsubscribeType, machineOneState))
+	expect(test, connection, unsubscribedType, machineOneState)
+	if channel.subscriberCount(machineOneState) != 0 {
+		test.Error("the topic still has a subscriber after unsubscribing")
+	}
+	for _, topic := range []Topic{machineOneState, machineOneCPU} {
+		if publishError := channel.Publish(topic, map[string]int{"sample": 1}); publishError != nil {
+			test.Fatal(publishError)
+		}
+	}
+	expect(test, connection, eventType, machineOneCPU)
+}
+
+// AC-12: a connection holds at most maxSubscriptions topics. One more is
+// refused with the reason, and the connection stays usable; a topic already
+// held counts once.
+func TestSubscriptionsPerConnectionAreLimited(test *testing.T) {
+	_, url := startChannel(test)
+	connection := dial(test, url)
+
+	for machineIndex := range maxSubscriptions {
+		subscribe(test, connection, Topic{Kind: MachineState, MachineID: fmt.Sprintf("machine-%d", machineIndex)})
+	}
+	extra := Topic{Kind: MachineState, MachineID: "one-too-many"}
+	send(test, connection, subscribeMessage(subscribeType, extra))
+	refusal := expect(test, connection, refusedType, extra)
+	if !strings.Contains(refusal.Reason, "256") {
+		test.Errorf("refusal reason %q doesn't give the limit", refusal.Reason)
+	}
+
+	subscribe(test, connection, Topic{Kind: MachineState, MachineID: "machine-0"})
+
+	send(test, connection, subscribeMessage(unsubscribeType, Topic{Kind: MachineState, MachineID: "machine-0"}))
+	expect(test, connection, unsubscribedType, Topic{Kind: MachineState, MachineID: "machine-0"})
+	subscribe(test, connection, extra)
+}
+
+// AC-12: a message over the size limit closes the connection.
+func TestOversizedMessagesCloseTheConnection(test *testing.T) {
+	_, url := startChannel(test)
+	connection := dial(test, url)
+
+	padded := Topic{Kind: MachineState, MachineID: strings.Repeat("a", 64)}
+	message := subscribeMessage(subscribeType, padded)
+	send(test, connection, message+strings.Repeat(" ", maxClientMessageSize-len(message)+1))
+	expectClosed(test, connection, websocket.StatusMessageTooBig)
+}
+
+// Client messages are hostile: a message that isn't a subscribe or
+// unsubscribe of some topic object closes the connection, with the reason.
+func TestInvalidMessagesCloseTheConnection(test *testing.T) {
+	cases := []struct {
+		name, message string
+	}{
+		{"not JSON", `{"type": "subscribe"`},
+		{"unknown type", `{"type": "publish", "topic": {"kind": "machineState", "machineId": "m1"}}`},
+		{"no topic", `{"type": "subscribe"}`},
+		{"a topic that isn't an object", `{"type": "subscribe", "topic": "machine-1"}`},
+		{"extra field", `{"type": "subscribe", "topic": {"kind": "machineState", "machineId": "m1"}, "replay": true}`},
+		{"trailing data", `{"type": "subscribe", "topic": {"kind": "machineState", "machineId": "m1"}} {}`},
+		{
+			// One parse is authoritative: two readers of this message would
+			// see different topics.
+			"two topic keys",
+			`{"type": "subscribe", "topic": {"kind": "machineState", "machineId": "m1"}, "topic": {"kind": "machineState", "machineId": "m2"}}`,
+		},
+		{"a name twice in the topic", `{"type": "subscribe", "topic": {"kind": "machineState", "machineId": "m1", "machineId": "m2"}}`},
+	}
+	_, url := startChannel(test)
+	for _, testCase := range cases {
+		test.Run(testCase.name, func(test *testing.T) {
+			connection := dial(test, url)
+			send(test, connection, testCase.message)
+			expectClosed(test, connection, websocket.StatusPolicyViolation)
+		})
+	}
+
+	test.Run("binary", func(test *testing.T) {
+		connection := dial(test, url)
+		writeContext, cancelWrite := context.WithTimeout(context.Background(), testTimeout)
+		defer cancelWrite()
+		message := []byte(subscribeMessage(subscribeType, machineOneState))
+		if writeError := connection.Write(writeContext, websocket.MessageBinary, message); writeError != nil {
+			test.Fatal(writeError)
+		}
+		expectClosed(test, connection, websocket.StatusUnsupportedData)
+	})
+}
+
+// AC-12: a well-formed subscribe or unsubscribe of a topic the hub doesn't
+// serve is refused, echoing the topic as sent, and the connection stays
+// usable; nothing is subscribed.
+func TestTopicsTheHubDoesntServeAreRefused(test *testing.T) {
+	topics := []struct {
+		name, topic string
+	}{
+		{"unknown topic kind", `{"kind": "everything", "machineId": "m1"}`},
+		{"series on a machine-state topic", `{"kind": "machineState", "machineId": "m1", "series": "core.uptime_seconds"}`},
+		{"no series on a samples topic", `{"kind": "metricSamples", "machineId": "m1"}`},
+		{"invalid machine ID", `{"kind": "machineState", "machineId": "../m1"}`},
+		{"machine ID of the wrong type", `{"kind": "machineState", "machineId": 7}`},
+		{"extra topic field", `{"kind": "machineState", "machineId": "m1", "replay": true}`},
+	}
+	channel, url := startChannel(test)
+	connection := dial(test, url)
+	for _, messageType := range []string{subscribeType, unsubscribeType} {
+		for _, topicCase := range topics {
+			test.Run(fmt.Sprintf("%s %s", messageType, topicCase.name), func(test *testing.T) {
+				send(test, connection, fmt.Sprintf(`{"type": %q, "topic": %s}`, messageType, topicCase.topic))
+				refusal := receive(test, connection)
+				if refusal.Type != refusedType || refusal.Reason != unknownTopicRefusal {
+					test.Fatalf("got a %q message (%q), want a refusal", refusal.Type, refusal.Reason)
+				}
+				var sent, echoed any
+				if decodeError := errors.Join(json.Unmarshal([]byte(topicCase.topic), &sent), json.Unmarshal(refusal.Topic, &echoed)); decodeError != nil {
+					test.Fatal(decodeError)
+				}
+				if !reflect.DeepEqual(sent, echoed) {
+					test.Errorf("the refusal echoes topic %s, want %s", refusal.Topic, topicCase.topic)
+				}
+			})
+		}
+	}
+	channel.mutex.Lock()
+	subscribedTopics := len(channel.subscribers)
+	channel.mutex.Unlock()
+	if subscribedTopics != 0 {
+		test.Errorf("refused topics left %d subscribed", subscribedTopics)
+	}
+	subscribe(test, connection, machineOneState)
+}
+
+// The channel serves at most maxConnections connections at once; beyond
+// that a handshake gets 503, until a connection ends.
+func TestConnectionsAreLimited(test *testing.T) {
+	channel := newTestChannel(test, slog.New(slog.DiscardHandler))
+	channel.maxConnections = 2
+	url := serveChannel(test, channel)
+	dial(test, url)
+	second := dial(test, url)
+
+	dialContext, cancelDial := context.WithTimeout(context.Background(), testTimeout)
+	defer cancelDial()
+	_, response, dialError := websocket.Dial(dialContext, url, nil)
+	closeBody(test, response)
+	if dialError == nil || response == nil || response.StatusCode != http.StatusServiceUnavailable {
+		test.Fatalf("dialing past the limit gave %v, want 503", dialError)
+	}
+
+	if closeError := second.Close(websocket.StatusNormalClosure, ""); closeError != nil {
+		test.Fatal(closeError)
+	}
+	waitFor(test, "the closed connection to be released", func() bool {
+		channel.mutex.Lock()
+		defer channel.mutex.Unlock()
+		return channel.connectionCount < 2
+	})
+	dial(test, url)
+}
+
+// The hub pings each connection: a peer that stops answering is
+// disconnected, and one that answers stays connected.
+func TestPeersThatDontAnswerPingsAreDisconnected(test *testing.T) {
+	channel := newTestChannel(test, slog.New(slog.DiscardHandler))
+	// Frequent pings, but a generous deadline for the answering peer, so
+	// a scheduler pause under -race doesn't fail it.
+	channel.pingInterval = 20 * time.Millisecond
+	channel.pingTimeout = time.Second
+	url := serveChannel(test, channel)
+
+	// The library answers pings only while the client reads, so a client
+	// that doesn't read is a peer that's gone silent.
+	silent := dial(test, url)
+	subscribe(test, silent, machineOneState)
+	answering := dial(test, url)
+	subscribe(test, answering, machineTwoState)
+	readContext, cancelRead := context.WithCancel(context.Background())
+	readDone := make(chan struct{})
+	go func() {
+		defer close(readDone)
+		_, _, _ = answering.Read(readContext) // reads, answering pings, until the test ends
+	}()
+	test.Cleanup(func() {
+		cancelRead()
+		<-readDone
+	})
+
+	waitFor(test, "the silent peer to be disconnected", func() bool {
+		return channel.subscriberCount(machineOneState) == 0
+	})
+	time.Sleep(10 * channel.pingInterval) // about ten more pings, each of which it answers
+	if channel.subscriberCount(machineTwoState) != 1 {
+		test.Error("a peer answering pings was disconnected")
+	}
+}
+
+// A panic while reading a client's messages is a bug: it disconnects that
+// client with an internal error, carrying the panic for the log, rather
+// than taking down the hub.
+func TestReaderPanicsDisconnectTheClient(test *testing.T) {
+	connectionContext, disconnect := context.WithCancelCause(context.Background())
+	readGuarded(disconnect, func() error {
+		panic("a bug")
+	})
+	cause := context.Cause(connectionContext)
+	if !errors.Is(cause, internalErrorReason) || !strings.Contains(cause.Error(), "a bug") {
+		test.Errorf("the connection ended with %v, want an internal error naming the panic", cause)
+	}
+}
+
+// logRecorder keeps what's logged, for tests to check.
+type logRecorder struct {
+	// mutex guards buffer: connections log from their own goroutines.
+	mutex  sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (recorder *logRecorder) Write(data []byte) (int, error) {
+	recorder.mutex.Lock()
+	defer recorder.mutex.Unlock()
+	written, writeError := recorder.buffer.Write(data)
+	if writeError != nil {
+		return written, fmt.Errorf("recording a log line: %w", writeError)
+	}
+	return written, nil
+}
+
+// lines returns the lines logged so far.
+func (recorder *logRecorder) lines() []string {
+	recorder.mutex.Lock()
+	defer recorder.mutex.Unlock()
+	return strings.Split(strings.TrimSpace(recorder.buffer.String()), "\n")
+}
+
+// Why a connection ended is logged once, with the cause: a protocol
+// violation, and a connection that broke without a close.
+func TestConnectionEndsAreLoggedOnce(test *testing.T) {
+	cases := []struct {
+		name, wantLine string
+		end            func(test *testing.T, connection *websocket.Conn)
+	}{
+		{
+			"an invalid message",
+			`msg="disconnected a live channel client"`,
+			func(test *testing.T, connection *websocket.Conn) {
+				send(test, connection, `{"type": "publish"}`)
+				expectClosed(test, connection, websocket.StatusPolicyViolation)
+			},
+		},
+		{
+			"a dropped connection",
+			`msg="a live channel connection broke"`,
+			func(test *testing.T, connection *websocket.Conn) {
+				if closeError := connection.CloseNow(); closeError != nil {
+					test.Fatal(closeError)
+				}
+			},
+		},
+	}
+	for _, testCase := range cases {
+		test.Run(testCase.name, func(test *testing.T) {
+			recorder := &logRecorder{}
+			channel := newTestChannel(test, slog.New(slog.NewTextHandler(recorder, nil)))
+			url := serveChannel(test, channel)
+			connection := dial(test, url)
+			subscribe(test, connection, machineOneState)
+			testCase.end(test, connection)
+			waitFor(test, "the connection to end", func() bool {
+				return channel.subscriberCount(machineOneState) == 0
+			})
+			lines := recorder.lines()
+			if len(lines) != 1 || !strings.Contains(lines[0], testCase.wantLine) || !strings.Contains(lines[0], "level=INFO") {
+				test.Errorf("logged %q, want one line with %s", lines, testCase.wantLine)
+			}
+		})
+	}
+}
+
+// When Close's context ends, connections still waiting on their peer to
+// answer the close are dropped, so a stuck peer can't hold up shutdown.
+func TestCloseStopsWaitingWhenItsContextEnds(test *testing.T) {
+	channel, url := startChannel(test)
+	// The client never reads again, so it never answers the hub's close.
+	connection := dial(test, url)
+	subscribe(test, connection, machineOneState)
+
+	closeContext, cancelClose := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancelClose()
+	started := time.Now()
+	channel.Close(closeContext)
+	// The library waits 5 s for the peer's close; dropping the connection
+	// ends it well before.
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		test.Errorf("Close took %v after its context ended", elapsed)
+	}
+}
+
+// waitFor polls condition until it holds, failing the test after
+// testTimeout.
+func waitFor(test *testing.T, what string, condition func() bool) {
+	test.Helper()
+	deadline := time.Now().Add(testTimeout)
+	for !condition() {
+		if time.Now().After(deadline) {
+			test.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// AC-12: a client that doesn't read fills its bounded queue and is
+// disconnected, while publishing never blocks and other clients keep
+// getting events.
+func TestClientsThatCantKeepUpAreDisconnected(test *testing.T) {
+	channel, url := startChannel(test)
+	slowClient := dial(test, url)
+	subscribe(test, slowClient, machineOneCPU)
+	otherClient := dial(test, url)
+	subscribe(test, otherClient, machineTwoState)
+
+	// The slow client stops reading. Large events fill the connection's
+	// buffers, then its queue; publishing continues until the hub has
+	// disconnected it.
+	padding := strings.Repeat("x", 16<<10)
+	deadline := time.Now().Add(testTimeout)
+	for channel.subscriberCount(machineOneCPU) != 0 {
+		if time.Now().After(deadline) {
+			test.Fatal("the client that doesn't read is still subscribed")
+		}
+		if publishError := channel.Publish(machineOneCPU, map[string]string{"padding": padding}); publishError != nil {
+			test.Fatal(publishError)
+		}
+	}
+
+	// Its connection is gone: reading drains what was sent, then fails.
+	readContext, cancelRead := context.WithTimeout(context.Background(), testTimeout)
+	defer cancelRead()
+	for {
+		if _, _, readError := slowClient.Read(readContext); readError != nil {
+			if errors.Is(readError, context.DeadlineExceeded) {
+				test.Fatal("the slow client's connection is still open")
+			}
+			break
+		}
+	}
+
+	if publishError := channel.Publish(machineTwoState, map[string]string{"state": "up"}); publishError != nil {
+		test.Fatal(publishError)
+	}
+	expect(test, otherClient, eventType, machineTwoState)
+}
+
+// Event data must be a JSON object (live.schema.json); anything else is
+// refused, and nothing is sent.
+func TestPublishRefusesDataThatIsntAnObject(test *testing.T) {
+	channel, url := startChannel(test)
+	connection := dial(test, url)
+	subscribe(test, connection, machineOneState)
+
+	for _, data := range []any{nil, []int{1}, "up", 42, map[string]any{"broken": make(chan int)}} {
+		if publishError := channel.Publish(machineOneState, data); publishError == nil {
+			test.Errorf("Publish accepted %#v as event data", data)
+		}
+	}
+	if publishError := channel.Publish(machineOneState, struct {
+		State string `json:"state"`
+	}{"up"}); publishError != nil {
+		test.Fatal(publishError)
+	}
+	if event := expect(test, connection, eventType, machineOneState); string(event.Data) != `{"state":"up"}` {
+		test.Errorf("event data %s, want the struct's", event.Data)
+	}
+}
+
+// Closing the channel tells each client the hub is going away, and refuses
+// new connections.
+func TestCloseDisconnectsClientsAsGoingAway(test *testing.T) {
+	channel, url := startChannel(test)
+	connection := dial(test, url)
+	subscribe(test, connection, machineOneState)
+
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		channel.Close(context.Background())
+	}()
+	expectClosed(test, connection, websocket.StatusGoingAway)
+	<-closed
+
+	dialContext, cancelDial := context.WithTimeout(context.Background(), testTimeout)
+	defer cancelDial()
+	_, response, dialError := websocket.Dial(dialContext, url, nil)
+	closeBody(test, response)
+	if dialError == nil || response == nil || response.StatusCode != http.StatusServiceUnavailable {
+		test.Fatalf("dialing a closed channel gave %v, want 503", dialError)
+	}
+}
+
+// deadlineRecorder is a connection that remembers its read deadline.
+type deadlineRecorder struct {
+	net.Conn
+	readDeadline time.Time
+}
+
+func (recorder *deadlineRecorder) SetReadDeadline(deadline time.Time) error {
+	recorder.readDeadline = deadline
+	return recorder.Conn.SetReadDeadline(deadline)
+}
+
+// hijackableWriter hands out its connection when hijacked, as net/http's
+// writer does.
+type hijackableWriter struct {
+	http.ResponseWriter
+	connection net.Conn
+}
+
+func (writer hijackableWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return writer.connection, bufio.NewReadWriter(bufio.NewReader(writer.connection), bufio.NewWriter(writer.connection)), nil
+}
+
+// AC-12, hub-skeleton AC 12: taking over a connection clears the read
+// deadline the server's ReadTimeout left on it, as http.Hijacker's contract
+// leaves that to the caller. (Go's net/http happens to clear it too, so this
+// is tested on the takeover itself rather than through a server.)
+func TestTakingOverAConnectionClearsItsReadDeadline(test *testing.T) {
+	serverEnd, clientEnd := net.Pipe()
+	test.Cleanup(func() {
+		if closeError := errors.Join(serverEnd.Close(), clientEnd.Close()); closeError != nil {
+			test.Error(closeError)
+		}
+	})
+	connection := &deadlineRecorder{Conn: serverEnd, readDeadline: time.Now().Add(30 * time.Second)}
+
+	writer := &takeoverWriter{ResponseWriter: hijackableWriter{ResponseWriter: httptest.NewRecorder(), connection: connection}}
+	taken, _, hijackError := writer.Hijack()
+	if hijackError != nil {
+		test.Fatal(hijackError)
+	}
+	if taken != connection || writer.taken != connection {
+		test.Fatal("Hijack returned, or kept, another connection")
+	}
+	if !connection.readDeadline.IsZero() {
+		test.Errorf("read deadline %v after taking over, want none", connection.readDeadline)
+	}
+}

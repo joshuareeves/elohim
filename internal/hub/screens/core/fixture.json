@@ -1,0 +1,132 @@
+{
+  "id": "fixture",
+  "title": "Declaration fixture",
+  "sections": [
+    {
+      "id": "hub",
+      "title": "Hub",
+      "panels": [
+        {
+          "id": "hub-version",
+          "type": "stat",
+          "title": "Hub version",
+          "binding": {
+            "kind": "api",
+            "operation": "getVersion",
+            "pointer": "/version"
+          },
+          "layout": {
+            "span": 12
+          }
+        }
+      ]
+    },
+    {
+      "id": "machine",
+      "title": "Machine",
+      "panels": [
+        {
+          "id": "state",
+          "type": "stat",
+          "title": "State",
+          "binding": {
+            "kind": "api",
+            "operation": "getVersion",
+            "pointer": "/version"
+          },
+          "live": {
+            "topic": "machineState",
+            "machine": {
+              "value": "fixture-machine"
+            }
+          },
+          "layout": {
+            "span": 4
+          }
+        },
+        {
+          "id": "cpu",
+          "type": "chart",
+          "title": "CPU",
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "value": "fixture-machine"
+            },
+            "series": ["core.cpu_usage_ratio"],
+            "range": "1h"
+          },
+          "live": {
+            "topic": "metricSamples",
+            "machine": {
+              "value": "fixture-machine"
+            },
+            "series": ["core.cpu_usage_ratio"]
+          },
+          "layout": {
+            "span": 8
+          }
+        },
+        {
+          "id": "memory",
+          "type": "chart",
+          "title": "Memory",
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "value": "fixture-machine"
+            },
+            "series": [
+              "core.memory_used_bytes",
+              "core.memory_cached_bytes",
+              "core.memory_free_bytes"
+            ]
+          },
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "uptime",
+          "type": "stat",
+          "title": "Uptime",
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "value": "fixture-machine"
+            },
+            "series": ["core.uptime_seconds"]
+          },
+          "live": {
+            "topic": "metricSamples",
+            "machine": {
+              "value": "fixture-machine"
+            },
+            "series": ["core.uptime_seconds"]
+          },
+          "layout": {
+            "span": 3
+          }
+        },
+        {
+          "id": "events",
+          "type": "table",
+          "title": "Module events",
+          "binding": {
+            "kind": "api",
+            "operation": "getVersion"
+          },
+          "live": {
+            "topic": "moduleEvents",
+            "machine": {
+              "value": "fixture-machine"
+            }
+          },
+          "layout": {
+            "span": 3
+          }
+        }
+      ]
+    }
+  ]
+}

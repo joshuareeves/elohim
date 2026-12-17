@@ -1,0 +1,215 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LiveMessage",
+  "description": "A message on the live channel, the WebSocket at /api/v1/live (docs/specs/m1/ui-shell.md). Each is one JSON text message, with no name twice in one object. The client subscribes to topics; the hub acknowledges and then sends an event each time something on a subscribed topic changes. The channel says only what changed since the page loaded: the hub keeps no replay buffer, so after a reconnect the client subscribes again and refetches over the REST API. The hub takes at most 256 live connections at once (503 beyond), a connection may hold at most 256 subscriptions, and its messages may be at most 4 KiB. The hub pings each connection and closes one that doesn't answer. A client too slow to take its events is disconnected; it gets close code 1008 if the close message can still reach it. The UI's types are generated from this schema (task generate).",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/ClientMessage"
+    },
+    {
+      "$ref": "#/$defs/ServerMessage"
+    }
+  ],
+  "$defs": {
+    "ClientMessage": {
+      "description": "A message from the client to the hub. A message that isn't a ClientMessageEnvelope closes the connection (code 1008, or 1003 for a binary message); one that is, but whose topic isn't a Topic, is refused.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/SubscribeMessage"
+        },
+        {
+          "$ref": "#/$defs/UnsubscribeMessage"
+        }
+      ]
+    },
+    "ClientMessageEnvelope": {
+      "description": "What the hub requires of a client message before it looks at the topic. The topic must still be a Topic; one that isn't gets a RefusedMessage, so one bad subscription doesn't cut the connection.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "topic"],
+      "properties": {
+        "type": {
+          "enum": ["subscribe", "unsubscribe"]
+        },
+        "topic": {
+          "type": "object"
+        }
+      }
+    },
+    "ServerMessage": {
+      "description": "A message from the hub to the client.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/SubscribedMessage"
+        },
+        {
+          "$ref": "#/$defs/UnsubscribedMessage"
+        },
+        {
+          "$ref": "#/$defs/RefusedMessage"
+        },
+        {
+          "$ref": "#/$defs/EventMessage"
+        }
+      ]
+    },
+    "SubscribeMessage": {
+      "description": "Start receiving a topic's events. Subscribing to a topic already held is acknowledged again and counts once.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "topic"],
+      "properties": {
+        "type": {
+          "const": "subscribe"
+        },
+        "topic": {
+          "$ref": "#/$defs/Topic"
+        }
+      }
+    },
+    "UnsubscribeMessage": {
+      "description": "Stop receiving a topic's events. Unsubscribing from a topic not held is acknowledged too. An event published while the hub handles this message may still arrive after the acknowledgment.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "topic"],
+      "properties": {
+        "type": {
+          "const": "unsubscribe"
+        },
+        "topic": {
+          "$ref": "#/$defs/Topic"
+        }
+      }
+    },
+    "SubscribedMessage": {
+      "description": "The subscription is active: every later change on the topic arrives as an event. Refetch over REST after this, not before, so no change falls between the two.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "topic"],
+      "properties": {
+        "type": {
+          "const": "subscribed"
+        },
+        "topic": {
+          "$ref": "#/$defs/Topic"
+        }
+      }
+    },
+    "UnsubscribedMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "topic"],
+      "properties": {
+        "type": {
+          "const": "unsubscribed"
+        },
+        "topic": {
+          "$ref": "#/$defs/Topic"
+        }
+      }
+    },
+    "RefusedMessage": {
+      "description": "A subscribe or unsubscribe the hub didn't carry out, with the reason: the topic isn't one the hub serves, or the connection holds as many subscriptions as it may. The connection stays open.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "topic", "reason"],
+      "properties": {
+        "type": {
+          "const": "refused"
+        },
+        "topic": {
+          "description": "The topic as the client sent it, which may not be a valid Topic.",
+          "type": "object",
+          "additionalProperties": true
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "EventMessage": {
+      "description": "Something changed on a subscribed topic.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "topic", "data"],
+      "properties": {
+        "type": {
+          "const": "event"
+        },
+        "topic": {
+          "$ref": "#/$defs/Topic"
+        },
+        "data": {
+          "description": "What changed. Its fields depend on the topic kind and are defined by the spec that publishes to it.",
+          "type": "object",
+          "additionalProperties": true
+        }
+      }
+    },
+    "Topic": {
+      "description": "What a subscription follows. The M1 topics are per machine.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/MachineStateTopic"
+        },
+        {
+          "$ref": "#/$defs/MetricSamplesTopic"
+        },
+        {
+          "$ref": "#/$defs/ModuleEventsTopic"
+        }
+      ]
+    },
+    "MachineStateTopic": {
+      "description": "A machine's state: up or down, enrollment progress, update state.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "machineId"],
+      "properties": {
+        "kind": {
+          "const": "machineState"
+        },
+        "machineId": {
+          "$ref": "#/$defs/MachineID"
+        }
+      }
+    },
+    "MetricSamplesTopic": {
+      "description": "New samples of one of a machine's metric series, as they're stored.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "machineId", "series"],
+      "properties": {
+        "kind": {
+          "const": "metricSamples"
+        },
+        "machineId": {
+          "$ref": "#/$defs/MachineID"
+        },
+        "series": {
+          "description": "The series as namespace.name, such as core.cpu_usage_ratio (docs/specs/m1/metrics-collection.md).",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,31}\\.[a-z_][a-z0-9_]{0,127}$"
+        }
+      }
+    },
+    "ModuleEventsTopic": {
+      "description": "Events from the modules on a machine.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "machineId"],
+      "properties": {
+        "kind": {
+          "const": "moduleEvents"
+        },
+        "machineId": {
+          "$ref": "#/$defs/MachineID"
+        }
+      }
+    },
+    "MachineID": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    }
+  }
+}

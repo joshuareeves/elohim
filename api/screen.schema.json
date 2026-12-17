@@ -1,0 +1,373 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Screen",
+  "description": "A screen declared from the panel catalog (docs/specs/m1/ui-shell.md): sections, and in each a list of panels with their catalog type, options, data binding, live topic and layout. Core screens and module screens use this one format. The hub checks every declaration against this schema and its bindings (internal/hub/screens); the UI's types are generated from it (task generate).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "title", "sections"],
+  "properties": {
+    "id": {
+      "$ref": "#/$defs/Identifier"
+    },
+    "title": {
+      "$ref": "#/$defs/Label"
+    },
+    "sections": {
+      "description": "In display order. A screen with more than one section shows the section list.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "$ref": "#/$defs/Section"
+      }
+    }
+  },
+  "$defs": {
+    "Identifier": {
+      "description": "A screen, section or panel ID: lower-case words joined by hyphens or underscores (so a module ID fits). Section and panel IDs are unique within their screen.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "Label": {
+      "description": "Text shown to the user.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "Section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "panels"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "title": {
+          "$ref": "#/$defs/Label"
+        },
+        "panels": {
+          "description": "In display order, laid out on a 12-column grid.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/Panel"
+          }
+        }
+      }
+    },
+    "Panel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "layout"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "type": {
+          "$ref": "#/$defs/PanelType"
+        },
+        "title": {
+          "$ref": "#/$defs/Label"
+        },
+        "options": {
+          "description": "Settings for the panel type, such as a table's columns. Fields of the bound data are picked with JSON pointers.",
+          "type": "object",
+          "additionalProperties": true
+        },
+        "binding": {
+          "$ref": "#/$defs/Binding"
+        },
+        "live": {
+          "$ref": "#/$defs/LiveUpdates"
+        },
+        "layout": {
+          "$ref": "#/$defs/Layout"
+        }
+      },
+      "dependentRequired": {
+        "live": ["binding"]
+      }
+    },
+    "PanelType": {
+      "description": "A type from the panel catalog: the M1 types. Public types are part of the module contract; hostTiles, needsAttention, hotSpots and groupedTemperatures are internal, for core screens only.",
+      "type": "string",
+      "enum": [
+        "summaryStrip",
+        "table",
+        "stat",
+        "chart",
+        "form",
+        "banner",
+        "code",
+        "headerAction",
+        "hostTiles",
+        "needsAttention",
+        "hotSpots",
+        "groupedTemperatures"
+      ]
+    },
+    "Layout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["span"],
+      "properties": {
+        "span": {
+          "description": "How many of the grid's 12 columns the panel spans.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12
+        }
+      }
+    },
+    "Binding": {
+      "description": "Where the panel's data comes from, not how to fetch it: the panel's first value, and what's refetched after the live channel reconnects.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/APIBinding"
+        },
+        {
+          "$ref": "#/$defs/CapabilityBinding"
+        },
+        {
+          "$ref": "#/$defs/MetricsBinding"
+        }
+      ]
+    },
+    "APIBinding": {
+      "description": "An operation from the hub's OpenAPI contract (api/openapi.yaml). Core screens only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "operation"],
+      "properties": {
+        "kind": {
+          "const": "api"
+        },
+        "operation": {
+          "description": "The operation's operationId.",
+          "type": "string",
+          "pattern": "^[a-z][A-Za-z0-9]{0,127}$"
+        },
+        "parameters": {
+          "description": "The operation's parameters, by name.",
+          "type": "object",
+          "maxProperties": 16,
+          "propertyNames": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ParameterSource"
+          }
+        },
+        "pointer": {
+          "description": "The part of the response the panel shows, as a JSON pointer (RFC 6901). The whole response when absent.",
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^(/([^~/]|~[01])*)*$"
+        }
+      }
+    },
+    "CapabilityBinding": {
+      "description": "A capability of a module on one machine, run with the panel's input. Module screens only, and only the module's own capabilities.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "module", "capability", "machine"],
+      "properties": {
+        "kind": {
+          "const": "capability"
+        },
+        "module": {
+          "$ref": "#/$defs/ModuleID"
+        },
+        "capability": {
+          "$ref": "#/$defs/Name"
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineSource"
+        }
+      }
+    },
+    "MetricsBinding": {
+      "description": "A metrics history query for one machine. Core screens bind to core series; a module screen to series in its own namespace.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "machine", "series"],
+      "properties": {
+        "kind": {
+          "const": "metrics"
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineSource"
+        },
+        "series": {
+          "$ref": "#/$defs/SeriesList"
+        },
+        "labels": {
+          "description": "Exact label filters.",
+          "type": "object",
+          "maxProperties": 8,
+          "propertyNames": {
+            "pattern": "^[a-z_][a-z0-9_]{0,63}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 256
+          }
+        },
+        "range": {
+          "description": "The default time range, before the user picks another.",
+          "type": "string",
+          "enum": ["1h", "6h", "24h", "7d", "30d"]
+        }
+      }
+    },
+    "LiveUpdates": {
+      "description": "A live topic that updates the panel in place, beside its binding: a panel with a live topic has a binding too, since a live topic isn't a data source on its own. Scoped like bindings: a module screen may follow only series in its own namespace and its own events, never machine state.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/MachineStateUpdates"
+        },
+        {
+          "$ref": "#/$defs/MetricSamplesUpdates"
+        },
+        {
+          "$ref": "#/$defs/ModuleEventsUpdates"
+        }
+      ]
+    },
+    "MachineStateUpdates": {
+      "description": "The machine-state topic for one machine. Core screens only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["topic", "machine"],
+      "properties": {
+        "topic": {
+          "const": "machineState"
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineSource"
+        }
+      }
+    },
+    "MetricSamplesUpdates": {
+      "description": "The metric-samples topics of one machine's series, as they're stored.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["topic", "machine", "series"],
+      "properties": {
+        "topic": {
+          "const": "metricSamples"
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineSource"
+        },
+        "series": {
+          "$ref": "#/$defs/SeriesList"
+        }
+      }
+    },
+    "ModuleEventsUpdates": {
+      "description": "The module-events topic for one machine, optionally narrowed to one module and one of its events. A module screen must name itself as the module, and only events it declares.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["topic", "machine"],
+      "properties": {
+        "topic": {
+          "const": "moduleEvents"
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineSource"
+        },
+        "module": {
+          "$ref": "#/$defs/ModuleID"
+        },
+        "event": {
+          "$ref": "#/$defs/Name"
+        }
+      }
+    },
+    "ParameterSource": {
+      "description": "Where a parameter's value comes from: a parameter of the page's route (such as the machine ID), or a fixed value.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/RouteParameter"
+        },
+        {
+          "title": "FixedParameter",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value"],
+          "properties": {
+            "value": {
+              "type": "string",
+              "maxLength": 256
+            }
+          }
+        }
+      ]
+    },
+    "RouteParameter": {
+      "title": "RouteParameter",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["route"],
+      "properties": {
+        "route": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9]{0,63}$"
+        }
+      }
+    },
+    "MachineSource": {
+      "description": "Which machine: a parameter of the page's route (such as the host page's machine ID), or, in core screens only, a fixed machine ID.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/RouteParameter"
+        },
+        {
+          "title": "FixedMachine",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value"],
+          "properties": {
+            "value": {
+              "$ref": "#/$defs/MachineID"
+            }
+          }
+        }
+      ]
+    },
+    "MachineID": {
+      "description": "A machine's ID, as the live channel's topics take it (api/live.schema.json).",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "SeriesList": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/SeriesName"
+      }
+    },
+    "SeriesName": {
+      "description": "A metric series as namespace.name, such as core.cpu_usage_ratio (docs/specs/m1/metrics-collection.md).",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,31}\\.[a-z_][a-z0-9_]{0,127}$"
+    },
+    "ModuleID": {
+      "description": "A module's ID (docs/specs/m1/module-sdk.md). core is reserved.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,31}$",
+      "not": {
+        "const": "core"
+      }
+    },
+    "Name": {
+      "description": "A capability or event name, as a module declares it in Describe (docs/specs/m1/module-sdk.md AC 1).",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+    }
+  }
+}

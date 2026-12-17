@@ -16,6 +16,7 @@ import (
 	"elohim/internal/hub/database"
 	"elohim/internal/hub/httpserver"
 	"elohim/internal/hub/hubkeys"
+	"elohim/internal/hub/live"
 	"elohim/internal/hub/vault"
 	"elohim/internal/shared/version"
 	"elohim/web"
@@ -41,8 +42,10 @@ func snapshotDirectory(dataDirectory string) string {
 
 // Run runs the hub until ctx is cancelled (the caller cancels it on SIGTERM
 // or SIGINT), then shuts down gracefully: it stops accepting connections,
-// lets in-flight requests finish for up to drainTimeout, and closes the main
-// database, which checkpoints its WAL.
+// lets in-flight requests finish for up to drainTimeout, closes the live
+// channel's connections (giving their peers up to drainTimeout to answer),
+// and closes the main database, which checkpoints its
+// WAL.
 //
 // Before serving, it creates the data directory if needed (owner-only;
 // an existing one must already be), and opens and migrates elohim.db (database.MigrateMain), so nothing is served
@@ -89,6 +92,20 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) (runError erro
 		return unlessInterrupted(ctx, logger, keysError)
 	}
 
+	// Nothing publishes to the live channel yet: machine state, metric
+	// samples and module events join in later specs, through Publish.
+	liveChannel, channelError := live.NewChannel(logger)
+	if channelError != nil {
+		return channelError
+	}
+	// Deferred, so it runs after serveUntilDone: Shutdown doesn't wait for
+	// live connections. Like the drain, it gets a deadline of its own.
+	defer func() {
+		closeContext, cancelClose := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
+		defer cancelClose()
+		liveChannel.Close(closeContext)
+	}()
+
 	var listenConfig net.ListenConfig
 	listener, listenError := listenConfig.Listen(ctx, "tcp", config.ListenAddress)
 	if listenError != nil {
@@ -97,7 +114,7 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) (runError erro
 	warnIfReachableFromNetwork(logger, listener.Addr())
 	logger.Info("hub started", "version", version.String(), "address", listener.Addr().String())
 
-	return serveUntilDone(ctx, httpserver.New(logger, web.BuiltUI(), listener.Addr()), listener, drainTimeout, logger)
+	return serveUntilDone(ctx, httpserver.New(logger, web.BuiltUI(), listener.Addr(), liveChannel), listener, drainTimeout, logger)
 }
 
 // loadKeys opens the vault and loads, or on first start creates, the agent

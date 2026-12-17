@@ -1,6 +1,9 @@
 # The hub's public API contract (ARCHITECTURE.md §6, §12). The Go server
 # interface and the UI's TypeScript types are generated from this file
 # (task generate); task check fails when the committed output is stale.
+# Two contracts OpenAPI 3.0 can't express well are JSON Schemas beside it:
+# screen declarations (screen.schema.json) and the live channel's messages
+# (live.schema.json, the WebSocket at /api/v1/live).
 openapi: 3.0.3
 info:
   title: Elohim hub API
@@ -24,6 +27,31 @@ paths:
                 $ref: "#/components/schemas/Version"
         default:
           $ref: "#/components/responses/Problem"
+  /api/v1/screens/{id}:
+    get:
+      operationId: getScreen
+      summary: A screen's declaration, for the UI to render.
+      description: >-
+        Core screens are served from defaults embedded in the hub. The
+        declaration's format is api/screen.schema.json.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[a-z][a-z0-9_-]{0,63}$"
+      responses:
+        "200":
+          description: The screen's declaration.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Screen"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
 components:
   responses:
     Problem:
@@ -33,6 +61,18 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
   schemas:
+    Screen:
+      description: >-
+        A screen declaration, in the format of api/screen.schema.json (JSON
+        Schema 2020-12, which OpenAPI 3.0 can't express in full). The UI's
+        type for it is generated from that schema (web/src/api/screen.gen.ts).
+      type: object
+      additionalProperties: true
+      # The hub serves declarations as the JSON they're stored as, already
+      # checked against the schema (a json.RawMessage in this any): it never
+      # builds one field by field. A json.RawMessage type here would lose its
+      # MarshalJSON in the generated response type and encode as base64.
+      x-go-type: any
     Version:
       type: object
       required: [version]

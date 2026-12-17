@@ -50,29 +50,48 @@ tasks:
       - golangci-lint fmt --diff ./...
 
   generate:
-    desc: Regenerate the Go server and TypeScript types from api/openapi.yaml.
+    desc: Regenerate the Go server and TypeScript types from api/openapi.yaml, and TypeScript types from the JSON Schemas in api/.
     deps: [web-install]
     vars:
       GO_OUTPUT: '{{.GO_OUTPUT | default "internal/hub/httpserver/openapi.gen.go"}}'
       TS_OUTPUT: '{{.TS_OUTPUT | default (printf "%s/web/src/api/openapi.gen.ts" .ROOT_DIR)}}'
+      SCREEN_TS_OUTPUT: '{{.SCREEN_TS_OUTPUT | default (printf "%s/web/src/api/screen.gen.ts" .ROOT_DIR)}}'
+      LIVE_TS_OUTPUT: '{{.LIVE_TS_OUTPUT | default (printf "%s/web/src/api/live.gen.ts" .ROOT_DIR)}}'
+      # json2ts: unknown rather than any, and no extra properties unless a
+      # schema allows them (json2ts otherwise defaults to allowing them).
+      JSON_SCHEMA_OPTIONS: --unknownAny --additionalProperties false
     cmds:
       - go tool oapi-codegen -config api/oapi-codegen.yaml -o "{{.GO_OUTPUT}}" api/openapi.yaml
       - cd web && npx --no-install openapi-typescript ../api/openapi.yaml --output "{{.TS_OUTPUT}}" > /dev/null
+      - >-
+        cd web && npx --no-install json2ts {{.JSON_SCHEMA_OPTIONS}}
+        --bannerComment "/** Generated from api/screen.schema.json by json-schema-to-typescript (task generate). Do not edit. */"
+        --input ../api/screen.schema.json --output "{{.SCREEN_TS_OUTPUT}}"
+      - >-
+        cd web && npx --no-install json2ts {{.JSON_SCHEMA_OPTIONS}}
+        --bannerComment "/** Generated from api/live.schema.json by json-schema-to-typescript (task generate). Do not edit. */"
+        --input ../api/live.schema.json --output "{{.LIVE_TS_OUTPUT}}"
 
   generate-check:
-    desc: Fail if the committed generated code is stale against api/openapi.yaml.
+    desc: Fail if the committed generated code is stale against api/openapi.yaml or the JSON Schemas in api/.
     vars:
       SCRATCH: { sh: mktemp -d }
     cmds:
       - defer: rm -rf "{{.SCRATCH}}"
       - task: generate
-        vars: { GO_OUTPUT: "{{.SCRATCH}}/openapi.gen.go", TS_OUTPUT: "{{.SCRATCH}}/openapi.gen.ts" }
+        vars:
+          GO_OUTPUT: "{{.SCRATCH}}/openapi.gen.go"
+          TS_OUTPUT: "{{.SCRATCH}}/openapi.gen.ts"
+          SCREEN_TS_OUTPUT: "{{.SCRATCH}}/screen.gen.ts"
+          LIVE_TS_OUTPUT: "{{.SCRATCH}}/live.gen.ts"
       - |
         stale=0
         diff -u internal/hub/httpserver/openapi.gen.go "{{.SCRATCH}}/openapi.gen.go" || stale=1
         diff -u web/src/api/openapi.gen.ts "{{.SCRATCH}}/openapi.gen.ts" || stale=1
+        diff -u web/src/api/screen.gen.ts "{{.SCRATCH}}/screen.gen.ts" || stale=1
+        diff -u web/src/api/live.gen.ts "{{.SCRATCH}}/live.gen.ts" || stale=1
         if [ "$stale" -ne 0 ]; then
-          echo "Generated code is stale against api/openapi.yaml: run task generate and commit the result."
+          echo "Generated code is stale against api/: run task generate and commit the result."
           exit 1
         fi
 

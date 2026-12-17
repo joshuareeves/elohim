@@ -1,0 +1,118 @@
+{
+  "id": "diagnostics",
+  "title": "Diagnostics",
+  "sections": [
+    {
+      "id": "checks",
+      "title": "Checks",
+      "panels": [
+        {
+          "id": "echo",
+          "type": "form",
+          "title": "Echo",
+          "binding": {
+            "kind": "capability",
+            "module": "diagnostics",
+            "capability": "echo",
+            "machine": {
+              "route": "machineId"
+            }
+          },
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "self-test",
+          "type": "headerAction",
+          "title": "Run out-of-process self-test",
+          "binding": {
+            "kind": "capability",
+            "module": "diagnostics",
+            "capability": "self_test",
+            "machine": {
+              "route": "machineId"
+            }
+          },
+          "layout": {
+            "span": 6
+          }
+        }
+      ]
+    },
+    {
+      "id": "heartbeat_checks",
+      "title": "Heartbeat",
+      "panels": [
+        {
+          "id": "round-trip",
+          "type": "chart",
+          "title": "Round trip",
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "route": "machineId"
+            },
+            "series": ["diagnostics.round_trip_seconds"],
+            "labels": {
+              "direction": "both"
+            },
+            "range": "1h"
+          },
+          "layout": {
+            "span": 8
+          }
+        },
+        {
+          "id": "latest-heartbeat",
+          "type": "stat",
+          "title": "Latest heartbeat",
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "route": "machineId"
+            },
+            "series": ["diagnostics.heartbeat"]
+          },
+          "live": {
+            "topic": "metricSamples",
+            "machine": {
+              "route": "machineId"
+            },
+            "series": ["diagnostics.heartbeat"]
+          },
+          "layout": {
+            "span": 4
+          }
+        },
+        {
+          "id": "test-events",
+          "type": "table",
+          "title": "Test events",
+          "options": {
+            "layout": "table"
+          },
+          "binding": {
+            "kind": "capability",
+            "module": "diagnostics",
+            "capability": "echo",
+            "machine": {
+              "route": "machineId"
+            }
+          },
+          "live": {
+            "topic": "moduleEvents",
+            "machine": {
+              "route": "machineId"
+            },
+            "module": "diagnostics",
+            "event": "test_event"
+          },
+          "layout": {
+            "span": 12
+          }
+        }
+      ]
+    }
+  ]
+}

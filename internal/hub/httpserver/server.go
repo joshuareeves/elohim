@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"time"
+
+	"elohim/internal/hub/live"
 )
 
 const (
@@ -21,19 +23,21 @@ const (
 )
 
 // New returns the hub's HTTP server: the API from api/openapi.yaml under
-// /api/, and the single-page UI in uiFiles (the built web/dist) everywhere
-// else. boundAddress is the listener's address: on loopback, requests must
-// name it (or localhost) as their Host, which blocks DNS rebinding.
+// /api/, liveChannel's WebSocket at /api/v1/live, and the single-page UI in
+// uiFiles (the built web/dist) everywhere else. boundAddress is the
+// listener's address: on loopback, requests must name it (or localhost) as
+// their Host, which blocks DNS rebinding.
 //
 // Every response carries the security headers, every request body is
 // size-limited, state-changing cross-origin API requests are refused, a
 // panicking handler gets a 500 problem, and every request is logged to
-// logger. The caller calls Serve with the listener and owns Shutdown.
+// logger. The caller calls Serve with the listener and owns Shutdown, and
+// closes liveChannel after it: Shutdown doesn't wait for live connections.
 // Handlers that hijack a connection for long-lived use must clear the read
 // deadline readTimeout leaves on it.
-func New(logger *slog.Logger, uiFiles fs.FS, boundAddress net.Addr) *http.Server {
+func New(logger *slog.Logger, uiFiles fs.FS, boundAddress net.Addr, liveChannel *live.Channel) *http.Server {
 	return &http.Server{
-		Handler:           newHandler(logger, operations{}, uiFiles, boundAddress),
+		Handler:           newHandler(logger, operations{}, uiFiles, boundAddress, liveChannel),
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		IdleTimeout:       idleTimeout,
@@ -43,7 +47,7 @@ func New(logger *slog.Logger, uiFiles fs.FS, boundAddress net.Addr) *http.Server
 
 // newHandler is New's routing and middleware, with the API implementation
 // passed in so tests can exercise error paths the real operations never take.
-func newHandler(logger *slog.Logger, api StrictServerInterface, uiFiles fs.FS, boundAddress net.Addr) http.Handler {
+func newHandler(logger *slog.Logger, api StrictServerInterface, uiFiles fs.FS, boundAddress net.Addr, liveChannel *live.Channel) http.Handler {
 	errorHandlers := problemErrorHandlers{logger: logger}
 	apiRoutes := http.NewServeMux()
 	HandlerWithOptions(
@@ -53,6 +57,7 @@ func newHandler(logger *slog.Logger, api StrictServerInterface, uiFiles fs.FS, b
 		}),
 		StdHTTPServerOptions{BaseRouter: apiRoutes, ErrorHandlerFunc: errorHandlers.respondToRequestError},
 	)
+	apiRoutes.Handle("GET "+liveChannelPath, serveLiveChannel(liveChannel))
 
 	routes := http.NewServeMux()
 	routes.Handle("/api/", refuseCrossOriginRequests(problemsForUnmatchedRoutes(apiRoutes)))

@@ -15,15 +15,22 @@ const problemContentType = "application/problem+json"
 // error; the error itself goes to the log.
 const internalErrorDetail = "The hub hit an internal error. Details are in its log."
 
-// writeProblem sends an RFC 9457 problem details response. detail is shown to
-// API clients, so it must never carry internal error text.
-func writeProblem(writer http.ResponseWriter, status int, detail string) {
-	body, marshalError := json.Marshal(Problem{
+// newProblem returns RFC 9457 problem details for status, for an operation
+// to return as its error response. detail is shown to API clients, so it
+// must never carry internal error text.
+func newProblem(status int, detail string) Problem {
+	return Problem{
 		Type:   "about:blank",
 		Title:  http.StatusText(status),
 		Status: status,
 		Detail: &detail,
-	})
+	}
+}
+
+// writeProblem sends an RFC 9457 problem details response. detail is shown to
+// API clients, so it must never carry internal error text.
+func writeProblem(writer http.ResponseWriter, status int, detail string) {
+	body, marshalError := json.Marshal(newProblem(status, detail))
 	if marshalError != nil {
 		// Problem holds only strings and an int, which always marshal.
 		panic(fmt.Sprintf("marshaling a problem: %v", marshalError))

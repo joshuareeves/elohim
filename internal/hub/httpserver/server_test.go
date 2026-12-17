@@ -36,11 +36,19 @@ func (failingOperations) GetVersion(context.Context, GetVersionRequestObject) (G
 	return nil, errors.New(internalErrorText)
 }
 
+func (failingOperations) GetScreen(context.Context, GetScreenRequestObject) (GetScreenResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
 // panickingOperations is an API implementation whose operations panic, as a
 // bug would.
 type panickingOperations struct{}
 
 func (panickingOperations) GetVersion(context.Context, GetVersionRequestObject) (GetVersionResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) GetScreen(context.Context, GetScreenRequestObject) (GetScreenResponseObject, error) {
 	panic(internalErrorText)
 }
 
@@ -65,7 +73,8 @@ func serveBoundTo(boundAddress net.Addr, api StrictServerInterface, request *htt
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	recorder := httptest.NewRecorder()
-	newHandler(logger, api, fixtureUI, boundAddress).ServeHTTP(recorder, request)
+	// No test served this way reaches the live channel (live_test.go).
+	newHandler(logger, api, fixtureUI, boundAddress, nil).ServeHTTP(recorder, request)
 	return recorder, logs.String()
 }
 
@@ -290,7 +299,7 @@ func TestUndeclaredOversizedBodiesFailWhenRead(test *testing.T) {
 
 // AC-12: the server sets read-header, read and idle timeouts.
 func TestNewSetsReadAndIdleTimeouts(test *testing.T) {
-	server := New(slog.New(slog.DiscardHandler), fixtureUI, fixtureBoundAddress)
+	server := New(slog.New(slog.DiscardHandler), fixtureUI, fixtureBoundAddress, nil)
 	if server.ReadHeaderTimeout <= 0 || server.ReadTimeout <= 0 || server.IdleTimeout <= 0 {
 		test.Errorf("ReadHeaderTimeout %v, ReadTimeout %v, IdleTimeout %v, want all set",
 			server.ReadHeaderTimeout, server.ReadTimeout, server.IdleTimeout)
