@@ -10,6 +10,21 @@
           "id": "echo",
           "type": "form",
           "title": "Echo",
+          "options": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "message": {
+                  "type": "string",
+                  "title": "Message",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "required": ["message"]
+            },
+            "submitLabel": "Send echo"
+          },
           "binding": {
             "kind": "capability",
             "module": "diagnostics",
@@ -90,7 +105,15 @@
           "type": "table",
           "title": "Test events",
           "options": {
-            "layout": "table"
+            "itemName": "test events",
+            "idPointer": "/id",
+            "namePointer": "/name",
+            "columns": [
+              {
+                "label": "Received",
+                "pointer": "/time"
+              }
+            ]
           },
           "binding": {
             "kind": "capability",

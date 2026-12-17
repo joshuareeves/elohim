@@ -1,7 +1,5 @@
 <script setup lang="ts">
-import { useId } from "vue";
-
-import IconGlyph from "./IconGlyph.vue";
+import FieldFrame from "./FieldFrame.vue";
 
 /**
  * A labelled text input with inline validation: the error shows next to the
@@ -12,27 +10,17 @@ import IconGlyph from "./IconGlyph.vue";
 defineProps<{ label: string; error?: string; hint?: string }>();
 
 const value = defineModel<string>({ required: true });
-
-const inputId = useId();
-const messageId = useId();
 </script>
 
 <template>
-  <div class="flex flex-col gap-1">
-    <label :for="inputId" class="text-secondary font-medium text-text-2">{{ label }}</label>
+  <FieldFrame v-slot="control" :label="label" :error="error" :hint="hint">
     <input
-      :id="inputId"
+      :id="control.id"
       v-model="value"
       type="text"
-      class="h-control rounded-control border bg-card px-3 text-body text-text"
-      :class="error ? 'border-down' : 'border-border'"
-      :aria-invalid="error ? 'true' : undefined"
-      :aria-describedby="error || hint ? messageId : undefined"
+      :class="control.controlClass"
+      :aria-invalid="control.invalid"
+      :aria-describedby="control.describedBy"
     />
-    <p v-if="error" :id="messageId" class="flex items-start gap-1.5 text-secondary text-down">
-      <IconGlyph name="alert" class="mt-0.5" />
-      <span>{{ error }}</span>
-    </p>
-    <p v-else-if="hint" :id="messageId" class="text-secondary text-text-secondary">{{ hint }}</p>
-  </div>
+  </FieldFrame>
 </template>

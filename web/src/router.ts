@@ -8,8 +8,8 @@ import SettingsPage from "./pages/SettingsPage.vue";
 /**
  * The app's routes. The hub serves index.html for any unknown path, so
  * history mode works on reload; the catch-all renders the not-found page.
- * The fixture pages exercise the shared list and object page patterns until
- * real screens use them.
+ * The fixture pages exercise the shared list and object page patterns, the
+ * screen renderer and every panel type until real screens use them.
  */
 export function createAppRouter(history: RouterHistory = createWebHistory()) {
   return createRouter({
@@ -20,6 +20,9 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
       { path: "/settings", component: SettingsPage },
       { path: "/fixtures/list", component: () => import("./pages/FixtureListPage.vue") },
       { path: "/fixtures/object/:id", component: () => import("./pages/FixtureObjectPage.vue") },
+      { path: "/fixtures/screen/:id", component: () => import("./pages/FixtureScreenPage.vue") },
+      { path: "/fixtures/panels", component: () => import("./pages/FixturePanelsPage.vue") },
+      { path: "/fixtures/chart", component: () => import("./pages/FixtureChartPage.vue") },
       { path: "/:unknownPath(.*)*", component: NotFoundPage },
     ],
   });

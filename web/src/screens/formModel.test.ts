@@ -1,0 +1,83 @@
+import { describe, expect, it } from "vitest";
+
+import type { FormSchema } from "../api/screen.gen";
+import { fieldError, formFields, formPayload, initialValues } from "./formModel";
+
+const schema: FormSchema = {
+  type: "object",
+  properties: {
+    name: { type: "string", title: "Name", minLength: 2, maxLength: 4 },
+    port: { type: "integer", title: "Port", minimum: 1, maximum: 65535 },
+    ratio: { type: "number", title: "Ratio", maximum: 1 },
+    platform: { type: "string", title: "Platform", enum: ["Docker", "Linux"] },
+    paused: { type: "boolean", title: "Paused", default: true },
+    note: { type: "string", title: "Note", pattern: "^(a+)+$" },
+  },
+  required: ["name", "port"],
+};
+const fields = formFields(schema);
+
+function field(name: string) {
+  for (const candidate of fields) if (candidate.name === name) return candidate;
+  throw new Error(`no field ${name}`);
+}
+
+// AC-10: the form panel validates against its JSON Schema, inline.
+describe("form model", () => {
+  it("lists fields in the schema's order, marking the required ones", () => {
+    const summary: string[] = [];
+    for (const candidate of fields)
+      summary.push(`${candidate.name}${candidate.required ? "*" : ""}`);
+    expect(summary).toEqual(["name*", "port*", "ratio", "platform", "paused", "note"]);
+  });
+
+  it("starts from the bound data, then the defaults, then empty", () => {
+    expect(initialValues(fields, { name: "nas", port: 7475, ratio: "wrong type" })).toEqual({
+      name: "nas",
+      port: "7475",
+      ratio: "",
+      platform: "",
+      paused: true,
+      note: "",
+    });
+    // A bound value of the wrong kind falls back to the default, not into the field.
+    expect(initialValues(fields, { name: 7, paused: "no" })).toMatchObject({
+      name: "",
+      paused: true,
+    });
+    expect(initialValues(fields, { paused: false })).toMatchObject({ paused: false });
+  });
+
+  it("says what's wrong and how to fix it", () => {
+    expect(fieldError(field("name"), "")).toBe("Enter a value.");
+    expect(fieldError(field("name"), "n")).toBe("Enter at least 2 characters.");
+    expect(fieldError(field("name"), "nasty")).toBe("Enter at most 4 characters.");
+    // Characters are code points: four emoji fit four characters.
+    expect(fieldError(field("name"), "😀😀😀😀")).toBeUndefined();
+    expect(fieldError(field("port"), "7475.5")).toBe("Enter a whole number.");
+    expect(fieldError(field("port"), "port")).toBe("Enter a whole number.");
+    expect(fieldError(field("port"), "0")).toBe("Enter a whole number from 1 to 65535.");
+    expect(fieldError(field("ratio"), "1.5")).toBe("Enter a number of 1 or less.");
+    expect(fieldError(field("platform"), "Windows")).toBe("Pick one of the choices.");
+    expect(fieldError(field("ratio"), "")).toBeUndefined();
+    expect(fieldError(field("port"), " 7475 ")).toBeUndefined();
+  });
+
+  // A module's pattern could backtrack for ever in the browser; the hub checks it.
+  it("leaves pattern to the hub", () => {
+    expect(fieldError(field("note"), `${"a".repeat(40)}!`)).toBeUndefined();
+  });
+
+  it("submits numbers as numbers and leaves empty optional fields out", () => {
+    expect(
+      formPayload(fields, {
+        name: "nas",
+        port: " 7475 ",
+        ratio: "",
+        platform: "Docker",
+        paused: false,
+        note: "",
+      }),
+    ).toEqual({ name: "nas", port: 7475, platform: "Docker", paused: false });
+  });
+});

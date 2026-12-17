@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"elohim/api"
 )
 
 func newTestValidator(test *testing.T) *Validator {
@@ -19,10 +21,11 @@ func newTestValidator(test *testing.T) *Validator {
 	return validator
 }
 
-// diagnosticsModule is what the fixture module declares in Describe.
+// diagnosticsModule is what the fixture module declares in Describe: echo
+// changes nothing; the self-test does work on the machine.
 var diagnosticsModule = Module{
 	ID:           "diagnostics",
-	Capabilities: map[string]struct{}{"echo": {}, "self_test": {}},
+	Capabilities: map[string]Capability{"echo": {ReadOnly: true}, "self_test": {}},
 	Events:       map[string]struct{}{"test_event": {}},
 }
 
@@ -43,6 +46,9 @@ func panelBoundTo(id, binding string) string {
 func panelFollowing(id, binding, live string) string {
 	return fmt.Sprintf(`{"id": %q, "type": "stat", "binding": %s, "live": %s, "layout": {"span": 4}}`, id, binding, live)
 }
+
+// hostTilesPanel is a valid panel of an internal type, for core screens only.
+const hostTilesPanel = `{"id": "tiles", "type": "hostTiles", "options": {"idPointer": "/id", "namePointer": "/name"}, "binding": {"kind": "api", "operation": "getVersion"}, "layout": {"span": 12}}`
 
 // ownCapability is a binding within the fixture module's scope.
 const ownCapability = `{"kind": "capability", "module": "diagnostics", "capability": "echo", "machine": {"route": "machineId"}}`
@@ -93,7 +99,7 @@ func TestValidModuleDeclarationIsAccepted(test *testing.T) {
 // AC-7: the runtime validator rejects a module declaration that doesn't
 // match the schema, or is too large or malformed, with the reason.
 func TestModuleDeclarationsBreakingTheFormatAreRejected(test *testing.T) {
-	validPanel := fmt.Sprintf(`{"id": "echo", "type": "form", "binding": %s, "layout": {"span": 6}}`, ownCapability)
+	validPanel := fmt.Sprintf(`{"id": "echo", "type": "form", "options": {"schema": {"type": "object", "properties": {"message": {"type": "string", "title": "Message"}}}}, "binding": %s, "layout": {"span": 6}}`, ownCapability)
 	cases := []struct {
 		name        string
 		declaration []byte
@@ -221,6 +227,12 @@ func TestModuleBindingsOutsideTheModulesScopeAreRejected(test *testing.T) {
 			`binds to capability "reboot", which the module doesn't declare`,
 		},
 		{
+			// Data panels run their binding on every load (module-sdk AC 1).
+			"a data panel bound to a capability that isn't read-only",
+			panelBoundTo("self-test", `{"kind": "capability", "module": "diagnostics", "capability": "self_test", "machine": {"route": "machineId"}}`),
+			`shows capability "self_test" as data, which runs it on every load, but it isn't read-only`,
+		},
+		{
 			"a capability on a fixed machine",
 			panelBoundTo("echo", `{"kind": "capability", "module": "diagnostics", "capability": "echo", "machine": {"value": "other-machine"}}`),
 			"binds to a fixed machine: a module's screen takes the machine from the page's route",
@@ -272,8 +284,18 @@ func TestModuleBindingsOutsideTheModulesScopeAreRejected(test *testing.T) {
 		},
 		{
 			"an internal panel type",
-			`{"id": "tiles", "type": "hostTiles", "layout": {"span": 12}}`,
+			hostTilesPanel,
 			`uses panel type "hostTiles", which only core screens may use`,
+		},
+		{
+			"a banner linking to another page",
+			fmt.Sprintf(`{"id": "problem", "type": "banner", "options": {"messagePointer": "/problem", "action": {"label": "Open settings", "to": "/settings"}}, "binding": %s, "layout": {"span": 12}}`, ownCapability),
+			`links to "/settings": only core screens link to other pages`,
+		},
+		{
+			"a header action linking to another page",
+			`{"id": "open", "type": "headerAction", "title": "Open hosts", "options": {"action": {"label": "Open hosts", "to": "/hosts"}}, "layout": {"span": 2}}`,
+			`links to "/hosts": only core screens link to other pages`,
 		},
 	}
 	validator := newTestValidator(test)
@@ -315,7 +337,10 @@ func TestCoreBindingsMustNameRealOperationsAndCoreSeries(test *testing.T) {
 			`{"topic": "metricSamples", "machine": {"route": "machineId"}, "series": ["core.temperature_celsius"]}`),
 		panelFollowing("state", `{"kind": "api", "operation": "getVersion"}`, `{"topic": "machineState", "machine": {"value": "fixed-machine"}}`),
 		panelFollowing("events", `{"kind": "api", "operation": "getVersion"}`, `{"topic": "moduleEvents", "machine": {"route": "machineId"}, "module": "diagnostics"}`),
-		`{"id": "tiles", "type": "hostTiles", "layout": {"span": 12}}`,
+		hostTilesPanel,
+		`{"id": "fix", "type": "banner", "options": {"messagePointer": "/problem", "action": {"label": "Open settings", "to": "/settings?section=about"}}, "binding": {"kind": "api", "operation": "getVersion"}, "layout": {"span": 12}}`,
+		`{"id": "open", "type": "headerAction", "title": "Open hosts", "options": {"action": {"label": "Open hosts", "to": "/hosts"}}, "layout": {"span": 2}}`,
+		`{"id": "attention", "type": "needsAttention", "options": {"severityPointer": "/severity", "reasonPointer": "/reason", "host": {"namePointer": "/host"}, "link": {"path": "/hosts/{id}", "parameters": {"id": "/machineId"}}}, "binding": {"kind": "api", "operation": "getVersion"}, "layout": {"span": 6}}`,
 	)
 	if validateError := validator.validateCore(valid, operations); validateError != nil {
 		test.Fatalf("a valid core declaration was rejected:\n%v", validateError)
@@ -354,5 +379,113 @@ func TestCoreBindingsMustNameRealOperationsAndCoreSeries(test *testing.T) {
 		test.Run(testCase.name, func(test *testing.T) {
 			checkRejected(test, validator.validateCore(declarationWithPanels(testCase.panel), operations), testCase.wantReason)
 		})
+	}
+}
+
+// AC-10: each panel type's options have their own schema, and some types
+// need a binding kind or a title. Options hold presentation and JSON
+// pointers; links stay inside the UI. A declaration breaking any of this is
+// rejected, core or module.
+func TestPanelOptionsAreCheckedPerType(test *testing.T) {
+	validator := newTestValidator(test)
+	operations := openAPIOperations(test)
+	const apiBinding = `{"kind": "api", "operation": "getVersion"}`
+	const metricsBinding = `{"kind": "metrics", "machine": {"route": "machineId"}, "series": ["core.cpu_usage_ratio"]}`
+	panelOf := func(panelType, options, binding string) string {
+		return fmt.Sprintf(`{"id": "panel", "type": %q, "title": "Panel", "options": %s, "binding": %s, "layout": {"span": 6}}`, panelType, options, binding)
+	}
+	bannerLinkingTo := func(to string) string {
+		return panelOf("banner", fmt.Sprintf(`{"messagePointer": "/problem", "action": {"label": "Fix", "to": %q}}`, to), apiBinding)
+	}
+	cases := []struct {
+		name, panel, wantReason string
+	}{
+		{"a table without options", `{"id": "panel", "type": "table", "binding": {"kind": "api", "operation": "getVersion"}, "layout": {"span": 6}}`, "missing property 'options'"},
+		{"a table without its name pointer", panelOf("table", `{"itemName": "hosts", "idPointer": "/id"}`, apiBinding), "missing property 'namePointer'"},
+		{"an option the type doesn't have", panelOf("stat", `{"pointer": "/version", "script": "alert(1)"}`, apiBinding), "additional properties 'script' not allowed"},
+		{"a pointer that isn't a JSON pointer", panelOf("stat", `{"pointer": "version"}`, apiBinding), "does not match pattern"},
+		{"a chart bound to an API operation", panelOf("chart", `{}`, apiBinding), "'/sections/0/panels/0/binding'"},
+		{"a chart's color left to the declaration", panelOf("chart", `{"seriesKind": "single", "color": "teal"}`, metricsBinding), "additional properties 'color' not allowed"},
+		{"grouped temperatures without a binding", `{"id": "panel", "type": "groupedTemperatures", "layout": {"span": 6}}`, "missing property 'binding'"},
+		{"a form field with a reference", panelOf("form", `{"schema": {"type": "object", "properties": {"name": {"$ref": "https://example.com/schema.json"}}}}`, apiBinding), "additional properties '$ref' not allowed"},
+		{"a form field holding an object", panelOf("form", `{"schema": {"type": "object", "properties": {"name": {"type": "object", "title": "Name"}}}}`, apiBinding), "'/sections/0/panels/0/options/schema/properties/name/type'"},
+		{"a header action without a title", `{"id": "panel", "type": "headerAction", "options": {"action": {"label": "Hosts", "to": "/hosts"}}, "layout": {"span": 2}}`, "missing property 'title'"},
+		{"a header action with nothing to do", `{"id": "panel", "type": "headerAction", "title": "Do", "layout": {"span": 2}}`, "'oneOf' failed"},
+		{
+			"a header action that both runs a capability and links",
+			fmt.Sprintf(`{"id": "panel", "type": "headerAction", "title": "Do", "options": {"action": {"label": "Hosts", "to": "/hosts"}}, "binding": %s, "layout": {"span": 2}}`, ownCapability),
+			"'oneOf' failed",
+		},
+		{
+			"parts of a whole with a fourth part",
+			panelOf("chart", `{"seriesKind": "partsOfWhole"}`, `{"kind": "metrics", "machine": {"route": "machineId"}, "series": ["core.memory_used_bytes", "core.memory_cached_bytes", "core.memory_free_bytes", "core.cpu_usage_ratio"]}`),
+			"'/sections/0/panels/0/binding/series'",
+		},
+		// No binding yields one series per host yet (ui-shell Decisions).
+		{"a chart of hosts", panelOf("chart", `{"seriesKind": "hosts"}`, metricsBinding), "'/sections/0/panels/0/options/seriesKind'"},
+		{
+			"a form default longer than a form needs",
+			panelOf("form", fmt.Sprintf(`{"schema": {"type": "object", "properties": {"name": {"type": "string", "default": %q}}}}`, strings.Repeat("a", 1001)), apiBinding),
+			"'/sections/0/panels/0/options/schema/properties/name/default'",
+		},
+		{"a link to another site", bannerLinkingTo("https://example.com/"), "does not match pattern"},
+		{"a link without a scheme to another site", bannerLinkingTo("//example.com/"), "does not match pattern"},
+		{"a script link", bannerLinkingTo("javascript:alert(1)"), "does not match pattern"},
+		{
+			"an item link to another site",
+			panelOf("needsAttention", `{"severityPointer": "/severity", "reasonPointer": "/reason", "host": {"namePointer": "/host"}, "link": {"path": "//example.com/{id}", "parameters": {"id": "/machineId"}}}`, apiBinding),
+			"does not match pattern",
+		},
+	}
+	for _, testCase := range cases {
+		test.Run(testCase.name, func(test *testing.T) {
+			checkRejected(test, validator.validateCore(declarationWithPanels(testCase.panel), operations), testCase.wantReason)
+		})
+	}
+}
+
+// AC-9: the module validator rejects links by reading options.action and
+// options.link (moduleRules.checkOptions). A link reachable anywhere else in
+// the schema would slip past that check, so the link definitions may be
+// referenced only where it reads them.
+func TestLinksAreDeclarableOnlyWhereTheModuleCheckReadsThem(test *testing.T) {
+	var schema any
+	if decodeError := json.Unmarshal(api.ScreenSchema(), &schema); decodeError != nil {
+		test.Fatalf("decoding the screen schema: %v", decodeError)
+	}
+	linkDefinitions := map[string]struct{}{
+		"#/$defs/LinkAction":   {},
+		"#/$defs/ItemLink":     {},
+		"#/$defs/InternalPath": {},
+	}
+	foundReferences := map[string]string{}
+	var walk func(node any, path string)
+	walk = func(node any, path string) {
+		switch value := node.(type) {
+		case map[string]any:
+			for key, child := range value {
+				if reference, isString := child.(string); key == "$ref" && isString {
+					if _, isLink := linkDefinitions[reference]; isLink {
+						foundReferences[path] = reference
+					}
+				}
+				walk(child, path+"/"+key)
+			}
+		case []any:
+			for index, child := range value {
+				walk(child, fmt.Sprintf("%s/%d", path, index))
+			}
+		}
+	}
+	walk(schema, "")
+	want := map[string]string{
+		"/$defs/LinkAction/properties/to":              "#/$defs/InternalPath",
+		"/$defs/BannerOptions/properties/action":       "#/$defs/LinkAction",
+		"/$defs/HeaderActionOptions/properties/action": "#/$defs/LinkAction",
+		"/$defs/HostTilesOptions/properties/link":      "#/$defs/ItemLink",
+		"/$defs/NeedsAttentionOptions/properties/link": "#/$defs/ItemLink",
+	}
+	if !reflect.DeepEqual(foundReferences, want) {
+		test.Errorf("link definitions are referenced at:\n%v\nwant only:\n%v\n(a new place needs a check in moduleRules.checkOptions)", foundReferences, want)
 	}
 }

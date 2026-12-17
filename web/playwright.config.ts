@@ -15,7 +15,9 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: true,
   reporter: [["list"]],
-  use: { baseURL: hubOrigin, trace: "retain-on-failure" },
+  // One zone and locale everywhere, so times and numbers in screenshots don't
+  // depend on the machine.
+  use: { baseURL: hubOrigin, trace: "retain-on-failure", timezoneId: "UTC", locale: "en-US" },
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },
     { name: "firefox", use: { ...devices["Desktop Firefox"] } },

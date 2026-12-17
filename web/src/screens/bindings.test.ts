@@ -1,0 +1,92 @@
+import { describe, expect, it } from "vitest";
+
+import type { Panel } from "../api/screen.gen";
+import { resolveBinding } from "./bindings";
+
+function panelBoundTo(binding: Panel["binding"]): Panel {
+  return { id: "panel", type: "stat", binding, layout: { span: 4 } };
+}
+
+// AC-8: a binding resolves against the page's route before it's fetched.
+describe("resolveBinding", () => {
+  it("fills API parameters from the route and from fixed values, and keeps the pointer", () => {
+    const resolved = resolveBinding(
+      panelBoundTo({
+        kind: "api",
+        operation: "getScreen",
+        parameters: { id: { route: "screenId" }, verbose: { value: "yes" } },
+        pointer: "/title",
+      }),
+      { screenId: "overview" },
+    );
+    expect(resolved).toEqual({
+      kind: "api",
+      request: {
+        panelId: "panel",
+        operation: "getScreen",
+        parameters: { id: "overview", verbose: "yes" },
+      },
+      pointer: "/title",
+    });
+  });
+
+  it("takes a metrics binding's machine from the route, with the default range", () => {
+    const resolved = resolveBinding(
+      panelBoundTo({
+        kind: "metrics",
+        machine: { route: "machineId" },
+        series: ["core.cpu_usage_ratio"],
+        labels: { cpu: "total" },
+      }),
+      { machineId: "nas" },
+    );
+    expect(resolved).toEqual({
+      kind: "metrics",
+      machineId: "nas",
+      series: ["core.cpu_usage_ratio"],
+      labels: { cpu: "total" },
+      range: "1h",
+    });
+  });
+
+  it("says which route parameter is missing instead of fetching", () => {
+    const binding: Panel["binding"] = {
+      kind: "capability",
+      module: "diagnostics",
+      capability: "echo",
+      machine: { route: "machineId" },
+    };
+    // "." and ".." would climb the hub's paths once in a request path.
+    for (const route of [
+      {},
+      { machineId: "" },
+      { machineId: ["a", "b"] },
+      { machineId: "." },
+      { machineId: ".." },
+    ]) {
+      expect(resolveBinding(panelBoundTo(binding), route)).toEqual({
+        kind: "unresolved",
+        reason: "This page's address has no machineId, which the panel needs.",
+      });
+    }
+  });
+
+  it("doesn't put a route's dot segments into an API path", () => {
+    const resolved = resolveBinding(
+      panelBoundTo({
+        kind: "api",
+        operation: "getScreen",
+        parameters: { id: { route: "screenId" } },
+      }),
+      { screenId: ".." },
+    );
+    expect(resolved).toEqual({
+      kind: "unresolved",
+      reason: "This page's address has no screenId, which the panel needs.",
+    });
+  });
+
+  it("resolves a panel without a binding to none", () => {
+    expect(resolveBinding(panelBoundTo(undefined), {})).toEqual({ kind: "none" });
+  });
+});

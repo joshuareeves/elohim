@@ -71,13 +71,38 @@ describe("findColorLiterals", () => {
     ).toEqual([]);
   });
 
-  it("accepts the guide's palette names as data and token names in quoted values", () => {
-    expect(texts('{ chipColor: "teal", accent: { color: "Lavender" } }')).toEqual([]);
+  it("accepts the guide's palette names under data keys, and token names in quoted values", () => {
+    expect(
+      texts('{ chipColor: "teal", "host-color": "Lavender", identityColor: \'pink\' }'),
+    ).toEqual([]);
     expect(texts('class="fill-identity-teal" :class="\'fill-dusty-mesa\'"')).toEqual([]);
     expect(texts('.attr("fill", "fill-identity-teal")')).toEqual([]);
   });
 
-  it("matches property names at a word boundary, so statusFilter is not a filter", () => {
+  // The browser draws these as the CSS color, not the token of the same name.
+  it("finds palette names where the browser would draw them", () => {
+    expect(texts('selection.attr("fill", "teal").style("stroke", "aqua")')).toEqual([
+      "teal",
+      "aqua",
+    ]);
+    expect(texts('.style("color", "pink").attr("chipColor", "violet")')).toEqual([
+      "pink",
+      "violet",
+    ]);
+    expect(texts(`:style="{ color: 'pink', backgroundColor: 'teal' }"`)).toEqual(["pink", "teal"]);
+    expect(
+      texts(
+        `{ fill: "orchid", stroke: "magenta", "border-left-color": "Lavender", outline: "teal" }`,
+      ),
+    ).toEqual(["orchid", "magenta", "Lavender", "teal"]);
+    expect(
+      texts(`{ caretColor: "aqua", "stop-color": "violet", accent: { color: "pink" } }`),
+    ).toEqual(["aqua", "violet", "pink"]);
+  });
+
+  it("finds colors in a quoted filter, but statusFilter is not a filter", () => {
+    expect(texts('.style("filter", "drop-shadow(0 0 2px red)")')).toEqual(["red"]);
+    expect(texts("{ filter: 'drop-shadow(0 0 2px teal)' }")).toEqual(["teal"]);
     expect(texts('{ statusFilter: "red", strokeWidth: "red" }')).toEqual([]);
     expect(texts('{ chipColor: "red" }')).toEqual(["red"]);
   });

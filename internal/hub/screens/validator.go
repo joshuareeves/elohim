@@ -43,6 +43,13 @@ const (
 	topicModuleEvents = "moduleEvents"
 )
 
+// actionPanelTypes are the panel types that run a capability only when
+// clicked: every other type runs its binding as the page loads.
+var actionPanelTypes = map[string]struct{}{
+	"form":         {},
+	"headerAction": {},
+}
+
 // internalPanelTypes are the catalog types only core screens may use
 // (ARCHITECTURE.md §8): they can change freely, so no module may depend on
 // them.
@@ -60,10 +67,18 @@ var internalPanelTypes = map[string]struct{}{
 type Module struct {
 	// ID is the module's ID, which is also its metrics namespace.
 	ID string
-	// Capabilities are the names of the capabilities the module provides.
-	Capabilities map[string]struct{}
+	// Capabilities are the capabilities the module provides, by name.
+	Capabilities map[string]Capability
 	// Events are the names of the events the module declares it emits.
 	Events map[string]struct{}
+}
+
+// Capability is what the module declares about one of its capabilities.
+type Capability struct {
+	// ReadOnly says the capability changes nothing, so a screen may run it
+	// as a panel's data source when the page loads. Any other capability
+	// runs only from a form or header action, when clicked.
+	ReadOnly bool
 }
 
 // Validator checks screen declarations against api/screen.schema.json and
@@ -101,8 +116,9 @@ func NewValidator() (*Validator, error) {
 // twice in an object, match the schema, and use only public panel types. Its
 // bindings and live topics must stay within the module's scope: its own
 // capabilities, series in its own namespace and its own events, on the
-// machine the page's route names (never a fixed one). API operations and
-// machine state are the core's.
+// machine the page's route names (never a fixed one). Only a form or header
+// action may bind to a capability that isn't read-only. API operations,
+// machine state and links to other pages are the core's.
 //
 // It returns the declaration to serve: the checked one, re-encoded, so the
 // UI never gets bytes another parser might read differently. Otherwise the
@@ -172,10 +188,31 @@ type section struct {
 }
 
 type panel struct {
-	ID      string       `json:"id"`
-	Type    string       `json:"type"`
-	Binding *binding     `json:"binding"`
-	Live    *liveUpdates `json:"live"`
+	ID      string        `json:"id"`
+	Type    string        `json:"type"`
+	Options *panelOptions `json:"options"`
+	Binding *binding      `json:"binding"`
+	Live    *liveUpdates  `json:"live"`
+}
+
+// panelOptions holds the options that name somewhere else, which are scoped
+// like bindings (docs/specs/m1/ui-shell.md: options hold presentation and
+// JSON pointers only, except these). The schema checks each type's options
+// in full.
+type panelOptions struct {
+	// Action is a link to another page, as a header action or a banner's
+	// fix.
+	Action *linkAction `json:"action"`
+	// Link leads from each item of a list to its page.
+	Link *itemLink `json:"link"`
+}
+
+type linkAction struct {
+	To string `json:"to"`
+}
+
+type itemLink struct {
+	Path string `json:"path"`
 }
 
 // binding holds the fields of every binding kind; the schema allows each
@@ -244,10 +281,14 @@ func (validator *Validator) parse(declaration []byte) (screen, []byte, error) {
 type bindingRules interface {
 	// checkPanelType returns why panelType isn't allowed, or nil.
 	checkPanelType(panelType string) error
-	// checkBinding returns why the binding isn't allowed, or nil.
-	checkBinding(panelBinding binding) error
+	// checkBinding returns why the binding isn't allowed on a panel of
+	// panelType, or nil.
+	checkBinding(panelType string, panelBinding binding) error
 	// checkLive returns why the live topic isn't allowed, or nil.
 	checkLive(updates liveUpdates) error
+	// checkOptions returns why the options that name somewhere else (links)
+	// aren't allowed, or nil.
+	checkOptions(options panelOptions) error
 }
 
 // checkPanels checks section and panel IDs for uniqueness, and every panel
@@ -271,13 +312,18 @@ func checkPanels(parsed screen, rules bindingRules) error {
 				problems = append(problems, fmt.Errorf("panel %q: %w", sectionPanel.ID, typeError))
 			}
 			if sectionPanel.Binding != nil {
-				if bindingError := rules.checkBinding(*sectionPanel.Binding); bindingError != nil {
+				if bindingError := rules.checkBinding(sectionPanel.Type, *sectionPanel.Binding); bindingError != nil {
 					problems = append(problems, fmt.Errorf("panel %q: %w", sectionPanel.ID, bindingError))
 				}
 			}
 			if sectionPanel.Live != nil {
 				if liveError := rules.checkLive(*sectionPanel.Live); liveError != nil {
 					problems = append(problems, fmt.Errorf("panel %q: %w", sectionPanel.ID, liveError))
+				}
+			}
+			if sectionPanel.Options != nil {
+				if optionsError := rules.checkOptions(*sectionPanel.Options); optionsError != nil {
+					problems = append(problems, fmt.Errorf("panel %q: %w", sectionPanel.ID, optionsError))
 				}
 			}
 		}
@@ -295,7 +341,7 @@ func (coreRules) checkPanelType(string) error {
 	return nil
 }
 
-func (rules coreRules) checkBinding(panelBinding binding) error {
+func (rules coreRules) checkBinding(_ string, panelBinding binding) error {
 	var problems []error
 	switch panelBinding.Kind {
 	case kindAPI:
@@ -311,6 +357,12 @@ func (rules coreRules) checkBinding(panelBinding binding) error {
 
 func (coreRules) checkLive(updates liveUpdates) error {
 	return errors.Join(checkCoreSeries("follows", updates.Series)...)
+}
+
+// checkOptions allows the core's links: the schema keeps them to paths in
+// the UI, never another site.
+func (coreRules) checkOptions(panelOptions) error {
+	return nil
 }
 
 // checkCoreSeries returns a problem for each of series that isn't a known
@@ -340,16 +392,14 @@ func (moduleRules) checkPanelType(panelType string) error {
 	return nil
 }
 
-func (rules moduleRules) checkBinding(panelBinding binding) error {
+func (rules moduleRules) checkBinding(panelType string, panelBinding binding) error {
 	var problems []error
 	switch panelBinding.Kind {
 	case kindAPI:
 		problems = append(problems, fmt.Errorf("binds to API operation %q: a module binds only to its own capabilities, metrics and events", panelBinding.Operation))
 	case kindCapability:
-		if panelBinding.Module != rules.module.ID {
-			problems = append(problems, fmt.Errorf("binds to a capability of module %q, not its own", panelBinding.Module))
-		} else if _, declared := rules.module.Capabilities[panelBinding.Capability]; !declared {
-			problems = append(problems, fmt.Errorf("binds to capability %q, which the module doesn't declare", panelBinding.Capability))
+		if capabilityError := rules.checkCapability(panelType, panelBinding); capabilityError != nil {
+			problems = append(problems, capabilityError)
 		}
 	}
 	problems = append(problems, rules.checkOwnSeries("binds to", panelBinding.Series)...)
@@ -369,6 +419,38 @@ func (rules moduleRules) checkLive(updates liveUpdates) error {
 	}
 	if updates.Machine.isFixed() {
 		problems = append(problems, errors.New("follows a fixed machine: a module's screen takes the machine from the page's route"))
+	}
+	return errors.Join(problems...)
+}
+
+// checkCapability allows a binding to one of the module's own declared
+// capabilities, and a data panel only to a read-only one: a data panel runs
+// its binding whenever the page loads, so it mustn't change anything.
+func (rules moduleRules) checkCapability(panelType string, panelBinding binding) error {
+	if panelBinding.Module != rules.module.ID {
+		return fmt.Errorf("binds to a capability of module %q, not its own", panelBinding.Module)
+	}
+	capability, declared := rules.module.Capabilities[panelBinding.Capability]
+	if !declared {
+		return fmt.Errorf("binds to capability %q, which the module doesn't declare", panelBinding.Capability)
+	}
+	if _, isAction := actionPanelTypes[panelType]; !isAction && !capability.ReadOnly {
+		return fmt.Errorf("shows capability %q as data, which runs it on every load, but it isn't read-only: only a form or header action may run it, when clicked", panelBinding.Capability)
+	}
+	return nil
+}
+
+// checkOptions rejects links: a module's panels reach only its own
+// capabilities, metrics and events, and a link to another page of the UI is
+// none of those. Allowing them later is backward compatible; taking them
+// away from the module contract wouldn't be.
+func (moduleRules) checkOptions(options panelOptions) error {
+	var problems []error
+	if options.Action != nil {
+		problems = append(problems, fmt.Errorf("links to %q: only core screens link to other pages", options.Action.To))
+	}
+	if options.Link != nil {
+		problems = append(problems, fmt.Errorf("links its items to %q: only core screens link to other pages", options.Link.Path))
 	}
 	return errors.Join(problems...)
 }

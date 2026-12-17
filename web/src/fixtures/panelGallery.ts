@@ -1,0 +1,346 @@
+import { hubDataSources, PanelLoadError, type ScreenDataSources } from "../screens/dataSources";
+import type { MetricsSeries } from "../screens/metrics";
+import { fixtureEnd, syntheticPoints } from "./metricSeries";
+
+// Data for the panel gallery's panels (internal/hub/screens/core/panel-gallery.json),
+// by panel ID. Made up: names, addresses and versions are examples.
+
+const apiData = new Map<string, unknown>([
+  [
+    "problem-banner",
+    {
+      message: "The release files URL isn't set, so install bundles can't be made.",
+      severity: "critical",
+    },
+  ],
+  ["fleet-summary", { total: 7, down: 1, critical: 1, warning: 2, memory: 0.62 }],
+  ["cpu-now", { cpu: 0.42 }],
+  ["var-disk", { ratio: 0.93, state: "critical", reason: "/var 93% full" }],
+  ["agent-version", { version: "v0.3.0" }],
+  [
+    "hosts",
+    [
+      {
+        id: "nas",
+        name: "nas",
+        state: "healthy",
+        address: "10.0.0.5",
+        cpu: 0.12,
+        uptime: 1_814_400,
+      },
+      {
+        id: "docker1",
+        name: "docker1",
+        state: "down",
+        reason: "No heartbeat for 12 minutes",
+        address: "10.0.0.11",
+      },
+      {
+        id: "pihole",
+        name: "pihole",
+        state: "warning",
+        reason: "Clock 4 minutes behind the hub",
+        address: "10.0.0.2",
+        cpu: 0.03,
+        uptime: 86_400,
+      },
+      {
+        id: "backup",
+        name: "backup",
+        state: "off",
+        reason: "Paused since 3 March",
+        address: "10.0.0.8",
+      },
+    ],
+  ],
+  [
+    "bundle",
+    {
+      bundle:
+        "ELOHIM-BUNDLE-1\nhub: https://hub.example.test:7474\ntoken: example-token-not-real\nexpires: 2026-12-01T12:15:00Z",
+    },
+  ],
+  [
+    "host-tiles",
+    [
+      {
+        id: "example-05",
+        name: "docker1",
+        state: "down",
+        reason: "No heartbeat for 12 minutes",
+        hardware: "Intel NUC · 8 cores · 32 GiB",
+        os: "Debian 13",
+      },
+      {
+        id: "example-03",
+        name: "nas",
+        state: "healthy",
+        hardware: "TrueNAS Mini · 4 cores · 16 GiB",
+        os: "TrueNAS SCALE 25.04",
+        cpu: 0.18,
+        memory: 0.62,
+        disk: 0.93,
+        diskState: "critical",
+        temperature: 48,
+        updateAvailable: true,
+      },
+      {
+        id: "example-01",
+        name: "pihole",
+        state: "healthy",
+        hardware: "Raspberry Pi 4 · 4 cores · 4 GiB",
+        os: "Raspberry Pi OS 13",
+        cpu: 0.04,
+        memory: 0.31,
+        disk: 0.22,
+        temperature: 51,
+      },
+    ],
+  ],
+  [
+    "needs-attention",
+    [
+      {
+        severity: "warning",
+        reason: "Clock 4 minutes behind the hub",
+        host: "pihole",
+        chipColor: "teal",
+        machineId: "example-01",
+      },
+      {
+        severity: "down",
+        reason: "No heartbeat for 12 minutes",
+        host: "docker1",
+        chipColor: "violet",
+        machineId: "example-05",
+      },
+      {
+        severity: "critical",
+        reason: "/var 93% full",
+        host: "nas",
+        chipColor: "pink",
+        machineId: "example-03",
+      },
+    ],
+  ],
+  [
+    "hot-spots",
+    {
+      cpu: { value: 0.87, host: "docker1", chipColor: "violet" },
+      disk: { value: 0.93, host: "nas", chipColor: "pink" },
+      temperature: { value: 71, host: "nas", chipColor: "pink" },
+    },
+  ],
+  ["empty-example", []],
+]);
+
+function series(
+  name: string,
+  labels: Record<string, string>,
+  points: MetricsSeries["points"],
+): MetricsSeries {
+  return { name, labels, points };
+}
+
+const step = 30_000;
+const count = 120;
+
+const metricsData = new Map<string, MetricsSeries[]>([
+  [
+    "uptime",
+    [
+      series(
+        "core.uptime_seconds",
+        {},
+        syntheticPoints({
+          count,
+          stepMilliseconds: step,
+          base: 1_209_600,
+          swing: 0,
+          spread: 0,
+          seed: 1,
+        }),
+      ),
+    ],
+  ],
+  [
+    "cpu",
+    [
+      series(
+        "core.cpu_usage_ratio",
+        {},
+        syntheticPoints({
+          count,
+          stepMilliseconds: step,
+          base: 0.25,
+          swing: 0.1,
+          spread: 0.2,
+          ceiling: 1,
+          spikes: new Map([[80, 0.94]]),
+          seed: 2,
+        }),
+      ),
+    ],
+  ],
+  [
+    "network",
+    [
+      series(
+        "core.network_receive_bytes_per_second",
+        {},
+        syntheticPoints({
+          count,
+          stepMilliseconds: step,
+          base: 2_400_000,
+          swing: 900_000,
+          spread: 1_200_000,
+          seed: 3,
+        }),
+      ),
+      series(
+        "core.network_transmit_bytes_per_second",
+        {},
+        syntheticPoints({
+          count,
+          stepMilliseconds: step,
+          base: 700_000,
+          swing: 300_000,
+          spread: 500_000,
+          seed: 4,
+        }),
+      ),
+    ],
+  ],
+  [
+    "memory",
+    [
+      series(
+        "core.memory_used_bytes",
+        {},
+        syntheticPoints({
+          count,
+          stepMilliseconds: step,
+          base: 9e9,
+          swing: 1e9,
+          spread: 6e8,
+          seed: 5,
+        }),
+      ),
+      series(
+        "core.memory_cached_bytes",
+        {},
+        syntheticPoints({
+          count,
+          stepMilliseconds: step,
+          base: 5e9,
+          swing: 4e8,
+          spread: 2e8,
+          seed: 6,
+        }),
+      ),
+      series(
+        "core.memory_free_bytes",
+        {},
+        syntheticPoints({
+          count,
+          stepMilliseconds: step,
+          base: 2e9,
+          swing: 6e8,
+          spread: 3e8,
+          seed: 7,
+        }),
+      ),
+    ],
+  ],
+  ["disks", diskSeries()],
+  ["temperatures", temperatureSeries()],
+]);
+
+function diskSeries(): MetricsSeries[] {
+  const mounts: [string, number][] = [
+    ["/", 4.1e11],
+    ["/var", 8.6e11],
+    ["/home", 6.2e11],
+    ["/srv", 3.3e11],
+    ["/backup", 7.4e11],
+    ["/boot", 2e8],
+    ["/tmp", 1.1e9],
+  ];
+  const all: MetricsSeries[] = [];
+  for (const [mountIndex, [mountpoint, base]] of mounts.entries()) {
+    const points = syntheticPoints({
+      count,
+      stepMilliseconds: step,
+      base,
+      swing: base * 0.04,
+      spread: base * 0.02,
+      seed: 10 + mountIndex,
+    });
+    all.push(series("core.disk_used_bytes", { mountpoint }, points));
+  }
+  return all;
+}
+
+function temperatureSeries(): MetricsSeries[] {
+  // Sensor, group, typical temperature, high, critical.
+  const sensors: [string, string, number, number, number][] = [
+    ["Package id 0", "cpu", 58, 80, 100],
+    ["Core 0", "cpu", 55, 80, 100],
+    ["Core 1", "cpu", 61, 80, 100],
+    ["nvme0", "storage", 42, 70, 85],
+    ["eth0 PHY", "network", 47, 90, 105],
+    ["acpitz", "", 38, 95, 105],
+  ];
+  const all: MetricsSeries[] = [];
+  for (const [sensorIndex, [sensor, group, base, high, critical]] of sensors.entries()) {
+    const labels = { sensor, group };
+    const points = syntheticPoints({
+      count,
+      stepMilliseconds: step,
+      base,
+      swing: 4,
+      spread: 3,
+      // One core spikes past its high mark, which the band keeps.
+      spikes: sensorIndex === 2 ? new Map([[70, 83]]) : undefined,
+      seed: 20 + sensorIndex,
+    });
+    all.push(series("core.temperature_celsius", labels, points));
+    all.push(series("core.temperature_high_celsius", labels, [[fixtureEnd, high, high, high]]));
+    all.push(
+      series("core.temperature_critical_celsius", labels, [
+        [fixtureEnd, critical, critical, critical],
+      ]),
+    );
+  }
+  return all;
+}
+
+// Never settles until the query is cancelled, for the loading state.
+function pending(signal: AbortSignal): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    signal.addEventListener("abort", () => {
+      reject(new Error("The fixture's query was cancelled."));
+    });
+  });
+}
+
+/**
+ * Data sources for the panel gallery page: its declaration comes from the
+ * hub; each panel's data is made up, by panel ID, so every panel type shows
+ * with fixture data. Three panels show the other states: one never loads,
+ * one fails, one is empty.
+ */
+export const panelGallerySources: ScreenDataSources = {
+  fetchScreen: (id, signal) => hubDataSources.fetchScreen(id, signal),
+  fetchOperation(request, signal) {
+    if (request.panelId === "loading-example") return pending(signal);
+    return Promise.resolve(apiData.get(request.panelId));
+  },
+  fetchMetrics(query, signal) {
+    if (query.panelId === "failing-example")
+      return Promise.reject(new PanelLoadError("The hub didn't answer within 10 s."));
+    if (query.panelId === "loading-example") return pending(signal);
+    return Promise.resolve(metricsData.get(query.panelId) ?? []);
+  },
+  runCapability: () => Promise.reject(new PanelLoadError("The gallery runs no capabilities.")),
+};

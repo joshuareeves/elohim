@@ -20,6 +20,17 @@ describe("TextField", () => {
     expect(field.emitted("update:modelValue")?.[0]).toEqual(["b"]);
   });
 
+  // Quality review W6: an empty error isn't a message; the hint still describes the field.
+  it("ties the hint to the input when the error is empty", () => {
+    const field = mount(TextField, {
+      props: { label: "Port", modelValue: "", error: "", hint: "1 to 65535." },
+    });
+    const describedBy = field.get("input").attributes("aria-describedby");
+    expect(describedBy).toBeDefined();
+    expect(field.get(`#${CSS.escape(describedBy ?? "")}`).text()).toBe("1 to 65535.");
+    expect(field.get("input").attributes("aria-invalid")).toBeUndefined();
+  });
+
   it("shows the error beside the field and ties it to the input", () => {
     const field = mount(TextField, {
       props: { label: "Name", modelValue: "", error: "Name is required." },

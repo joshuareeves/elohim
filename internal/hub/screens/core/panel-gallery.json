@@ -1,0 +1,540 @@
+{
+  "id": "panel-gallery",
+  "title": "Panel gallery",
+  "sections": [
+    {
+      "id": "public",
+      "title": "Public panels",
+      "panels": [
+        {
+          "id": "open-hosts",
+          "type": "headerAction",
+          "title": "Open hosts",
+          "options": {
+            "action": {
+              "label": "Open hosts",
+              "to": "/hosts"
+            }
+          },
+          "layout": {
+            "span": 2
+          }
+        },
+        {
+          "id": "problem-banner",
+          "type": "banner",
+          "title": "Problem",
+          "options": {
+            "messagePointer": "/message",
+            "severityPointer": "/severity",
+            "action": {
+              "label": "Open settings",
+              "to": "/settings"
+            }
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getVersion"
+          },
+          "layout": {
+            "span": 12
+          }
+        },
+        {
+          "id": "fleet-summary",
+          "type": "summaryStrip",
+          "title": "Fleet",
+          "options": {
+            "items": [
+              {
+                "label": "Hosts",
+                "pointer": "/total"
+              },
+              {
+                "label": "Down",
+                "pointer": "/down",
+                "state": "down"
+              },
+              {
+                "label": "Critical",
+                "pointer": "/critical",
+                "state": "critical"
+              },
+              {
+                "label": "Warning",
+                "pointer": "/warning",
+                "state": "warning"
+              },
+              {
+                "label": "Memory in use",
+                "pointer": "/memory",
+                "unit": "ratio"
+              }
+            ]
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getVersion"
+          },
+          "layout": {
+            "span": 12
+          }
+        },
+        {
+          "id": "cpu-now",
+          "type": "stat",
+          "title": "CPU now",
+          "options": {
+            "pointer": "/cpu",
+            "unit": "ratio"
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getVersion"
+          },
+          "layout": {
+            "span": 3
+          }
+        },
+        {
+          "id": "var-disk",
+          "type": "stat",
+          "title": "Disk /var",
+          "options": {
+            "pointer": "/ratio",
+            "unit": "ratio",
+            "statePointer": "/state",
+            "reasonPointer": "/reason"
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getVersion"
+          },
+          "layout": {
+            "span": 3
+          }
+        },
+        {
+          "id": "uptime",
+          "type": "stat",
+          "title": "Uptime",
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "value": "gallery-machine"
+            },
+            "series": ["core.uptime_seconds"],
+            "range": "1h"
+          },
+          "layout": {
+            "span": 3
+          }
+        },
+        {
+          "id": "agent-version",
+          "type": "stat",
+          "title": "Agent version",
+          "options": {
+            "pointer": "/version"
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getVersion"
+          },
+          "layout": {
+            "span": 3
+          }
+        },
+        {
+          "id": "cpu",
+          "type": "chart",
+          "title": "CPU",
+          "options": {
+            "names": {
+              "core.cpu_usage_ratio": "CPU"
+            },
+            "thresholds": [
+              {
+                "value": 0.8,
+                "severity": "warning",
+                "label": "Busy"
+              }
+            ]
+          },
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "value": "gallery-machine"
+            },
+            "series": ["core.cpu_usage_ratio"],
+            "range": "1h"
+          },
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "network",
+          "type": "chart",
+          "title": "Network",
+          "options": {
+            "seriesKind": "pair",
+            "names": {
+              "core.network_receive_bytes_per_second": "Receive",
+              "core.network_transmit_bytes_per_second": "Transmit"
+            }
+          },
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "value": "gallery-machine"
+            },
+            "series": [
+              "core.network_receive_bytes_per_second",
+              "core.network_transmit_bytes_per_second"
+            ],
+            "range": "1h"
+          },
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "memory",
+          "type": "chart",
+          "title": "Memory",
+          "options": {
+            "seriesKind": "partsOfWhole",
+            "names": {
+              "core.memory_used_bytes": "Used",
+              "core.memory_cached_bytes": "Cached",
+              "core.memory_free_bytes": "Free"
+            }
+          },
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "value": "gallery-machine"
+            },
+            "series": [
+              "core.memory_used_bytes",
+              "core.memory_cached_bytes",
+              "core.memory_free_bytes"
+            ],
+            "range": "1h"
+          },
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "disks",
+          "type": "chart",
+          "title": "Disk usage per mount",
+          "options": {
+            "seriesKind": "categories",
+            "labelKey": "mountpoint",
+            "thresholds": [
+              {
+                "value": 900000000000.0,
+                "severity": "critical",
+                "label": "Full"
+              }
+            ]
+          },
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "value": "gallery-machine"
+            },
+            "series": ["core.disk_used_bytes"],
+            "range": "1h"
+          },
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "hosts",
+          "type": "table",
+          "title": "Hosts",
+          "options": {
+            "itemName": "hosts",
+            "tilesAllowed": true,
+            "idPointer": "/id",
+            "namePointer": "/name",
+            "statePointer": "/state",
+            "reasonPointer": "/reason",
+            "columns": [
+              {
+                "label": "Address",
+                "pointer": "/address"
+              },
+              {
+                "label": "CPU",
+                "pointer": "/cpu",
+                "unit": "ratio"
+              },
+              {
+                "label": "Uptime",
+                "pointer": "/uptime",
+                "unit": "seconds"
+              }
+            ]
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getVersion"
+          },
+          "layout": {
+            "span": 12
+          }
+        },
+        {
+          "id": "connection-check",
+          "type": "form",
+          "title": "Check a connection",
+          "options": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "host": {
+                  "type": "string",
+                  "title": "Host",
+                  "description": "A name or an IP address.",
+                  "minLength": 1,
+                  "maxLength": 253,
+                  "default": "example-host"
+                },
+                "port": {
+                  "type": "integer",
+                  "title": "Port",
+                  "description": "1 to 65535.",
+                  "minimum": 1,
+                  "maximum": 65535,
+                  "default": 22
+                },
+                "protocol": {
+                  "type": "string",
+                  "title": "Protocol",
+                  "enum": ["TCP", "UDP"],
+                  "default": "TCP"
+                },
+                "verbose": {
+                  "type": "boolean",
+                  "title": "Include each step in the result"
+                }
+              },
+              "required": ["host", "port", "protocol"]
+            },
+            "submitLabel": "Run check"
+          },
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "bundle",
+          "type": "code",
+          "title": "Install bundle",
+          "options": {
+            "pointer": "/bundle"
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getVersion"
+          },
+          "layout": {
+            "span": 6
+          }
+        }
+      ]
+    },
+    {
+      "id": "internal",
+      "title": "Internal panels",
+      "panels": [
+        {
+          "id": "host-tiles",
+          "type": "hostTiles",
+          "title": "Hosts",
+          "options": {
+            "idPointer": "/id",
+            "namePointer": "/name",
+            "statePointer": "/state",
+            "reasonPointer": "/reason",
+            "hardwarePointer": "/hardware",
+            "osPointer": "/os",
+            "meters": [
+              {
+                "label": "CPU",
+                "pointer": "/cpu"
+              },
+              {
+                "label": "Memory",
+                "pointer": "/memory",
+                "statePointer": "/memoryState"
+              },
+              {
+                "label": "Disk",
+                "pointer": "/disk",
+                "statePointer": "/diskState"
+              }
+            ],
+            "temperaturePointer": "/temperature",
+            "updateAvailablePointer": "/updateAvailable",
+            "link": {
+              "path": "/fixtures/object/{id}",
+              "parameters": {
+                "id": "/id"
+              }
+            }
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getVersion"
+          },
+          "layout": {
+            "span": 12
+          }
+        },
+        {
+          "id": "needs-attention",
+          "type": "needsAttention",
+          "title": "Needs attention",
+          "options": {
+            "severityPointer": "/severity",
+            "reasonPointer": "/reason",
+            "host": {
+              "namePointer": "/host",
+              "colorPointer": "/chipColor"
+            },
+            "link": {
+              "path": "/fixtures/object/{id}",
+              "parameters": {
+                "id": "/machineId"
+              }
+            }
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getVersion"
+          },
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "hot-spots",
+          "type": "hotSpots",
+          "title": "Hot spots",
+          "options": {
+            "spots": [
+              {
+                "label": "Busiest CPU",
+                "pointer": "/cpu",
+                "unit": "ratio"
+              },
+              {
+                "label": "Fullest disk",
+                "pointer": "/disk",
+                "unit": "ratio"
+              },
+              {
+                "label": "Hottest sensor",
+                "pointer": "/temperature",
+                "unit": "celsius"
+              }
+            ],
+            "valuePointer": "/value",
+            "host": {
+              "namePointer": "/host",
+              "colorPointer": "/chipColor"
+            }
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getVersion"
+          },
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "temperatures",
+          "type": "groupedTemperatures",
+          "title": "Temperatures",
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "value": "gallery-machine"
+            },
+            "series": [
+              "core.temperature_celsius",
+              "core.temperature_high_celsius",
+              "core.temperature_critical_celsius"
+            ],
+            "range": "1h"
+          },
+          "layout": {
+            "span": 12
+          }
+        }
+      ]
+    },
+    {
+      "id": "states",
+      "title": "Panel states",
+      "panels": [
+        {
+          "id": "loading-example",
+          "type": "stat",
+          "title": "Still loading",
+          "options": {
+            "pointer": "/version"
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getVersion"
+          },
+          "layout": {
+            "span": 4
+          }
+        },
+        {
+          "id": "failing-example",
+          "type": "chart",
+          "title": "Failing to load",
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "value": "gallery-machine"
+            },
+            "series": ["core.cpu_usage_ratio"],
+            "range": "1h"
+          },
+          "layout": {
+            "span": 4
+          }
+        },
+        {
+          "id": "empty-example",
+          "type": "table",
+          "title": "Nothing yet",
+          "options": {
+            "itemName": "containers",
+            "idPointer": "/id",
+            "namePointer": "/name"
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getVersion"
+          },
+          "layout": {
+            "span": 4
+          }
+        }
+      ]
+    }
+  ]
+}

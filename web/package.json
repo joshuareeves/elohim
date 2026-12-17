@@ -20,6 +20,10 @@
     }
   },
   "dependencies": {
+    "@tanstack/vue-query": "^5.108.8",
+    "d3-array": "^3.2.5",
+    "d3-scale": "^4.0.3",
+    "d3-shape": "^3.2.1",
     "openapi-fetch": "^0.17.0",
     "reka-ui": "^2.12.0",
     "vue": "^3.5.47",
@@ -29,6 +33,9 @@
     "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.66.0",
     "@tailwindcss/vite": "^4.3.5",
+    "@types/d3-array": "^3.2.2",
+    "@types/d3-scale": "^4.0.9",
+    "@types/d3-shape": "^3.2.0",
     "@types/node": "^26.6.12",
     "@vitejs/plugin-vue": "^6.1.1",
     "@vue/eslint-config-typescript": "^14.9.0",

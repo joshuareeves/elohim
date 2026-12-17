@@ -174,14 +174,48 @@ const defaultPaletteClass =
 const colorDeclaration =
   /(?:^|[;{\s"'])(?:[\w-]*color|fill|stroke|background[\w-]*|border[\w-]*|outline[\w-]*|box-shadow|text-shadow|filter)\s*:\s*([^;}"']*)/gi;
 // The same properties with a quoted value: d3's .attr("fill", "steelblue") and
-// .style("stroke", "white"), and object styles like { color: 'red' }.
+// .style("stroke", "white"), and object styles like { color: 'red' }. The key
+// (1) and the separator (2) are captured, then the value (3). The key starts
+// at a word boundary, so statusFilter is not a filter.
 const quotedColorValue =
-  /["']?(?:[\w-]*color|(?<![\w-])(?:fill|stroke|background[\w-]*|border[\w-]*|outline[\w-]*|box-shadow|text-shadow))["']?\s*[,:]\s*["']([^"']*)["']/gi;
+  /["']?((?<![\w-])(?:[\w-]*color|fill|stroke|background[\w-]*|border[\w-]*|outline[\w-]*|box-shadow|text-shadow|filter))["']?\s*([,:])\s*["']([^"']*)["']/gi;
+
+// CSS properties whose name ends in "color", without hyphens and lower-cased
+// (so caret-color and caretColor are the same). Those starting with
+// background, border or outline are covered by prefix.
+const colorProperties = new Set([
+  "color",
+  "accentcolor",
+  "caretcolor",
+  "columnrulecolor",
+  "floodcolor",
+  "lightingcolor",
+  "scrollbarcolor",
+  "stopcolor",
+  "textdecorationcolor",
+  "textemphasiscolor",
+  "webkittaphighlightcolor",
+  "webkittextfillcolor",
+  "webkittextstrokecolor",
+]);
 
 // The guide's identity and dusty names (teal, lavender...) are also CSS color
 // names, and the app stores them as data (a machine's chip color is "teal").
-// In quoted values they name a palette entry, not a color literal; they come
-// from the theme, which the token tests tie to the guide.
+// Under a data key such as chipColor they name a palette entry, not a color
+// literal. Anywhere the browser would draw them (a CSS property, or d3's
+// .attr and .style, whose first argument names one) they would draw the CSS
+// color instead of the token, so there they stay literals.
+function isPaletteDataKey(key: string, separator: string): boolean {
+  if (separator === ",") return false;
+  const property = key.toLowerCase().replaceAll("-", "");
+  return (
+    property.endsWith("color") &&
+    !colorProperties.has(property) &&
+    !/^(?:background|border|outline)/.test(property)
+  );
+}
+
+// The palette names come from the theme, which the token tests tie to the guide.
 function readPaletteNames(): Set<string> {
   const tokens = readFileSync(fileURLToPath(new URL("../src/tokens.css", import.meta.url)), "utf8");
   const names = new Set<string>();
@@ -237,8 +271,10 @@ export function findColorLiterals(file: string, text: string): ColorLiteral[] {
     addMatches(matched, line, defaultPaletteClass);
     for (const match of line.matchAll(colorDeclaration))
       matched.push(...namedColorsIn(match[1] ?? ""));
-    for (const match of line.matchAll(quotedColorValue))
-      matched.push(...namedColorsIn(match[1] ?? "", paletteNames));
+    for (const match of line.matchAll(quotedColorValue)) {
+      const allowed = isPaletteDataKey(match[1] ?? "", match[2] ?? "") ? paletteNames : undefined;
+      matched.push(...namedColorsIn(match[3] ?? "", allowed));
+    }
     for (const match of line.matchAll(colorAttribute))
       matched.push(...namedColorsIn(match[1] ?? ""));
     for (const match of line.matchAll(arbitraryValue))

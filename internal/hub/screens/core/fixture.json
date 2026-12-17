@@ -112,6 +112,11 @@
           "id": "events",
           "type": "table",
           "title": "Module events",
+          "options": {
+            "itemName": "module events",
+            "idPointer": "/id",
+            "namePointer": "/name"
+          },
           "binding": {
             "kind": "api",
             "operation": "getVersion"

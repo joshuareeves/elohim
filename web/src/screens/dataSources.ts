@@ -1,0 +1,241 @@
+import type { Client } from "openapi-fetch";
+import { inject, type InjectionKey } from "vue";
+
+import { api } from "../api/client";
+import type { components, operations, paths } from "../api/openapi.gen";
+import type { Screen } from "../api/screen.gen";
+import type { MetricsPoint, MetricsQuery, MetricsSeries } from "./metrics";
+
+/**
+ * A panel couldn't get its data. The message is the reason as a sentence,
+ * shown in the panel's error state ("The hub answered 404 Not Found."), so
+ * write it for the user: what failed, never internal detail.
+ */
+export class PanelLoadError extends Error {
+  override name = "PanelLoadError";
+}
+
+/** An API operation to call, with every parameter already resolved from the route or the declaration. */
+export interface OperationRequest {
+  /** The panel asking; fixture sources answer by it. */
+  panelId: string;
+  operation: string;
+  parameters: Record<string, string>;
+}
+
+/** A module capability to run on one machine with an input. */
+export interface CapabilityRequest {
+  /** The panel asking; fixture sources answer by it. */
+  panelId: string;
+  module: string;
+  capability: string;
+  machineId: string;
+  input: Record<string, unknown>;
+}
+
+/**
+ * Where the renderer gets screens and panels their data: the hub's API, or
+ * fixtures in tests and on the fixture pages. Each method rejects with a
+ * `PanelLoadError` whose message is the reason to show; an abort through
+ * `signal` rejects as the fetch does. Provide another implementation under
+ * `screenDataSourcesKey` for a subtree of components.
+ */
+export interface ScreenDataSources {
+  /** A screen's declaration, as the hub serves it (already checked against the schema). */
+  fetchScreen(id: string, signal: AbortSignal): Promise<Screen>;
+  fetchOperation(request: OperationRequest, signal: AbortSignal): Promise<unknown>;
+  /** Metrics history as it arrives: untrusted until `checkedMetricsSeries` has read it. */
+  fetchMetrics(query: MetricsQuery, signal: AbortSignal): Promise<unknown>;
+  runCapability(request: CapabilityRequest): Promise<unknown>;
+}
+
+// Bounds on a metrics answer: far more than any chart draws (300 points a
+// series), so only a broken or hostile answer reaches them.
+const maximumSeries = 256;
+const maximumPoints = 10_000;
+const maximumLabels = 64;
+
+const unreadableMetrics = "The hub sent metrics in a shape the UI can't read.";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function checkedPoint(value: unknown): MetricsPoint {
+  if (!Array.isArray(value) || value.length !== 4) throw new PanelLoadError(unreadableMetrics);
+  const [time, average, minimum, maximum] = value as unknown[];
+  if (
+    typeof time !== "number" ||
+    typeof average !== "number" ||
+    typeof minimum !== "number" ||
+    typeof maximum !== "number"
+  )
+    throw new PanelLoadError(unreadableMetrics);
+
+  return [time, average, minimum, maximum];
+}
+
+function checkedLabels(value: unknown): Record<string, string> {
+  if (!isRecord(value)) throw new PanelLoadError(unreadableMetrics);
+  const entries = Object.entries(value);
+  if (entries.length > maximumLabels) throw new PanelLoadError(unreadableMetrics);
+  // A fresh object without a prototype: a label named __proto__ or
+  // constructor is only ever a label.
+  const labels = Object.create(null) as Record<string, string>;
+  for (const [name, labelValue] of entries) {
+    if (typeof labelValue !== "string") throw new PanelLoadError(unreadableMetrics);
+    labels[name] = labelValue;
+  }
+  return labels;
+}
+
+/**
+ * Reads a metrics answer (from the hub, or any source) as series, checking
+ * its whole shape: an array of at most 256 series, each a name, string
+ * labels and at most 10,000 points of four numbers. Anything else rejects
+ * with a `PanelLoadError`, so a panel shows the reason instead of drawing
+ * part of it. Every series and point is copied, so nothing of the answer
+ * but its checked values reaches a panel.
+ */
+export function checkedMetricsSeries(answer: unknown): MetricsSeries[] {
+  if (!Array.isArray(answer) || answer.length > maximumSeries)
+    throw new PanelLoadError(unreadableMetrics);
+
+  const series: MetricsSeries[] = [];
+  for (const item of answer as unknown[]) {
+    if (!isRecord(item) || typeof item.name !== "string" || !Array.isArray(item.points))
+      throw new PanelLoadError(unreadableMetrics);
+
+    const rawPoints = item.points as unknown[];
+    if (rawPoints.length > maximumPoints) throw new PanelLoadError(unreadableMetrics);
+    const points: MetricsPoint[] = [];
+    for (const point of rawPoints) points.push(checkedPoint(point));
+    series.push({ name: item.name, labels: checkedLabels(item.labels), points });
+  }
+  return series;
+}
+
+/** Overrides the data sources for every component below the one that provides it. */
+export const screenDataSourcesKey: InjectionKey<ScreenDataSources> = Symbol("screenDataSources");
+
+// The path of each GET operation in the contract, by operationId, so a
+// binding can name an operation as declarations do. The types tie each entry
+// to the contract: a missing GET operation, a wrong path or a path whose GET
+// is another operation fails the type check.
+type ReadPath<Operation extends keyof operations> = {
+  [Path in keyof paths]: paths[Path] extends { get: operations[Operation] } ? Path : never;
+}[keyof paths];
+type ReadOperation = {
+  [Operation in keyof operations]: ReadPath<Operation> extends never ? never : Operation;
+}[keyof operations];
+
+const readOperationPaths: { [Operation in ReadOperation]: ReadPath<Operation> } = {
+  getVersion: "/api/v1/version",
+  getScreen: "/api/v1/screens/{id}",
+};
+
+/** The path a binding's operation reads from, or undefined for an operation that isn't a GET in the contract. */
+export function readOperationPath(operation: string): string | undefined {
+  return Object.hasOwn(readOperationPaths, operation)
+    ? readOperationPaths[operation as ReadOperation]
+    : undefined;
+}
+
+type Problem = components["schemas"]["Problem"];
+
+function isProblem(body: unknown): body is Problem {
+  return (
+    typeof body === "object" &&
+    body !== null &&
+    typeof (body as Problem).title === "string" &&
+    typeof (body as Problem).status === "number"
+  );
+}
+
+/** The reason an API call failed, as a sentence for a panel's error state. */
+export function failureReason(status: number, body: unknown): string {
+  if (!isProblem(body)) return `The hub answered with status ${String(status)}.`;
+  const detail = typeof body.detail === "string" && body.detail !== "" ? `: ${body.detail}` : "";
+  return `The hub answered ${String(status)} ${body.title}${detail}.`;
+}
+
+// A binding's operation and parameters are only known at run time, from the
+// declaration (which the hub checked against the contract), so the call
+// can't use the client's per-path parameter types.
+type UntypedGet = (
+  path: string,
+  options: {
+    params: { path: Record<string, string>; query: Record<string, string> };
+    signal: AbortSignal;
+  },
+) => Promise<{ data?: unknown; error?: unknown; response: Response }>;
+
+async function call<Result>(
+  signal: AbortSignal,
+  get: () => Promise<{ data?: Result; error?: unknown; response: Response }>,
+): Promise<Result | undefined> {
+  let result: Awaited<ReturnType<typeof get>>;
+  try {
+    result = await get();
+  } catch (fetchError) {
+    if (signal.aborted) throw fetchError;
+    throw new PanelLoadError("Couldn't reach the hub.", { cause: fetchError });
+  }
+  if (result.error !== undefined)
+    throw new PanelLoadError(failureReason(result.response.status, result.error));
+
+  return result.data;
+}
+
+/**
+ * The real data sources: screens and API operations through the generated
+ * client. Metrics history and capabilities aren't in the contract yet (they
+ * arrive with m1/metrics-store and m1/module-sdk), so those reject with a
+ * reason until then.
+ */
+export function createHubDataSources(client: Client<paths>): ScreenDataSources {
+  return {
+    async fetchScreen(id, signal) {
+      const declaration = await call(signal, () =>
+        client.GET("/api/v1/screens/{id}", { params: { path: { id } }, signal }),
+      );
+      // The contract's Screen is an opaque object (OpenAPI 3.0 can't express
+      // the declaration schema); the hub serves only declarations it checked
+      // against api/screen.schema.json, whose generated type this is.
+      return declaration as unknown as Screen;
+    },
+    async fetchOperation(request, signal) {
+      const path = readOperationPath(request.operation);
+      if (path === undefined)
+        throw new PanelLoadError(`The hub has no operation ${request.operation} to read from.`);
+
+      // Parameters named in the path template go in the path; the rest in the query.
+      const pathParameters: Record<string, string> = {};
+      const queryParameters: Record<string, string> = {};
+      for (const [name, value] of Object.entries(request.parameters)) {
+        if (path.includes(`{${name}}`)) pathParameters[name] = value;
+        else queryParameters[name] = value;
+      }
+      return call(signal, () =>
+        (client.GET as UntypedGet)(path, {
+          params: { path: pathParameters, query: queryParameters },
+          signal,
+        }),
+      );
+    },
+    fetchMetrics() {
+      return Promise.reject(new PanelLoadError("The hub doesn't serve metrics history yet."));
+    },
+    runCapability() {
+      return Promise.reject(new PanelLoadError("The hub can't run module capabilities yet."));
+    },
+  };
+}
+
+/** The data sources the renderer uses unless a parent component provides others. */
+export const hubDataSources = createHubDataSources(api);
+
+/** The data sources: those provided under `screenDataSourcesKey`, or the hub's. Call it in a component's setup. */
+export function useScreenDataSources(): ScreenDataSources {
+  return inject(screenDataSourcesKey, hubDataSources);
+}

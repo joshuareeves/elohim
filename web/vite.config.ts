@@ -22,5 +22,7 @@ export default defineConfig({
     environment: "jsdom",
     // e2e/ holds Playwright specs, which Playwright runs, not Vitest.
     include: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
+    // Times show in the browser's zone: one zone for every machine that runs the tests.
+    env: { TZ: "UTC" },
   },
 });

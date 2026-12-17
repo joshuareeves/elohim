@@ -1,0 +1,103 @@
+import type { MachineSource, Panel, ParameterSource } from "../api/screen.gen";
+import type { CapabilityRequest, OperationRequest } from "./dataSources";
+import { defaultRange, type MetricsRange } from "./metrics";
+
+/** The page's route parameters, as Vue Router gives them. */
+export type RouteParameters = Record<string, string | string[] | undefined>;
+
+/**
+ * What a panel's binding resolved to on this page: a request to make on load,
+ * an action to run on demand, nothing, or the reason it can't be resolved
+ * (a route parameter the page doesn't have).
+ */
+export type ResolvedBinding =
+  | { kind: "none" }
+  | { kind: "api"; request: OperationRequest; pointer: string }
+  | {
+      kind: "metrics";
+      machineId: string;
+      series: string[];
+      labels: Record<string, string>;
+      range: MetricsRange;
+    }
+  | { kind: "capability"; request: Omit<CapabilityRequest, "input"> }
+  | { kind: "unresolved"; reason: string };
+
+/** A source's value, or the route parameter it needs that the page lacks. */
+type SourceValue = { value: string } | { missing: string };
+
+/**
+ * Route values that would climb the hub's paths once a request puts them in
+ * a path ("/api/v1/screens/.." is "/api/v1/"): read as missing.
+ */
+const pathSegmentsThatMove = new Set([".", ".."]);
+
+function resolveSource(
+  source: ParameterSource | MachineSource,
+  route: RouteParameters,
+): SourceValue {
+  if ("value" in source) return { value: source.value };
+  const value = route[source.route];
+  if (typeof value !== "string" || value === "" || pathSegmentsThatMove.has(value))
+    return { missing: source.route };
+
+  return { value };
+}
+
+function unresolvedFor(name: string): ResolvedBinding {
+  return {
+    kind: "unresolved",
+    reason: `This page's address has no ${name}, which the panel needs.`,
+  };
+}
+
+/**
+ * Resolves a panel's binding against the page's route: parameters and
+ * machines named by route parameter take the route's value. A panel with no
+ * binding resolves to none; one needing a route parameter the page lacks
+ * (or whose value is "." or "..") resolves to the reason, which the panel
+ * shows as its error.
+ */
+export function resolveBinding(panel: Panel, route: RouteParameters): ResolvedBinding {
+  const binding = panel.binding;
+  if (binding === undefined) return { kind: "none" };
+  switch (binding.kind) {
+    case "api": {
+      const parameters: Record<string, string> = {};
+      for (const [name, source] of Object.entries(binding.parameters ?? {})) {
+        const resolved = resolveSource(source, route);
+        if ("missing" in resolved) return unresolvedFor(resolved.missing);
+        parameters[name] = resolved.value;
+      }
+      return {
+        kind: "api",
+        request: { panelId: panel.id, operation: binding.operation, parameters },
+        pointer: binding.pointer ?? "",
+      };
+    }
+    case "metrics": {
+      const machine = resolveSource(binding.machine, route);
+      if ("missing" in machine) return unresolvedFor(machine.missing);
+      return {
+        kind: "metrics",
+        machineId: machine.value,
+        series: [...binding.series],
+        labels: { ...binding.labels },
+        range: binding.range ?? defaultRange,
+      };
+    }
+    case "capability": {
+      const machine = resolveSource(binding.machine, route);
+      if ("missing" in machine) return unresolvedFor(machine.missing);
+      return {
+        kind: "capability",
+        request: {
+          panelId: panel.id,
+          module: binding.module,
+          capability: binding.capability,
+          machineId: machine.value,
+        },
+      };
+    }
+  }
+}
