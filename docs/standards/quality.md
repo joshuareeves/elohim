@@ -27,7 +27,7 @@ Many rules are also enforced by tooling (see the last section). The reviewer sti
   - `id`;
   - `ctx`, **only** for the generic incoming "caller's context" parameter that a function receives and passes on (accepted like `args` in a C# `Main`);
   - `config` (universally understood);
-  - standard initialisms, written in Go's all-caps style: `URL`, `HTTP`, `IP`, `TLS`, `DNS`, `SSH`, `CA`, `API`, `JSON`, `ID`, `CSP`, `SQL`, `WAL`, `SHA`, `GCM`, `PKI`, `CPU`, `UI`, `TCP`, `OS` (e.g. `hubURL`, `agentID`).
+  - standard initialisms: `URL`, `HTTP`, `IP`, `TLS`, `DNS`, `SSH`, `CA`, `API`, `JSON`, `ID`, `CSP`, `SQL`, `WAL`, `SHA`, `GCM`, `PKI`, `CPU`, `UI`, `TCP`, `OS`. **In Go,** all caps, Go's convention (`hubURL`, `agentID`). **In TypeScript,** camel case (`hubUrl`, `agentId`). A name both languages share, such as a JSON field or a schema property, takes the TypeScript form (`machineId`, `osPointer`).
 
   Anything else is spelled out: `certificate`, not `cert`; `request`/`response`, not `req`/`resp`; `transaction`, not `tx`; `index`, not `idx`.
 - **Booleans are named as the answer to the question they check:** `found`, `exists`, `isCertificate`, `hasPendingUpdates`, `canRetry`, `channelOpen`. **Go's conventional `ok` is not used.**
