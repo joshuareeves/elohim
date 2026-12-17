@@ -60,3 +60,17 @@ Review entries:
 - **Impact:** a fix round.
 - **Triage:** review later
 - **Action:** rounds recorded here as they finish.
+
+### 2026-12-17: m1/hub-skeleton verification round 1
+- **Spec:** m1/hub-skeleton
+- **What happened:** security clean (3 of 3 resolved). Quality: 10 of 10 resolved, the fixes added 1 blocking (`chmodError` abbreviation) and 2 warnings (names; startup-interrupt check swallowing real errors). Spec: all resolved or accepted, the fixes added 1 blocking (the Host check matched the port, so port 80 and port forwards got 403), 1 warning (chmod of a directory the hub didn't create) and 1 question (five review-added behaviors not in the spec). Ruled: compare host names only; refuse a loose existing data directory instead of changing it; amended the spec (AC 2, 11, 12, 17, new AC 19) in 1bbfc44.
+- **Impact:** fix round 2. Security fixes made in review bypassed the spec until the spec reviewer caught it.
+- **Triage:** review later
+- **Action:** when a review finding adds behavior, the orchestrator records it in the spec in the same fix round. Also for M2: a hub bound to 0.0.0.0 in a container skips the Host check even if published only on loopback; revisit `TestRunOnANetworkAddressWarns` once unauthenticated state-changing endpoints exist.
+
+### 2026-12-17: m1/hub-skeleton verification rounds 2 and 3, merged
+- **Spec:** m1/hub-skeleton
+- **What happened:** round 2: security and spec clean; quality 1 blocking left (`chmodError` renamed in code but not in two tests). Round 3: the developer swept for syscall-style abbreviations (`statError`, a `stdout` field) and, on a ruling, `info`; all three reviewers clean. Total: a full review plus 3 verification rounds, at the cap with nothing open. The orchestrator fixed two comment lines the rename had garbled.
+- **Impact:** of 4 fix rounds, 2 were for abbreviations alone.
+- **Triage:** tooling
+- **Action:** proposed: a Semgrep rule that rejects common abbreviations in Go identifiers (`args`, `info`, `stat`, `chmod`, `mkdir`, `stdout`, `cfg`, `req`, `resp`, `tmp`, `idx`, …) so they fail `task check` instead of review. Not yet built.
