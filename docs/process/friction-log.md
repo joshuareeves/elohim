@@ -94,3 +94,10 @@ Review entries:
 - **Impact:** a fix round. The developer (Opus) produced far fewer style findings than ui-shell's (Sonnet); the blocking ones are design-level.
 - **Triage:** review later
 - **Action:** ask the user whether standard initialisms (CSP, PKI, GCM, SHA) should join the allowlist.
+
+### 2026-12-17: verification round 1 for m1/vault-pki and m1/ui-shell foundation
+- **Spec:** m1/vault-pki, m1/ui-shell
+- **What happened:** both fix rounds resolved nearly every finding, but each fix brought small new ones: the ui-shell page clamp dropped the reset to page 1, and `hex` came back in a new test. Vault fixes exposed two untested amended ACs. The closed initialism list keeps producing renames (`CSP`, `GCM`, `PKI`, `SHA`, `SQL`, and `WAL` in hub-skeleton test names, which aren't in any diff yet).
+- **Impact:** a second fix round for each spec.
+- **Triage:** standard (whether well-known initialisms join the allowlist: the user's call).
+- **Action:** pending the user's answer.
