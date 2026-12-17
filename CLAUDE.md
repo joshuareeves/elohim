@@ -39,6 +39,7 @@ A single-pane-of-glass monitoring and management app for home-lab servers. It's 
 | Security checklist (blocking) | [docs/standards/security.md](docs/standards/security.md) |
 | What to build | the spec you were given, in `docs/specs/` |
 | Orchestrating work (main session only) | [docs/process/orchestration.md](docs/process/orchestration.md) |
+| Cutting a release | [docs/process/release.md](docs/process/release.md) |
 
 ## Done means
 
