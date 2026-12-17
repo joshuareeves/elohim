@@ -27,7 +27,7 @@ Many rules are also enforced by tooling (see the last section). The reviewer sti
   - `id`;
   - `ctx`, **only** for the generic incoming "caller's context" parameter that a function receives and passes on (accepted like `args` in a C# `Main`);
   - `config` (universally understood);
-  - standard initialisms, written in Go's all-caps style: `URL`, `HTTP`, `IP`, `TLS`, `DNS`, `SSH`, `CA`, `API`, `JSON`, `ID` (e.g. `hubURL`, `agentID`).
+  - standard initialisms, written in Go's all-caps style: `URL`, `HTTP`, `IP`, `TLS`, `DNS`, `SSH`, `CA`, `API`, `JSON`, `ID`, `CSP`, `SQL`, `WAL`, `SHA`, `GCM`, `PKI` (e.g. `hubURL`, `agentID`).
 
   Anything else is spelled out: `certificate`, not `cert`; `request`/`response`, not `req`/`resp`; `transaction`, not `tx`; `index`, not `idx`.
 - **Booleans are named as the answer to the question they check:** `found`, `exists`, `isCertificate`, `hasPendingUpdates`, `canRetry`, `channelOpen`. **Go's conventional `ok` is not used.**

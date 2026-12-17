@@ -108,3 +108,4 @@ Review entries:
 - **Impact:** merged at the round limit; the gap matters once the chart draws identity colors.
 - **Triage:** carried to the next task
 - **Action:** spec 10 task c (renderer, panels, chart; AC 8, 10, 11) fixes it first: exempt palette names only for data keys like `chipColor`; keep `color`/`fill`/`stroke`/`background*`/`border*`/`outline*` keys and the `.attr`/`.style` comma form strict; restore `filter` in quoted values; tests both ways.
+- **Resolved (2026-12-17):** the user approved adding `CSP`, `SQL`, `WAL`, `SHA`, `GCM`, `PKI` to the initialism allowlist in quality.md §1. The list stays closed; further initialisms are added by name.
