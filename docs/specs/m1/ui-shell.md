@@ -28,6 +28,14 @@ The UI foundation every screen is built on: the app shell, design tokens and bun
   - **accessibility checks** (axe-core in those runs) on every screen: contrast, labels, roles, keyboard focus;
   - **screenshot baselines** per panel type and screen, per browser, with fixture data; bundled fonts and pinned browsers keep them stable. The developer attaches the screenshots to their report.
   - It matches how the user's team tests at work.
+- **Bindings, settled in review of task 10b** *(2026-12-17)*:
+  - A panel's `binding` is a data source: an API operation, a metrics query, or a **module capability** (module, capability, machine), the fourth kind, which AC 9 needs to scope module bindings to the module's own capabilities.
+  - A live topic isn't a data source on its own: a panel may carry an optional live topic **beside** its binding, which updates it in place; on reconnect the binding is refetched (AC 13). So every panel has a first value and something to refetch.
+  - **A module's bindings take the machine only from the route**, never a fixed value, so a module's screen can't reach another machine.
+  - **One parse is authoritative:** a declaration (and a live client message) with duplicate object keys is rejected, and the hub serves the validated declaration re-encoded, never a module's raw bytes.
+  - **A well-formed subscribe with a topic the hub won't serve gets a refusal,** not a disconnect, so one bad binding can't cut a tab's live updates.
+  - Screen, section and panel IDs may contain `_`, so module IDs fit in them.
+  - **Panel options hold presentation and JSON pointers only** (task 10c): any option that names a data source, action or link gets a per-type schema and the same scope check as bindings.
 - **Fixture pages for tests ship in M1 builds** (e.g. `/fixtures/list`), because the end-to-end tests run against the real hub binary. The M1 hub is development-only (no sign-in); they're removed or gated out of release builds before the first deployment (M2). *(Ruled in review, 2026-12-17.)*
 - **Panel types M1 builds** (what the M1 screens need): public: summary strip, table (table and tile layouts), stat, chart, form (from JSON Schema), banner, code (read-only, with copy), header action; internal: host tiles, Needs attention, Hot spots, grouped temperatures.
 

@@ -109,3 +109,10 @@ Review entries:
 - **Triage:** carried to the next task
 - **Action:** spec 10 task c (renderer, panels, chart; AC 8, 10, 11) fixes it first: exempt palette names only for data keys like `chipColor`; keep `color`/`fill`/`stroke`/`background*`/`border*`/`outline*` keys and the `.attr`/`.style` comma form strict; restore `filter` in quoted values; tests both ways.
 - **Resolved (2026-12-17):** the user approved adding `CSP`, `SQL`, `WAL`, `SHA`, `GCM`, `PKI` to the initialism allowlist in quality.md §1. The list stays closed; further initialisms are added by name.
+
+### 2026-12-17: m1/ui-shell task 10b full review
+- **Spec:** m1/ui-shell (touches m1/module-sdk)
+- **What happened:** security 1 blocking (duplicate JSON keys: the schema check, the Go scope check and the browser each saw a different binding) / 4 warnings / 1 question; spec 0 blocking / 4 warnings / 3 questions; quality 3 blocking (naming) / 4 warnings / 1 pre-existing. The spec's binding model had gaps: no way to name a module capability, no first value for a live-only panel, and module-sdk's `Describe` declares no events. Ruled and recorded in both specs. **Process slip:** I gave the reviewers a summary of the developer's assumptions, which orchestration.md forbids; the quality reviewer flagged it.
+- **Impact:** a fix round with schema changes, before 10c builds on the contract.
+- **Triage:** process (the orchestrator re-reads the reviewer-input rule before dispatching); spec (binding model settled).
+- **Action:** verification rounds get only the diff, rulings and findings. Initialisms `CPU`, `UI`, `TCP` raised with the user.
