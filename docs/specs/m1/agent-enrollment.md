@@ -68,7 +68,7 @@ The hub ↔ agent connection: registering a machine, enrolling its agent, and ke
 
 - **Settled in review of task c** *(2026-12-17)*:
   - **`enroll` replaces the old key and certificate at once** (ruled by the owner, AC 8 as written): on an enrolled machine, a well-formed but bad token leaves it offline until a new token is issued and `enroll` is run again. Re-enrolling is a deliberate step; keeping two identities in the state file isn't worth it.
-  - **"Never echo the token" covers the secret wherever it was typed:** validation errors quote no setting values or stray arguments, so swapping the pin and the token leaks nothing.
+  - **"Never echo the token" covers the secret wherever it was typed:** validation errors quote no setting values or stray arguments, so swapping the pin and the token leaks nothing. Operational errors after validation (the state folder has no enrollment, the listen address can't be bound) and the success log still name the folder and address: they're needed to act on.
   - **The agent's `VerifyConnection` runs before the hub's proof of possession** (Go's TLS 1.3 server): it must be a pure accept/reject with no side effects.
 - **Settled before building task d (AC 12–14)** *(2026-12-17)*:
   - **An interrupted enrollment needs a new token** (ruled by the owner): the token is consumed at signing, so if the certificate never reaches the agent, its next attempt presents a used token. Like a wrong token, that shows **token rejected** (AC 13) and the hub stops dialing until a new token is issued: one audit entry, not one per redial, and no retry path in the token check. Task d stores the rejection on the machine row, and a new token clears it.
