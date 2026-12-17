@@ -2,6 +2,13 @@
 // lints this file against: each "ruleid" line must be reported, nothing else may be.
 // It's never imported, and the project's own lint run skips it.
 import * as path from "node:path";
+import {
+  defineAsyncComponent,
+  defineComponent,
+  defineCustomElement,
+  markRaw,
+  type Component,
+} from "vue";
 // ruleid: naming
 import * as utilModule from "node:util";
 
@@ -371,3 +378,294 @@ export function local(): number {
   const retryLimit = 3;
   return retryLimit;
 }
+
+// The mirror: a module-level const whose value involves a function, or a call
+// or new other than a set or map of written-out values, is camel case.
+
+// ruleid: naming
+export const Client = sample();
+
+// ruleid: naming
+export const Sources = {
+  load() {
+    return 1;
+  },
+};
+
+// ruleid: naming
+export const GreetingFor = (name: string) => `hello ${name}`;
+
+// ruleid: naming
+export const Formatter = function (value: number): string {
+  return String(value);
+};
+
+// ruleid: naming
+export const Signal = new AbortController().signal;
+
+// ruleid: naming
+export const Seen = new Set<string>();
+
+// ruleid: naming
+export const SampledNames = new Set([sample()]);
+
+// ruleid: naming
+export const NamesFromCall = new Set(sample());
+
+// ruleid: naming
+export const SampleLength = sample().length;
+
+// ruleid: naming
+export const Address = `${sample()}/api`;
+
+// ruleid: naming
+export const Tagged = String.raw`a`;
+
+// ruleid: naming
+export const Loaded = await import("node:os");
+
+// ruleid: naming
+export const Router = createRouter();
+
+// ruleid: naming
+export const SeenCopy = new Set(seen);
+
+// ok: naming
+export const seenCopy = new Set(seen);
+
+// ruleid: naming
+export const RawRouter = markRaw(createRouter());
+
+// ruleid: naming
+export const CastSample = sample() as unknown as Component;
+
+// Up to two wrappers are looked through, not three.
+// ruleid: naming
+export const ThriceRaw = markRaw(markRaw(markRaw(defineComponent({ setup: () => () => "" }))));
+
+function createRouter(): { routes: string[] } {
+  return { routes: [] };
+}
+
+// Sets and maps of written-out values stay Pascal case, and so do components
+// and classes, whatever they're built from.
+
+// ok: naming
+export const LabelsByName = new Map([["a", "A"]]);
+
+// ok: naming
+export const KnownNamesCopy = new Set(Names);
+
+// ok: naming
+export const PanelHost = defineAsyncComponent(() => import("../App.vue"));
+
+// ok: naming
+export const EchoPanel = defineComponent({ setup: () => () => "echo" });
+
+// ok: naming
+export const CastPanel = defineComponent({ setup: () => () => "cast" }) as Component;
+
+// ok: naming
+export const CheckedPanel = defineAsyncComponent(() => import("../App.vue")) satisfies Component;
+
+// ok: naming
+export const RawPanel = markRaw(defineAsyncComponent(() => import("../App.vue")));
+
+// ok: naming
+export const RawCastPanel = markRaw(defineComponent({ setup: () => () => "raw" })) as Component;
+
+// ok: naming
+export const ElementPanel = defineCustomElement({ setup: () => () => "element" });
+
+// ok: naming
+export const FakeClock = class {
+  now(): number {
+    return 0;
+  }
+};
+
+// No single-letter names but x and y, the coordinates, and the lone _
+// throwaway (see above).
+
+// ruleid: naming
+export function wrapped<T>(value: T): T {
+  return value;
+}
+
+// ruleid: naming
+export const eventType = (e: Event) => e.type;
+
+// ruleid: naming
+export const Z = 3;
+
+// ruleid: naming
+export type F = number;
+
+export interface Circle {
+  // ruleid: naming
+  r: number;
+  // ok: naming
+  x: number;
+  // ok: naming
+  y: number;
+}
+
+export const Corner = {
+  // ruleid: naming
+  z: 0,
+  // ok: naming
+  x: 0,
+  // ok: naming
+  y: 0,
+};
+
+export enum Axis {
+  // ruleid: naming
+  A,
+  // ok: naming
+  Horizontal,
+}
+
+export class Gauge {
+  // ruleid: naming
+  v = 0;
+
+  // ok: naming
+  x = 0;
+
+  // ruleid: naming
+  m(): void {}
+}
+
+export function sum(values: number[]): number {
+  let total = 0;
+  // ruleid: naming
+  for (const v of values) total += v;
+  return total;
+}
+
+export function readFirst(text: string): unknown {
+  try {
+    return JSON.parse(text);
+    // ruleid: naming
+  } catch (e) {
+    return e;
+  }
+}
+
+export function readThird(text: string): unknown {
+  try {
+    return JSON.parse(text);
+    // ruleid: naming
+  } catch (bufError) {
+    return bufError;
+  }
+}
+
+export function readFourth(text: string): unknown {
+  try {
+    return JSON.parse(text);
+    // ruleid: naming
+  } catch (jsonError_) {
+    return jsonError_;
+  }
+}
+
+export function readFifth(text: string): unknown {
+  try {
+    return JSON.parse(text);
+    // ruleid: naming
+  } catch (parseJSONError) {
+    return parseJSONError;
+  }
+}
+
+export function readSixth(text: string): unknown {
+  try {
+    return JSON.parse(text);
+    // ok: naming
+  } catch (aParseError) {
+    return aParseError;
+  }
+}
+
+export function readSecond(text: string): unknown {
+  try {
+    return JSON.parse(text);
+    // ok: naming
+  } catch (parseError) {
+    return parseError;
+  }
+}
+
+// ok: naming
+export const moved = (x: number, y: number) => x + y;
+
+// A destructured name is the source's, checked where it's declared.
+// ok: naming
+export const { z } = Corner;
+
+// Names in types that naming-convention doesn't reach: parameters of function
+// types and signatures, index-signature keys, mapped-type keys and infer.
+
+// ruleid: naming
+export type Combine = (a: number, values: number[]) => number;
+
+// ruleid: naming
+export type Collect = (...b: number[]) => number;
+
+// ruleid: naming
+export type Build = new (c: number) => object;
+
+// ruleid: naming
+export type Lookup = (cfgName: string) => string;
+
+// ruleid: naming
+export type Find = (machineID: string) => string;
+
+// ruleid: naming
+export type Sort = (sort_key: string) => string;
+
+// ok: naming
+export type Plot = (x: number, y: number, label: string) => void;
+
+// ok: naming
+export type Shift = (xOffset: number) => number;
+
+// ok: naming
+export type Gather = (...values: number[]) => number;
+
+export interface Store {
+  // ruleid: naming
+  read(d: number): void;
+  // ok: naming
+  write(value: number): void;
+  // ruleid: naming
+  (e: number): void;
+  // ruleid: naming
+  new (f: number): Store;
+  // ok: naming
+  new (size: number): Store;
+  // ruleid: naming
+  [g: string]: unknown;
+}
+
+export interface Registry {
+  // ok: naming
+  [name: string]: unknown;
+}
+
+// ruleid: naming
+export type Flags = { [H in "a" | "b"]: boolean };
+
+// ok: naming
+export type Switches = { [Name in "a" | "b"]: boolean };
+
+// ruleid: naming
+export type Awaited1<TValue> = TValue extends Promise<infer U> ? U : never;
+
+// ok: naming
+export type Awaited2<TValue> = TValue extends Promise<infer TResult> ? TResult : never;
+
+// ruleid: naming
+export type Awaited3<TValue> = TValue extends Promise<infer IResult> ? IResult : never;

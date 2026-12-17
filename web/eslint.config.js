@@ -35,6 +35,12 @@ const outsideNames = [
 // its value involves a function, or any call or new other than such a set or
 // map (queryClient, properties = defineProps(), new AbortController().signal).
 // A selector, because naming-convention can only tell values apart by type.
+// Both directions are checked, from the same parts. A component or class
+// bound to a const is Pascal case whatever its value: <script setup> resolves
+// the tag <PanelHost> only to a binding named PanelHost. Components are
+// recognized by Vue's define functions, also inside up to two wrappers (as,
+// satisfies, markRaw); other forms, such as a typed FunctionalComponent arrow
+// or an options-object stub, are left to review.
 const writtenOutCollection =
   '[callee.name=/^(Set|Map)$/][arguments.length=1]:matches([arguments.0.type="ArrayExpression"], [arguments.0.type="Identifier"][arguments.0.name=/^[A-Z]/])';
 const computedPart = [
@@ -45,13 +51,43 @@ const computedPart = [
   "ImportExpression",
   `NewExpression:not(${writtenOutCollection})`,
 ].join(", ");
-const constantInCamelCase =
+const moduleConstant =
   ':matches(Program, ExportNamedDeclaration) > VariableDeclaration[kind="const"] > ' +
-  `VariableDeclarator[id.type="Identifier"][id.name=/^[a-z]/][init]:not(:has(${computedPart}))`;
+  'VariableDeclarator[id.type="Identifier"][init]';
+const componentOrClassValue =
+  ":matches(ClassExpression, CallExpression[callee.name=/^(defineComponent|defineAsyncComponent|defineCustomElement)$/])";
+const componentWrapper =
+  ':matches(TSAsExpression, TSSatisfiesExpression, CallExpression[callee.name="markRaw"])';
+// esquery's :has(> A > B) matches nothing, hence the nesting.
+const wrappedOnce = `${componentWrapper}:has(> ${componentOrClassValue})`;
+const wrappedTwice = `${componentWrapper}:has(> ${wrappedOnce})`;
+const componentOrClass = `:has(> :matches(${componentOrClassValue}, ${wrappedOnce}, ${wrappedTwice}))`;
+const constantInCamelCase = `${moduleConstant}[id.name=/^[a-z]/]:not(:has(${computedPart}))`;
+const computedInPascalCase = `${moduleConstant}[id.name=/^[A-Z]/]:has(${computedPart}):not(${componentOrClass})`;
+// Names are checked for abbreviations and for being a single letter other
+// than x and y, the coordinates (quality.md §1; review checks that they are).
+// One check, because naming-convention takes one custom regex per name, and
+// it reaches type parameters, interfaces and type members, which id-length
+// doesn't. The lone _ throwaway has its own entry below.
 const nameRules = {
   format: ["strictCamelCase", "StrictPascalCase"],
-  custom: { regex: abbreviationPattern, match: false },
+  custom: { regex: `^[^xy]$|(?:${abbreviationPattern})`, match: false },
 };
+// The same checks, as a selector, for the names naming-convention doesn't
+// reach (catch parameters, and the names in types listed below): a single
+// letter but x and y, an abbreviation, two capitals in a row or an
+// underscore. One pattern for all of them, so T before a capital (infer
+// TItem) passes on any of these names; review catches TCount elsewhere.
+const misnamed = `:matches([name=/^[^xy]$/], [name=/${abbreviationPattern}/], [name=/^[A-SU-Z][A-Z]|.[A-Z]{2}|_/])`;
+const signature =
+  ":matches(TSFunctionType, TSConstructorType, TSMethodSignature, TSCallSignatureDeclaration, TSConstructSignatureDeclaration)";
+const unreachedTypeName = `:matches(${[
+  `${signature} > Identifier.params`,
+  `${signature} > RestElement.params > Identifier.argument`,
+  "TSIndexSignature > Identifier.parameters",
+  "TSMappedType > Identifier.key",
+  "TSInferType > TSTypeParameter > Identifier.name",
+].join(", ")})${misnamed}`;
 
 // Rules mirror docs/standards/quality.md. Prettier owns formatting; the rules
 // re-enabled after skipFormatting are the owner's deliberate choices.
@@ -96,6 +132,21 @@ export default defineConfigWithVueTs(
           selector: constantInCamelCase,
           message:
             "A module-level const is Pascal case, like a property (MaximumRetries), unless it holds a function or the result of a call or new (quality.md §1).",
+        },
+        {
+          selector: computedInPascalCase,
+          message:
+            "A module-level const that holds a function or the result of a call or new is camel case (queryClient), not Pascal case (quality.md §1).",
+        },
+        {
+          selector: `CatchClause > Identifier.param${misnamed}`,
+          message:
+            "A caught error is named after what failed (parseError), in full, in camel case (quality.md §1).",
+        },
+        {
+          selector: unreachedTypeName,
+          message:
+            "A parameter, key or inferred type in a type is named for what it holds, in full, in camel or Pascal case: no single letter but x and y (quality.md §1).",
         },
       ],
       "@typescript-eslint/naming-convention": [
