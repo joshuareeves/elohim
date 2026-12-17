@@ -100,7 +100,7 @@ Review entries:
 - **What happened:** both fix rounds resolved nearly every finding, but each fix brought small new ones: the ui-shell page clamp dropped the reset to page 1, and `hex` came back in a new test. Vault fixes exposed two untested amended ACs. The closed initialism list keeps producing renames (`CSP`, `GCM`, `PKI`, `SHA`, `SQL`, and `WAL` in hub-skeleton test names, which aren't in any diff yet).
 - **Impact:** a second fix round for each spec.
 - **Triage:** standard (whether well-known initialisms join the allowlist: the user's call).
-- **Action:** pending the user's answer.
+- **Action:** answered: the user approved CSP, SQL, WAL, SHA, GCM, PKI, then CPU, UI, TCP, OS (quality.md, cd97fb1, 2e55fec, 59a60f8); initialisms are all caps in Go, camel case in TypeScript (500794f).
 
 ### 2026-12-17: m1/ui-shell foundation merged with one carried warning
 - **Spec:** m1/ui-shell
