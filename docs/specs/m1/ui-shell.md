@@ -28,6 +28,7 @@ The UI foundation every screen is built on: the app shell, design tokens and bun
   - **accessibility checks** (axe-core in those runs) on every screen: contrast, labels, roles, keyboard focus;
   - **screenshot baselines** per panel type and screen, per browser, with fixture data; bundled fonts and pinned browsers keep them stable. The developer attaches the screenshots to their report.
   - It matches how the user's team tests at work.
+- **Fixture pages for tests ship in M1 builds** (e.g. `/fixtures/list`), because the end-to-end tests run against the real hub binary. The M1 hub is development-only (no sign-in); they're removed or gated out of release builds before the first deployment (M2). *(Ruled in review, 2026-12-17.)*
 - **Panel types M1 builds** (what the M1 screens need): public: summary strip, table (table and tile layouts), stat, chart, form (from JSON Schema), banner, code (read-only, with copy), header action; internal: host tiles, Needs attention, Hot spots, grouped temperatures.
 
 ## Acceptance criteria
