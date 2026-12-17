@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,8 +12,11 @@ import (
 	"path/filepath"
 	"time"
 
+	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
 	"elohim/internal/hub/httpserver"
+	"elohim/internal/hub/hubkeys"
+	"elohim/internal/hub/vault"
 	"elohim/internal/shared/version"
 	"elohim/web"
 )
@@ -23,6 +27,11 @@ const drainTimeout = 10 * time.Second
 // mainDatabasePath is where the hub keeps elohim.db.
 func mainDatabasePath(dataDirectory string) string {
 	return filepath.Join(dataDirectory, "elohim.db")
+}
+
+// auditDatabasePath is where the hub keeps audit.db.
+func auditDatabasePath(dataDirectory string) string {
+	return filepath.Join(dataDirectory, "audit.db")
 }
 
 // snapshotDirectory is where pre-migration snapshots of elohim.db go.
@@ -37,7 +46,10 @@ func snapshotDirectory(dataDirectory string) string {
 //
 // Before serving, it creates the data directory if needed (owner-only;
 // an existing one must already be), and opens and migrates elohim.db (database.MigrateMain), so nothing is served
-// on a schema the hub doesn't know.
+// on a schema the hub doesn't know. It then opens audit.db
+// (database.MigrateAudit) before anything is audited, opens the vault with
+// the master key file, and loads the agent CA and the hub identity, creating
+// whichever doesn't exist yet (first start).
 //
 // It returns nil after a clean shutdown, including when ctx is cancelled
 // during startup (logged as interrupted), and an error if the hub couldn't
@@ -61,6 +73,22 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) (runError erro
 		return unlessInterrupted(ctx, logger, migrateError)
 	}
 
+	auditDatabase, openAuditError := database.Open(ctx, auditDatabasePath(config.DataDirectory))
+	if openAuditError != nil {
+		return unlessInterrupted(ctx, logger, openAuditError)
+	}
+	defer func() {
+		if closeError := auditDatabase.Close(); closeError != nil {
+			runError = errors.Join(runError, fmt.Errorf("closing the audit database: %w", closeError))
+		}
+	}()
+	if migrateAuditError := database.MigrateAudit(ctx, auditDatabase, database.AuditMigrations(), logger); migrateAuditError != nil {
+		return unlessInterrupted(ctx, logger, migrateAuditError)
+	}
+	if keysError := loadKeys(ctx, config.MasterKeyFile, mainDatabase, audit.New(auditDatabase), logger); keysError != nil {
+		return unlessInterrupted(ctx, logger, keysError)
+	}
+
 	var listenConfig net.ListenConfig
 	listener, listenError := listenConfig.Listen(ctx, "tcp", config.ListenAddress)
 	if listenError != nil {
@@ -70,6 +98,29 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) (runError erro
 	logger.Info("hub started", "version", version.String(), "address", listener.Addr().String())
 
 	return serveUntilDone(ctx, httpserver.New(logger, web.BuiltUI(), listener.Addr()), listener, drainTimeout, logger)
+}
+
+// loadKeys opens the vault and loads, or on first start creates, the agent
+// CA and the hub identity, logging the CA fingerprint and the hub pin. Their
+// first users arrive with agent enrollment (spec m1/agent-enrollment).
+func loadKeys(ctx context.Context, masterKeyFile string, mainDatabase *sql.DB, auditLog *audit.Log, logger *slog.Logger) error {
+	keyVault, openVaultError := vault.Open(ctx, mainDatabase, masterKeyFile, auditLog, logger)
+	if openVaultError != nil {
+		return fmt.Errorf("opening the vault: %w", openVaultError)
+	}
+
+	agentCA, agentCAError := hubkeys.LoadOrCreateAgentCA(ctx, mainDatabase, keyVault, auditLog)
+	if agentCAError != nil {
+		return agentCAError
+	}
+	logger.Info("agent CA ready", "id", agentCA.ID, "algorithm", string(agentCA.Algorithm), "fingerprint", agentCA.Fingerprint())
+
+	identity, identityError := hubkeys.LoadOrCreateIdentity(ctx, mainDatabase, keyVault, auditLog)
+	if identityError != nil {
+		return identityError
+	}
+	logger.Info("hub identity ready", "id", identity.ID, "algorithm", string(identity.Algorithm), "pin", identity.Pin)
+	return nil
 }
 
 // createDataDirectory creates the data directory, owner-only, if it's
@@ -105,7 +156,10 @@ func createDataDirectory(dataDirectory string) error {
 // VACUUM INTO interrupted part-way; goose wraps with %w; net wraps a
 // cancelled lookup. A genuine failure is returned even if a signal arrives
 // at the same time. Migrations run in transactions and failed snapshots are
-// removed, so an interrupted startup leaves nothing half-done.
+// removed, so an interrupted startup leaves nothing half-done. Key creations
+// (master key, agent CA, hub identity) append their audit entry before they
+// become durable, so one interrupted part-way leaves no key without its
+// entry, and the next start creates it again.
 func unlessInterrupted(ctx context.Context, logger *slog.Logger, startupError error) error {
 	if ctx.Err() == nil || !errors.Is(startupError, context.Canceled) {
 		return startupError

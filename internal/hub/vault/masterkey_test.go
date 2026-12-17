@@ -1,0 +1,227 @@
+package vault
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// randomKeyLine returns a valid master key file line for a fresh random key,
+// so no key is ever written into the code.
+func randomKeyLine(test *testing.T) string {
+	test.Helper()
+	key := make([]byte, masterKeySize)
+	if _, randomError := rand.Read(key); randomError != nil {
+		test.Fatal(randomError)
+	}
+	return fmt.Sprintf("elohim-master-key-v1:%s\n", base64.StdEncoding.EncodeToString(key))
+}
+
+// writeKeyFile writes content to path with exactly mode (Chmod, because the
+// umask filters WriteFile's mode).
+func writeKeyFile(test *testing.T, path, content string, mode fs.FileMode) {
+	test.Helper()
+	if writeError := os.WriteFile(path, []byte(content), 0o600); writeError != nil {
+		test.Fatal(writeError)
+	}
+	//nolint:gosec // G302: some tests need a loose mode on purpose.
+	if modeError := os.Chmod(path, mode); modeError != nil {
+		test.Fatal(modeError)
+	}
+}
+
+// createKeyFile generates a master key and writes it to path.
+func createKeyFile(test *testing.T, path string) masterKey {
+	test.Helper()
+	key, generateError := generateMasterKey()
+	if generateError != nil {
+		test.Fatal(generateError)
+	}
+	if writeError := writeMasterKeyFile(path, key); writeError != nil {
+		test.Fatal(writeError)
+	}
+	return key
+}
+
+// AC-2: a generated key file is one line in the v1 format, holds 32 bytes,
+// has mode 0400, reads back as the same key, and leaves no temporary file.
+func TestWriteMasterKeyFileWritesTheDecidedFormatOwnerReadOnly(test *testing.T) {
+	directory := test.TempDir()
+	path := filepath.Join(directory, "master.key")
+
+	created := createKeyFile(test, path)
+
+	content, readError := os.ReadFile(filepath.Clean(path))
+	if readError != nil {
+		test.Fatal(readError)
+	}
+	linePattern := regexp.MustCompile(`^elohim-master-key-v1:([A-Za-z0-9+/]{43}=)\n$`)
+	match := linePattern.FindSubmatch(content)
+	if match == nil {
+		test.Fatalf("key file isn't one elohim-master-key-v1:<base64> line (%d bytes)", len(content))
+	}
+	decoded, decodeError := base64.StdEncoding.DecodeString(string(match[1]))
+	if decodeError != nil || len(decoded) != 32 || !bytes.Equal(decoded, created.material) {
+		test.Errorf("key file holds %d bytes (%v), want the 32 generated", len(decoded), decodeError)
+	}
+	fileDetails, inspectError := os.Stat(path)
+	if inspectError != nil {
+		test.Fatal(inspectError)
+	}
+	if permissions := fileDetails.Mode().Perm(); permissions != 0o400 {
+		test.Errorf("key file mode %04o, want 0400", permissions)
+	}
+	entries, listError := os.ReadDir(directory)
+	if listError != nil {
+		test.Fatal(listError)
+	}
+	if len(entries) != 1 {
+		test.Errorf("directory holds %d entries, want only master.key (no temporary file left)", len(entries))
+	}
+
+	reread, rereadError := readMasterKeyFile(path)
+	if rereadError != nil || reread.id != created.id {
+		test.Errorf("reading the generated file back: ID %q (%v), want %q", reread.id, rereadError, created.id)
+	}
+}
+
+// AC-2: two generated keys differ (crypto/rand, not a fixed value).
+func TestGenerateMasterKeyGivesADifferentKeyEachTime(test *testing.T) {
+	first, firstError := generateMasterKey()
+	second, secondError := generateMasterKey()
+	if firstError != nil || secondError != nil {
+		test.Fatal(errors.Join(firstError, secondError))
+	}
+	if bytes.Equal(first.material, second.material) {
+		test.Error("two generated master keys are equal")
+	}
+}
+
+// AC-4: owner-only modes are accepted; any group or other permission is
+// refused with ErrMasterKeyPermissions.
+func TestReadMasterKeyFileChecksPermissions(test *testing.T) {
+	cases := []struct {
+		mode      fs.FileMode
+		wantError error
+	}{
+		{0o400, nil},
+		{0o600, nil},
+		{0o440, ErrMasterKeyPermissions},
+		{0o404, ErrMasterKeyPermissions},
+		{0o410, ErrMasterKeyPermissions},
+		{0o644, ErrMasterKeyPermissions},
+	}
+	for _, testCase := range cases {
+		test.Run(fmt.Sprintf("%04o", testCase.mode), func(test *testing.T) {
+			path := filepath.Join(test.TempDir(), "master.key")
+			writeKeyFile(test, path, randomKeyLine(test), testCase.mode)
+
+			_, readError := readMasterKeyFile(path)
+
+			if !errors.Is(readError, testCase.wantError) || (testCase.wantError == nil) != (readError == nil) {
+				test.Errorf("error %v, want %v", readError, testCase.wantError)
+			}
+			if readError != nil && !strings.Contains(readError.Error(), "chmod 0400") {
+				test.Errorf("error %q doesn't say how to fix it", readError)
+			}
+		})
+	}
+}
+
+// AC-4, AC-13: a malformed or oversized (over 1 KiB) file is refused with
+// ErrMasterKeyFormat and an unknown version with ErrMasterKeyVersion; a
+// trailing \n or \r\n is accepted; no error repeats the file's content.
+func TestReadMasterKeyFileChecksFormatAndVersion(test *testing.T) {
+	validLine := randomKeyLine(test)
+	encodedKey := strings.TrimSuffix(strings.TrimPrefix(validLine, "elohim-master-key-v1:"), "\n")
+	shortKey := base64.StdEncoding.EncodeToString(make([]byte, 16))
+	cases := []struct {
+		name      string
+		content   string
+		wantError error
+	}{
+		{"valid with newline", validLine, nil},
+		{"valid without newline", strings.TrimSuffix(validLine, "\n"), nil},
+		{"valid with CRLF", strings.TrimSuffix(validLine, "\n") + "\r\n", nil},
+		{"empty", "", ErrMasterKeyFormat},
+		{"bare base64", encodedKey + "\n", ErrMasterKeyFormat},
+		{"wrong prefix", "elohim-key-v1:" + encodedKey, ErrMasterKeyFormat},
+		{"no separator", "elohim-master-key-v1" + encodedKey, ErrMasterKeyFormat},
+		{"16 bytes", "elohim-master-key-v1:" + shortKey, ErrMasterKeyFormat},
+		{"not base64", "elohim-master-key-v1:" + strings.Repeat("!", 44), ErrMasterKeyFormat},
+		{"unpadded base64", "elohim-master-key-v1:" + strings.TrimSuffix(encodedKey, "="), ErrMasterKeyFormat},
+		{"two lines", validLine + validLine, ErrMasterKeyFormat},
+		{"trailing space", strings.TrimSuffix(validLine, "\n") + " ", ErrMasterKeyFormat},
+		{"oversized", validLine + strings.Repeat("A", 2*maxMasterKeyFileSize), ErrMasterKeyFormat},
+		{"garbage version", fmt.Sprintf("elohim-master-key-%s:%s", encodedKey, encodedKey), ErrMasterKeyFormat},
+		{"version 2", "elohim-master-key-v2:" + encodedKey, ErrMasterKeyVersion},
+	}
+	for _, testCase := range cases {
+		test.Run(testCase.name, func(test *testing.T) {
+			path := filepath.Join(test.TempDir(), "master.key")
+			writeKeyFile(test, path, testCase.content, 0o400)
+
+			_, readError := readMasterKeyFile(path)
+
+			if !errors.Is(readError, testCase.wantError) || (testCase.wantError == nil) != (readError == nil) {
+				test.Fatalf("error %v, want %v", readError, testCase.wantError)
+			}
+			if readError != nil && strings.Contains(readError.Error(), encodedKey[:16]) {
+				test.Errorf("error %q repeats the key file's content", readError)
+			}
+		})
+	}
+}
+
+// AC-4: a non-regular file, a file over 1 KiB and a malformed line are each
+// refused with ErrMasterKeyFormat, but each with its own message.
+func TestReadMasterKeyFileGivesEachRefusalItsOwnMessage(test *testing.T) {
+	cases := []struct {
+		name   string
+		create func(test *testing.T, path string)
+	}{
+		{"malformed line", func(test *testing.T, path string) {
+			writeKeyFile(test, path, "not a key\n", 0o400)
+		}},
+		{"directory", func(test *testing.T, path string) {
+			if createDirectoryError := os.Mkdir(path, 0o700); createDirectoryError != nil {
+				test.Fatal(createDirectoryError)
+			}
+		}},
+		{"over 1 KiB", func(test *testing.T, path string) {
+			writeKeyFile(test, path, randomKeyLine(test)+strings.Repeat("A", maxMasterKeyFileSize), 0o400)
+		}},
+	}
+	messages := map[string]string{}
+	for _, testCase := range cases {
+		path := filepath.Join(test.TempDir(), "master.key")
+		testCase.create(test, path)
+
+		_, readError := readMasterKeyFile(path)
+
+		if !errors.Is(readError, ErrMasterKeyFormat) {
+			test.Fatalf("%s: error %v, want ErrMasterKeyFormat", testCase.name, readError)
+		}
+		// Paths differ between cases; the rest of the message must not.
+		messages[testCase.name] = strings.ReplaceAll(readError.Error(), path, "<path>")
+	}
+	for _, name := range []string{"directory", "over 1 KiB"} {
+		if messages[name] == messages["malformed line"] {
+			test.Errorf("the %s error %q is the same as the malformed line's", name, messages[name])
+		}
+	}
+	if messages["directory"] == messages["over 1 KiB"] {
+		test.Errorf("the directory and oversized errors are the same: %q", messages["directory"])
+	}
+	if !strings.Contains(messages["directory"], "not a regular file") || !strings.Contains(messages["over 1 KiB"], "larger than 1024 bytes") {
+		test.Errorf("messages %q, want each to say what's wrong", messages)
+	}
+}

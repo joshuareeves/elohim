@@ -23,6 +23,9 @@ const busyTimeoutMilliseconds = 5000
 //go:embed migrations/main/*.sql
 var mainMigrationFiles embed.FS
 
+//go:embed migrations/audit/*.sql
+var auditMigrationFiles embed.FS
+
 // MainMigrations returns the embedded goose migrations of elohim.db, for
 // MigrateMain. They are forward-only: there are no down migrations.
 func MainMigrations() fs.FS {
@@ -30,6 +33,19 @@ func MainMigrations() fs.FS {
 	if subError != nil {
 		// fs.Sub only fails on an invalid path, and the path is a constant.
 		panic(fmt.Sprintf("embedded main migrations: %v", subError))
+	}
+	return migrations
+}
+
+// AuditMigrations returns the embedded goose migrations of audit.db, for
+// MigrateAudit. They are additive only (ARCHITECTURE.md §10.1): they add
+// tables, nullable or defaulted columns and indexes, and never drop, rename
+// or alter anything, so an older hub can use a newer audit.db.
+func AuditMigrations() fs.FS {
+	migrations, subError := fs.Sub(auditMigrationFiles, "migrations/audit")
+	if subError != nil {
+		// fs.Sub only fails on an invalid path, and the path is a constant.
+		panic(fmt.Sprintf("embedded audit migrations: %v", subError))
 	}
 	return migrations
 }

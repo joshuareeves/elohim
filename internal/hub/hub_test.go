@@ -71,6 +71,14 @@ func findLogEntry(test *testing.T, logs, message string) (map[string]any, bool) 
 	return nil, false
 }
 
+// testConfig is the configuration LoadConfig would give for dataDirectory
+// and listenAddress, with the master key file in its default place.
+func testConfig(dataDirectory, listenAddress string) Config {
+	return Config{
+		DataDirectory: dataDirectory, MasterKeyFile: filepath.Join(dataDirectory, "master.key"), ListenAddress: listenAddress, LogLevel: slog.LevelDebug,
+	}
+}
+
 type runningHub struct {
 	address string
 	logs    *lockedBuffer
@@ -86,7 +94,7 @@ func startHub(test *testing.T, dataDirectory, listenAddress string) runningHub {
 	runContext, cancelRun := context.WithCancel(context.Background())
 	finished := make(chan error, 1)
 	go func() {
-		finished <- Run(runContext, Config{DataDirectory: dataDirectory, ListenAddress: listenAddress, LogLevel: slog.LevelDebug}, logger)
+		finished <- Run(runContext, testConfig(dataDirectory, listenAddress), logger)
 	}()
 
 	// Run's result is read from finished exactly once, by whichever comes
@@ -212,7 +220,7 @@ func TestRunRefusesANewerSchema(test *testing.T) {
 		test.Fatal(createError)
 	}
 
-	runError := Run(testContext, Config{DataDirectory: dataDirectory, ListenAddress: "127.0.0.1:0", LogLevel: slog.LevelInfo}, slog.New(slog.DiscardHandler))
+	runError := Run(testContext, testConfig(dataDirectory, "127.0.0.1:0"), slog.New(slog.DiscardHandler))
 
 	if runError == nil || !strings.Contains(runError.Error(), "99999") {
 		test.Errorf("Run returned %v, want an error naming schema version 99999", runError)
@@ -273,8 +281,7 @@ func TestRunRefusesAnExistingDataDirectoryOthersCanAccess(test *testing.T) {
 		test.Fatal(loosenPermissionsError)
 	}
 
-	runError := Run(context.Background(), Config{DataDirectory: dataDirectory, ListenAddress: "127.0.0.1:0", LogLevel: slog.LevelInfo},
-		slog.New(slog.DiscardHandler))
+	runError := Run(context.Background(), testConfig(dataDirectory, "127.0.0.1:0"), slog.New(slog.DiscardHandler))
 
 	if runError == nil || !strings.Contains(runError.Error(), "ELOHIM_DATA_DIR") || !strings.Contains(runError.Error(), "0700") {
 		test.Errorf("Run returned %v, want an error naming ELOHIM_DATA_DIR and mode 0700", runError)
@@ -324,8 +331,7 @@ func TestRunInterruptedDuringStartupStopsCleanly(test *testing.T) {
 	cancelledContext, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	runError := Run(cancelledContext, Config{DataDirectory: ownerOnlyDirectory(test), ListenAddress: "127.0.0.1:0", LogLevel: slog.LevelInfo},
-		slog.New(slog.NewJSONHandler(&logs, nil)))
+	runError := Run(cancelledContext, testConfig(ownerOnlyDirectory(test), "127.0.0.1:0"), slog.New(slog.NewJSONHandler(&logs, nil)))
 
 	if runError != nil {
 		test.Errorf("Run returned %v, want nil for an interrupted startup", runError)
@@ -346,8 +352,7 @@ func TestRunReportsAGenuineStartupFailureDespiteASignal(test *testing.T) {
 	cancelledContext, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	runError := Run(cancelledContext, Config{DataDirectory: dataDirectory, ListenAddress: "127.0.0.1:0", LogLevel: slog.LevelInfo},
-		slog.New(slog.DiscardHandler))
+	runError := Run(cancelledContext, testConfig(dataDirectory, "127.0.0.1:0"), slog.New(slog.DiscardHandler))
 
 	if runError == nil {
 		test.Error("Run returned nil for a refused data directory, want the error even with a cancelled context")

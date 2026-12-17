@@ -155,3 +155,38 @@ func pruneSnapshots(ctx context.Context, snapshotDirectory string) error {
 	}
 	return nil
 }
+
+// MigrateAudit brings the audit database (audit.db) up to the newest of
+// migrations, following its additive-only policy (ARCHITECTURE.md §10.1):
+//
+//   - a schema newer than the newest migration is accepted with a warning,
+//     not refused: a newer hub only ever added to it, so this hub can still
+//     read and append entries, and refusing would stop auditing altogether;
+//   - pending migrations are applied without a snapshot: they never remove
+//     anything, so there's nothing to restore.
+//
+// Call it at startup, before the first entry is appended. The main database
+// has the opposite policy on newer schemas and must use MigrateMain.
+func MigrateAudit(ctx context.Context, auditDatabase *sql.DB, migrations fs.FS, logger *slog.Logger) error {
+	provider, providerError := goose.NewProvider(goose.DialectSQLite3, auditDatabase, migrations)
+	if providerError != nil {
+		return fmt.Errorf("loading audit migrations: %w", providerError)
+	}
+	currentVersion, newestVersion, versionsError := provider.GetVersions(ctx)
+	if versionsError != nil {
+		return fmt.Errorf("reading the audit schema version: %w", versionsError)
+	}
+	if currentVersion > newestVersion {
+		logger.Warn("the audit database has a newer schema than this hub knows; using it, since audit migrations only ever add",
+			"schema_version", currentVersion, "newest_known_version", newestVersion)
+		return nil
+	}
+	if currentVersion == newestVersion {
+		return nil
+	}
+	if _, upError := provider.Up(ctx); upError != nil {
+		return fmt.Errorf("applying audit migrations: %w", upError)
+	}
+	logger.Info("migrated the audit database", "from_version", currentVersion, "to_version", newestVersion)
+	return nil
+}

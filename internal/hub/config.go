@@ -32,6 +32,9 @@ var logLevels = map[string]slog.Level{
 type Config struct {
 	// DataDirectory holds elohim.db and its snapshots. Always absolute.
 	DataDirectory string
+	// MasterKeyFile is the vault's master key file: generated there on first
+	// start, or mounted by the operator. Always absolute.
+	MasterKeyFile string
 	// ListenAddress is the host:port the HTTP server binds.
 	ListenAddress string
 	// LogLevel is the minimum level logged.
@@ -58,6 +61,8 @@ func LoadConfig(arguments []string, lookupEnvironment func(string) string, usage
 		"host:port to serve HTTP on (env ELOHIM_LISTEN)")
 	logLevel := flags.String("log-level", valueOr(lookupEnvironment("ELOHIM_LOG_LEVEL"), "info"),
 		"debug, info, warn or error (env ELOHIM_LOG_LEVEL)")
+	masterKeyFile := flags.String("master-key-file", lookupEnvironment("ELOHIM_MASTER_KEY_FILE"),
+		"the vault's master key file, generated on first start if missing (env ELOHIM_MASTER_KEY_FILE, default <data dir>/master.key)")
 	if parseError := flags.Parse(arguments); parseError != nil {
 		return Config{}, parseError
 	}
@@ -72,6 +77,13 @@ func LoadConfig(arguments []string, lookupEnvironment func(string) string, usage
 	if absoluteError != nil {
 		return Config{}, fmt.Errorf("ELOHIM_DATA_DIR (--data-dir) %q: %w", *dataDirectory, absoluteError)
 	}
+	if *masterKeyFile == "" {
+		*masterKeyFile = filepath.Join(absoluteDataDirectory, "master.key")
+	}
+	absoluteMasterKeyFile, masterKeyFileError := filepath.Abs(*masterKeyFile)
+	if masterKeyFileError != nil {
+		return Config{}, fmt.Errorf("ELOHIM_MASTER_KEY_FILE (--master-key-file) %q: %w", *masterKeyFile, masterKeyFileError)
+	}
 	if listenError := checkListenAddress(*listenAddress); listenError != nil {
 		return Config{}, fmt.Errorf("ELOHIM_LISTEN (--listen) %q: %w", *listenAddress, listenError)
 	}
@@ -80,7 +92,9 @@ func LoadConfig(arguments []string, lookupEnvironment func(string) string, usage
 		return Config{}, fmt.Errorf("ELOHIM_LOG_LEVEL (--log-level) %q: must be debug, info, warn or error", *logLevel)
 	}
 
-	return Config{DataDirectory: absoluteDataDirectory, ListenAddress: *listenAddress, LogLevel: level}, nil
+	return Config{
+		DataDirectory: absoluteDataDirectory, MasterKeyFile: absoluteMasterKeyFile, ListenAddress: *listenAddress, LogLevel: level,
+	}, nil
 }
 
 func valueOr(value, fallback string) string {

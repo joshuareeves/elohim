@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -37,6 +36,7 @@ func TestMain(testMain *testing.M) {
 type hubProcess struct {
 	command        *exec.Cmd
 	standardOutput *bytes.Buffer
+	standardError  *bytes.Buffer
 	done           chan error
 	// exited is set once wait has seen the process end.
 	exited bool
@@ -54,12 +54,13 @@ func startHubProcess(test *testing.T, environment ...string) *hubProcess {
 	command := exec.CommandContext(context.Background(), executable)
 	command.Env = append([]string{runMainVariable + "=1"}, environment...)
 	standardOutput := &bytes.Buffer{}
+	standardError := &bytes.Buffer{}
 	command.Stdout = standardOutput
-	command.Stderr = io.Discard
+	command.Stderr = standardError
 	if startError := command.Start(); startError != nil {
 		test.Fatal(startError)
 	}
-	process := &hubProcess{command: command, standardOutput: standardOutput, done: make(chan error, 1)}
+	process := &hubProcess{command: command, standardOutput: standardOutput, standardError: standardError, done: make(chan error, 1)}
 	go func() { process.done <- command.Wait() }()
 	test.Cleanup(func() {
 		if !process.exited {
@@ -72,8 +73,8 @@ func startHubProcess(test *testing.T, environment ...string) *hubProcess {
 	return process
 }
 
-// wait returns the exit code once the process ends. Read standardOutput only after
-// it has returned.
+// wait returns the exit code once the process ends. Read standardOutput and
+// standardError only after it has returned.
 func (process *hubProcess) wait(test *testing.T) int {
 	test.Helper()
 	select {

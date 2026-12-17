@@ -25,7 +25,9 @@ func TestLoadConfigReadsEnvironmentVariables(test *testing.T) {
 	if loadError != nil {
 		test.Fatal(loadError)
 	}
-	want := Config{DataDirectory: dataDirectory, ListenAddress: "127.0.0.1:9000", LogLevel: slog.LevelDebug}
+	want := Config{
+		DataDirectory: dataDirectory, MasterKeyFile: filepath.Join(dataDirectory, "master.key"), ListenAddress: "127.0.0.1:9000", LogLevel: slog.LevelDebug,
+	}
 	if config != want {
 		test.Errorf("config %+v, want %+v", config, want)
 	}
@@ -44,7 +46,9 @@ func TestLoadConfigFlagsOverrideEnvironmentVariables(test *testing.T) {
 	if loadError != nil {
 		test.Fatal(loadError)
 	}
-	want := Config{DataDirectory: flagDataDirectory, ListenAddress: "127.0.0.1:9001", LogLevel: slog.LevelError}
+	want := Config{
+		DataDirectory: flagDataDirectory, MasterKeyFile: filepath.Join(flagDataDirectory, "master.key"), ListenAddress: "127.0.0.1:9001", LogLevel: slog.LevelError,
+	}
 	if config != want {
 		test.Errorf("config %+v, want %+v", config, want)
 	}
@@ -111,5 +115,42 @@ func TestLoadConfigReportsHelpRequests(test *testing.T) {
 	_, loadError := LoadConfig([]string{"-help"}, environment(nil), io.Discard)
 	if !errors.Is(loadError, flag.ErrHelp) {
 		test.Errorf("error %v, want flag.ErrHelp", loadError)
+	}
+}
+
+// vault-pki AC-1: the master key file comes from ELOHIM_MASTER_KEY_FILE or
+// --master-key-file (the flag winning), made absolute, and defaults to
+// <data dir>/master.key.
+func TestLoadConfigMasterKeyFile(test *testing.T) {
+	dataDirectory := test.TempDir()
+	cases := []struct {
+		name      string
+		arguments []string
+		variables map[string]string
+		want      string
+	}{
+		{"default", nil, map[string]string{"ELOHIM_DATA_DIR": dataDirectory}, filepath.Join(dataDirectory, "master.key")},
+		{"environment", nil, map[string]string{"ELOHIM_DATA_DIR": dataDirectory, "ELOHIM_MASTER_KEY_FILE": "/run/secrets/elohim-master-key"},
+			"/run/secrets/elohim-master-key"},
+		{"flag over environment", []string{"--master-key-file", "/etc/elohim/master.key"},
+			map[string]string{"ELOHIM_DATA_DIR": dataDirectory, "ELOHIM_MASTER_KEY_FILE": "/run/secrets/elohim-master-key"}, "/etc/elohim/master.key"},
+		{"relative", []string{"--master-key-file", "keys/master.key"}, map[string]string{"ELOHIM_DATA_DIR": dataDirectory}, ""},
+	}
+	for _, testCase := range cases {
+		test.Run(testCase.name, func(test *testing.T) {
+			config, loadError := LoadConfig(testCase.arguments, environment(testCase.variables), io.Discard)
+			if loadError != nil {
+				test.Fatal(loadError)
+			}
+			if testCase.want == "" {
+				if !filepath.IsAbs(config.MasterKeyFile) || !strings.HasSuffix(config.MasterKeyFile, filepath.Join("keys", "master.key")) {
+					test.Errorf("master key file %q, want keys/master.key made absolute", config.MasterKeyFile)
+				}
+				return
+			}
+			if config.MasterKeyFile != testCase.want {
+				test.Errorf("master key file %q, want %q", config.MasterKeyFile, testCase.want)
+			}
+		})
 	}
 }
