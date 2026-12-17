@@ -1,0 +1,234 @@
+package agentprotocol_test
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/emptypb"
+
+	"elohim/internal/shared/agentprotocol"
+)
+
+// overheadBytes is more than a message's encoding adds around one bytes
+// field (a tag and a length), so a payload this much under the limit still
+// fits.
+const overheadBytes = 16
+
+// stubAgent serves the enrollment pair and Heartbeat. BeginEnrollment answers
+// with a certificate signing request of responseBytes bytes, Heartbeat fails
+// with a status text of statusTextBytes bytes (or succeeds when that is 0),
+// and all three count their calls. Every other RPC is unimplemented.
+type stubAgent struct {
+	agentprotocol.UnimplementedAgentServer
+	responseBytes   atomic.Int64
+	statusTextBytes atomic.Int64
+	handlerCalls    atomic.Int32
+}
+
+func (stub *stubAgent) Heartbeat(context.Context, *agentprotocol.HeartbeatRequest) (*agentprotocol.HeartbeatResponse, error) {
+	stub.handlerCalls.Add(1)
+	if statusTextBytes := stub.statusTextBytes.Load(); statusTextBytes > 0 {
+		return nil, status.Error(codes.FailedPrecondition, strings.Repeat("a", int(statusTextBytes)))
+	}
+	return &agentprotocol.HeartbeatResponse{}, nil
+}
+
+func (stub *stubAgent) BeginEnrollment(context.Context, *agentprotocol.BeginEnrollmentRequest) (*agentprotocol.BeginEnrollmentResponse, error) {
+	stub.handlerCalls.Add(1)
+	return &agentprotocol.BeginEnrollmentResponse{CertificateSigningRequest: make([]byte, stub.responseBytes.Load())}, nil
+}
+
+func (stub *stubAgent) CompleteEnrollment(context.Context, *agentprotocol.CompleteEnrollmentRequest) (*agentprotocol.CompleteEnrollmentResponse, error) {
+	stub.handlerCalls.Add(1)
+	return &agentprotocol.CompleteEnrollmentResponse{}, nil
+}
+
+// connectToStub serves stub over loopback with the agent's TLS policy and
+// serverOptions, and returns a connection to it with the hub's TLS policy
+// and dialOptions. Passing no options on a side leaves that side without
+// this package's limits, to show the other side's limit working alone.
+func connectToStub(test *testing.T, stub *stubAgent, serverOptions []grpc.ServerOption, dialOptions []grpc.DialOption) *grpc.ClientConn {
+	test.Helper()
+	listener, listenError := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if listenError != nil {
+		test.Fatal(listenError)
+	}
+	agentCredentials := credentials.NewTLS(agentConfig(test, selfSignedCertificate(test, "agent"), acceptAnyPeer))
+	server := grpc.NewServer(append([]grpc.ServerOption{grpc.Creds(agentCredentials)}, serverOptions...)...)
+	agentprotocol.RegisterAgentServer(server, stub)
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(listener) }()
+	test.Cleanup(func() {
+		server.Stop()
+		if serveError := <-served; serveError != nil {
+			test.Errorf("serving the stub agent: %v", serveError)
+		}
+	})
+
+	hubCredentials := credentials.NewTLS(hubConfig(test, selfSignedCertificate(test, "hub"), acceptAnyPeer))
+	connection, dialError := grpc.NewClient(listener.Addr().String(),
+		append([]grpc.DialOption{grpc.WithTransportCredentials(hubCredentials)}, dialOptions...)...)
+	if dialError != nil {
+		test.Fatal(dialError)
+	}
+	test.Cleanup(func() {
+		if closeError := connection.Close(); closeError != nil {
+			test.Errorf("closing the hub connection: %v", closeError)
+		}
+	})
+	return connection
+}
+
+func wantCode(test *testing.T, callError error, want codes.Code) {
+	test.Helper()
+	if status.Code(callError) != want {
+		test.Fatalf("call error = %v, want code %v", callError, want)
+	}
+}
+
+// AC-3: the agent refuses a request over the limit with ResourceExhausted
+// and its handler never runs, even when the peer set no limit of its own. A
+// request within the limit is handled.
+func TestAgentRefusesOversizedRequestBeforeTheHandler(test *testing.T) {
+	stub := &stubAgent{}
+	unlimitedHub := agentprotocol.NewAgentClient(connectToStub(test, stub, agentprotocol.AgentServerOptions(), nil))
+
+	_, callError := unlimitedHub.CompleteEnrollment(context.Background(),
+		&agentprotocol.CompleteEnrollmentRequest{Certificate: make([]byte, agentprotocol.MaximumMessageBytes+1)})
+	wantCode(test, callError, codes.ResourceExhausted)
+	if calls := stub.handlerCalls.Load(); calls != 0 {
+		test.Fatalf("the handler ran %d times for an oversized request", calls)
+	}
+
+	_, callError = unlimitedHub.CompleteEnrollment(context.Background(),
+		&agentprotocol.CompleteEnrollmentRequest{Certificate: make([]byte, agentprotocol.MaximumMessageBytes-overheadBytes)})
+	wantCode(test, callError, codes.OK)
+	if calls := stub.handlerCalls.Load(); calls != 1 {
+		test.Fatalf("the handler ran %d times for a request within the limit, want 1", calls)
+	}
+}
+
+// AC-3: the hub refuses a response over the limit with ResourceExhausted,
+// even when the agent set no limit of its own and the call site asks for a
+// larger one. A response within the limit is delivered.
+func TestHubRefusesOversizedResponse(test *testing.T) {
+	stub := &stubAgent{}
+	stub.responseBytes.Store(agentprotocol.MaximumMessageBytes + 1)
+	hub := agentprotocol.NewAgentClient(connectToStub(test, stub, nil, agentprotocol.HubDialOptions()))
+
+	response, callError := hub.BeginEnrollment(context.Background(), &agentprotocol.BeginEnrollmentRequest{},
+		grpc.MaxCallRecvMsgSize(16*agentprotocol.MaximumMessageBytes))
+	wantCode(test, callError, codes.ResourceExhausted)
+	if response != nil {
+		test.Fatal("an oversized response was delivered to the caller")
+	}
+
+	const fittingBytes = agentprotocol.MaximumMessageBytes - overheadBytes
+	stub.responseBytes.Store(fittingBytes)
+	response, callError = hub.BeginEnrollment(context.Background(), &agentprotocol.BeginEnrollmentRequest{})
+	wantCode(test, callError, codes.OK)
+	if len(response.GetCertificateSigningRequest()) != fittingBytes {
+		test.Fatalf("got %d bytes, want %d", len(response.GetCertificateSigningRequest()), fittingBytes)
+	}
+}
+
+// AC-3: a failed RPC's status text arrives in trailers, outside the message
+// limit. The hub advertises the limit for them, and no status over it
+// reaches the caller; a short status is delivered. The stub is a gRPC server
+// that honours the advertised limit and resets the stream itself, so this
+// doesn't show a peer that ignores it: refusing that one's trailers is the
+// HTTP/2 framer's work.
+func TestHubRefusesOversizedStatus(test *testing.T) {
+	stub := &stubAgent{}
+	stub.statusTextBytes.Store(2 * agentprotocol.MaximumMessageBytes)
+	hub := agentprotocol.NewAgentClient(connectToStub(test, stub, nil, agentprotocol.HubDialOptions()))
+
+	_, callError := hub.Heartbeat(context.Background(), &agentprotocol.HeartbeatRequest{})
+	if callError == nil || status.Code(callError) == codes.FailedPrecondition {
+		test.Fatalf("call error = %.200v, want the oversized status refused", callError)
+	}
+	if textBytes := len(status.Convert(callError).Message()); textBytes > agentprotocol.MaximumMessageBytes {
+		test.Fatalf("a status text of %d bytes reached the caller", textBytes)
+	}
+
+	stub.statusTextBytes.Store(100)
+	_, callError = hub.Heartbeat(context.Background(), &agentprotocol.HeartbeatRequest{})
+	wantCode(test, callError, codes.FailedPrecondition)
+}
+
+// AC-3: the hub doesn't send a request over the limit: the call fails with
+// ResourceExhausted and no handler runs, even on an agent with no limit, and
+// even when the call site asks for a larger one.
+func TestHubDoesNotSendOversizedRequest(test *testing.T) {
+	stub := &stubAgent{}
+	hub := agentprotocol.NewAgentClient(connectToStub(test, stub, nil, agentprotocol.HubDialOptions()))
+
+	_, callError := hub.CompleteEnrollment(context.Background(),
+		&agentprotocol.CompleteEnrollmentRequest{Certificate: make([]byte, agentprotocol.MaximumMessageBytes+1)},
+		grpc.MaxCallSendMsgSize(16*agentprotocol.MaximumMessageBytes))
+	wantCode(test, callError, codes.ResourceExhausted)
+	if calls := stub.handlerCalls.Load(); calls != 0 {
+		test.Fatalf("the handler ran %d times for a request the hub shouldn't have sent", calls)
+	}
+}
+
+// AC-3: the agent doesn't send a response over the limit: the call fails
+// with ResourceExhausted, even to a peer with no limit of its own.
+func TestAgentDoesNotSendOversizedResponse(test *testing.T) {
+	stub := &stubAgent{}
+	stub.responseBytes.Store(agentprotocol.MaximumMessageBytes + 1)
+	unlimitedHub := agentprotocol.NewAgentClient(connectToStub(test, stub, agentprotocol.AgentServerOptions(), nil))
+
+	response, callError := unlimitedHub.BeginEnrollment(context.Background(), &agentprotocol.BeginEnrollmentRequest{})
+	wantCode(test, callError, codes.ResourceExhausted)
+	if response != nil {
+		test.Fatal("an oversized response was delivered")
+	}
+}
+
+// AC-3: every RPC of the service has a limit on the hub. Each one, called
+// through the hub's connection, reaches the agent (which answers
+// Unimplemented) instead of being refused for having no limit.
+func TestEveryAgentRPCHasAHubLimit(test *testing.T) {
+	connection := connectToStub(test, &stubAgent{}, agentprotocol.AgentServerOptions(), agentprotocol.HubDialOptions())
+	if len(agentprotocol.Agent_ServiceDesc.Streams) != 0 {
+		test.Fatal("the service gained streaming RPCs: extend this test to cover them")
+	}
+	implementedByStub := map[string]struct{}{"BeginEnrollment": {}, "CompleteEnrollment": {}, "Heartbeat": {}}
+	for _, method := range agentprotocol.Agent_ServiceDesc.Methods {
+		fullMethodName := fmt.Sprintf("/%s/%s", agentprotocol.Agent_ServiceDesc.ServiceName, method.MethodName)
+		callError := connection.Invoke(context.Background(), fullMethodName, &emptypb.Empty{}, &emptypb.Empty{})
+		want := codes.Unimplemented
+		if _, implemented := implementedByStub[method.MethodName]; implemented {
+			want = codes.OK
+		}
+		if status.Code(callError) != want {
+			test.Errorf("%s: call error = %v, want code %v", fullMethodName, callError, want)
+		}
+	}
+}
+
+// AC-3: a method with no limit can't be called through the hub's
+// connection, unary or streaming, so no RPC is ever made without one.
+func TestHubRefusesMethodWithoutLimit(test *testing.T) {
+	stub := &stubAgent{}
+	connection := connectToStub(test, stub, agentprotocol.AgentServerOptions(), agentprotocol.HubDialOptions())
+	const unlisted = "/elohim.agent.v1.Agent/Unlisted"
+
+	callError := connection.Invoke(context.Background(), unlisted, &emptypb.Empty{}, &emptypb.Empty{})
+	wantCode(test, callError, codes.Internal)
+
+	stream, streamError := connection.NewStream(context.Background(), &grpc.StreamDesc{ServerStreams: true}, unlisted)
+	wantCode(test, streamError, codes.Internal)
+	if stream != nil {
+		test.Fatal("a stream was opened for a method without a limit")
+	}
+}

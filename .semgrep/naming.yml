@@ -7,6 +7,7 @@ rules:
     paths:
       exclude:
         - "*.gen.go" # generated code follows its generator's naming
+        - "*.pb.go" # generated from api/proto; Protobuf's naming (quality.md)
     message: >-
       '$NAME' is not allowed as a variable name (quality.md §1). Name errors after
       what failed (openError), booleans as the answer to their question (found,
@@ -41,6 +42,7 @@ rules:
     paths:
       exclude:
         - "*.gen.go" # generated code follows its generator's naming
+        - "*.pb.go" # generated from api/proto; Protobuf's naming (quality.md)
     message: >-
       'ctx' is reserved for the passed-through context parameter (quality.md §1).
       Name a context you create after what it scopes, e.g. timeoutContext.
@@ -56,6 +58,7 @@ rules:
     paths:
       exclude:
         - "*.gen.go" # generated code follows its generator's naming
+        - "*.pb.go" # generated from api/proto; Protobuf's naming (quality.md)
     message: >-
       '$NAME' contains an abbreviation (quality.md §1). Spell it out:
       certificate not cert, request/response not req/resp, index not idx.

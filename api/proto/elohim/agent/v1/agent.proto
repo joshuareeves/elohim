@@ -1,0 +1,135 @@
+// The hub ↔ agent protocol (ARCHITECTURE.md §7, spec m1/agent-enrollment).
+//
+// The hub is the gRPC client and the agent the server, on one long-lived
+// mutual-TLS connection that the hub dials. The package's version is the
+// protocol's major version: changes within it are additive only.
+//
+// Everything an agent returns is untrusted input to the hub, whatever the
+// field comments ask of the agent: the hub validates every field.
+syntax = "proto3";
+
+package elohim.agent.v1;
+
+option go_package = "elohim/internal/shared/agentprotocol";
+
+// Agent is the one service every agent serves. Which RPCs a connection may
+// use depends on what the agent presented in the TLS handshake:
+//
+//   - a self-signed certificate (enrollment pending): BeginEnrollment and
+//     CompleteEnrollment only;
+//   - its current certificate: everything except the enrollment pair;
+//   - an expired current certificate: BeginRenewal and CompleteRenewal only.
+service Agent {
+  // BeginEnrollment asks a pending agent for its one-time token and a
+  // certificate signing request for the key it used in this connection's
+  // handshake.
+  rpc BeginEnrollment(BeginEnrollmentRequest) returns (BeginEnrollmentResponse);
+
+  // CompleteEnrollment delivers the certificate the hub signed for the
+  // request from BeginEnrollment on the same connection. The agent stores it
+  // and presents it from the next connection on.
+  rpc CompleteEnrollment(CompleteEnrollmentRequest) returns (CompleteEnrollmentResponse);
+
+  // BeginRenewal asks an enrolled agent to generate a new key and return a
+  // certificate signing request for it. Separate from BeginEnrollment so an
+  // enrolled agent never produces a message that holds a token.
+  rpc BeginRenewal(BeginRenewalRequest) returns (BeginRenewalResponse);
+
+  // CompleteRenewal delivers the certificate the hub signed for the request
+  // from BeginRenewal. The agent stores the new key and certificate together
+  // and presents them from the next connection on.
+  rpc CompleteRenewal(CompleteRenewalRequest) returns (CompleteRenewalResponse);
+
+  // GetConnectionReport returns what the agent knows about itself and its
+  // machine. The hub calls it once after connecting.
+  rpc GetConnectionReport(GetConnectionReportRequest) returns (GetConnectionReportResponse);
+
+  // Heartbeat proves the connection is alive. The hub calls it on a fixed
+  // interval and counts the calls that fail.
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+}
+
+message BeginEnrollmentRequest {}
+
+message BeginEnrollmentResponse {
+  // The one-time enrollment token: its 32 raw bytes, not the hexadecimal
+  // text the agent was installed with.
+  //
+  // A secret: this message must never be logged or formatted. The generated
+  // String method, and so any %v or %s of the message, prints every field.
+  bytes token = 1;
+
+  // A PKCS #10 certificate signing request in DER, signed with the key of
+  // the certificate the agent presented in this connection.
+  bytes certificate_signing_request = 2;
+}
+
+message CompleteEnrollmentRequest {
+  // The agent's new X.509 certificate in DER.
+  bytes certificate = 1;
+}
+
+message CompleteEnrollmentResponse {}
+
+message BeginRenewalRequest {}
+
+message BeginRenewalResponse {
+  // A PKCS #10 certificate signing request in DER for a newly generated key,
+  // never the key of the agent's current certificate.
+  bytes certificate_signing_request = 1;
+}
+
+message CompleteRenewalRequest {
+  // The agent's new X.509 certificate in DER.
+  bytes certificate = 1;
+}
+
+message CompleteRenewalResponse {}
+
+message GetConnectionReportRequest {}
+
+message GetConnectionReportResponse {
+  ConnectionReport connection_report = 1;
+}
+
+// ConnectionReport describes the agent and the machine it runs on. The agent
+// version, OS, architecture and hostname are required; every other field is
+// empty (or 0) when the machine doesn't provide it. Strings are UTF-8
+// without control characters, at most 256 bytes each (253 for the hostname).
+// The limits are constants beside the generated code.
+message ConnectionReport {
+  // The agent build's version, e.g. "v0.3.0".
+  string agent_version = 1;
+
+  // The operating system as a Go GOOS value, e.g. "linux" or "windows".
+  string os = 2;
+
+  // The operating system's version, e.g. "13" or "10.0.26100".
+  string os_version = 3;
+
+  // The distribution's identifier, e.g. the ID from /etc/os-release
+  // ("debian"). Empty where there is none, as on Windows.
+  string os_id = 4;
+
+  // The processor architecture as a Go GOARCH value, e.g. "amd64".
+  string architecture = 5;
+
+  // The machine's own hostname. For display only: the hub never uses it to
+  // identify or reach the machine.
+  string hostname = 6;
+
+  // The hardware model as one line composed by the agent, e.g. the
+  // device-tree model on a Raspberry Pi or the DMI vendor and product on
+  // x86. Empty where the machine exposes none, as in some virtual machines.
+  string hardware_model = 7;
+
+  // The processor's model name.
+  string cpu_model = 8;
+
+  // The number of logical processor cores, 1 to 4096. 0 when unknown.
+  uint32 cpu_core_count = 9;
+}
+
+message HeartbeatRequest {}
+
+message HeartbeatResponse {}

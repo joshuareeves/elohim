@@ -4,6 +4,9 @@ version: "3"
 
 vars:
   CLAUDE_MD_BUDGET: 100
+  # buf compiles api/proto (task generate). Install exactly this version:
+  #   go install github.com/bufbuild/buf/cmd/buf@v<BUF_VERSION>
+  BUF_VERSION: 1.76.0
   # Release targets per binary (ARCHITECTURE.md §2.2).
   HUB_TARGETS: linux/amd64 linux/arm64
   AGENT_TARGETS: linux/amd64 linux/arm64 windows/amd64
@@ -50,9 +53,14 @@ tasks:
       - golangci-lint fmt --diff ./...
 
   generate:
-    desc: Regenerate the Go server and TypeScript types from api/openapi.yaml, and TypeScript types from the JSON Schemas in api/.
+    desc: Regenerate the Go server and TypeScript types from api/openapi.yaml, TypeScript types from the JSON Schemas in api/, and the hub ↔ agent protocol's Go code from api/proto.
     deps: [web-install]
+    preconditions:
+      - sh: '[ "$(buf --version)" = "{{.BUF_VERSION}}" ]'
+        msg: "buf {{.BUF_VERSION}} is required: go install github.com/bufbuild/buf/cmd/buf@v{{.BUF_VERSION}}"
     vars:
+      # buf writes each file under this folder at its Go package's path.
+      PROTO_OUTPUT: '{{.PROTO_OUTPUT | default "."}}'
       GO_OUTPUT: '{{.GO_OUTPUT | default "internal/hub/httpserver/openapi.gen.go"}}'
       TS_OUTPUT: '{{.TS_OUTPUT | default (printf "%s/web/src/api/openapi.gen.ts" .ROOT_DIR)}}'
       SCREEN_TS_OUTPUT: '{{.SCREEN_TS_OUTPUT | default (printf "%s/web/src/api/screen.gen.ts" .ROOT_DIR)}}'
@@ -73,9 +81,11 @@ tasks:
         cd web && npx --no-install json2ts {{.JSON_SCHEMA_OPTIONS}}
         --bannerComment "/** Generated from api/live.schema.json by json-schema-to-typescript (task generate). Do not edit. */"
         --input ../api/live.schema.json --output "{{.LIVE_TS_OUTPUT}}"
+      # The plugins are go.mod tool lines run from the repo root; nothing is fetched.
+      - buf generate --template api/buf.gen.yaml --output "{{.PROTO_OUTPUT}}" api/proto
 
   generate-check:
-    desc: Fail if the committed generated code is stale against api/openapi.yaml or the JSON Schemas in api/.
+    desc: Fail if the committed generated code is stale against api/openapi.yaml, the JSON Schemas in api/ or api/proto.
     vars:
       SCRATCH: { sh: mktemp -d }
     cmds:
@@ -86,12 +96,21 @@ tasks:
           TS_OUTPUT: "{{.SCRATCH}}/openapi.gen.ts"
           SCREEN_TS_OUTPUT: "{{.SCRATCH}}/screen.gen.ts"
           LIVE_TS_OUTPUT: "{{.SCRATCH}}/live.gen.ts"
+          PROTO_OUTPUT: "{{.SCRATCH}}/proto"
       - |
         stale=0
         diff -u internal/hub/httpserver/openapi.gen.go "{{.SCRATCH}}/openapi.gen.go" || stale=1
         diff -u web/src/api/openapi.gen.ts "{{.SCRATCH}}/openapi.gen.ts" || stale=1
         diff -u web/src/api/screen.gen.ts "{{.SCRATCH}}/screen.gen.ts" || stale=1
         diff -u web/src/api/live.gen.ts "{{.SCRATCH}}/live.gen.ts" || stale=1
+        # Both ways: a stale or orphaned committed file, then a generated file that isn't committed.
+        for committed in internal/shared/agentprotocol/*.pb.go; do
+          diff -u "$committed" "{{.SCRATCH}}/proto/$committed" || stale=1
+        done
+        for generated in "{{.SCRATCH}}"/proto/internal/shared/agentprotocol/*.pb.go; do
+          committed="internal/shared/agentprotocol/$(basename "$generated")"
+          [ -f "$committed" ] || { echo "$committed is missing"; stale=1; }
+        done
         if [ "$stale" -ne 0 ]; then
           echo "Generated code is stale against api/: run task generate and commit the result."
           exit 1
