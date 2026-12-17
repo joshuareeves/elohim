@@ -185,3 +185,10 @@ Review entries:
 - **Impact:** two reruns of `task check`; a flaky gate invites ignoring failures.
 - **Triage:** tooling
 - **Action:** give the fixture tests an explicit, commented timeout; pending.
+
+### 2026-12-17: m1/agent-enrollment task c merged
+- **Spec:** m1/agent-enrollment
+- **What happened:** full review: security 0 blocking / 3 warnings (one pre-existing: task a's comment said the pin check runs after proof of possession; on Go's TLS 1.3 server it runs before) / 1 question (owner ruled: `enroll` replaces the old certificate at once); spec 1 blocking (a token typed in the pin's place was echoed in the error) / 1 warning; quality 3 blocking (a clean shutdown reported as an error, names, doc comments) / 2 warnings. The token-echo ruling then took two follow-ups mid-round and a blocking finding in verification 1 as each remaining place that quoted a value was found one at a time. Verification 2 clean.
+- **Impact:** two fix rounds.
+- **Triage:** review later
+- **Action:** the no-echo ruling now states its reach (validation errors only). Lesson for rulings: when ruling a class of defect, have the developer sweep for every instance before reporting, not only the one found.
