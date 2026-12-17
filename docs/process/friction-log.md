@@ -198,3 +198,10 @@ Review entries:
 - **Didn't:** task a used all three verification rounds, rounds 2 and 3 each a slip in one test helper introduced by the previous fix. Task b's two blocking findings were tests that didn't prove the wiring (a fetcher never started, a backoff tested only as loose functions), although `CLAUDE.md` already asks for a test that fails without the change.
 - **Improvement for next spec:** every developer brief asks the developer to name, for each AC, an edit that would break it and confirm the test fails. Agreed with the user; `orchestration.md` step 3.4.
 - **CLAUDE.md:** no change; the rule exists, the brief now makes developers prove it.
+
+### 2026-12-17: m1/agent-enrollment task d merged
+- **Spec:** m1/agent-enrollment
+- **What happened:** the pre-build pass's 22 questions were ruled before dispatch, yet the build surfaced a conflict between two owner rulings (interrupted first enrollment), settled by the owner before review. Full review: security 1 blocking (an audit entry per redial in one corner) / 1 question (a new token burned at once by the still-running old agent; owner ruled a superseded token isn't a rejection); spec 1 blocking (no immediate redial after a failed delivery) / 1 question / 3 warnings; quality 4 blocking (the same redial, three names) / 2 warnings. Verification 1: one question where two new rulings met (superseded token past expiry), three warnings. Verification 2: one test name. Verification 3: clean, at the cap.
+- **Impact:** three fix rounds; two owner rulings during review.
+- **Triage:** review later
+- **Action:** the question pass caught the dialer's design but not the corners where rulings combine (interrupted enrollment × enrolled-machine rule × re-issued token). For state machines with several owner rulings, the pass could walk each ruling pair through the state table.
