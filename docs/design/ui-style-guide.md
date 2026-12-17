@@ -31,7 +31,7 @@ The rules apply to first- and third-party modules alike. Modules don't ship UI c
 | Links and primary actions | Blue | Reserved: nothing else is blue, so blue always means "clickable". |
 | Exposed zone (faces the internet) | Purple | Reserved: only the zone chip of a zone marked exposed. Not a health state. |
 
-- **Status colors mean health and nothing else.** No label, tag, chip or decoration uses a status hue or blue. The only exceptions are destructive buttons and field validation errors (below), both in Down red, both meaning "something is wrong or irreversible".
+- **Status colors mean health and nothing else.** Health includes Elohim's own view: a panel that can't load is in Warning (§5). No label, tag, chip or decoration uses a status hue or blue. The only exceptions are destructive buttons and field validation errors (below), both in Down red, both meaning "something is wrong or irreversible".
 - **Color is never the only signal.** The state is always written in words too.
 - **Intensity carries meaning:**
   - **vivid** is status, blue and exposed purple, each with one reserved meaning;
