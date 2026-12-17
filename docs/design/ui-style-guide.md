@@ -63,6 +63,17 @@ Each status has three tokens:
 - **Text on a solid** (tags, badges) is the `page` grey.
 - Every solid passes 4.5:1 as text on its own tint and on a card.
 
+### Blue
+
+One hue (261°) in two shades: a deeper one for filled controls, a lighter one for text, so links read as bright as the body text around them.
+
+| Use | Color | Hover |
+|---|---|---|
+| Fill: primary buttons, switched-on toggles, focus rings, selection | `#4c8dff` | `#6ea2ff` |
+| Text: links, text buttons | `#6ea2ff` | `#9cc0ff` |
+
+Text on the fill uses the `page` grey (5.9:1). Link text passes 4.5:1 on every surface (6.8:1 on a card).
+
 ### Diffs
 
 Diffs use greyed-down versions of red and green, not the status colors: a diff isn't status, and stays clearly apart from a problem row beside it. Each line keeps its − or + prefix.
