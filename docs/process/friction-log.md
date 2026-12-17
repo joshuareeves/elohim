@@ -74,3 +74,9 @@ Review entries:
 - **Impact:** of 4 fix rounds, 2 were for abbreviations alone.
 - **Triage:** tooling
 - **Action:** proposed: a Semgrep rule that rejects common abbreviations in Go identifiers (`args`, `info`, `stat`, `chmod`, `mkdir`, `stdout`, `cfg`, `req`, `resp`, `tmp`, `idx`, …) so they fail `task check` instead of review. Not yet built.
+
+### 2026-12-17: Review: m1/hub-skeleton
+- **Went well:** all 19 ACs implemented and tested; the security review closed DNS rebinding, cross-site requests and loose data-directory modes in the foundation every later spec builds on; no disputed findings.
+- **Didn't:** it took the full review plus all 3 verification rounds; 2 of 4 fix rounds were abbreviation renames only. Review-added security behavior wasn't in the spec until the spec reviewer flagged it. Semgrep had been skipping test files.
+- **Improvement for next spec:** abbreviations fail `task check` (a Semgrep rule), not review. Agreed with the user; branch `tooling/abbreviation-rule`.
+- **CLAUDE.md:** no change.
