@@ -1,71 +1,84 @@
-import { flushPromises, mount } from "@vue/test-utils";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { afterEach, describe, expect, it } from "vitest";
+import { createMemoryHistory } from "vue-router";
 
-const fetchMock = vi.fn<typeof fetch>();
+import App from "./App.vue";
+import { createAppRouter } from "./router";
 
-// The API client binds to the global fetch when its module loads, so each
-// test stubs fetch first and then imports a fresh copy of the app.
-async function mountApp() {
-  const { default: App } = await import("./App.vue");
-  const wrapper = mount(App);
+const mounted: VueWrapper[] = [];
+
+afterEach(() => {
+  for (const wrapper of mounted) wrapper.unmount();
+  mounted.length = 0;
+});
+
+async function mountAt(path: string) {
+  const router = createAppRouter(createMemoryHistory());
+  await router.push(path);
+  const wrapper = mount(App, { global: { plugins: [router] }, attachTo: document.body });
+  mounted.push(wrapper);
   await flushPromises();
-  return wrapper;
+  return { wrapper, router };
 }
 
-function jsonResponse(status: number, body: unknown, contentType = "application/json") {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": contentType } });
-}
+// AC-1: the shell has the nav rail with Overview, Hosts and Settings.
+describe("App shell", () => {
+  it("has a main nav with Overview, Hosts and Settings linking to their pages", async () => {
+    const { wrapper } = await mountAt("/");
+    const links = wrapper.get("nav[aria-label=Main]").findAll("a");
 
-describe("App", () => {
-  beforeEach(() => {
-    vi.resetModules();
-    fetchMock.mockReset();
-    vi.stubGlobal("fetch", fetchMock);
+    const names: string[] = [];
+    const targets: (string | undefined)[] = [];
+    for (const link of links) {
+      names.push(link.text());
+      targets.push(link.attributes("href"));
+    }
+    expect(names).toEqual(["Overview", "Hosts", "Settings"]);
+    expect(targets).toEqual(["/", "/hosts", "/settings"]);
   });
 
-  afterEach(() => {
-    vi.unstubAllGlobals();
+  it("marks the current page's nav item", async () => {
+    const { wrapper } = await mountAt("/hosts");
+    const current = wrapper.get("nav[aria-label=Main] a[aria-current=page]");
+
+    expect(current.text()).toBe("Hosts");
   });
 
-  it("shows the product name as the page heading", async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, { version: "dev" }));
-    const wrapper = await mountApp();
-    expect(wrapper.get("h1").text()).toBe("Elohim");
+  it("gives each page one h1 with its title", async () => {
+    const { wrapper, router } = await mountAt("/");
+    expect(wrapper.get("h1").text()).toBe("Overview");
+
+    await router.push("/hosts");
+    await flushPromises();
+    expect(wrapper.get("h1").text()).toBe("Hosts");
   });
 
-  // AC-15, AC-9: the version comes from GET /api/v1/version via the generated client.
-  it("shows the hub version from the API", async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, { version: "v1.2.3" }));
-    const wrapper = await mountApp();
+  it("lets keyboard users skip the nav", async () => {
+    const { wrapper } = await mountAt("/");
 
-    expect(wrapper.text()).toContain("Hub version v1.2.3");
-    expect(wrapper.find("[role=alert]").exists()).toBe(false);
-    const request = fetchMock.mock.calls[0]?.[0];
-    expect(request).toBeInstanceOf(Request);
-    expect((request as Request).method).toBe("GET");
-    expect(new URL((request as Request).url).pathname).toBe("/api/v1/version");
+    expect(wrapper.get("a[href='#main']").text()).toBe("Skip to content");
+    expect(wrapper.find("main#main").exists()).toBe(true);
   });
 
-  // AC-15: a failed call shows a visible error state.
-  it("shows an error when the API answers with a problem", async () => {
-    fetchMock.mockResolvedValue(
-      jsonResponse(
-        500,
-        { type: "about:blank", title: "Internal Server Error", status: 500 },
-        "application/problem+json",
-      ),
-    );
-    const wrapper = await mountApp();
+  it("shows the not-found page for an unknown route, inside the shell", async () => {
+    const { wrapper } = await mountAt("/no/such/page");
 
-    expect(wrapper.get("[role=alert]").text()).toContain("Couldn't reach the hub");
-    expect(wrapper.text()).not.toContain("Hub version");
+    expect(wrapper.get("h1").text()).toBe("Page not found");
+    expect(wrapper.find("nav[aria-label=Main]").exists()).toBe(true);
+    expect(wrapper.get("main a").attributes("href")).toBe("/");
   });
 
-  // AC-15: an unreachable hub shows the same error state.
-  it("shows an error when the hub is unreachable", async () => {
-    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
-    const wrapper = await mountApp();
+  it("shows the sections of a page that has them, and the one the URL names", async () => {
+    const { wrapper } = await mountAt("/settings?section=about");
+    const sections = wrapper.get("nav[aria-label=Sections]");
 
-    expect(wrapper.get("[role=alert]").text()).toContain("Couldn't reach the hub");
+    expect(sections.findAll("a").map((link) => link.text())).toEqual(["General", "About"]);
+    expect(sections.get("a[aria-current=page]").text()).toBe("About");
+  });
+
+  it("opens a page's first section when the URL names none", async () => {
+    const { wrapper } = await mountAt("/settings");
+
+    expect(wrapper.get("nav[aria-label=Sections] a[aria-current=page]").text()).toBe("General");
   });
 });

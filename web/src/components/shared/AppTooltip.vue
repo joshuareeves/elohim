@@ -1,0 +1,40 @@
+<script setup lang="ts">
+import {
+  TooltipContent,
+  TooltipPortal,
+  TooltipProvider,
+  TooltipRoot,
+  TooltipTrigger,
+} from "reka-ui";
+
+/**
+ * Wraps `Reka UI` tooltips so every tooltip looks and behaves the same. Put
+ * the element that should show it in the default slot (it must be focusable,
+ * so keyboard users get the tooltip too). `text` is announced separately by
+ * the caller where it carries meaning, since tooltips are not read reliably.
+ */
+defineProps<{
+  text: string;
+  side?: "top" | "right" | "bottom" | "left";
+  /** Skips the tooltip, e.g. when the label is already visible. */
+  disabled?: boolean;
+}>();
+</script>
+
+<template>
+  <slot v-if="disabled" />
+  <TooltipProvider v-else :delay-duration="300">
+    <TooltipRoot>
+      <TooltipTrigger as-child><slot /></TooltipTrigger>
+      <TooltipPortal>
+        <TooltipContent
+          :side="side ?? 'top'"
+          :side-offset="6"
+          class="z-50 max-w-tooltip rounded-card border border-border bg-card px-3 py-1.5 text-secondary text-text shadow-floating"
+        >
+          {{ text }}
+        </TooltipContent>
+      </TooltipPortal>
+    </TooltipRoot>
+  </TooltipProvider>
+</template>

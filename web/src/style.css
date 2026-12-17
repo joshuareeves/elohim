@@ -1,1 +1,28 @@
 @import "tailwindcss";
+@import "./fonts.css";
+@import "./tokens.css";
+
+@layer base {
+  html,
+  body,
+  #app {
+    height: 100%;
+  }
+  body {
+    background-color: var(--color-page);
+    color: var(--color-text-2);
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+    /* Columns line up and live values don't jitter. */
+    font-variant-numeric: tabular-nums;
+  }
+  /* Checkboxes and radios are "selection", a use of the blue fill (guide, Blue). */
+  :root {
+    accent-color: var(--color-action);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-action);
+    outline-offset: 2px;
+  }
+}

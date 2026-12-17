@@ -49,3 +49,8 @@ desktop.ini
 
 # --- Claude Code: personal settings (agents and shared settings are committed) ---
 .claude/settings.local.json
+
+# --- End-to-end test output (web/) ---
+web/test-results/
+web/playwright-report/
+web/.e2e/

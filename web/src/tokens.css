@@ -1,0 +1,123 @@
+/*
+ * The design tokens of docs/design/ui-style-guide.md, as the Tailwind theme.
+ * This is the only place color literals may appear (npm run check:colors).
+ */
+@theme {
+  /* Nothing from Tailwind's default palette, type scale, radii or shadows. */
+  --color-*: initial;
+  --text-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --font-*: initial;
+  --spacing: initial;
+  --spacing-*: initial;
+
+  /* Neutrals (§6) */
+  --color-rail: #0c0d10;
+  --color-page: #111214;
+  --color-inset: #151619;
+  --color-card: #1a1b1e;
+  --color-hover: #1f2023;
+  --color-selected: #252629;
+  --color-divider: #28292c;
+  --color-border: #303134;
+  --color-border-strong: #434447;
+  --color-text: #ebecef;
+  --color-text-2: #cfd0d3;
+  --color-text-secondary: #96979a;
+
+  /* Status: solid, tint, border (§2) */
+  --color-down: #ff5f56;
+  --color-down-tint: #3b272a;
+  --color-down-border: #9d444b;
+  --color-critical: #f0883e;
+  --color-critical-tint: #302724;
+  --color-critical-border: #6c4731;
+  --color-warning: #e3b341;
+  --color-warning-tint: #2b2824;
+  --color-warning-border: #5b4d31;
+  --color-healthy: #3fb950;
+
+  /* Blue, one hue in two shades (guide, Blue): nothing else is blue. The fill
+     carries page-grey text; the lighter text shade is for links. */
+  --color-action: #4c8dff;
+  --color-action-hover: #6ea2ff;
+  --color-link: #6ea2ff;
+  --color-link-hover: #9cc0ff;
+
+  /* Exposed zone chip */
+  --color-exposed: #bc8cff;
+  --color-exposed-tint: #302c3d;
+  --color-exposed-border: #5d4b7a;
+
+  /* Diffs */
+  --color-diff-removed: #d49a99;
+  --color-diff-removed-background: #302b2d;
+  --color-diff-added: #97b591;
+  --color-diff-added-background: #292e2c;
+
+  /* Identity palette (hosts) */
+  --color-identity-aqua: #6ce6f2;
+  --color-identity-violet: #b3a1fd;
+  --color-identity-pink: #feb1c8;
+  --color-identity-teal: #52cbbc;
+  --color-identity-orchid: #e9befe;
+  --color-identity-mint: #8fefc4;
+  --color-identity-magenta: #ea97da;
+  --color-identity-periwinkle: #c6d3fe;
+
+  /* Dusty palette (chart categories) */
+  --color-dusty-oxblood: #9b6269;
+  --color-dusty-mesa: #889aae;
+  --color-dusty-lavender: #9982a4;
+  --color-dusty-sandstone: #c0ae95;
+  --color-dusty-scrub: #808b71;
+
+  /* Type scale: size, line height (§6). Weights come from the font-* utilities. */
+  --text-metric: 26px;
+  --text-metric--line-height: 32px;
+  --text-title: 20px;
+  --text-title--line-height: 26px;
+  --text-heading: 15px;
+  --text-heading--line-height: 20px;
+  --text-body: 13px;
+  --text-body--line-height: 18px;
+  --text-secondary: 12px;
+  --text-secondary--line-height: 16px;
+  --text-badge: 11px;
+  --text-badge--line-height: 14px;
+
+  /*
+   * Spacing is the guide's 4px-grid scale (2, 4, 6, 8, 12, 16, 24, 32px), named
+   * in Tailwind's usual units (1 = 4px) so p-4 is 16px. Anything else is not a class.
+   */
+  --spacing-0: 0px;
+  --spacing-0\.5: 2px;
+  --spacing-1: 4px;
+  --spacing-1\.5: 6px;
+  --spacing-2: 8px;
+  --spacing-3: 12px;
+  --spacing-4: 16px;
+  --spacing-6: 24px;
+  --spacing-8: 32px;
+  /* Fixed sizes the guide names (control height) and the shell's own widths. */
+  --spacing-control: 36px;
+  --spacing-rail: 56px;
+  --spacing-rail-expanded: 192px;
+  --spacing-section-list: 192px;
+  --spacing-search: 256px;
+  --spacing-menu: 208px;
+  --spacing-dialog: 384px;
+  --spacing-tooltip: 288px;
+
+  --font-sans: Roboto, system-ui, sans-serif;
+  --font-mono: "Roboto Mono", ui-monospace, monospace;
+
+  /* Corners: chips and tags, controls, cards. Badges and dots use rounded-full. */
+  --radius-chip: 4px;
+  --radius-control: 6px;
+  --radius-card: 8px;
+
+  /* Only floating layers (menus, popovers, tooltips) are elevated. */
+  --shadow-floating: 0 8px 24px rgba(0, 0, 0, 0.5);
+}

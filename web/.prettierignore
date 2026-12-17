@@ -3,3 +3,6 @@ coverage/
 package-lock.json
 # Generated from api/openapi.yaml (task generate); formatting is the generator's.
 src/api/openapi.gen.ts
+test-results/
+playwright-report/
+.e2e/

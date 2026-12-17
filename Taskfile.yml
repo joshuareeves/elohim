@@ -22,6 +22,7 @@ tasks:
       - task: go-build
       - task: web-install
       - task: web-check
+      - task: e2e
       - task: semgrep-test
       - task: semgrep
       - task: govulncheck
@@ -117,7 +118,25 @@ tasks:
       - npm run -s format:check
       - npm run -s lint
       - npm run -s typecheck
+      - npm run -s check:colors
       - npm run -s test
+
+  e2e:
+    desc: Playwright end-to-end and accessibility tests in Chromium and Firefox, against the real hub binary.
+    # Needs the browsers' OS libraries once per machine (root, not run here):
+    #   cd web && npx playwright install-deps chromium firefox
+    deps: [web-build, web-install]
+    vars:
+      # A free port per run, so two runs (parallel worktrees) don't collide.
+      E2E_PORT:
+        sh: node -e 'const server = require("node:net").createServer().listen(0, "127.0.0.1", () => { console.log(server.address().port); server.close(); })'
+    cmds:
+      # The hub's data directory lives in web/.e2e/, so clearing it starts every run clean.
+      - rm -rf web/.e2e && mkdir -p web/.e2e
+      - go build -o web/.e2e/elohim-hub ./cmd/elohim-hub
+      # Downloads the pinned browser builds into ~/.cache/ms-playwright; no root needed. Cached after the first run.
+      - cd web && npx --no-install playwright install chromium firefox
+      - cd web && ELOHIM_E2E_PORT={{.E2E_PORT}} npx --no-install playwright test
 
   semgrep-test:
     desc: Verify the project's own Semgrep rules against their test cases.

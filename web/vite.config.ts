@@ -20,5 +20,7 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    // e2e/ holds Playwright specs, which Playwright runs, not Vitest.
+    include: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
   },
 });

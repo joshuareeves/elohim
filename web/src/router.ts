@@ -1,0 +1,26 @@
+import { createRouter, createWebHistory, type RouterHistory } from "vue-router";
+
+import HostsPage from "./pages/HostsPage.vue";
+import NotFoundPage from "./pages/NotFoundPage.vue";
+import OverviewPage from "./pages/OverviewPage.vue";
+import SettingsPage from "./pages/SettingsPage.vue";
+
+/**
+ * The app's routes. The hub serves index.html for any unknown path, so
+ * history mode works on reload; the catch-all renders the not-found page.
+ * The fixture pages exercise the shared list and object page patterns until
+ * real screens use them.
+ */
+export function createAppRouter(history: RouterHistory = createWebHistory()) {
+  return createRouter({
+    history,
+    routes: [
+      { path: "/", component: OverviewPage },
+      { path: "/hosts", component: HostsPage },
+      { path: "/settings", component: SettingsPage },
+      { path: "/fixtures/list", component: () => import("./pages/FixtureListPage.vue") },
+      { path: "/fixtures/object/:id", component: () => import("./pages/FixtureObjectPage.vue") },
+      { path: "/:unknownPath(.*)*", component: NotFoundPage },
+    ],
+  });
+}
