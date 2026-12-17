@@ -50,7 +50,7 @@ The UI foundation every screen is built on: the app shell, design tokens and bun
 ### Panel types
 
 10. The M1 panel types (Decisions) exist, each with component tests for its states and a screenshot baseline. The form panel renders a JSON Schema with inline validation; the code panel is read-only with a copy button.
-11. The chart panel (D3) follows the style guide's chart rules: one series light grey, pairs mirrored around the axis, parts of a whole in grey shades, hosts in their identity colors, other categories in the dusty palette (at most five, the rest as "Other"), thresholds dashed in their status color, and direct labels at the end of each line. It draws the min/max band the metrics-store spike settles on, and shows values on hover with tabular numbers.
+11. The chart panel (D3) follows the style guide's chart rules: one series light grey, pairs mirrored around the axis, parts of a whole in grey shades, hosts in their identity colors, other categories in the dusty palette (at most five, the rest as "Other"), thresholds dashed in their status color, and direct labels at the end of each line. It draws the average line with the min/max band behind it, from the `[time, avg, min, max]` points the metrics store returns (bucket merging, confirmed by the [downsampling spike](../../research/downsampling/README.md)), and shows values on hover with tabular numbers.
 
 ### Live channel
 
