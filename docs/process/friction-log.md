@@ -192,3 +192,9 @@ Review entries:
 - **Impact:** two fix rounds.
 - **Triage:** review later
 - **Action:** the no-echo ruling now states its reach (validation errors only). Lesson for rulings: when ruling a class of defect, have the developer sweep for every instance before reporting, not only the one found.
+
+### 2026-12-17: Review: m1/release-manifest
+- **Went well:** the pre-build question pass ran before both tasks (16 and 13 questions; 3 to the user); neither review found a design-level problem. Task b needed one fix round, and its developer showed each new test fails when the guarded behaviour is broken.
+- **Didn't:** task a used all three verification rounds, rounds 2 and 3 each a slip in one test helper introduced by the previous fix. Task b's two blocking findings were tests that didn't prove the wiring (a fetcher never started, a backoff tested only as loose functions), although `CLAUDE.md` already asks for a test that fails without the change.
+- **Improvement for next spec:** every developer brief asks the developer to name, for each AC, an edit that would break it and confirm the test fails. Agreed with the user; `orchestration.md` step 3.4.
+- **CLAUDE.md:** no change; the rule exists, the brief now makes developers prove it.

@@ -18,7 +18,7 @@ The orchestrator plans with the user, writes and splits specs, dispatches agents
    1. Create a branch (`<milestone>/<task>`) and a worktree for it.
    2. **Pick the developer's model per task:** smaller models for mechanical work, the strongest for security-critical code (auth, PKI, vault, mTLS, agent-facing handlers).
    3. **Question pass:** dispatch the `spec-reviewer` with the spec path and the task's AC numbers only, asking for the questions a developer would have to guess at (gaps, conflicts with the style guide or standards, choices the spec leaves open). Rule on each, asking the user for product questions, and record the answers in the spec's Decisions before dispatching.
-   4. Dispatch the `developer` agent with the spec path, the AC numbers in scope, and the branch.
+   4. Dispatch the `developer` agent with the spec path, the AC numbers in scope, and the branch. The brief always asks: "In your report, for each AC, name an edit that would break it and confirm the test fails."
 4. **When the developer reports:**
    1. **Run `task check` yourself.** Don't trust the report alone.
    2. Read the report for assumptions, disputes, dependencies and lint suppressions. Settle what you can; take product questions to the user.
