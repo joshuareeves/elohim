@@ -178,3 +178,10 @@ Review entries:
 - **Impact:** one fix round.
 - **Triage:** review later
 - **Action:** noted for M2 (security review): `PATCH /api/v1/settings` lets any caller make the hub GET any HTTPS host; accepted for M1 (loopback, fixed reason codes), revisit when settings get a permission.
+
+### 2026-12-17: naming-rule web test times out under load
+- **Spec:** process (tooling)
+- **What happened:** `web/scripts/namingRule.test.ts` failed `task check` twice in task 3c's runs on Vitest's 5 s default timeout (7.5 s, then 6.0 s) while other checks ran in parallel; reruns passed. Its first ESLint run builds the TypeScript program for the fixtures, which is slow on a cold or busy machine.
+- **Impact:** two reruns of `task check`; a flaky gate invites ignoring failures.
+- **Triage:** tooling
+- **Action:** give the fixture tests an explicit, commented timeout; pending.
