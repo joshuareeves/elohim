@@ -143,3 +143,10 @@ Review entries:
 - **Impact:** a full review plus 4 verification rounds; the 4th approved past the cap by the user.
 - **Triage:** tooling (follow-up below); process: when writing a standards line from a user ruling, re-read the section it lands in for contradictions before committing.
 - **Action (done 2026-12-17):** follow-up tooling task, accepted by the user at merge, merged after a full review and two fix rounds (one blocking: a two-capitals pattern that flagged `xOffset`): lint the mirror direction (a Pascal-case module-level const whose value involves a call, `new` or function), and single-letter names in TypeScript (`id-length`, allowing `x`, `y`, `_`, `id`).
+
+### 2026-12-17: m1/release-manifest task a full review
+- **Spec:** m1/release-manifest
+- **What happened:** the pre-build question pass ran first (16 questions for task a, 13 for task b; 3 went to the user, the rest ruled and recorded before dispatch). Full review: security 0 blocking / 0 warnings / 1 question; spec 0 blocking / 3 warnings / 2 questions; quality 2 blocking / 5 warnings. Security and spec independently asked the same question: whether unknown kinds are checked for duplicates, which would break AC 3's forward compatibility. Ruled with the developer's own strict reading of other-kind fields: unknown kinds and other-kind fields are not interpreted (spec, 7b6ee19). Two "escaped name" tests had lost their escape in the move to `internal/shared`; spec and quality both caught it.
+- **Impact:** one fix round; no design-level blocking findings, compared with vault-pki's.
+- **Triage:** review later
+- **Action:** the question pass left one gap (forward compatibility for unknown kinds) that the pass itself had raised for fields; rounds recorded as they finish.
