@@ -150,3 +150,17 @@ Review entries:
 - **Impact:** one fix round; no design-level blocking findings, compared with vault-pki's.
 - **Triage:** review later
 - **Action:** the question pass left one gap (forward compatibility for unknown kinds) that the pass itself had raised for fields; rounds recorded as they finish.
+
+### 2026-12-17: m1/release-manifest task a merged
+- **Spec:** m1/release-manifest
+- **What happened:** a full review plus 3 verification rounds, at the cap with nothing open. Round 1 resolved every full-review finding; rounds 2 and 3 were each one small warning introduced by the previous fix, all in the AC 6 fixture-key test (the skip for non-minisign `.pub` files first failed open, then skipped header-less key lines).
+- **Impact:** two extra rounds for a test helper; no production code changed after round 1.
+- **Triage:** review later
+- **Action:** none.
+
+### 2026-12-17: m1/agent-enrollment task a review rounds
+- **Spec:** m1/agent-enrollment
+- **What happened:** full review: security 0 blocking / 1 warning / 1 question (an agent's status text arrives in trailers, outside the message cap; ruled a finding); spec 0 / 3 warnings; quality 3 blocking / 4 warnings. One blocking finding was a local `errRefused := errors.New(...)`: the Semgrep rule catches only the exact name `err`. Verification 1: all resolved, 3 new warnings (test cleanup order, two over-claiming comments). Verification 2: clean. The rebase onto main needed a mechanical `go.mod` merge; `go mod tidy` moved `x/net` to v0.65.0, past the two advisories the branch's own bump had targeted.
+- **Impact:** two fix rounds.
+- **Triage:** tooling (an `err`-prefixed local error name could be a Semgrep rule)
+- **Action:** raise at the spec review.
