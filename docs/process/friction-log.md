@@ -171,3 +171,10 @@ Review entries:
 - **Impact:** one fix round.
 - **Triage:** review later
 - **Action:** pre-existing: `hubkeys.inTransaction` has no deferred rollback (startup only, so a panic ends the process); not fixed.
+
+### 2026-12-17: m1/release-manifest task b merged
+- **Spec:** m1/release-manifest
+- **What happened:** full review: security clean; spec 2 blocking / 3 warnings / 2 questions; quality 0 blocking / 4 warnings. Both blocking findings were tests that didn't prove the wiring: hub-level tests could only run a development build, so nothing failed if the fetcher was never started; and the backoff was tested as bare functions, not through `Run`. Questions ruled and recorded (ASCII-only URLs, the 255-character repository limit, `tooLarge` audited). One verification round, all clean; the developer re-broke each guarded behaviour by hand to show the new tests fail.
+- **Impact:** one fix round.
+- **Triage:** review later
+- **Action:** noted for M2 (security review): `PATCH /api/v1/settings` lets any caller make the hub GET any HTTPS host; accepted for M1 (loopback, fixed reason codes), revisit when settings get a permission.
