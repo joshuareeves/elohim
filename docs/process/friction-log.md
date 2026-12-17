@@ -101,3 +101,10 @@ Review entries:
 - **Impact:** a second fix round for each spec.
 - **Triage:** standard (whether well-known initialisms join the allowlist: the user's call).
 - **Action:** pending the user's answer.
+
+### 2026-12-17: m1/ui-shell foundation merged with one carried warning
+- **Spec:** m1/ui-shell
+- **What happened:** after 3 verification rounds, spec and quality both raised the same warning: `web/scripts/colorLiterals.ts` exempts the guide's palette names (aqua, violet, pink, teal, orchid, magenta, lavender are also CSS colors) in every quoted value, so `.attr("fill", "teal")` or `:style="{ color: 'pink' }"` passes and draws the CSS color, not the token. Also `.style("filter", "drop-shadow(… red)")` is no longer caught in quoted form. Late user decisions (blue, validation red, Warning load errors) each added a round.
+- **Impact:** merged at the round limit; the gap matters once the chart draws identity colors.
+- **Triage:** carried to the next task
+- **Action:** spec 10 task c (renderer, panels, chart; AC 8, 10, 11) fixes it first: exempt palette names only for data keys like `chipColor`; keep `color`/`fill`/`stroke`/`background*`/`border*`/`outline*` keys and the `.attr`/`.style` comma form strict; restore `filter` in quoted values; tests both ways.
