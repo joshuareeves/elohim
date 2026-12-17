@@ -30,6 +30,8 @@ Many rules are also enforced by tooling (see the last section). The reviewer sti
   - standard initialisms: `URL`, `HTTP`, `IP`, `TLS`, `DNS`, `SSH`, `CA`, `API`, `JSON`, `ID`, `CSP`, `SQL`, `WAL`, `SHA`, `GCM`, `PKI`, `CPU`, `UI`, `TCP`, `OS`. **In Go,** all caps, Go's convention (`hubURL`, `agentID`). **In TypeScript,** camel case (`hubUrl`, `agentId`). A name both languages share, such as a JSON field or a schema property, takes the TypeScript form (`machineId`, `osPointer`).
 
   Anything else is spelled out: `certificate`, not `cert`; `request`/`response`, not `req`/`resp`; `transaction`, not `tx`; `index`, not `idx`.
+- **Camel or Pascal case only, never SCREAMING_CASE or underscores** (`maximumRetries`, not `MAX_RETRIES`), constants included. The one underscore allowed is a lone `_`, the throwaway (Go's blank identifier; an unused parameter in TypeScript). Go's own required forms (test and example function names such as `ExampleHub_Run`) are the language's, not ours.
+- **No two capitals in a row** (`parseJson` in TypeScript; Go's all-caps initialisms above are its convention), with two exceptions: `T` before a generic type parameter (`TValue`), and `I` before an interface (`IList`), each followed by a Pascal-case name.
 - **Booleans are named as the answer to the question they check:** `found`, `exists`, `isCertificate`, `hasPendingUpdates`, `canRetry`, `channelOpen`. **Go's conventional `ok` is not used.**
   ```go
   // No
