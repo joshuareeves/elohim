@@ -182,6 +182,7 @@ Deliberately-off items are grey, show why and since when instead of live data, s
 - **Dialogs are only for confirmations and one-shot actions** (delete, restart, rename).
 - **Actions that don't apply are shown disabled, with the reason as a tooltip,** rather than hidden.
 - **Problems on a page get a banner at the top** with the fix action in it (e.g. Retry now).
+- **A panel or list that fails to load** shows its message in the Warning tint, border and text, with a ⚠ icon, the reason, and Retry. It's Elohim's view that's impaired, not a confirmed outage, so it's never Down; if the host itself is down, its own Down status says so.
 - **Show what's nearby when it's needed.** An editor shows the reference data it needs alongside, with click-to-insert, so you never leave to look something up.
 - **Live data opens pre-filled.** Logs and streams show recent history at once; live tail is a toggle, and nothing waits for you to press "stream".
 - **Module settings are catalog forms** rendered from the module's config schema.
