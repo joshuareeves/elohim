@@ -19,6 +19,8 @@ The hub's secrets vault, the audit log, and the keys M1 needs: the agent CA and 
 - **The hub identity** is an Ed25519 key and its pin, the SHA-256 of its public key (SubjectPublicKeyInfo). The TLS certificate built around it belongs to `m1/agent-enrollment`.
 - **Signing uses Go's `crypto.Signer`.** Private keys are loaded from the vault into memory and never exported.
 - **The audit log is append-only in code:** its package can add and read entries, nothing else. Purging comes in M2.
+- **The vault doesn't audit reads, writes or signings itself:** it has no actor. Callers that use `SecretStore` or a `Signer` (the API layer, which knows the user) audit those actions. The interfaces' doc comments say so. *(Ruled in review, 2026-12-17.)*
+- **Audit before durable** *(added in review, 2026-12-17)*: a creation's audit entry is written before the thing becomes durable (before the key file is renamed into place; before the record and its private key are committed, which happens in one transaction). A failure in between then over-reports (an entry for a creation that didn't finish), never under-reports. The backup warning is logged as soon as the key is generated.
 
 ## Acceptance criteria
 
@@ -27,7 +29,7 @@ The hub's secrets vault, the audit log, and the keys M1 needs: the agent CA and 
 1. The hub reads `ELOHIM_MASTER_KEY_FILE` (flag `--master-key-file`), defaulting to `<data dir>/master.key`.
 2. If the file is missing and the database holds no secrets, the hub generates 32 bytes from `crypto/rand` and writes them in the decided format, atomically (temporary file, then rename) with mode `0400`. It logs a warning to back the key up off-host, without the key.
 3. If the file is missing and the database holds secrets, the hub exits non-zero with an error saying the key file is missing. Nothing is generated.
-4. An existing key file is rejected, with a distinct error for each case and a non-zero exit, if group or others have any permission on it, if its format or version is invalid, or if its key ID doesn't match the one recorded with the stored secrets.
+4. An existing key file is rejected, with a distinct error for each case and a non-zero exit, if group or others have any permission on it, if it isn't a regular file, if it's larger than 1 KiB, if its format or version is invalid (one line; a trailing `\n` or `\r\n` is accepted), or if its key ID doesn't match the one recorded with the stored secrets.
 
 ### Vault
 
@@ -37,12 +39,12 @@ The hub's secrets vault, the audit log, and the keys M1 needs: the agent CA and 
 
 ### Keys
 
-8. On first start the hub creates the agent CA: an Ed25519 key and a self-signed X.509 certificate, valid 10 years, marked as a CA with path length 0 and key usage limited to certificate signing. The private key is stored only in the vault. The CA's record holds its ID, algorithm, certificate and creation time.
-9. On first start the hub creates its identity key: Ed25519, private key stored only in the vault. Its record holds its ID, algorithm, public key, pin (SHA-256 of the SubjectPublicKeyInfo) and creation time.
-10. On later starts both are loaded, not regenerated: the CA fingerprint and the hub pin are the same across restarts.
+8. On first start the hub creates the agent CA: an Ed25519 key and a self-signed X.509 certificate, valid 10 years (`NotBefore` backdated 5 minutes for agents whose clock is behind), marked as a CA with path length 0 and key usage limited to certificate signing. The private key is stored only in the vault. The CA's record holds its ID, algorithm, certificate and creation time.
+9. On first start the hub creates its identity key: Ed25519, private key stored only in the vault. Its record holds its ID, algorithm, public key, pin (SHA-256 of the SubjectPublicKeyInfo, written `sha256:<lowercase hex>`; the CA fingerprint uses the same form over the certificate) and creation time.
+10. On later starts both are loaded, not regenerated: the CA fingerprint and the hub pin are the same across restarts. Loading checks the records against the vault: the private key must match the recorded public key or certificate, the pin is recomputed from the public key, and the CA certificate's self-signature must verify. Any mismatch stops the hub.
 11. Keys are loaded according to the algorithm in their record. An unknown algorithm stops the hub with an error naming it, which shows that nothing assumes Ed25519.
 12. Private keys are used only through `crypto.Signer`. The vault package's exported API has nothing that returns private key bytes.
-13. Startup logs the agent CA fingerprint and the hub pin. No log line or error contains the master key, a data key or a private key: a test captures all output across a first start and a restart and searches it for that key material.
+13. Startup logs the agent CA fingerprint and the hub pin. No log line or error contains the master key, a data key or a private key: a test captures all output across a first start and a restart and searches it for that key material. The types holding key material print only their ID when formatted (`%v`, `%+v`, `%#v`, `slog`).
 
 ### Audit log
 
