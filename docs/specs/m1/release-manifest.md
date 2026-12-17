@@ -1,6 +1,6 @@
 # Spec m1/release-manifest
 
-**Status:** Agreed · **Milestone:** M1 · **Depends on:** [m1/vault-pki](vault-pki.md) (for `audit.db`) · [M1 index](README.md)
+**Status:** In build · **Milestone:** M1 · **Depends on:** [m1/vault-pki](vault-pki.md) (for `audit.db`) · [M1 index](README.md)
 
 Signed releases: CI signs a release manifest, and the hub imports and verifies it, so it knows each agent artifact's SHA-256 and image digest. [m1/install-bundles](install-bundles.md) pins installs to the hub's current verified release, and [m1/agent-update](agent-update.md) updates agents to it.
 
