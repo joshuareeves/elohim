@@ -24,7 +24,7 @@ export type ResolvedBinding =
   | { kind: "unresolved"; reason: string };
 
 /** A source's value, or the route parameter it needs that the page lacks. */
-type SourceValue = { value: string } | { missing: string };
+export type SourceValue = { value: string } | { missing: string };
 
 /**
  * Route values that would climb the hub's paths once a request puts them in
@@ -32,7 +32,12 @@ type SourceValue = { value: string } | { missing: string };
  */
 const pathSegmentsThatMove = new Set([".", ".."]);
 
-function resolveSource(
+/**
+ * Resolves where a parameter or machine comes from against the page's route:
+ * a fixed value, or the route parameter it names. A route parameter that's
+ * missing, empty, "." or ".." comes back as `missing`, naming it.
+ */
+export function resolveSource(
   source: ParameterSource | MachineSource,
   route: RouteParameters,
 ): SourceValue {

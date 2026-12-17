@@ -6,3 +6,5 @@ src/api/*.gen.ts
 test-results/
 playwright-report/
 .e2e/
+# Written by go test ./internal/hub/demo -update; formatting is Go's.
+e2e/fixtures/demo-state.json

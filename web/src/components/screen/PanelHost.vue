@@ -1,15 +1,19 @@
 <script setup lang="ts">
-import { useQuery } from "@tanstack/vue-query";
-import { computed, onErrorCaptured, ref, watch } from "vue";
+import { useQuery, useQueryClient } from "@tanstack/vue-query";
+import { computed, onErrorCaptured, onScopeDispose, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 
+import type { Topic } from "../../api/live.gen";
 import type { Panel, PanelType } from "../../api/screen.gen";
+import { useLiveChannel } from "../../live/liveChannel";
+import { readMetricSamples, readModuleEvent } from "../../live/liveMessages";
 import { type ResolvedBinding, resolveBinding } from "../../screens/bindings";
 import {
   checkedMetricsSeries,
   PanelLoadError,
   useScreenDataSources,
 } from "../../screens/dataSources";
+import { appendSamples, type PanelLiveTopics, resolveLiveTopics } from "../../screens/liveUpdates";
 import { type MetricsSeries, pointsPerSeries, rangeMilliseconds } from "../../screens/metrics";
 import { isPanelOf } from "../../screens/panelOptions";
 import { resolvePointer } from "../../screens/pointer";
@@ -35,8 +39,19 @@ import PanelCard, { type PanelStatus } from "./PanelCard.vue";
  * A panel that fails to refetch keeps what it loaded, with a quiet notice.
  * A form or header action bound to a capability runs it on demand instead
  * of on load; a data panel bound to a (read-only) capability runs it on load
- * but never retries or refetches on focus or reconnect by itself. The
- * `live` topic isn't followed yet (the live client is task 10d).
+ * but never retries or refetches on focus or reconnect by itself.
+ *
+ * A panel with a `live` field follows its topics on the tab's live channel
+ * while it's mounted, and updates in place: metric samples are appended to
+ * a metrics-bound panel's series (within its range); any other event
+ * refetches the panel's binding, keeping what it shows meanwhile. It also
+ * refetches once the hub acknowledges its topic's subscription, so a change
+ * between its first fetch and the subscription isn't missed. Refetches are
+ * coalesced: one in flight, at most one more after it. A capability-bound
+ * panel ignores events and acknowledgments: only Retry and the reconnect
+ * refetch run a capability again. Every panel that loads on mount refetches
+ * once the live channel is back after a drop, to catch up with what it
+ * missed; a form's or header action's capability never runs that way.
  */
 const properties = defineProps<{ screenId: string; panel: Panel }>();
 
@@ -93,12 +108,19 @@ async function load(binding: ResolvedBinding, signal: AbortSignal): Promise<Pane
   }
 }
 
+const queryKey = computed(() => [
+  "panel",
+  properties.screenId,
+  properties.panel.id,
+  resolved.value,
+]);
+
 // Capabilities run on the agent: only the user's Retry (and the reconnect
 // refetch, AC 13) runs one again. Options follow the current binding, so a
 // panel whose binding changes gets the options of its new one.
 const query = useQuery(
   computed(() => ({
-    queryKey: ["panel", properties.screenId, properties.panel.id, resolved.value],
+    queryKey: queryKey.value,
     queryFn: ({ signal }: { signal: AbortSignal }) => load(resolved.value, signal),
     enabled: loadsOnMount.value,
     ...(resolved.value.kind === "capability"
@@ -113,6 +135,127 @@ const query = useQuery(
 watch(query.error, (failure) => {
   if (failure !== null && !(failure instanceof PanelLoadError)) console.error(failure);
 });
+
+const queryClient = useQueryClient();
+const live = useLiveChannel();
+
+// The refetch refetchInPlace started, while it runs, and whether another
+// was asked for meanwhile.
+let refetchInFlight: Promise<void> | undefined;
+let isRefetchQueued = false;
+
+// Refetches what loads on mount, in place: TanStack keeps the data shown
+// until the answer is in. A disabled query (an action's capability) isn't
+// run by invalidation. Refetches are coalesced, however many events ask for
+// them: a fetch in flight is never aborted, and at most one more follows it,
+// started once it's done, so it has every change asked about.
+function refetchInPlace() {
+  if (!loadsOnMount.value) return;
+  if (refetchInFlight !== undefined) {
+    isRefetchQueued = true;
+    return;
+  }
+  // A fetch already running (the first load, say) may have been answered
+  // before this change: let it finish, then fetch again.
+  isRefetchQueued = queryClient.isFetching({ queryKey: queryKey.value, exact: true }) > 0;
+  refetchInFlight = queryClient
+    .invalidateQueries({ queryKey: queryKey.value, exact: true }, { cancelRefetch: false })
+    .finally(() => {
+      refetchInFlight = undefined;
+      if (!isRefetchQueued) return;
+      isRefetchQueued = false;
+      refetchInPlace();
+    });
+}
+
+// What a panel does once a topic's subscribe is acknowledged: refetch, so
+// it has whatever changed before (task 10d ruling). A capability runs again
+// only on Retry and reconnect.
+function refetchUnlessCapability() {
+  if (resolved.value.kind !== "capability") refetchInPlace();
+}
+
+function isNarrowedAway(following: PanelLiveTopics, data: Record<string, unknown>): boolean {
+  if (following.module === undefined && following.event === undefined) return false;
+  const emitted = readModuleEvent(data);
+  return (
+    emitted === undefined ||
+    (following.module !== undefined && emitted.module !== following.module) ||
+    (following.event !== undefined && emitted.event !== following.event)
+  );
+}
+
+// Samples dated outside the range (a browser clock behind the hub's makes
+// every one "in the future") are dropped silently but for one warning per
+// panel, so a slow clock can't flood the console.
+let hasWarnedOfSampleDates = false;
+
+function applyLiveEvent(topic: Topic, data: Record<string, unknown>, following: PanelLiveTopics) {
+  const binding = resolved.value;
+  if (!loadsOnMount.value || binding.kind === "capability") return;
+  if (topic.kind === "moduleEvents" && isNarrowedAway(following, data)) return;
+  if (topic.kind !== "metricSamples" || binding.kind !== "metrics") {
+    refetchInPlace();
+    return;
+  }
+  // A series the binding doesn't show: what it shows may still depend on it.
+  if (!binding.series.includes(topic.series)) {
+    refetchInPlace();
+    return;
+  }
+  const samples = readMetricSamples(data);
+  if (samples === undefined) {
+    console.warn(`The hub sent samples of ${topic.series} the UI can't read; they were dropped.`);
+    return;
+  }
+  const current = queryClient.getQueryData<PanelData>(queryKey.value);
+  if (current?.series === undefined) return;
+  const appended = appendSamples(
+    current.series,
+    topic.series,
+    samples,
+    binding.labels,
+    rangeMilliseconds[binding.range],
+    Date.now(),
+  );
+  queryClient.setQueryData<PanelData>(queryKey.value, { ...current, series: appended.series });
+  if (appended.samplesOutOfRange > 0 && !hasWarnedOfSampleDates) {
+    hasWarnedOfSampleDates = true;
+    console.warn(
+      `The hub sent samples of ${topic.series} dated outside the panel's range, so they were dropped; ` +
+        "if the panel stops moving, check this computer's clock against the hub's. " +
+        "(Said once per panel.)",
+    );
+  }
+}
+
+const liveTopics = computed(() => resolveLiveTopics(properties.panel, route.params));
+// The route's params object changes on every navigation; follow again only
+// when the topics do.
+const liveTopicsKey = computed(() => JSON.stringify(liveTopics.value));
+watch(
+  liveTopicsKey,
+  (_key, _previousKey, onCleanup) => {
+    const following = liveTopics.value;
+    const stops: (() => void)[] = [];
+    for (const topic of following.topics) {
+      stops.push(
+        live.follow(
+          topic,
+          (data) => {
+            applyLiveEvent(topic, data, following);
+          },
+          refetchUnlessCapability,
+        ),
+      );
+    }
+    onCleanup(() => {
+      for (const stop of stops) stop();
+    });
+  },
+  { immediate: true },
+);
+onScopeDispose(live.onResubscribed(refetchInPlace));
 
 const listTypes = new Set<PanelType>(["table", "hostTiles", "needsAttention"]);
 const shapeProblem = computed(() => {

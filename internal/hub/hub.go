@@ -14,6 +14,7 @@ import (
 
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
+	"elohim/internal/hub/demo"
 	"elohim/internal/hub/httpserver"
 	"elohim/internal/hub/hubkeys"
 	"elohim/internal/hub/live"
@@ -92,8 +93,9 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) (runError erro
 		return unlessInterrupted(ctx, logger, keysError)
 	}
 
-	// Nothing publishes to the live channel yet: machine state, metric
-	// samples and module events join in later specs, through Publish.
+	// Only the demo publishes to the live channel yet (ELOHIM_DEMO): real
+	// machine state, metric samples and module events join in later specs,
+	// through Publish.
 	liveChannel, channelError := live.NewChannel(logger)
 	if channelError != nil {
 		return channelError
@@ -106,6 +108,15 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) (runError erro
 		liveChannel.Close(closeContext)
 	}()
 
+	var demoSource *demo.Source
+	if config.Demo {
+		var stopDemo func()
+		demoSource, stopDemo = startDemo(ctx, liveChannel, logger)
+		// Deferred after the live channel's Close, so it runs first: nothing
+		// publishes to a closing channel.
+		defer stopDemo()
+	}
+
 	var listenConfig net.ListenConfig
 	listener, listenError := listenConfig.Listen(ctx, "tcp", config.ListenAddress)
 	if listenError != nil {
@@ -114,7 +125,26 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) (runError erro
 	warnIfReachableFromNetwork(logger, listener.Addr())
 	logger.Info("hub started", "version", version.String(), "address", listener.Addr().String())
 
-	return serveUntilDone(ctx, httpserver.New(logger, web.BuiltUI(), listener.Addr(), liveChannel), listener, drainTimeout, logger)
+	return serveUntilDone(ctx, httpserver.New(logger, web.BuiltUI(), listener.Addr(), liveChannel, demoSource), listener, drainTimeout, logger)
+}
+
+// startDemo starts the demo's fake live source, publishing to liveChannel,
+// and returns it with the function that stops it and waits for it to end.
+// It's development-only (ELOHIM_DEMO), so it says so in the log.
+func startDemo(ctx context.Context, liveChannel *live.Channel, logger *slog.Logger) (*demo.Source, func()) {
+	source := demo.NewSource(liveChannel, logger)
+	demoContext, cancelDemo := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		source.Run(demoContext)
+	}()
+	logger.Warn("the demo's fake live source is running (ELOHIM_DEMO): it's for development only",
+		"machine", demo.MachineID)
+	return source, func() {
+		cancelDemo()
+		<-stopped
+	}
 }
 
 // loadKeys opens the vault and loads, or on first start creates, the agent

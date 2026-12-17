@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"elohim/internal/hub/demo"
 	"elohim/internal/hub/live"
 )
 
@@ -24,7 +25,9 @@ const (
 
 // New returns the hub's HTTP server: the API from api/openapi.yaml under
 // /api/, liveChannel's WebSocket at /api/v1/live, and the single-page UI in
-// uiFiles (the built web/dist) everywhere else. boundAddress is the
+// uiFiles (the built web/dist) everywhere else. demoSource, when not nil,
+// is the demo's fake live source, which GET /api/v1/demo serves (only with
+// ELOHIM_DEMO). boundAddress is the
 // listener's address: on loopback, requests must name it (or localhost) as
 // their Host, which blocks DNS rebinding.
 //
@@ -35,9 +38,9 @@ const (
 // closes liveChannel after it: Shutdown doesn't wait for live connections.
 // Handlers that hijack a connection for long-lived use must clear the read
 // deadline readTimeout leaves on it.
-func New(logger *slog.Logger, uiFiles fs.FS, boundAddress net.Addr, liveChannel *live.Channel) *http.Server {
+func New(logger *slog.Logger, uiFiles fs.FS, boundAddress net.Addr, liveChannel *live.Channel, demoSource *demo.Source) *http.Server {
 	return &http.Server{
-		Handler:           newHandler(logger, operations{}, uiFiles, boundAddress, liveChannel),
+		Handler:           newHandler(logger, operations{demo: demoSource}, uiFiles, boundAddress, liveChannel),
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		IdleTimeout:       idleTimeout,

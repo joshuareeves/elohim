@@ -89,12 +89,18 @@ type runningHub struct {
 // it's serving. stop cancels it and returns Run's result.
 func startHub(test *testing.T, dataDirectory, listenAddress string) runningHub {
 	test.Helper()
+	return startHubWithConfig(test, testConfig(dataDirectory, listenAddress))
+}
+
+// startHubWithConfig is startHub for a test that needs a setting of its own.
+func startHubWithConfig(test *testing.T, config Config) runningHub {
+	test.Helper()
 	logs := &lockedBuffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	runContext, cancelRun := context.WithCancel(context.Background())
 	finished := make(chan error, 1)
 	go func() {
-		finished <- Run(runContext, testConfig(dataDirectory, listenAddress), logger)
+		finished <- Run(runContext, config, logger)
 	}()
 
 	// Run's result is read from finished exactly once, by whichever comes

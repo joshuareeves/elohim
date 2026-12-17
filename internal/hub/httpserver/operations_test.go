@@ -3,10 +3,12 @@ package httpserver
 import (
 	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
 
+	"elohim/internal/hub/demo"
 	"elohim/internal/hub/screens"
 )
 
@@ -38,5 +40,32 @@ func TestGetScreenOfAnUnknownIDIsA404Problem(test *testing.T) {
 				test.Errorf("detail %q", detail)
 			}
 		})
+	}
+}
+
+// AC-14 (ui-shell): with the demo running, GET /api/v1/demo serves its
+// fake source's state.
+func TestGetDemoServesTheDemosState(test *testing.T) {
+	source := demo.NewSource(nil, slog.New(slog.DiscardHandler))
+	response, _ := serve(operations{demo: source}, newRequest(http.MethodGet, "/api/v1/demo", nil))
+
+	if response.Code != http.StatusOK {
+		test.Fatalf("status %d, want 200 (body %s)", response.Code, response.Body.String())
+	}
+	var state demo.State
+	if decodeError := json.Unmarshal(response.Body.Bytes(), &state); decodeError != nil {
+		test.Fatal(decodeError)
+	}
+	if len(state.Hosts) == 0 || state.Hosts[0].ID != demo.MachineID || len(state.Metrics) == 0 {
+		test.Errorf("state %+v, want the demo machine's host and metrics", state)
+	}
+}
+
+// AC-14 (ui-shell): without ELOHIM_DEMO, the demo is a 404 problem that
+// says how to turn it on.
+func TestGetDemoWhileOffIsA404Problem(test *testing.T) {
+	response, _ := serve(operations{}, newRequest(http.MethodGet, "/api/v1/demo", nil))
+	if detail := checkProblem(test, response, http.StatusNotFound); !strings.Contains(detail, "ELOHIM_DEMO=1") {
+		test.Errorf("detail %q, want it to name ELOHIM_DEMO=1", detail)
 	}
 }

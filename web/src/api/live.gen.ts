@@ -17,6 +17,21 @@ export type MachineID = string;
  * A message from the hub to the client.
  */
 export type ServerMessage = SubscribedMessage | UnsubscribedMessage | RefusedMessage | EventMessage;
+/**
+ * Something changed on a subscribed topic. What its data holds depends on the topic's kind (EventDataRules).
+ */
+export type EventMessage = EventDataRules & {
+  type: "event";
+  topic: Topic;
+  /**
+   * What changed, in the shape of the topic's kind (EventDataRules). A machineState event's data is still an open object, so it matches the others' too: EventDataRules picks the shape.
+   */
+  data: MetricSamplesData | MachineStateData | ModuleEventData;
+};
+/**
+ * Which data each topic kind's events carry (json2ts doesn't follow these if/then rules; tsType is its hint, which validators ignore). M1 has no real producers yet: the demo's fake source (internal/hub/demo) publishes these shapes, and the specs that add producers extend them.
+ */
+export type EventDataRules = unknown;
 
 /**
  * Start receiving a topic's events. Subscribing to a topic already held is acknowledged again and counts once.
@@ -82,15 +97,51 @@ export interface RefusedMessage {
   reason: string;
 }
 /**
- * Something changed on a subscribed topic.
+ * The samples of the topic's series just stored, one per label set: a series such as core.temperature_celsius has one per sensor. A panel showing the series appends each to the line with the same labels.
  */
-export interface EventMessage {
-  type: "event";
-  topic: Topic;
+export interface MetricSamplesData {
   /**
-   * What changed. Its fields depend on the topic kind and are defined by the spec that publishes to it.
+   * @maxItems 256
    */
-  data: {
-    [k: string]: unknown;
+  samples: MetricSample[];
+}
+/**
+ * One stored sample of a series.
+ */
+export interface MetricSample {
+  /**
+   * The label set the sample belongs to; empty for a series without labels.
+   */
+  labels: {
+    [k: string]: string;
   };
+  /**
+   * When it was taken, as Unix milliseconds.
+   */
+  time: number;
+  value: number;
+}
+/**
+ * The machine's health now. Its fields are defined by docs/specs/m1/host-screens.md; until then any object. The UI doesn't read it: a panel following the topic refetches its binding, which holds the state in the shape the panel reads.
+ */
+export interface MachineStateData {
+  [k: string]: unknown;
+}
+/**
+ * One event a module emitted: which module and event, when, and a one-line summary. A panel following the topic refetches its binding on each event; one narrowed to a module and event (screen.schema.json ModuleEventsUpdates) only on those.
+ */
+export interface ModuleEventData {
+  /**
+   * The module's ID (docs/specs/m1/module-sdk.md).
+   */
+  module: string;
+  /**
+   * The event's name, as the module declares it.
+   */
+  event: string;
+  /**
+   * When it happened, as Unix milliseconds.
+   */
+  time: number;
+  summary: string;
 }

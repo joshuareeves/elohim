@@ -52,6 +52,27 @@ paths:
           $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /api/v1/demo:
+    get:
+      operationId: getDemo
+      summary: The demo screen's data, from the hub's fake live source.
+      description: >-
+        Development only, like the fixture pages: a hub serves it only when
+        started with ELOHIM_DEMO=1 (404 otherwise), and it's removed before
+        the first deployment (M2). It's everything the demo screen shows, as
+        it is now; the same source publishes each change on the live channel
+        (machine "demo"), so a page that reconnects refetches it to catch up.
+      responses:
+        "200":
+          description: The demo's state now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DemoState"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
 components:
   responses:
     Problem:
@@ -73,6 +94,116 @@ components:
       # builds one field by field. A json.RawMessage type here would lose its
       # MarshalJSON in the generated response type and encode as base64.
       x-go-type: any
+    DemoState:
+      description: >-
+        Everything the demo screen shows: each panel's binding picks its part
+        with a JSON pointer. Made up by internal/hub/demo.
+      # The hub encodes the demo package's own type, which this describes.
+      x-go-type: demo.State
+      x-go-type-import:
+        path: elohim/internal/hub/demo
+      type: object
+      required: [fleet, hosts, needsAttention, hotSpots, events, metrics]
+      properties:
+        fleet:
+          description: The hosts, counted by state.
+          type: object
+          required: [total, down, critical, warning]
+          properties:
+            total: { type: integer }
+            down: { type: integer }
+            critical: { type: integer }
+            warning: { type: integer }
+        banner:
+          description: A problem to show at the top of the page; absent while there's none.
+          type: object
+          required: [message, severity]
+          properties:
+            message: { type: string }
+            severity: { type: string, enum: [down, critical, warning] }
+        hosts:
+          type: array
+          items:
+            type: object
+            required: [id, name, state, hardware, os, chipColor]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              state: { type: string, enum: [healthy, warning, critical, down, off] }
+              reason: { type: string }
+              hardware: { type: string }
+              os: { type: string }
+              cpu: { type: number, description: "A ratio; absent for a host with no live data." }
+              memory: { type: number, description: "A ratio; absent for a host with no live data." }
+              disk: { type: number, description: "A ratio; absent for a host with no live data." }
+              diskState: { type: string, enum: [warning, critical] }
+              temperature: { type: number, description: "°C; absent for a host with no live data." }
+              updateAvailable: { type: boolean }
+              chipColor: { type: string, description: "The host's identity color, by name." }
+        needsAttention:
+          type: array
+          items:
+            type: object
+            required: [severity, reason, host, chipColor, machineId]
+            properties:
+              severity: { type: string, enum: [down, critical, warning] }
+              reason: { type: string }
+              host: { type: string }
+              chipColor: { type: string }
+              machineId: { type: string }
+        hotSpots:
+          description: The busiest CPU, the fullest disk and the hottest sensor, each with its host.
+          type: object
+          required: [cpu, disk, temperature]
+          properties:
+            cpu: { $ref: "#/components/schemas/DemoHotSpot" }
+            disk: { $ref: "#/components/schemas/DemoHotSpot" }
+            temperature: { $ref: "#/components/schemas/DemoHotSpot" }
+        events:
+          description: The latest module events, newest first.
+          type: array
+          items:
+            type: object
+            required: [id, module, event, summary, time]
+            properties:
+              id: { type: string }
+              module: { type: string }
+              event: { type: string }
+              summary: { type: string }
+              time: { type: integer, description: Unix milliseconds. }
+        metrics:
+          description: >-
+            The demo machine's series as the metrics store will return them
+            (docs/specs/m1/metrics-store.md): CPU and temperatures over the
+            last five minutes, and each sensor's high and critical marks.
+          type: array
+          items:
+            type: object
+            required: [name, labels, points]
+            properties:
+              name: { type: string }
+              labels:
+                type: object
+                additionalProperties: { type: string }
+              points:
+                description: "[time (Unix milliseconds), average, minimum, maximum], oldest first."
+                type: array
+                items:
+                  type: array
+                  minItems: 4
+                  maxItems: 4
+                  items: { type: number }
+    DemoHotSpot:
+      # Described for the UI's types only: the hub encodes demo.HotSpot.
+      x-go-type: demo.HotSpot
+      x-go-type-import:
+        path: elohim/internal/hub/demo
+      type: object
+      required: [value, host, chipColor]
+      properties:
+        value: { type: number }
+        host: { type: string }
+        chipColor: { type: string }
     Version:
       type: object
       required: [version]

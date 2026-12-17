@@ -11,8 +11,16 @@ import (
 	"fmt"
 	"net/http"
 
+	"elohim/internal/hub/demo"
+
 	"github.com/oapi-codegen/runtime"
 )
+
+// DemoHotSpot defines model for DemoHotSpot.
+type DemoHotSpot = demo.HotSpot
+
+// DemoState Everything the demo screen shows: each panel's binding picks its part with a JSON pointer. Made up by internal/hub/demo.
+type DemoState = demo.State
 
 // Problem RFC 9457 problem details. With type "about:blank", title is the HTTP status text. Detail never contains internal error text.
 type Problem struct {
@@ -32,6 +40,9 @@ type Version struct {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// GetDemo The demo screen's data, from the hub's fake live source.
+	// (GET /api/v1/demo)
+	GetDemo(w http.ResponseWriter, r *http.Request)
 	// GetScreen A screen's declaration, for the UI to render.
 	// (GET /api/v1/screens/{id})
 	GetScreen(w http.ResponseWriter, r *http.Request, id string)
@@ -48,6 +59,20 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// GetDemo operation middleware
+func (siw *ServerInterfaceWrapper) GetDemo(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetDemo(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // GetScreen operation middleware
 func (siw *ServerInterfaceWrapper) GetScreen(w http.ResponseWriter, r *http.Request) {
@@ -211,11 +236,66 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/version", wrapper.GetVersion)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/screens/{id}", wrapper.GetScreen)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/demo", wrapper.GetDemo)
 
 	return m
 }
 
 type ProblemApplicationProblemPlusJSONResponse Problem
+
+type GetDemoRequestObject struct {
+}
+
+type GetDemoResponseObject interface {
+	VisitGetDemoResponse(w http.ResponseWriter) error
+}
+
+type GetDemo200JSONResponse DemoState
+
+func (response GetDemo200JSONResponse) VisitGetDemoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDemo404ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response GetDemo404ApplicationProblemPlusJSONResponse) VisitGetDemoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDemodefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetDemodefaultApplicationProblemPlusJSONResponse) VisitGetDemoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type GetScreenRequestObject struct {
 	Id string `json:"id"`
@@ -314,6 +394,9 @@ func (response GetVersiondefaultApplicationProblemPlusJSONResponse) VisitGetVers
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// GetDemo The demo screen's data, from the hub's fake live source.
+	// (GET /api/v1/demo)
+	GetDemo(ctx context.Context, request GetDemoRequestObject) (GetDemoResponseObject, error)
 	// GetScreen A screen's declaration, for the UI to render.
 	// (GET /api/v1/screens/{id})
 	GetScreen(ctx context.Context, request GetScreenRequestObject) (GetScreenResponseObject, error)
@@ -362,6 +445,30 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// GetDemo operation middleware
+func (sh *strictHandler) GetDemo(w http.ResponseWriter, r *http.Request) {
+	var request GetDemoRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetDemo(ctx, request.(GetDemoRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetDemo")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetDemoResponseObject); ok {
+		if err := validResponse.VisitGetDemoResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // GetScreen operation middleware

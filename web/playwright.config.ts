@@ -25,7 +25,12 @@ export default defineConfig({
   webServer: {
     command: ".e2e/elohim-hub",
     // The data directory sits under .e2e/, which task e2e clears before each run.
-    env: { ELOHIM_DATA_DIR: resolve(".e2e/data"), ELOHIM_LISTEN: `127.0.0.1:${hubPort}` },
+    // ELOHIM_DEMO runs the demo's fake live source, which the live tests use.
+    env: {
+      ELOHIM_DATA_DIR: resolve(".e2e/data"),
+      ELOHIM_LISTEN: `127.0.0.1:${hubPort}`,
+      ELOHIM_DEMO: "1",
+    },
     url: `${hubOrigin}/api/v1/version`,
     reuseExistingServer: false,
     timeout: 30_000,

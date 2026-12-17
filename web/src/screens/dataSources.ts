@@ -51,7 +51,7 @@ export interface ScreenDataSources {
 
 // Bounds on a metrics answer: far more than any chart draws (300 points a
 // series), so only a broken or hostile answer reaches them.
-const maximumSeries = 256;
+export const maximumSeries = 256;
 const maximumPoints = 10_000;
 const maximumLabels = 64;
 
@@ -132,6 +132,7 @@ type ReadOperation = {
 const readOperationPaths: { [Operation in ReadOperation]: ReadPath<Operation> } = {
   getVersion: "/api/v1/version",
   getScreen: "/api/v1/screens/{id}",
+  getDemo: "/api/v1/demo",
 };
 
 /** The path a binding's operation reads from, or undefined for an operation that isn't a GET in the contract. */

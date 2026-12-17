@@ -8,6 +8,7 @@ import {
   never,
   screenOf,
   stubResizeObserver,
+  testLiveChannel,
   testSources,
 } from "../../testing/screenTesting";
 import ScreenRenderer from "./ScreenRenderer.vue";
@@ -136,13 +137,53 @@ describe("ScreenRenderer", () => {
     expect(page.get("[data-grid]").text()).not.toContain("Open hosts");
   });
 
-  it("ignores a panel's live field: M1 renders it like any other", async () => {
-    const live: Panel = {
-      ...stat("one", 6),
-      live: { topic: "machineState", machine: { value: "nas" } },
+  // AC-13: the tab follows the topics of the panels on screen, and drops
+  // them when the panels leave.
+  it("follows the live topics of the section on screen, and updates its panels in place", async () => {
+    const channel = testLiveChannel();
+    const screen: Screen = {
+      id: "test",
+      title: "Test screen",
+      sections: [
+        {
+          id: "overview",
+          title: "Overview",
+          panels: [
+            { ...stat("one", 6), live: { topic: "machineState", machine: { value: "nas" } } },
+          ],
+        },
+        {
+          id: "details",
+          title: "Details",
+          panels: [
+            { ...stat("two", 6), live: { topic: "moduleEvents", machine: { value: "nas" } } },
+          ],
+        },
+      ],
     };
-    const page = await render(serving(screenOf(live)));
-    expect(page.get("[data-grid]").text()).toBe("ONEfirst");
+    const fetchOperation = vi
+      .fn<ScreenDataSources["fetchOperation"]>()
+      .mockResolvedValue({ one: "first", two: "second" });
+    wrapper = await mountWithScreens(
+      ScreenRenderer,
+      { screenId: "test", fallbackTitle: "Screen" },
+      serving(screen, { fetchOperation }),
+      { live: channel },
+    );
+    expect(channel.followed()).toEqual(["machineState/nas"]);
+
+    const sectionLinks = wrapper.findAll('nav[aria-label="Sections"] a');
+    await sectionLinks[1]?.trigger("click");
+    await flushPromises();
+    expect(channel.followed()).toEqual(["moduleEvents/nas"]);
+
+    fetchOperation.mockResolvedValue({ two: "second, updated" });
+    channel.emit(
+      { kind: "moduleEvents", machineId: "nas" },
+      { module: "backup", event: "snapshot_taken", time: 1, summary: "Snapshot 1 taken" },
+    );
+    await flushPromises();
+    expect(wrapper.get("[data-grid]").text()).toBe("TWOsecond, updated");
   });
 
   it("says it's loading the screen, then shows it", async () => {

@@ -209,6 +209,56 @@ var (
 	machineOneModules = Topic{Kind: ModuleEvents, MachineID: "machine-1"}
 )
 
+// eventDataByKind is valid event data of each topic kind
+// (api/live.schema.json), as the hub encodes it.
+var eventDataByKind = map[TopicKind]string{
+	MachineState:  `{"state":"warning","reason":"Clock 4 minutes behind the hub"}`,
+	MetricSamples: `{"samples":[{"labels":{},"time":1764590400000,"value":0.42}]}`,
+	ModuleEvents:  `{"module":"backup","event":"snapshot_taken","time":1764590400000,"summary":"Snapshot taken"}`,
+}
+
+// AC-13: label names in metric samples are bounded as the metrics store's
+// are (lowercase, digits and underscores, at most 64 bytes), so the UI can
+// rely on them.
+func TestSchemaBoundsMetricLabelNames(test *testing.T) {
+	for labels, wantValid := range map[string]bool{
+		`{"sensor":"Core 0","_group":"cpu"}`:                    true,
+		`{"Sensor":"Core 0"}`:                                   false,
+		`{"sensor name":"Core 0"}`:                              false,
+		`{"":"Core 0"}`:                                         false,
+		fmt.Sprintf(`{"%s":"Core 0"}`, strings.Repeat("s", 65)): false,
+	} {
+		message := fmt.Sprintf(`{"type":"event","topic":{"kind":"metricSamples","machineId":"machine-1","series":"core.temperature_celsius"},"data":{"samples":[{"labels":%s,"time":1764590400000,"value":51.5}]}}`, labels)
+		instance, decodeError := jsonschema.UnmarshalJSON(strings.NewReader(message))
+		if decodeError != nil {
+			test.Fatal(decodeError)
+		}
+		isValid := serverMessageSchema.Validate(instance) == nil
+		if isValid != wantValid {
+			test.Errorf("labels %s: valid %v, want %v", labels, isValid, wantValid)
+		}
+	}
+}
+
+// AC-14: machine state data stays an open object until m1/host-screens
+// defines it; the kinds with payloads still hold to theirs.
+func TestSchemaLeavesMachineStateDataOpen(test *testing.T) {
+	for message, wantValid := range map[string]bool{
+		`{"type":"event","topic":{"kind":"machineState","machineId":"machine-1"},"data":{"state":"up","since":1764590400000}}`:                                  true,
+		`{"type":"event","topic":{"kind":"metricSamples","machineId":"machine-1","series":"core.cpu_usage_ratio"},"data":{"state":"up","since":1764590400000}}`: false,
+		`{"type":"event","topic":{"kind":"moduleEvents","machineId":"machine-1"},"data":{"state":"up","since":1764590400000}}`:                                  false,
+	} {
+		instance, decodeError := jsonschema.UnmarshalJSON(strings.NewReader(message))
+		if decodeError != nil {
+			test.Fatal(decodeError)
+		}
+		isValid := serverMessageSchema.Validate(instance) == nil
+		if isValid != wantValid {
+			test.Errorf("%s: valid %v, want %v", message, isValid, wantValid)
+		}
+	}
+}
+
 // AC-12: a client gets the events of the topics it subscribes to, each kind
 // of topic, and nothing else; after unsubscribing, none from that topic.
 func TestClientsGetEventsOfTheirTopicsOnly(test *testing.T) {
@@ -222,13 +272,13 @@ func TestClientsGetEventsOfTheirTopicsOnly(test *testing.T) {
 		test.Fatal(publishError)
 	}
 	for _, topic := range []Topic{machineOneState, machineOneCPU, machineOneModules} {
-		data := map[string]string{"published": string(topic.Kind)}
-		if publishError := channel.Publish(topic, data); publishError != nil {
+		want := eventDataByKind[topic.Kind]
+		if publishError := channel.Publish(topic, json.RawMessage(want)); publishError != nil {
 			test.Fatal(publishError)
 		}
 		// The machine-2 event isn't delivered: this is the next message.
 		event := expect(test, connection, eventType, topic)
-		if want := fmt.Sprintf(`{"published":%q}`, topic.Kind); string(event.Data) != want {
+		if string(event.Data) != want {
 			test.Errorf("event data %s, want %s", event.Data, want)
 		}
 	}
@@ -239,7 +289,7 @@ func TestClientsGetEventsOfTheirTopicsOnly(test *testing.T) {
 		test.Error("the topic still has a subscriber after unsubscribing")
 	}
 	for _, topic := range []Topic{machineOneState, machineOneCPU} {
-		if publishError := channel.Publish(topic, map[string]int{"sample": 1}); publishError != nil {
+		if publishError := channel.Publish(topic, json.RawMessage(eventDataByKind[topic.Kind])); publishError != nil {
 			test.Fatal(publishError)
 		}
 	}
@@ -579,7 +629,7 @@ func TestClientsThatCantKeepUpAreDisconnected(test *testing.T) {
 		}
 	}
 
-	if publishError := channel.Publish(machineTwoState, map[string]string{"state": "up"}); publishError != nil {
+	if publishError := channel.Publish(machineTwoState, map[string]string{"state": "healthy"}); publishError != nil {
 		test.Fatal(publishError)
 	}
 	expect(test, otherClient, eventType, machineTwoState)
@@ -599,10 +649,10 @@ func TestPublishRefusesDataThatIsntAnObject(test *testing.T) {
 	}
 	if publishError := channel.Publish(machineOneState, struct {
 		State string `json:"state"`
-	}{"up"}); publishError != nil {
+	}{"healthy"}); publishError != nil {
 		test.Fatal(publishError)
 	}
-	if event := expect(test, connection, eventType, machineOneState); string(event.Data) != `{"state":"up"}` {
+	if event := expect(test, connection, eventType, machineOneState); string(event.Data) != `{"state":"healthy"}` {
 		test.Errorf("event data %s, want the struct's", event.Data)
 	}
 }

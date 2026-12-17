@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import LiveIndicator from "./LiveIndicator.vue";
 import NavigationRail, { type NavigationItem } from "./NavigationRail.vue";
 
-/** The frame around every page: skip link, nav rail and the page itself. */
+/** The frame around every page: skip link, nav rail, the page itself, and the note that live updates have paused. */
 const navigationItems: NavigationItem[] = [
   { label: "Overview", to: "/", icon: "overview" },
   { label: "Hosts", to: "/hosts", icon: "hosts" },
@@ -21,5 +22,6 @@ const navigationItems: NavigationItem[] = [
     <main id="main" class="min-w-0 flex-1 overflow-y-auto" tabindex="-1">
       <slot />
     </main>
+    <LiveIndicator />
   </div>
 </template>

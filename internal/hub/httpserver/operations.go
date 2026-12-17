@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"elohim/internal/hub/demo"
 	"elohim/internal/hub/screens"
 	"elohim/internal/shared/version"
 )
@@ -12,7 +13,11 @@ import (
 // operations implements the API operations of api/openapi.yaml. M1 endpoints
 // are unauthenticated (docs/specs/m1/hub-skeleton.md); permission checks
 // arrive with users and roles in M2.
-type operations struct{}
+type operations struct {
+	// demo is the demo's fake live source, or nil unless the hub was started
+	// with ELOHIM_DEMO.
+	demo *demo.Source
+}
 
 func (operations) GetVersion(context.Context, GetVersionRequestObject) (GetVersionResponseObject, error) {
 	return GetVersion200JSONResponse{Version: version.String()}, nil
@@ -29,4 +34,16 @@ func (operations) GetScreen(_ context.Context, request GetScreenRequestObject) (
 	}
 	// Served as stored: the embedded declarations pass the schema in task check.
 	return GetScreen200JSONResponse{Body: json.RawMessage(declaration)}, nil
+}
+
+// GetDemo serves the demo's fake live source as it is now, when the hub runs
+// one (ELOHIM_DEMO); it's development-only, like the fixture pages.
+func (operations operations) GetDemo(context.Context, GetDemoRequestObject) (GetDemoResponseObject, error) {
+	if operations.demo == nil {
+		return GetDemo404ApplicationProblemPlusJSONResponse{
+			ProblemApplicationProblemPlusJSONResponse(newProblem(http.StatusNotFound,
+				"The demo is off: start the hub with ELOHIM_DEMO=1 to serve it.")),
+		}, nil
+	}
+	return GetDemo200JSONResponse(operations.demo.State()), nil
 }

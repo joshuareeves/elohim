@@ -15,6 +15,17 @@ export interface MetricsSeries {
   points: MetricsPoint[];
 }
 
+/** Whether `labels` has every label of `wanted`, with the same value. */
+export function matchesLabels(
+  labels: Record<string, string>,
+  wanted: Record<string, string>,
+): boolean {
+  for (const [name, value] of Object.entries(wanted))
+    if (!Object.hasOwn(labels, name) || labels[name] !== value) return false;
+
+  return true;
+}
+
 /** A time range a metrics binding can ask for. */
 export type MetricsRange = NonNullable<MetricsBinding["range"]>;
 

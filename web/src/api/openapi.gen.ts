@@ -41,6 +41,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/demo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The demo screen's data, from the hub's fake live source.
+         * @description Development only, like the fixture pages: a hub serves it only when started with ELOHIM_DEMO=1 (404 otherwise), and it's removed before the first deployment (M2). It's everything the demo screen shows, as it is now; the same source publishes each change on the live channel (machine "demo"), so a page that reconnects refetches it to catch up.
+         */
+        get: operations["getDemo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -48,6 +68,81 @@ export interface components {
         /** @description A screen declaration, in the format of api/screen.schema.json (JSON Schema 2020-12, which OpenAPI 3.0 can't express in full). The UI's type for it is generated from that schema (web/src/api/screen.gen.ts). */
         Screen: {
             [key: string]: unknown;
+        };
+        /** @description Everything the demo screen shows: each panel's binding picks its part with a JSON pointer. Made up by internal/hub/demo. */
+        DemoState: {
+            /** @description The hosts, counted by state. */
+            fleet: {
+                total: number;
+                down: number;
+                critical: number;
+                warning: number;
+            };
+            /** @description A problem to show at the top of the page; absent while there's none. */
+            banner?: {
+                message: string;
+                /** @enum {string} */
+                severity: "down" | "critical" | "warning";
+            };
+            hosts: {
+                id: string;
+                name: string;
+                /** @enum {string} */
+                state: "healthy" | "warning" | "critical" | "down" | "off";
+                reason?: string;
+                hardware: string;
+                os: string;
+                /** @description A ratio; absent for a host with no live data. */
+                cpu?: number;
+                /** @description A ratio; absent for a host with no live data. */
+                memory?: number;
+                /** @description A ratio; absent for a host with no live data. */
+                disk?: number;
+                /** @enum {string} */
+                diskState?: "warning" | "critical";
+                /** @description °C; absent for a host with no live data. */
+                temperature?: number;
+                updateAvailable?: boolean;
+                /** @description The host's identity color, by name. */
+                chipColor: string;
+            }[];
+            needsAttention: {
+                /** @enum {string} */
+                severity: "down" | "critical" | "warning";
+                reason: string;
+                host: string;
+                chipColor: string;
+                machineId: string;
+            }[];
+            /** @description The busiest CPU, the fullest disk and the hottest sensor, each with its host. */
+            hotSpots: {
+                cpu: components["schemas"]["DemoHotSpot"];
+                disk: components["schemas"]["DemoHotSpot"];
+                temperature: components["schemas"]["DemoHotSpot"];
+            };
+            /** @description The latest module events, newest first. */
+            events: {
+                id: string;
+                module: string;
+                event: string;
+                summary: string;
+                /** @description Unix milliseconds. */
+                time: number;
+            }[];
+            /** @description The demo machine's series as the metrics store will return them (docs/specs/m1/metrics-store.md): CPU and temperatures over the last five minutes, and each sensor's high and critical marks. */
+            metrics: {
+                name: string;
+                labels: {
+                    [key: string]: string;
+                };
+                /** @description [time (Unix milliseconds), average, minimum, maximum], oldest first. */
+                points: number[][];
+            }[];
+        };
+        DemoHotSpot: {
+            value: number;
+            host: string;
+            chipColor: string;
         };
         Version: {
             version: string;
@@ -118,6 +213,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Screen"];
+                };
+            };
+            404: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getDemo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The demo's state now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DemoState"];
                 };
             };
             404: components["responses"]["Problem"];

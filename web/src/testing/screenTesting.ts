@@ -1,10 +1,19 @@
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { vi } from "vitest";
-import { type Component, h } from "vue";
+import { type Component, h, readonly, ref } from "vue";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 
+import type { Topic } from "../api/live.gen";
 import type { Panel, Screen } from "../api/screen.gen";
+import {
+  liveChannelKey,
+  type LiveChannel,
+  type LiveListener,
+  type SubscribedListener,
+  type LiveState,
+} from "../live/liveChannel";
+import { topicKey } from "../live/liveMessages";
 import {
   PanelLoadError,
   type ScreenDataSources,
@@ -24,6 +33,63 @@ export function testSources(overrides: Partial<ScreenDataSources> = {}): ScreenD
     fetchMetrics: unexpected("metrics"),
     runCapability: unexpected("capability"),
     ...overrides,
+  };
+}
+
+/** A live channel for tests: no socket; the test says what arrives and when. */
+export interface TestLiveChannel extends LiveChannel {
+  /** The keys (`topicKey`) of the topics followed now, sorted. */
+  followed(): string[];
+  /** Delivers an event on `topic` to its followers, as the hub would. */
+  emit(topic: Topic, data: Record<string, unknown>): void;
+  /** Tells `topic`'s followers the hub acknowledged its subscribe. */
+  acknowledge(topic: Topic): void;
+  /** Moves the channel to `state`; to "live" after "reconnecting", it tells the resubscribe listeners. */
+  setState(state: LiveState): void;
+}
+
+/** Creates a test live channel, live from the start. */
+export function testLiveChannel(): TestLiveChannel {
+  const followers = new Map<
+    string,
+    Set<{ listener: LiveListener; onSubscribed?: SubscribedListener }>
+  >();
+  const resubscribedListeners = new Set<() => void>();
+  const state = ref<LiveState>("live");
+  const followedCount = ref(0);
+  return {
+    follow(topic, listener, onSubscribed) {
+      const key = topicKey(topic);
+      const listeners = followers.get(key) ?? new Set();
+      followers.set(key, listeners);
+      followedCount.value = followers.size;
+      const follower = { listener, onSubscribed };
+      listeners.add(follower);
+      return () => {
+        listeners.delete(follower);
+        if (listeners.size === 0) followers.delete(key);
+        followedCount.value = followers.size;
+      };
+    },
+    onResubscribed(listener) {
+      resubscribedListeners.add(listener);
+      return () => resubscribedListeners.delete(listener);
+    },
+    state: readonly(state),
+    followedCount: readonly(followedCount),
+    followed: () => [...followers.keys()].sort(),
+    emit(topic, data) {
+      for (const { listener } of [...(followers.get(topicKey(topic)) ?? [])]) listener(data);
+    },
+    acknowledge(topic) {
+      for (const { onSubscribed } of [...(followers.get(topicKey(topic)) ?? [])]) onSubscribed?.();
+    },
+    setState(next) {
+      const wasReconnecting = state.value === "reconnecting";
+      state.value = next;
+      if (wasReconnecting && next === "live")
+        for (const listener of [...resubscribedListeners]) listener();
+    },
   };
 }
 
@@ -49,9 +115,10 @@ export function stubResizeObserver(): void {
 
 /**
  * Mounts `component` at `path` (matched against `routePattern`, so route
- * parameters exist), with the given data sources and a fresh TanStack Query
- * client that doesn't retry (or `queryClient`). Any other path shows "elsewhere", so a test
- * sees a navigation. Wait with `flushPromises` for fetches.
+ * parameters exist), with the given data sources, a fresh TanStack Query
+ * client that doesn't retry (or `queryClient`) and a test live channel (or
+ * `live`). Any other path shows "elsewhere", so a test sees a navigation.
+ * Wait with `flushPromises` for fetches.
  */
 export async function mountWithScreens(
   component: Component,
@@ -61,7 +128,8 @@ export async function mountWithScreens(
     path = "/",
     routePattern = "/",
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
-  }: { path?: string; routePattern?: string; queryClient?: QueryClient } = {},
+    live = testLiveChannel(),
+  }: { path?: string; routePattern?: string; queryClient?: QueryClient; live?: LiveChannel } = {},
 ): Promise<VueWrapper> {
   const router = createRouter({
     history: createMemoryHistory(),
@@ -75,7 +143,7 @@ export async function mountWithScreens(
     attachTo: document.body,
     global: {
       plugins: [router, [VueQueryPlugin, { queryClient }]],
-      provide: { [screenDataSourcesKey as symbol]: sources },
+      provide: { [screenDataSourcesKey as symbol]: sources, [liveChannelKey as symbol]: live },
     },
   });
   await flushPromises();

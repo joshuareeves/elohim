@@ -1,0 +1,396 @@
+{
+  "id": "demo",
+  "title": "Live demo",
+  "sections": [
+    {
+      "id": "demo",
+      "title": "Demo",
+      "panels": [
+        {
+          "id": "open-hosts",
+          "type": "headerAction",
+          "title": "Open hosts",
+          "options": {
+            "action": {
+              "label": "Open hosts",
+              "to": "/hosts"
+            }
+          },
+          "layout": {
+            "span": 2
+          }
+        },
+        {
+          "id": "busy-banner",
+          "type": "banner",
+          "title": "Problem",
+          "options": {
+            "messagePointer": "/message",
+            "severityPointer": "/severity",
+            "action": {
+              "label": "Open hosts",
+              "to": "/hosts"
+            }
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getDemo",
+            "pointer": "/banner"
+          },
+          "live": {
+            "topic": "machineState",
+            "machine": {
+              "value": "demo"
+            }
+          },
+          "layout": {
+            "span": 12
+          }
+        },
+        {
+          "id": "fleet",
+          "type": "summaryStrip",
+          "title": "Fleet",
+          "options": {
+            "items": [
+              {
+                "label": "Hosts",
+                "pointer": "/total"
+              },
+              {
+                "label": "Down",
+                "pointer": "/down",
+                "state": "down"
+              },
+              {
+                "label": "Critical",
+                "pointer": "/critical",
+                "state": "critical"
+              },
+              {
+                "label": "Warning",
+                "pointer": "/warning",
+                "state": "warning"
+              }
+            ]
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getDemo",
+            "pointer": "/fleet"
+          },
+          "live": {
+            "topic": "machineState",
+            "machine": {
+              "value": "demo"
+            }
+          },
+          "layout": {
+            "span": 12
+          }
+        },
+        {
+          "id": "cpu-now",
+          "type": "stat",
+          "title": "CPU now",
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "value": "demo"
+            },
+            "series": ["core.cpu_usage_ratio"],
+            "range": "1h"
+          },
+          "live": {
+            "topic": "metricSamples",
+            "machine": {
+              "value": "demo"
+            },
+            "series": ["core.cpu_usage_ratio"]
+          },
+          "layout": {
+            "span": 3
+          }
+        },
+        {
+          "id": "cpu",
+          "type": "chart",
+          "title": "CPU",
+          "options": {
+            "names": {
+              "core.cpu_usage_ratio": "CPU"
+            },
+            "thresholds": [
+              {
+                "value": 0.8,
+                "severity": "warning",
+                "label": "Busy"
+              }
+            ]
+          },
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "value": "demo"
+            },
+            "series": ["core.cpu_usage_ratio"],
+            "range": "1h"
+          },
+          "live": {
+            "topic": "metricSamples",
+            "machine": {
+              "value": "demo"
+            },
+            "series": ["core.cpu_usage_ratio"]
+          },
+          "layout": {
+            "span": 9
+          }
+        },
+        {
+          "id": "hot-spots",
+          "type": "hotSpots",
+          "title": "Hot spots",
+          "options": {
+            "spots": [
+              {
+                "label": "Busiest CPU",
+                "pointer": "/cpu",
+                "unit": "ratio"
+              },
+              {
+                "label": "Fullest disk",
+                "pointer": "/disk",
+                "unit": "ratio"
+              },
+              {
+                "label": "Hottest sensor",
+                "pointer": "/temperature",
+                "unit": "celsius"
+              }
+            ],
+            "valuePointer": "/value",
+            "host": {
+              "namePointer": "/host",
+              "colorPointer": "/chipColor"
+            }
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getDemo",
+            "pointer": "/hotSpots"
+          },
+          "live": {
+            "topic": "metricSamples",
+            "machine": {
+              "value": "demo"
+            },
+            "series": ["core.cpu_usage_ratio"]
+          },
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "needs-attention",
+          "type": "needsAttention",
+          "title": "Needs attention",
+          "options": {
+            "severityPointer": "/severity",
+            "reasonPointer": "/reason",
+            "host": {
+              "namePointer": "/host",
+              "colorPointer": "/chipColor"
+            }
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getDemo",
+            "pointer": "/needsAttention"
+          },
+          "live": {
+            "topic": "machineState",
+            "machine": {
+              "value": "demo"
+            }
+          },
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "host-tiles",
+          "type": "hostTiles",
+          "title": "Hosts",
+          "options": {
+            "idPointer": "/id",
+            "namePointer": "/name",
+            "statePointer": "/state",
+            "reasonPointer": "/reason",
+            "hardwarePointer": "/hardware",
+            "osPointer": "/os",
+            "meters": [
+              {
+                "label": "CPU",
+                "pointer": "/cpu"
+              },
+              {
+                "label": "Memory",
+                "pointer": "/memory"
+              },
+              {
+                "label": "Disk",
+                "pointer": "/disk",
+                "statePointer": "/diskState"
+              }
+            ],
+            "temperaturePointer": "/temperature",
+            "updateAvailablePointer": "/updateAvailable"
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getDemo",
+            "pointer": "/hosts"
+          },
+          "live": {
+            "topic": "machineState",
+            "machine": {
+              "value": "demo"
+            }
+          },
+          "layout": {
+            "span": 12
+          }
+        },
+        {
+          "id": "temperatures",
+          "type": "groupedTemperatures",
+          "title": "Temperatures",
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "value": "demo"
+            },
+            "series": [
+              "core.temperature_celsius",
+              "core.temperature_high_celsius",
+              "core.temperature_critical_celsius"
+            ],
+            "range": "1h"
+          },
+          "live": {
+            "topic": "metricSamples",
+            "machine": {
+              "value": "demo"
+            },
+            "series": ["core.temperature_celsius"]
+          },
+          "layout": {
+            "span": 12
+          }
+        },
+        {
+          "id": "host-list",
+          "type": "table",
+          "title": "Host list",
+          "options": {
+            "itemName": "hosts",
+            "idPointer": "/id",
+            "namePointer": "/name",
+            "statePointer": "/state",
+            "reasonPointer": "/reason",
+            "columns": [
+              {
+                "label": "OS",
+                "pointer": "/os"
+              },
+              {
+                "label": "CPU",
+                "pointer": "/cpu",
+                "unit": "ratio"
+              },
+              {
+                "label": "Memory",
+                "pointer": "/memory",
+                "unit": "ratio"
+              },
+              {
+                "label": "Disk",
+                "pointer": "/disk",
+                "unit": "ratio"
+              }
+            ]
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getDemo",
+            "pointer": "/hosts"
+          },
+          "live": {
+            "topic": "machineState",
+            "machine": {
+              "value": "demo"
+            }
+          },
+          "layout": {
+            "span": 12
+          }
+        },
+        {
+          "id": "latest-event",
+          "type": "code",
+          "title": "Latest module event",
+          "options": {
+            "pointer": "/events/0"
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getDemo"
+          },
+          "live": {
+            "topic": "moduleEvents",
+            "machine": {
+              "value": "demo"
+            }
+          },
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "connection-check",
+          "type": "form",
+          "title": "Check a connection",
+          "options": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "host": {
+                  "type": "string",
+                  "title": "Host",
+                  "description": "A name or an IP address.",
+                  "minLength": 1,
+                  "maxLength": 253,
+                  "default": "demo"
+                },
+                "port": {
+                  "type": "integer",
+                  "title": "Port",
+                  "description": "1 to 65535.",
+                  "minimum": 1,
+                  "maximum": 65535,
+                  "default": 22
+                }
+              },
+              "required": ["host", "port"]
+            },
+            "submitLabel": "Run check"
+          },
+          "layout": {
+            "span": 6
+          }
+        }
+      ]
+    }
+  ]
+}

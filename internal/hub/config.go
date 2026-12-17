@@ -39,6 +39,9 @@ type Config struct {
 	ListenAddress string
 	// LogLevel is the minimum level logged.
 	LogLevel slog.Level
+	// Demo runs the demo screen's fake live source (internal/hub/demo).
+	// Development-only, off by default; removed before M2.
+	Demo bool
 }
 
 // LoadConfig reads the bootstrap configuration from environment variables
@@ -63,8 +66,14 @@ func LoadConfig(arguments []string, lookupEnvironment func(string) string, usage
 		"debug, info, warn or error (env ELOHIM_LOG_LEVEL)")
 	masterKeyFile := flags.String("master-key-file", lookupEnvironment("ELOHIM_MASTER_KEY_FILE"),
 		"the vault's master key file, generated on first start if missing (env ELOHIM_MASTER_KEY_FILE, default <data dir>/master.key)")
+	demoDefault, demoParseError := strconv.ParseBool(valueOr(lookupEnvironment("ELOHIM_DEMO"), "false"))
+	demo := flags.Bool("demo", demoDefault,
+		"serve the demo screen (/fixtures/demo) and GET /api/v1/demo, fed by a fake live source; development only, off by default (env ELOHIM_DEMO, true or false, 1 or 0)")
 	if parseError := flags.Parse(arguments); parseError != nil {
 		return Config{}, parseError
+	}
+	if demoParseError != nil {
+		return Config{}, fmt.Errorf("ELOHIM_DEMO %q: must be true or false (or 1 or 0)", lookupEnvironment("ELOHIM_DEMO"))
 	}
 	if flags.NArg() > 0 {
 		return Config{}, fmt.Errorf("unexpected argument %q: settings are flags or ELOHIM_* variables", flags.Arg(0))
@@ -94,6 +103,7 @@ func LoadConfig(arguments []string, lookupEnvironment func(string) string, usage
 
 	return Config{
 		DataDirectory: absoluteDataDirectory, MasterKeyFile: absoluteMasterKeyFile, ListenAddress: *listenAddress, LogLevel: level,
+		Demo: *demo,
 	}, nil
 }
 

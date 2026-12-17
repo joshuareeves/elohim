@@ -128,7 +128,7 @@
       }
     },
     "EventMessage": {
-      "description": "Something changed on a subscribed topic.",
+      "description": "Something changed on a subscribed topic. What its data holds depends on the topic's kind (EventDataRules).",
       "type": "object",
       "additionalProperties": false,
       "required": ["type", "topic", "data"],
@@ -140,9 +140,162 @@
           "$ref": "#/$defs/Topic"
         },
         "data": {
-          "description": "What changed. Its fields depend on the topic kind and are defined by the spec that publishes to it.",
+          "description": "What changed, in the shape of the topic's kind (EventDataRules). A machineState event's data is still an open object, so it matches the others' too: EventDataRules picks the shape.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MetricSamplesData"
+            },
+            {
+              "$ref": "#/$defs/MachineStateData"
+            },
+            {
+              "$ref": "#/$defs/ModuleEventData"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/EventDataRules"
+        }
+      ]
+    },
+    "EventDataRules": {
+      "description": "Which data each topic kind's events carry (json2ts doesn't follow these if/then rules; tsType is its hint, which validators ignore). M1 has no real producers yet: the demo's fake source (internal/hub/demo) publishes these shapes, and the specs that add producers extend them.",
+      "tsType": "unknown",
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "topic": {
+                "properties": {
+                  "kind": {
+                    "const": "metricSamples"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/MetricSamplesData"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "topic": {
+                "properties": {
+                  "kind": {
+                    "const": "machineState"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/MachineStateData"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "topic": {
+                "properties": {
+                  "kind": {
+                    "const": "moduleEvents"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/ModuleEventData"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "MetricSamplesData": {
+      "description": "The samples of the topic's series just stored, one per label set: a series such as core.temperature_celsius has one per sensor. A panel showing the series appends each to the line with the same labels.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["samples"],
+      "properties": {
+        "samples": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/MetricSample"
+          }
+        }
+      }
+    },
+    "MetricSample": {
+      "description": "One stored sample of a series.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["labels", "time", "value"],
+      "properties": {
+        "labels": {
+          "description": "The label set the sample belongs to; empty for a series without labels.",
           "type": "object",
-          "additionalProperties": true
+          "maxProperties": 64,
+          "propertyNames": {
+            "pattern": "^[a-z_][a-z0-9_]{0,63}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 256
+          }
+        },
+        "time": {
+          "description": "When it was taken, as Unix milliseconds.",
+          "type": "integer"
+        },
+        "value": {
+          "type": "number"
+        }
+      }
+    },
+    "MachineStateData": {
+      "description": "The machine's health now. Its fields are defined by docs/specs/m1/host-screens.md; until then any object. The UI doesn't read it: a panel following the topic refetches its binding, which holds the state in the shape the panel reads.",
+      "type": "object",
+      "additionalProperties": true
+    },
+    "ModuleEventData": {
+      "description": "One event a module emitted: which module and event, when, and a one-line summary. A panel following the topic refetches its binding on each event; one narrowed to a module and event (screen.schema.json ModuleEventsUpdates) only on those.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["module", "event", "time", "summary"],
+      "properties": {
+        "module": {
+          "description": "The module's ID (docs/specs/m1/module-sdk.md).",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,31}$"
+        },
+        "event": {
+          "description": "The event's name, as the module declares it.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "time": {
+          "description": "When it happened, as Unix milliseconds.",
+          "type": "integer"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 256
         }
       }
     },
