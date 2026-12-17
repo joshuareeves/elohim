@@ -1,0 +1,161 @@
+package hub
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"elohim/internal/hub/database"
+	"elohim/internal/hub/httpserver"
+	"elohim/internal/shared/version"
+	"elohim/web"
+)
+
+// drainTimeout is how long in-flight requests get to finish at shutdown.
+const drainTimeout = 10 * time.Second
+
+// mainDatabasePath is where the hub keeps elohim.db.
+func mainDatabasePath(dataDirectory string) string {
+	return filepath.Join(dataDirectory, "elohim.db")
+}
+
+// snapshotDirectory is where pre-migration snapshots of elohim.db go.
+func snapshotDirectory(dataDirectory string) string {
+	return filepath.Join(dataDirectory, "snapshots")
+}
+
+// Run runs the hub until ctx is cancelled (the caller cancels it on SIGTERM
+// or SIGINT), then shuts down gracefully: it stops accepting connections,
+// lets in-flight requests finish for up to drainTimeout, and closes the main
+// database, which checkpoints its WAL.
+//
+// Before serving, it creates the data directory if needed (owner-only;
+// an existing one must already be), and opens and migrates elohim.db (database.MigrateMain), so nothing is served
+// on a schema the hub doesn't know.
+//
+// It returns nil after a clean shutdown, including when ctx is cancelled
+// during startup (logged as interrupted), and an error if the hub couldn't
+// start or stopped unexpectedly.
+func Run(ctx context.Context, config Config, logger *slog.Logger) (runError error) {
+	if createDirectoryError := createDataDirectory(config.DataDirectory); createDirectoryError != nil {
+		return createDirectoryError
+	}
+
+	mainDatabase, openError := database.Open(ctx, mainDatabasePath(config.DataDirectory))
+	if openError != nil {
+		return unlessInterrupted(ctx, logger, openError)
+	}
+	defer func() {
+		if closeError := mainDatabase.Close(); closeError != nil {
+			runError = errors.Join(runError, fmt.Errorf("closing the main database: %w", closeError))
+		}
+	}()
+	migrateError := database.MigrateMain(ctx, mainDatabase, database.MainMigrations(), snapshotDirectory(config.DataDirectory), logger)
+	if migrateError != nil {
+		return unlessInterrupted(ctx, logger, migrateError)
+	}
+
+	var listenConfig net.ListenConfig
+	listener, listenError := listenConfig.Listen(ctx, "tcp", config.ListenAddress)
+	if listenError != nil {
+		return unlessInterrupted(ctx, logger, fmt.Errorf("listening on ELOHIM_LISTEN %s: %w", config.ListenAddress, listenError))
+	}
+	warnIfReachableFromNetwork(logger, listener.Addr())
+	logger.Info("hub started", "version", version.String(), "address", listener.Addr().String())
+
+	return serveUntilDone(ctx, httpserver.New(logger, web.BuiltUI(), listener.Addr()), listener, drainTimeout, logger)
+}
+
+// createDataDirectory creates the data directory, owner-only, if it's
+// missing. An existing one must already be owner-only: it holds the
+// database, its WAL and snapshots, and the hub doesn't change the mode of a
+// directory it didn't create (the operator may have reasons; they decide).
+func createDataDirectory(dataDirectory string) error {
+	directoryInformation, inspectError := os.Stat(dataDirectory)
+	if errors.Is(inspectError, os.ErrNotExist) {
+		if createDirectoryError := os.MkdirAll(dataDirectory, 0o700); createDirectoryError != nil {
+			return fmt.Errorf("creating ELOHIM_DATA_DIR %s: %w", dataDirectory, createDirectoryError)
+		}
+		return nil
+	}
+	if inspectError != nil {
+		return fmt.Errorf("checking ELOHIM_DATA_DIR %s: %w", dataDirectory, inspectError)
+	}
+	if !directoryInformation.IsDir() {
+		return fmt.Errorf("ELOHIM_DATA_DIR %s is not a directory", dataDirectory)
+	}
+	if permissions := directoryInformation.Mode().Perm(); permissions&0o077 != 0 {
+		return fmt.Errorf("ELOHIM_DATA_DIR %s has mode %04o, which group or others can access: it must be 0700 (chmod 0700 %s)",
+			dataDirectory, permissions, dataDirectory)
+	}
+	return nil
+}
+
+// unlessInterrupted returns startupError, unless it was caused by ctx being
+// cancelled (a shutdown signal) while starting up: then the failure is the
+// expected result of being stopped, so it's logged and the hub stops
+// cleanly. Every startup step reports cancellation as context.Canceled:
+// database/sql and modernc return ctx.Err(), even for a statement such as
+// VACUUM INTO interrupted part-way; goose wraps with %w; net wraps a
+// cancelled lookup. A genuine failure is returned even if a signal arrives
+// at the same time. Migrations run in transactions and failed snapshots are
+// removed, so an interrupted startup leaves nothing half-done.
+func unlessInterrupted(ctx context.Context, logger *slog.Logger, startupError error) error {
+	if ctx.Err() == nil || !errors.Is(startupError, context.Canceled) {
+		return startupError
+	}
+	logger.Info("startup interrupted by a shutdown signal", "error", startupError)
+	return nil
+}
+
+// warnIfReachableFromNetwork logs a warning unless the hub is bound to a
+// loopback address. It checks the bound address rather than the configured
+// one, so a hostname is judged by what it actually resolved to.
+func warnIfReachableFromNetwork(logger *slog.Logger, boundAddress net.Addr) {
+	if address, isTCP := boundAddress.(*net.TCPAddr); isTCP && address.IP.IsLoopback() {
+		return
+	}
+	logger.Warn("listening on a non-loopback address, but the M1 hub has no authentication: anyone who can reach it can use it",
+		"address", boundAddress.String())
+}
+
+// serveUntilDone serves on listener until ctx is cancelled, then shuts the
+// server down, giving in-flight requests up to drain to finish before their
+// connections are closed. Running out of time is logged, not an error: the
+// hub was asked to stop and it stops.
+func serveUntilDone(ctx context.Context, server *http.Server, listener net.Listener, drain time.Duration, logger *slog.Logger) error {
+	served := make(chan error, 1)
+	go func() {
+		served <- server.Serve(listener)
+	}()
+
+	select {
+	case serveError := <-served:
+		// Serve only returns early when it fails: nothing has shut it down.
+		return fmt.Errorf("serving HTTP: %w", serveError)
+	case <-ctx.Done():
+	}
+
+	logger.Info("shutting down", "drain_timeout", drain)
+	// ctx is already cancelled; the drain needs a deadline of its own.
+	drainContext, cancelDrain := context.WithTimeout(context.WithoutCancel(ctx), drain)
+	defer cancelDrain()
+	if shutdownError := server.Shutdown(drainContext); shutdownError != nil {
+		logger.Warn("in-flight requests didn't finish in time; closing their connections", "error", shutdownError)
+		if closeError := server.Close(); closeError != nil {
+			return fmt.Errorf("closing HTTP connections: %w", closeError)
+		}
+	}
+	// Wait for Serve, so its goroutine doesn't outlive the caller. After
+	// Shutdown or Close it returns http.ErrServerClosed.
+	if serveError := <-served; !errors.Is(serveError, http.ErrServerClosed) {
+		return fmt.Errorf("serving HTTP: %w", serveError)
+	}
+	return nil
+}

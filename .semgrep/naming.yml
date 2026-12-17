@@ -4,6 +4,9 @@ rules:
   - id: elohim-descriptive-error-and-boolean-names
     languages: [go]
     severity: ERROR
+    paths:
+      exclude:
+        - "*.gen.go" # generated code follows its generator's naming
     message: >-
       '$NAME' is not allowed as a variable name (quality.md §1). Name errors after
       what failed (openError), booleans as the answer to their question (found,
@@ -35,6 +38,9 @@ rules:
   - id: elohim-ctx-only-as-parameter
     languages: [go]
     severity: ERROR
+    paths:
+      exclude:
+        - "*.gen.go" # generated code follows its generator's naming
     message: >-
       'ctx' is reserved for the passed-through context parameter (quality.md §1).
       Name a context you create after what it scopes, e.g. timeoutContext.

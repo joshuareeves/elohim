@@ -1,0 +1,157 @@
+package database
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
+	"time"
+
+	"github.com/pressly/goose/v3"
+)
+
+// snapshotsKept is how many pre-migration snapshots stay on disk; older ones
+// are deleted after each new snapshot.
+const snapshotsKept = 3
+
+// snapshotTimeLayout is a fixed-width UTC timestamp, so snapshot file names
+// sort in the order they were taken.
+const snapshotTimeLayout = "20060102T150405Z"
+
+// snapshotNamePattern matches the files writeSnapshot creates and nothing
+// else, so pruning never deletes a file an operator put in the snapshots
+// directory.
+var snapshotNamePattern = regexp.MustCompile(`^elohim-\d{8}T\d{6}Z-v\d+\.db$`)
+
+// MigrateMain brings the main database (elohim.db) up to the newest of
+// migrations, following its forward-only policy (ARCHITECTURE.md §10.1):
+//
+//   - a schema newer than the newest migration is refused with an error
+//     naming both versions, and the database is left as it was;
+//   - when migrations are pending on a database that already has a schema,
+//     a consistent snapshot is written to snapshotDirectory first, and only
+//     the newest few snapshots are kept. If the snapshot fails, nothing is
+//     applied;
+//   - a new database, or one with nothing pending, gets no snapshot.
+//
+// Call it at startup before anything else uses the database. Other databases
+// have other policies (audit.db is additive-only) and must not use it.
+func MigrateMain(ctx context.Context, mainDatabase *sql.DB, migrations fs.FS, snapshotDirectory string, logger *slog.Logger) error {
+	provider, providerError := goose.NewProvider(goose.DialectSQLite3, mainDatabase, migrations)
+	if providerError != nil {
+		return fmt.Errorf("loading main migrations: %w", providerError)
+	}
+	currentVersion, newestVersion, versionsError := provider.GetVersions(ctx)
+	if versionsError != nil {
+		return fmt.Errorf("reading the main schema version: %w", versionsError)
+	}
+	if currentVersion > newestVersion {
+		return fmt.Errorf("the main database has schema version %d, newer than this hub's newest migration %d: run a newer hub, or restore a snapshot taken before the upgrade", currentVersion, newestVersion)
+	}
+	hasPending, pendingError := provider.HasPending(ctx)
+	if pendingError != nil {
+		return fmt.Errorf("checking for pending main migrations: %w", pendingError)
+	}
+	if !hasPending {
+		return nil
+	}
+
+	// Version 0 means no migration has ever run: there's nothing to lose.
+	if currentVersion > 0 {
+		snapshotPath, snapshotError := writeSnapshot(ctx, mainDatabase, snapshotDirectory, currentVersion)
+		if snapshotError != nil {
+			return fmt.Errorf("snapshotting the main database before migrating; no migrations were applied: %w", snapshotError)
+		}
+		logger.Info("snapshotted the main database before migrating", "snapshot", snapshotPath, "schema_version", currentVersion)
+		if pruneError := pruneSnapshots(ctx, snapshotDirectory); pruneError != nil {
+			return fmt.Errorf("deleting old main database snapshots: %w", pruneError)
+		}
+	}
+
+	if _, upError := provider.Up(ctx); upError != nil {
+		return fmt.Errorf("applying main migrations: %w", upError)
+	}
+	logger.Info("migrated the main database", "from_version", currentVersion, "to_version", newestVersion)
+	return nil
+}
+
+// writeSnapshot copies the database with VACUUM INTO, which gives a
+// consistent copy while other connections stay open, and returns its path.
+// If the copy fails, for example because ctx was cancelled by a shutdown
+// signal, the partial file is removed so pruning never counts it as a
+// snapshot.
+func writeSnapshot(ctx context.Context, source *sql.DB, snapshotDirectory string, schemaVersion int64) (_ string, snapshotError error) {
+	if createDirectoryError := os.MkdirAll(snapshotDirectory, 0o700); createDirectoryError != nil {
+		return "", fmt.Errorf("creating %s: %w", snapshotDirectory, createDirectoryError)
+	}
+	snapshotRoot, openRootError := os.OpenRoot(snapshotDirectory)
+	if openRootError != nil {
+		return "", fmt.Errorf("opening %s: %w", snapshotDirectory, openRootError)
+	}
+	defer func() {
+		if closeError := snapshotRoot.Close(); closeError != nil {
+			snapshotError = errors.Join(snapshotError, fmt.Errorf("closing %s: %w", snapshotDirectory, closeError))
+		}
+	}()
+	name := fmt.Sprintf("elohim-%s-v%d.db", time.Now().UTC().Format(snapshotTimeLayout), schemaVersion)
+	snapshotPath := filepath.Join(snapshotDirectory, name)
+
+	// Creating the file exclusively first (VACUUM INTO accepts an empty
+	// file) means a failure below only ever removes a file this call made,
+	// never an existing snapshot that happens to share the name.
+	snapshotFile, createError := snapshotRoot.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if createError != nil {
+		return "", fmt.Errorf("creating %s: %w", snapshotPath, createError)
+	}
+	if closeError := snapshotFile.Close(); closeError != nil {
+		return "", errors.Join(fmt.Errorf("creating %s: %w", snapshotPath, closeError), removePartialSnapshot(snapshotRoot, name))
+	}
+
+	if _, vacuumError := source.ExecContext(ctx, "VACUUM INTO ?", snapshotPath); vacuumError != nil {
+		return "", errors.Join(fmt.Errorf("writing %s: %w", snapshotPath, vacuumError), removePartialSnapshot(snapshotRoot, name))
+	}
+	return snapshotPath, nil
+}
+
+// removePartialSnapshot deletes a snapshot that failed part-way.
+func removePartialSnapshot(snapshotRoot *os.Root, name string) error {
+	if removeError := snapshotRoot.Remove(name); removeError != nil {
+		return fmt.Errorf("removing the partial snapshot %s: %w", name, removeError)
+	}
+	return nil
+}
+
+// pruneSnapshots deletes all but the newest snapshotsKept snapshots. It stops
+// between deletions if ctx is cancelled.
+func pruneSnapshots(ctx context.Context, snapshotDirectory string) error {
+	entries, readError := os.ReadDir(snapshotDirectory)
+	if readError != nil {
+		return fmt.Errorf("listing %s: %w", snapshotDirectory, readError)
+	}
+	// os.ReadDir sorts by name, and names start with a fixed-width
+	// timestamp, so snapshots come oldest first.
+	snapshots := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Type().IsRegular() && snapshotNamePattern.MatchString(entry.Name()) {
+			snapshots = append(snapshots, entry.Name())
+		}
+	}
+	if len(snapshots) <= snapshotsKept {
+		return nil
+	}
+	for _, name := range snapshots[:len(snapshots)-snapshotsKept] {
+		if contextError := ctx.Err(); contextError != nil {
+			return fmt.Errorf("deleting old snapshots: %w", contextError)
+		}
+		snapshotPath := filepath.Join(snapshotDirectory, name)
+		if removeError := os.Remove(snapshotPath); removeError != nil {
+			return fmt.Errorf("deleting %s: %w", snapshotPath, removeError)
+		}
+	}
+	return nil
+}

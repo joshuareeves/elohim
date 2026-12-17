@@ -1,0 +1,6 @@
+# Replaces Semgrep's built-in ignore list, which skips test files: the
+# project's rules (quality.md) apply to tests too. Only what isn't ours is
+# listed here.
+:include .gitignore
+web/node_modules/
+web/dist/

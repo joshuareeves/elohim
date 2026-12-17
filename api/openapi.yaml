@@ -1,0 +1,57 @@
+# The hub's public API contract (ARCHITECTURE.md §6, §12). The Go server
+# interface and the UI's TypeScript types are generated from this file
+# (task generate); task check fails when the committed output is stale.
+openapi: 3.0.3
+info:
+  title: Elohim hub API
+  version: "1"
+  description: >-
+    M1 endpoints are unauthenticated: the M1 hub listens on localhost and is
+    never deployed (docs/specs/m1/hub-skeleton.md).
+servers:
+  - url: /
+paths:
+  /api/v1/version:
+    get:
+      operationId: getVersion
+      summary: The running hub's version.
+      responses:
+        "200":
+          description: The version string, e.g. "v0.3.0", or "dev" for local builds.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Version"
+        default:
+          $ref: "#/components/responses/Problem"
+components:
+  responses:
+    Problem:
+      description: An error, as RFC 9457 problem details.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  schemas:
+    Version:
+      type: object
+      required: [version]
+      properties:
+        version:
+          type: string
+    Problem:
+      description: >-
+        RFC 9457 problem details. With type "about:blank", title is the HTTP
+        status text. Detail never contains internal error text.
+      type: object
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string

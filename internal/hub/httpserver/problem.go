@@ -1,0 +1,103 @@
+package httpserver
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+)
+
+// problemContentType is the RFC 9457 media type every error response uses.
+const problemContentType = "application/problem+json"
+
+// internalErrorDetail is the whole of what a client learns about a server
+// error; the error itself goes to the log.
+const internalErrorDetail = "The hub hit an internal error. Details are in its log."
+
+// writeProblem sends an RFC 9457 problem details response. detail is shown to
+// API clients, so it must never carry internal error text.
+func writeProblem(writer http.ResponseWriter, status int, detail string) {
+	body, marshalError := json.Marshal(Problem{
+		Type:   "about:blank",
+		Title:  http.StatusText(status),
+		Status: status,
+		Detail: &detail,
+	})
+	if marshalError != nil {
+		// Problem holds only strings and an int, which always marshal.
+		panic(fmt.Sprintf("marshaling a problem: %v", marshalError))
+	}
+	writer.Header().Set("Content-Type", problemContentType)
+	writer.WriteHeader(status)
+	// A failed write means the client has gone; there's no one left to tell.
+	_, _ = writer.Write(body)
+}
+
+// problemErrorHandlers turn errors from the generated API code into problem
+// details, in place of its defaults, which echo error text as text/plain.
+type problemErrorHandlers struct {
+	logger *slog.Logger
+}
+
+// respondToRequestError handles a request the generated code couldn't decode
+// or bind: 413 when the body hit the size limit, 400 otherwise.
+func (handlers problemErrorHandlers) respondToRequestError(writer http.ResponseWriter, request *http.Request, requestError error) {
+	if _, isTooLarge := errors.AsType[*http.MaxBytesError](requestError); isTooLarge {
+		writeProblem(writer, http.StatusRequestEntityTooLarge, tooLargeDetail)
+		return
+	}
+	handlers.logger.Info("rejected a malformed API request",
+		"method", request.Method, "path", request.URL.Path, "error", requestError)
+	writeProblem(writer, http.StatusBadRequest, "The request is malformed.")
+}
+
+// respondToServerError logs an operation's error and sends a generic 500:
+// internal error text stays in the log, never in the response.
+func (handlers problemErrorHandlers) respondToServerError(writer http.ResponseWriter, request *http.Request, serverError error) {
+	handlers.logger.Error("API operation failed",
+		"method", request.Method, "path", request.URL.Path, "error", serverError)
+	writeProblem(writer, http.StatusInternalServerError, internalErrorDetail)
+}
+
+// problemsForUnmatchedRoutes serves routes, replacing the plain-text 404 and
+// 405 that http.ServeMux sends when no route matches with problem details.
+// Responses from matched routes pass through untouched.
+func problemsForUnmatchedRoutes(routes *http.ServeMux) http.Handler {
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if _, pattern := routes.Handler(request); pattern != "" {
+			routes.ServeHTTP(writer, request)
+			return
+		}
+		routes.ServeHTTP(&unmatchedRouteWriter{ResponseWriter: writer}, request)
+	})
+}
+
+// unmatchedRouteWriter rewrites http.ServeMux's own 404 and 405 responses as
+// problem details. The Allow header the mux sets for a 405 is kept. Anything
+// else (such as the mux's redirects to a cleaned path) passes through.
+type unmatchedRouteWriter struct {
+	http.ResponseWriter
+	replaced bool
+}
+
+func (writer *unmatchedRouteWriter) WriteHeader(status int) {
+	switch status {
+	case http.StatusNotFound:
+		writer.replaced = true
+		writeProblem(writer.ResponseWriter, status, "No API operation matches this path.")
+	case http.StatusMethodNotAllowed:
+		writer.replaced = true
+		writeProblem(writer.ResponseWriter, status, "This API path doesn't accept the request method.")
+	default:
+		writer.ResponseWriter.WriteHeader(status)
+	}
+}
+
+func (writer *unmatchedRouteWriter) Write(body []byte) (int, error) {
+	if writer.replaced {
+		// The mux's plain-text body; the problem has already been written.
+		return len(body), nil
+	}
+	return writer.ResponseWriter.Write(body)
+}

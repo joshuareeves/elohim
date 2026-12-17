@@ -14,6 +14,8 @@ tasks:
     desc: Run every gate. Green here means green in CI.
     cmds:
       - task: claude-md-budget
+      - task: generate-check
+      - task: web-build
       - task: go-format
       - task: go-lint
       - task: go-test
@@ -46,17 +48,55 @@ tasks:
     cmds:
       - golangci-lint fmt --diff ./...
 
+  generate:
+    desc: Regenerate the Go server and TypeScript types from api/openapi.yaml.
+    deps: [web-install]
+    vars:
+      GO_OUTPUT: '{{.GO_OUTPUT | default "internal/hub/httpserver/openapi.gen.go"}}'
+      TS_OUTPUT: '{{.TS_OUTPUT | default (printf "%s/web/src/api/openapi.gen.ts" .ROOT_DIR)}}'
+    cmds:
+      - go tool oapi-codegen -config api/oapi-codegen.yaml -o "{{.GO_OUTPUT}}" api/openapi.yaml
+      - cd web && npx --no-install openapi-typescript ../api/openapi.yaml --output "{{.TS_OUTPUT}}" > /dev/null
+
+  generate-check:
+    desc: Fail if the committed generated code is stale against api/openapi.yaml.
+    vars:
+      SCRATCH: { sh: mktemp -d }
+    cmds:
+      - defer: rm -rf "{{.SCRATCH}}"
+      - task: generate
+        vars: { GO_OUTPUT: "{{.SCRATCH}}/openapi.gen.go", TS_OUTPUT: "{{.SCRATCH}}/openapi.gen.ts" }
+      - |
+        stale=0
+        diff -u internal/hub/httpserver/openapi.gen.go "{{.SCRATCH}}/openapi.gen.go" || stale=1
+        diff -u web/src/api/openapi.gen.ts "{{.SCRATCH}}/openapi.gen.ts" || stale=1
+        if [ "$stale" -ne 0 ]; then
+          echo "Generated code is stale against api/openapi.yaml: run task generate and commit the result."
+          exit 1
+        fi
+
+  web-build:
+    desc: Build the UI into web/dist, which the hub embeds. Go code that imports elohim/web needs it.
+    deps: [web-install]
+    run: once
+    dir: web
+    cmds:
+      - npm run -s build
+
   go-lint:
+    deps: [web-build]
     cmds:
       - golangci-lint run ./...
 
   go-test:
     desc: Unit tests with the race detector.
+    deps: [web-build]
     cmds:
       - go test -race ./...
 
   go-build:
     desc: Cross-compile every binary for every release target.
+    deps: [web-build]
     cmds:
       - for: { var: HUB_TARGETS, split: " " }
         cmd: GOOS={{dir .ITEM}} GOARCH={{base .ITEM}} CGO_ENABLED=0 go build -o /dev/null ./cmd/elohim-hub
@@ -78,7 +118,6 @@ tasks:
       - npm run -s lint
       - npm run -s typecheck
       - npm run -s test
-      - npm run -s build
 
   semgrep-test:
     desc: Verify the project's own Semgrep rules against their test cases.

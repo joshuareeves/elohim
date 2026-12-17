@@ -1,0 +1,386 @@
+package httpserver
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"elohim/internal/shared/version"
+)
+
+const fixtureIndex = "<!doctype html><title>fixture app</title>"
+
+var fixtureUI = fstest.MapFS{
+	"index.html":             {Data: []byte(fixtureIndex)},
+	"assets/index-abc123.js": {Data: []byte("console.log('fixture')")},
+	"favicon.ico":            {Data: []byte("fixture icon")},
+}
+
+// failingOperations is an API implementation whose operations fail with an
+// error carrying text that must never reach a client.
+type failingOperations struct{}
+
+const internalErrorText = "secret internal detail: /var/lib/elohim/master.key"
+
+func (failingOperations) GetVersion(context.Context, GetVersionRequestObject) (GetVersionResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+// panickingOperations is an API implementation whose operations panic, as a
+// bug would.
+type panickingOperations struct{}
+
+func (panickingOperations) GetVersion(context.Context, GetVersionRequestObject) (GetVersionResponseObject, error) {
+	panic(internalErrorText)
+}
+
+// fixtureBoundAddress is where the handler under test believes it listens.
+var fixtureBoundAddress = &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8080}
+
+// newRequest builds a request as a browser on the hub's own address would
+// send it.
+func newRequest(method, target string, body io.Reader) *http.Request {
+	request := httptest.NewRequestWithContext(context.Background(), method, target, body)
+	request.Host = fixtureBoundAddress.String()
+	return request
+}
+
+// serve runs one request through the full handler stack and returns the
+// response and everything logged while serving it.
+func serve(api StrictServerInterface, request *http.Request) (*httptest.ResponseRecorder, string) {
+	return serveBoundTo(fixtureBoundAddress, api, request)
+}
+
+func serveBoundTo(boundAddress net.Addr, api StrictServerInterface, request *http.Request) (*httptest.ResponseRecorder, string) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	recorder := httptest.NewRecorder()
+	newHandler(logger, api, fixtureUI, boundAddress).ServeHTTP(recorder, request)
+	return recorder, logs.String()
+}
+
+// checkProblem asserts an RFC 9457 problem response with the given status,
+// and returns its detail.
+func checkProblem(test *testing.T, response *httptest.ResponseRecorder, wantStatus int) string {
+	test.Helper()
+	body := response.Body.String()
+	if response.Code != wantStatus {
+		test.Errorf("status %d, want %d (body %s)", response.Code, wantStatus, body)
+	}
+	if contentType := response.Header().Get("Content-Type"); contentType != problemContentType {
+		test.Errorf("Content-Type %q, want %q", contentType, problemContentType)
+	}
+	var problem Problem
+	if decodeError := json.Unmarshal([]byte(body), &problem); decodeError != nil {
+		test.Fatalf("body %q isn't a problem: %v", body, decodeError)
+	}
+	if problem.Type != "about:blank" || problem.Status != wantStatus || problem.Title != http.StatusText(wantStatus) || problem.Detail == nil {
+		test.Errorf("problem %+v, want type about:blank, status %d, title %q and a detail", problem, wantStatus, http.StatusText(wantStatus))
+		return ""
+	}
+	return *problem.Detail
+}
+
+// AC-9: the version endpoint is served through the generated interface.
+func TestGetVersionReturnsTheBuildVersion(test *testing.T) {
+	response, _ := serve(operations{}, newRequest(http.MethodGet, "/api/v1/version", nil))
+
+	body := response.Body.String()
+	if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "application/json" {
+		test.Fatalf("status %d, Content-Type %q, want 200 application/json", response.Code, response.Header().Get("Content-Type"))
+	}
+	var decoded map[string]any
+	if decodeError := json.Unmarshal([]byte(body), &decoded); decodeError != nil {
+		test.Fatal(decodeError)
+	}
+	if len(decoded) != 1 || decoded["version"] != version.String() {
+		test.Errorf("body %s, want {\"version\": %q}", body, version.String())
+	}
+}
+
+// AC-11: unknown API paths and wrong methods are problem details.
+func TestUnmatchedAPIRequestsAreProblems(test *testing.T) {
+	cases := []struct {
+		method, path string
+		wantStatus   int
+		wantAllow    string
+	}{
+		{http.MethodGet, "/api/v1/nothing-here", http.StatusNotFound, ""},
+		{http.MethodGet, "/api/", http.StatusNotFound, ""},
+		{http.MethodDelete, "/api/v2/version", http.StatusNotFound, ""},
+		{http.MethodPost, "/api/v1/version", http.StatusMethodNotAllowed, "GET, HEAD"},
+	}
+	for _, testCase := range cases {
+		test.Run(fmt.Sprintf("%s %s", testCase.method, testCase.path), func(test *testing.T) {
+			response, _ := serve(operations{}, newRequest(testCase.method, testCase.path, nil))
+			checkProblem(test, response, testCase.wantStatus)
+			if allow := response.Header().Get("Allow"); allow != testCase.wantAllow {
+				test.Errorf("Allow %q, want %q", allow, testCase.wantAllow)
+			}
+		})
+	}
+}
+
+// AC-11: a server error is a 500 problem with a generic detail; the error
+// itself goes to the log only.
+func TestServerErrorsAreGenericProblemsAndLogged(test *testing.T) {
+	response, logs := serve(failingOperations{}, newRequest(http.MethodGet, "/api/v1/version", nil))
+
+	detail := checkProblem(test, response, http.StatusInternalServerError)
+	if strings.Contains(detail, "secret") {
+		test.Errorf("detail %q leaks the internal error", detail)
+	}
+	if !strings.Contains(logs, internalErrorText) {
+		test.Errorf("the internal error wasn't logged; logs:\n%s", logs)
+	}
+}
+
+// AC-11: a panicking handler gives a 500 problem with the generic detail,
+// and the panic is logged with its stack.
+func TestPanicsAreGenericProblemsAndLoggedWithTheirStack(test *testing.T) {
+	response, logs := serve(panickingOperations{}, newRequest(http.MethodGet, "/api/v1/version", nil))
+
+	detail := checkProblem(test, response, http.StatusInternalServerError)
+	if detail != internalErrorDetail {
+		test.Errorf("detail %q, want the generic %q", detail, internalErrorDetail)
+	}
+	if response.Header().Get("Content-Security-Policy") == "" {
+		test.Error("the 500 after a panic has no security headers")
+	}
+	var panicEntry map[string]any
+	for line := range strings.SplitSeq(strings.TrimSpace(logs), "\n") {
+		var entry map[string]any
+		if decodeError := json.Unmarshal([]byte(line), &entry); decodeError != nil {
+			test.Fatalf("log line %q isn't JSON: %v", line, decodeError)
+		}
+		if entry["msg"] == "HTTP handler panicked" {
+			panicEntry = entry
+		}
+	}
+	stack, _ := panicEntry["stack"].(string)
+	if panicEntry["panic"] != internalErrorText || !strings.Contains(stack, "panickingOperations") {
+		test.Errorf("panic log %v, want the panic value and a stack through panickingOperations", panicEntry)
+	}
+}
+
+// AC-19: on loopback, a request whose Host doesn't name the hub is refused,
+// which blocks DNS rebinding. The hub's own names are accepted on any port,
+// or none (port 80, SSH forwards).
+func TestLoopbackHubRefusesForeignHostHeaders(test *testing.T) {
+	cases := []struct {
+		host       string
+		wantStatus int
+	}{
+		{"127.0.0.1:8080", http.StatusOK},
+		{"127.0.0.1", http.StatusOK},
+		{"localhost:8080", http.StatusOK},
+		{"LocalHost:8080", http.StatusOK},
+		{"localhost", http.StatusOK},
+		{"localhost:9999", http.StatusOK},
+		{"[::1]:8080", http.StatusOK},
+		{"[::1]", http.StatusOK},
+		{"attacker.example:8080", http.StatusForbidden},
+		{"attacker.example", http.StatusForbidden},
+		{"localhost.attacker.example", http.StatusForbidden},
+		{"127.0.0.2:8080", http.StatusForbidden},
+		{"", http.StatusForbidden},
+	}
+	for _, testCase := range cases {
+		test.Run(testCase.host, func(test *testing.T) {
+			request := newRequest(http.MethodGet, "/api/v1/version", nil)
+			request.Host = testCase.host
+			response, _ := serve(operations{}, request)
+			if testCase.wantStatus == http.StatusOK {
+				if response.Code != http.StatusOK {
+					test.Errorf("status %d, want 200", response.Code)
+				}
+				return
+			}
+			checkProblem(test, response, testCase.wantStatus)
+		})
+	}
+}
+
+// AC-19: the bound loopback address is accepted as a Host too, when it isn't
+// one of the usual names.
+func TestLoopbackHubAcceptsItsBoundAddressAsHost(test *testing.T) {
+	request := newRequest(http.MethodGet, "/api/v1/version", nil)
+	request.Host = "127.0.0.2:9000"
+	response, _ := serveBoundTo(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 2), Port: 8080}, operations{}, request)
+	if response.Code != http.StatusOK {
+		test.Errorf("status %d, want 200", response.Code)
+	}
+}
+
+// AC-19: a hub bound to a network address doesn't check Host (M2 brings
+// authentication).
+func TestNetworkBoundHubAcceptsAnyHostHeader(test *testing.T) {
+	request := newRequest(http.MethodGet, "/api/v1/version", nil)
+	request.Host = "hub.home.example:8080"
+	response, _ := serveBoundTo(&net.TCPAddr{IP: net.IPv4zero, Port: 8080}, operations{}, request)
+	if response.Code != http.StatusOK {
+		test.Errorf("status %d, want 200", response.Code)
+	}
+}
+
+// AC-19: state-changing cross-origin API requests are refused (CSRF); the same
+// request from the hub's own origin reaches the API.
+func TestCrossOriginStateChangingRequestsAreRefused(test *testing.T) {
+	crossSite := newRequest(http.MethodPost, "/api/v1/version", nil)
+	crossSite.Header.Set("Sec-Fetch-Site", "cross-site")
+	response, _ := serve(operations{}, crossSite)
+	checkProblem(test, response, http.StatusForbidden)
+
+	sameOrigin := newRequest(http.MethodPost, "/api/v1/version", nil)
+	sameOrigin.Header.Set("Sec-Fetch-Site", "same-origin")
+	response, _ = serve(operations{}, sameOrigin)
+	checkProblem(test, response, http.StatusMethodNotAllowed)
+
+	foreignOrigin := newRequest(http.MethodPost, "/api/v1/version", nil)
+	foreignOrigin.Header.Set("Origin", "http://attacker.example")
+	response, _ = serve(operations{}, foreignOrigin)
+	checkProblem(test, response, http.StatusForbidden)
+}
+
+// AC-11, AC-12: a body declared over 1 MiB is refused with 413, on API and
+// UI routes alike.
+func TestOversizedBodiesAreRefusedWith413(test *testing.T) {
+	for _, path := range []string{"/api/v1/version", "/hosts"} {
+		test.Run(path, func(test *testing.T) {
+			body := bytes.NewReader(make([]byte, maxRequestBodyBytes+1))
+			response, _ := serve(operations{}, newRequest(http.MethodPost, path, body))
+			checkProblem(test, response, http.StatusRequestEntityTooLarge)
+		})
+	}
+}
+
+// AC-12: a body with no declared length is cut off at 1 MiB when read, and
+// the API turns that read error into 413.
+func TestUndeclaredOversizedBodiesFailWhenRead(test *testing.T) {
+	var readError error
+	reader := limitRequestBodies(http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
+		_, readError = io.ReadAll(request.Body)
+	}))
+	request := newRequest(http.MethodPost, "/api/v1/anything", bytes.NewReader(make([]byte, maxRequestBodyBytes+1)))
+	request.ContentLength = -1 // as for a chunked upload
+	reader.ServeHTTP(httptest.NewRecorder(), request)
+	if _, isTooLarge := errors.AsType[*http.MaxBytesError](readError); !isTooLarge {
+		test.Fatalf("reading an oversized body gave %v, want *http.MaxBytesError", readError)
+	}
+
+	handlers := problemErrorHandlers{logger: slog.New(slog.DiscardHandler)}
+	recorder := httptest.NewRecorder()
+	handlers.respondToRequestError(recorder, request, fmt.Errorf("decoding the body: %w", readError))
+	checkProblem(test, recorder, http.StatusRequestEntityTooLarge)
+
+	recorder = httptest.NewRecorder()
+	handlers.respondToRequestError(recorder, request, errors.New("invalid character 'x'"))
+	checkProblem(test, recorder, http.StatusBadRequest)
+}
+
+// AC-12: the server sets read-header, read and idle timeouts.
+func TestNewSetsReadAndIdleTimeouts(test *testing.T) {
+	server := New(slog.New(slog.DiscardHandler), fixtureUI, fixtureBoundAddress)
+	if server.ReadHeaderTimeout <= 0 || server.ReadTimeout <= 0 || server.IdleTimeout <= 0 {
+		test.Errorf("ReadHeaderTimeout %v, ReadTimeout %v, IdleTimeout %v, want all set",
+			server.ReadHeaderTimeout, server.ReadTimeout, server.IdleTimeout)
+	}
+}
+
+// AC-4: each request logs one line with method, path, status and duration
+// as structured fields, never formatted into the message.
+func TestEachRequestLogsOneStructuredLine(test *testing.T) {
+	_, logs := serve(operations{}, newRequest(http.MethodGet, "/api/v1/nothing-here", nil))
+
+	lines := strings.Split(strings.TrimSpace(logs), "\n")
+	if len(lines) != 1 {
+		test.Fatalf("%d log lines, want 1:\n%s", len(lines), logs)
+	}
+	var entry map[string]any
+	if decodeError := json.Unmarshal([]byte(lines[0]), &entry); decodeError != nil {
+		test.Fatalf("log line isn't JSON: %v", decodeError)
+	}
+	if entry["method"] != "GET" || entry["path"] != "/api/v1/nothing-here" || entry["status"] != float64(http.StatusNotFound) {
+		test.Errorf("log entry %v, want method GET, path /api/v1/nothing-here, status 404", entry)
+	}
+	if _, hasDuration := entry["duration"].(float64); !hasDuration {
+		test.Errorf("log entry %v has no numeric duration", entry)
+	}
+	if message, _ := entry["msg"].(string); strings.Contains(message, "/api/") {
+		test.Errorf("message %q contains the path", message)
+	}
+}
+
+// AC-13: the SPA is served with index.html as the fallback, hashed assets
+// cached forever and everything else revalidated.
+func TestUIServing(test *testing.T) {
+	cases := []struct {
+		path, wantBody, wantCache string
+	}{
+		{"/", fixtureIndex, "no-cache"},
+		{"/hosts/42/overview", fixtureIndex, "no-cache"},
+		{"/assets/", fixtureIndex, "no-cache"},
+		{"/assets/missing-file.js", fixtureIndex, "no-cache"},
+		{"/assets/index-abc123.js", "console.log('fixture')", "public, max-age=31536000, immutable"},
+		{"/favicon.ico", "fixture icon", "no-cache"},
+	}
+	for _, testCase := range cases {
+		test.Run(testCase.path, func(test *testing.T) {
+			response, _ := serve(operations{}, newRequest(http.MethodGet, testCase.path, nil))
+			if body := response.Body.String(); response.Code != http.StatusOK || body != testCase.wantBody {
+				test.Errorf("status %d, body %q, want 200 %q", response.Code, body, testCase.wantBody)
+			}
+			if cache := response.Header().Get("Cache-Control"); cache != testCase.wantCache {
+				test.Errorf("Cache-Control %q, want %q", cache, testCase.wantCache)
+			}
+		})
+	}
+}
+
+// AC-13: the UI accepts only GET and HEAD.
+func TestUIRefusesOtherMethods(test *testing.T) {
+	response, _ := serve(operations{}, newRequest(http.MethodPost, "/", nil))
+	checkProblem(test, response, http.StatusMethodNotAllowed)
+	if allow := response.Header().Get("Allow"); allow != "GET, HEAD" {
+		test.Errorf("Allow %q, want \"GET, HEAD\"", allow)
+	}
+}
+
+// AC-14: every response, API and UI, success and error, carries the
+// security headers.
+func TestEveryResponseCarriesSecurityHeaders(test *testing.T) {
+	requests := []*http.Request{
+		newRequest(http.MethodGet, "/api/v1/version", nil),
+		newRequest(http.MethodGet, "/api/v1/nothing-here", nil),
+		newRequest(http.MethodPost, "/api/v1/version", nil),
+		newRequest(http.MethodPost, "/api/v1/version", bytes.NewReader(make([]byte, maxRequestBodyBytes+1))),
+		newRequest(http.MethodGet, "/", nil),
+		newRequest(http.MethodGet, "/assets/index-abc123.js", nil),
+		newRequest(http.MethodPut, "/", nil),
+	}
+	for _, request := range requests {
+		test.Run(fmt.Sprintf("%s %s", request.Method, request.URL.Path), func(test *testing.T) {
+			response, _ := serve(operations{}, request)
+			policy := response.Header().Get("Content-Security-Policy")
+			if !strings.HasPrefix(policy, "default-src 'self';") || !strings.Contains(policy, "frame-ancestors 'none'") {
+				test.Errorf("Content-Security-Policy %q, want default-src 'self' and frame-ancestors 'none'", policy)
+			}
+			if nosniff := response.Header().Get("X-Content-Type-Options"); nosniff != "nosniff" {
+				test.Errorf("X-Content-Type-Options %q, want nosniff", nosniff)
+			}
+			if referrer := response.Header().Get("Referrer-Policy"); referrer != "no-referrer" {
+				test.Errorf("Referrer-Policy %q, want no-referrer", referrer)
+			}
+		})
+	}
+}

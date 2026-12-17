@@ -1,0 +1,7 @@
+# Go server generation for api/openapi.yaml. Run through task generate, which
+# passes the output path (a config output: would override -o).
+package: httpserver
+generate:
+  models: true
+  std-http-server: true
+  strict-server: true

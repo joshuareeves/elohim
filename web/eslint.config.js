@@ -5,7 +5,8 @@ import pluginVue from "eslint-plugin-vue";
 // Rules mirror docs/standards/quality.md. Prettier owns formatting; the rules
 // re-enabled after skipFormatting are the owner's deliberate choices.
 export default defineConfigWithVueTs(
-  { ignores: ["dist/**", "coverage/**"] },
+  // openapi.gen.ts is generated from api/openapi.yaml (task generate).
+  { ignores: ["dist/**", "coverage/**", "src/api/openapi.gen.ts"] },
   pluginVue.configs["flat/recommended"],
   vueTsConfigs.strictTypeChecked,
   skipFormatting,
