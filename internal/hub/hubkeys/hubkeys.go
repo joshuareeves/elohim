@@ -21,6 +21,7 @@ import (
 
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/vault"
+	"elohim/internal/shared/agentprotocol"
 )
 
 // creationAlgorithm is the algorithm of newly created keys. Existing keys are
@@ -63,8 +64,7 @@ type Identity struct {
 	Algorithm vault.KeyAlgorithm
 	// PublicKey is the DER-encoded SubjectPublicKeyInfo.
 	PublicKey []byte
-	// Pin is "sha256:" and the lowercase hex SHA-256 of PublicKey: what
-	// agents pin.
+	// Pin is agentprotocol.HubPin of PublicKey: what agents pin.
 	Pin       string
 	CreatedAt time.Time
 	// Signer signs with the identity's private key, which stays in the
@@ -207,7 +207,7 @@ func LoadOrCreateIdentity(ctx context.Context, mainDatabase *sql.DB, keyVault *v
 		return nil, fmt.Errorf("loading the hub identity %s: %w", id, matchError)
 	}
 	// Agents pin this value, so it's derived again rather than trusted.
-	if subtle.ConstantTimeCompare([]byte(pin), []byte(fingerprintText(publicKey))) != 1 {
+	if subtle.ConstantTimeCompare([]byte(pin), []byte(agentprotocol.HubPin(publicKey))) != 1 {
 		return nil, fmt.Errorf("loading the hub identity %s: the recorded pin %q isn't its public key's", id, pin)
 	}
 	created, timeError := time.Parse(timeLayout, createdAt)
@@ -230,7 +230,7 @@ func createIdentity(ctx context.Context, mainDatabase *sql.DB, keyVault *vault.V
 		}
 		createdAt := time.Now().UTC()
 		identity = &Identity{
-			ID: signer.ID(), Algorithm: signer.Algorithm(), PublicKey: publicKey, Pin: fingerprintText(publicKey), CreatedAt: createdAt, Signer: signer,
+			ID: signer.ID(), Algorithm: signer.Algorithm(), PublicKey: publicKey, Pin: agentprotocol.HubPin(publicKey), CreatedAt: createdAt, Signer: signer,
 		}
 		_, insertError := transaction.ExecContext(ctx,
 			"INSERT INTO hub_identities (id, algorithm, public_key, pin, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -293,8 +293,8 @@ func checkSignerMatches(signer vault.Signer, recordedPublicKey []byte) error {
 	return nil
 }
 
-// fingerprintText is the form of the CA fingerprint and the hub pin:
-// "sha256:" and the lowercase hex SHA-256 of data.
+// fingerprintText is the form of the CA fingerprint: "sha256:" and the
+// lowercase hex SHA-256 of data. The hub pin is agentprotocol.HubPin.
 func fingerprintText(data []byte) string {
 	digest := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(digest[:])

@@ -1,0 +1,214 @@
+package agent
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/big"
+	"net"
+	"sync/atomic"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+
+	"elohim/internal/shared/agentprotocol"
+	"elohim/internal/shared/version"
+)
+
+// handshakeTimeout is how long an admitted connection has to complete its
+// TLS handshake (and HTTP/2 preface) before the agent closes it, so idle
+// connections can't pile up.
+const handshakeTimeout = 10 * time.Second
+
+// shutdownGrace is how long Serve lets RPCs in flight finish once it's told
+// to stop, before it closes their connections.
+const shutdownGrace = 5 * time.Second
+
+// pendingCertificateLifetime is how long the self-signed certificate a
+// pending agent presents is valid, from the agent's start. X.509 requires a
+// validity period, but nothing checks this one: the hub compares
+// only the certificate's key with the certificate signing request's. It
+// matches an agent certificate's lifetime.
+const pendingCertificateLifetime = 30 * 24 * time.Hour
+
+var (
+	errNoHubCertificate = errors.New("the peer presented no certificate")
+	errHubKeyNotPinned  = errors.New("the peer's key isn't the pinned hub key")
+)
+
+// Server is the agent's listener for the hub: a gRPC server for the Agent
+// service that completes a TLS handshake only with a peer holding the
+// pinned hub key. Make one with NewServer and call Serve once.
+type Server struct {
+	grpcServer *grpc.Server
+	limiter    *RateLimiter
+	logger     *slog.Logger
+	// presented is the certificate the agent presents, read at every
+	// handshake, so a renewal takes effect on the next connection without a
+	// restart.
+	presented atomic.Pointer[tls.Certificate]
+}
+
+// NewServer returns the agent's server for state, as loaded at start by
+// LoadState. A pending agent presents a self-signed certificate for its
+// key, built here; an enrolled one its certificate, whatever its validity
+// period: an expired certificate is still presented, because the hub
+// accepts it to renew.
+//
+// limiter decides which connection attempts are admitted before the TLS
+// handshake; pass NewRateLimiter(time.Now) outside tests.
+func NewServer(state State, limiter *RateLimiter, logger *slog.Logger) (*Server, error) {
+	return newServer(state, limiter, logger, handshakeTimeout)
+}
+
+// newServer is NewServer with the handshake deadline and further gRPC
+// server options chosen by the caller, for tests.
+func newServer(
+	state State, limiter *RateLimiter, logger *slog.Logger, handshakeDeadline time.Duration, additionalOptions ...grpc.ServerOption,
+) (*Server, error) {
+	certificate, certificateError := presentedCertificate(state, time.Now())
+	if certificateError != nil {
+		return nil, certificateError
+	}
+	server := &Server{limiter: limiter, logger: logger}
+	server.presented.Store(certificate)
+
+	tlsConfig, configError := agentprotocol.AgentTLSConfig(
+		func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return server.presented.Load(), nil },
+		verifyHubPin(state.HubPin),
+	)
+	if configError != nil {
+		return nil, fmt.Errorf("configuring TLS: %w", configError)
+	}
+	serverOptions := append(agentprotocol.AgentServerOptions(),
+		grpc.Creds(credentials.NewTLS(tlsConfig)),
+		grpc.ConnectionTimeout(handshakeDeadline),
+	)
+	server.grpcServer = grpc.NewServer(append(serverOptions, additionalOptions...)...)
+	// Unimplemented until the enrollment, connection and renewal tasks add
+	// the handlers: every RPC answers codes.Unimplemented.
+	agentprotocol.RegisterAgentServer(server.grpcServer, agentprotocol.UnimplementedAgentServer{})
+	return server, nil
+}
+
+// presentedCertificate returns what the agent presents in a handshake for
+// state: its certificate when enrolled, and otherwise a self-signed one for
+// its key, valid from now, which exists only in memory.
+func presentedCertificate(state State, now time.Time) (*tls.Certificate, error) {
+	if state.Enrolled() {
+		return &tls.Certificate{
+			Certificate: [][]byte{state.Certificate.Raw}, PrivateKey: state.PrivateKey, Leaf: state.Certificate,
+		}, nil
+	}
+	serialNumber, serialError := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if serialError != nil {
+		return nil, fmt.Errorf("creating the pending certificate's serial number: %w", serialError)
+	}
+	template := &x509.Certificate{
+		SerialNumber: serialNumber,
+		Subject:      pkix.Name{CommonName: "Elohim agent, enrollment pending"},
+		NotBefore:    now,
+		NotAfter:     now.Add(pendingCertificateLifetime),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	encodedCertificate, createError := x509.CreateCertificate(rand.Reader, template, template, state.PrivateKey.Public(), state.PrivateKey)
+	if createError != nil {
+		return nil, fmt.Errorf("creating the pending certificate: %w", createError)
+	}
+	return &tls.Certificate{Certificate: [][]byte{encodedCertificate}, PrivateKey: state.PrivateKey}, nil
+}
+
+// verifyHubPin returns the agent's check of which key its peer claims: the
+// key of the peer's leaf certificate must be the one hubPin names. Any
+// other certificate the peer sent is ignored, so a chain that merely
+// contains the hub's certificate doesn't pass. Nothing else about the
+// certificate matters: not its names, its validity period or its signature.
+//
+// The check only accepts or refuses, with no side effect: in TLS 1.3 it
+// runs before the peer has proven it holds the leaf's key. crypto/tls
+// checks that proof after it returns, and fails the handshake of a peer
+// that presents the hub's certificate without the hub's key.
+func verifyHubPin(hubPin string) func(tls.ConnectionState) error {
+	return func(connection tls.ConnectionState) error {
+		if len(connection.PeerCertificates) == 0 {
+			return errNoHubCertificate
+		}
+		peerPin := agentprotocol.HubPin(connection.PeerCertificates[0].RawSubjectPublicKeyInfo)
+		if subtle.ConstantTimeCompare([]byte(peerPin), []byte(hubPin)) != 1 {
+			return errHubKeyNotPinned
+		}
+		return nil
+	}
+}
+
+// Serve accepts the hub's connections on listener until ctx is cancelled,
+// then lets RPCs in flight finish for up to 5 seconds and returns nil, also
+// when ctx was cancelled before it was called. It closes listener before
+// returning. Connection attempts over the rate
+// limits are closed before the TLS handshake, and a connection that hasn't
+// completed its handshake within 10 seconds is closed. Call it once.
+func (server *Server) Serve(ctx context.Context, listener net.Listener) error {
+	served := make(chan error, 1)
+	go func() {
+		served <- server.grpcServer.Serve(&limitingListener{Listener: listener, limiter: server.limiter, logger: server.logger})
+	}()
+	select {
+	case serveError := <-served:
+		return fmt.Errorf("serving the hub's connections: %w", serveError)
+	case <-ctx.Done():
+	}
+
+	gracefullyStopped := make(chan struct{})
+	go func() {
+		server.grpcServer.GracefulStop()
+		close(gracefullyStopped)
+	}()
+	graceTimer := time.NewTimer(shutdownGrace)
+	defer graceTimer.Stop()
+	select {
+	case <-gracefullyStopped:
+	case <-graceTimer.C:
+		// Stop makes the pending GracefulStop return too.
+		server.grpcServer.Stop()
+		<-gracefullyStopped
+	}
+	// grpc.ErrServerStopped is how grpc's Serve answers when ctx was
+	// cancelled before it began: a clean stop like any other.
+	if serveError := <-served; serveError != nil && !errors.Is(serveError, grpc.ErrServerStopped) {
+		return fmt.Errorf("serving the hub's connections: %w", serveError)
+	}
+	return nil
+}
+
+// Run is the run command: it loads the agent's state from the state
+// folder, listens on config.ListenAddress and serves the hub until ctx is
+// cancelled.
+//
+// It returns an error wrapping ErrNoState when the folder holds no
+// enrollment, and one wrapping ErrInvalidState when what it holds is
+// neither a pending enrollment nor a certificate.
+func Run(ctx context.Context, config RunConfig, logger *slog.Logger) error {
+	state, loadError := LoadState(config.StateDirectory)
+	if loadError != nil {
+		return loadError
+	}
+	server, serverError := NewServer(state, NewRateLimiter(time.Now), logger)
+	if serverError != nil {
+		return serverError
+	}
+	listener, listenError := (&net.ListenConfig{}).Listen(ctx, "tcp", config.ListenAddress)
+	if listenError != nil {
+		return fmt.Errorf("listening on %s: %w", config.ListenAddress, listenError)
+	}
+	logger.Info("agent listening for the hub",
+		"address", listener.Addr().String(), "version", version.String(), "enrolled", state.Enrolled(), "hubPin", state.HubPin)
+	return server.Serve(ctx, listener)
+}

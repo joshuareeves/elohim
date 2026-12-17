@@ -1,0 +1,267 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"errors"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// runMainVariable makes the test binary run the agent's main instead of the
+// tests, so the tests can start the real agent process and signal it.
+const runMainVariable = "ELOHIM_AGENT_TEST_RUN_MAIN"
+
+const testPin = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+func TestMain(testMain *testing.M) {
+	if os.Getenv(runMainVariable) == "1" {
+		// The test binary's own flags aren't the agent's: the command line
+		// comes from a variable.
+		os.Args = append([]string{"elohim-agent"}, strings.Fields(os.Getenv("ELOHIM_AGENT_TEST_ARGUMENTS"))...)
+		main()
+		return
+	}
+	os.Exit(testMain.Run())
+}
+
+// testToken returns a token's text that no real hub issued: a fixed pattern
+// rather than a secret.
+func testToken() string {
+	return hex.EncodeToString(bytes.Repeat([]byte{0xa5, 0x3c}, 16))
+}
+
+type commandResult struct {
+	exitCode       int
+	standardOutput string
+	standardError  string
+}
+
+// runCommand runs the agent's command line in-process with variables as its
+// environment.
+func runCommand(variables map[string]string, arguments ...string) commandResult {
+	standardOutput := &bytes.Buffer{}
+	standardError := &bytes.Buffer{}
+	exitCode := run(context.Background(), arguments, func(name string) string { return variables[name] }, standardOutput, standardError)
+	return commandResult{exitCode: exitCode, standardOutput: standardOutput.String(), standardError: standardError.String()}
+}
+
+// AC-8, AC-9 (settled: settings): a bare or unknown command prints usage
+// and exits non-zero, without doing anything.
+func TestBareOrUnknownCommandPrintsUsage(test *testing.T) {
+	for _, arguments := range [][]string{nil, {"start"}, {"--state-dir", "state"}, {"-help"}} {
+		result := runCommand(nil, arguments...)
+		if result.exitCode == 0 {
+			test.Errorf("%v: exit code 0, want non-zero", arguments)
+		}
+		if !strings.Contains(result.standardError, "elohim-agent enroll") || !strings.Contains(result.standardError, "elohim-agent run") {
+			test.Errorf("%v: standard error %q, want the usage of both commands", arguments, result.standardError)
+		}
+		if result.standardOutput != "" {
+			test.Errorf("%v: standard output %q, want nothing", arguments, result.standardOutput)
+		}
+	}
+}
+
+// AC-8: "elohim-agent enroll" stores the enrollment in the state folder
+// with mode 0600, taking the token from the flag or from
+// ELOHIM_AGENT_TOKEN, and logs JSON to standard output without the token.
+func TestEnrollCommandStoresTheEnrollment(test *testing.T) {
+	cases := map[string]struct {
+		variables func(stateDirectory string) map[string]string
+		arguments func(stateDirectory string) []string
+	}{
+		"flags": {
+			variables: func(string) map[string]string { return nil },
+			arguments: func(stateDirectory string) []string {
+				return []string{"enroll", "--state-dir", stateDirectory, "--hub-pin", testPin, "--token", testToken()}
+			},
+		},
+		"variables": {
+			variables: func(stateDirectory string) map[string]string {
+				return map[string]string{"ELOHIM_AGENT_STATE_DIR": stateDirectory, "ELOHIM_AGENT_HUB_PIN": testPin, "ELOHIM_AGENT_TOKEN": testToken()}
+			},
+			arguments: func(string) []string { return []string{"enroll"} },
+		},
+	}
+	for name, testCase := range cases {
+		test.Run(name, func(test *testing.T) {
+			stateDirectory := filepath.Join(test.TempDir(), "state")
+			result := runCommand(testCase.variables(stateDirectory), testCase.arguments(stateDirectory)...)
+			if result.exitCode != 0 {
+				test.Fatalf("exit code %d; standard output %s, standard error %s", result.exitCode, result.standardOutput, result.standardError)
+			}
+			entries, listError := os.ReadDir(stateDirectory)
+			if listError != nil {
+				test.Fatal(listError)
+			}
+			if len(entries) != 1 {
+				test.Fatalf("the state folder holds %v, want one state file", entries)
+			}
+			details, inspectError := entries[0].Info()
+			if inspectError != nil {
+				test.Fatal(inspectError)
+			}
+			if details.Mode().Perm() != 0o600 {
+				test.Errorf("the state file has mode %04o, want 0600", details.Mode().Perm())
+			}
+			if !strings.Contains(result.standardOutput, `"msg":"enrollment stored`) || !strings.Contains(result.standardOutput, `"level":"INFO"`) {
+				test.Errorf("standard output %q, want a JSON log line about the stored enrollment", result.standardOutput)
+			}
+			if strings.Contains(result.standardOutput+result.standardError, testToken()) {
+				test.Error("the output contains the token")
+			}
+		})
+	}
+}
+
+// AC-8: "elohim-agent enroll" with an invalid pin or token exits non-zero,
+// stores nothing and never repeats the token.
+func TestEnrollCommandRefusesInvalidFormats(test *testing.T) {
+	invalidToken := strings.ToUpper(testToken())
+	cases := map[string][]string{
+		"invalid pin":   {"--hub-pin", "sha256:abc", "--token", testToken()},
+		"invalid token": {"--hub-pin", testPin, "--token", invalidToken},
+	}
+	for name, settings := range cases {
+		test.Run(name, func(test *testing.T) {
+			stateDirectory := filepath.Join(test.TempDir(), "state")
+			result := runCommand(nil, append([]string{"enroll", "--state-dir", stateDirectory}, settings...)...)
+			if result.exitCode == 0 {
+				test.Error("exit code 0, want non-zero")
+			}
+			if _, inspectError := os.Stat(stateDirectory); !errors.Is(inspectError, os.ErrNotExist) {
+				test.Errorf("the state folder was created (stat error: %v)", inspectError)
+			}
+			output := result.standardOutput + result.standardError
+			if strings.Contains(output, invalidToken) || strings.Contains(output, testToken()) {
+				test.Errorf("the output contains the token: %s", output)
+			}
+			if !strings.Contains(result.standardOutput, `"msg":"invalid configuration"`) {
+				test.Errorf("standard output %q, want an error log line", result.standardOutput)
+			}
+		})
+	}
+}
+
+// AC-9: "elohim-agent run" exits with an error if the state folder holds
+// neither a certificate nor a pending enrollment.
+func TestRunCommandFailsWithoutAnEnrollment(test *testing.T) {
+	result := runCommand(nil, "run", "--state-dir", test.TempDir(), "--listen", "127.0.0.1:0")
+	if result.exitCode == 0 {
+		test.Error("exit code 0, want non-zero")
+	}
+	if !strings.Contains(result.standardOutput, "no enrollment found") || !strings.Contains(result.standardOutput, `"level":"ERROR"`) {
+		test.Errorf("standard output %q, want an error log line saying there is no enrollment", result.standardOutput)
+	}
+}
+
+// freeLoopbackAddress finds a port that's free right now, for a child
+// process that must be told its port up front.
+func freeLoopbackAddress(test *testing.T) string {
+	test.Helper()
+	listener, listenError := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if listenError != nil {
+		test.Fatal(listenError)
+	}
+	address := listener.Addr().String()
+	if closeError := listener.Close(); closeError != nil {
+		test.Fatal(closeError)
+	}
+	return address
+}
+
+// AC-9: the real agent process, enrolled through "elohim-agent enroll",
+// listens on ELOHIM_AGENT_LISTEN and, on SIGTERM or SIGINT, stops and exits
+// 0.
+func TestRunCommandListensAndStopsOnSignals(test *testing.T) {
+	executable, executableError := os.Executable()
+	if executableError != nil {
+		test.Fatal(executableError)
+	}
+	for _, stopSignal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
+		test.Run(stopSignal.String(), func(test *testing.T) {
+			stateDirectory := filepath.Join(test.TempDir(), "state")
+			enrolled := runCommand(nil, "enroll", "--state-dir", stateDirectory, "--hub-pin", testPin, "--token", testToken())
+			if enrolled.exitCode != 0 {
+				test.Fatalf("enroll: exit code %d: %s", enrolled.exitCode, enrolled.standardOutput)
+			}
+			address := freeLoopbackAddress(test)
+
+			//nolint:gosec // G204: the "variable" is this test binary, re-run as the agent (see TestMain).
+			command := exec.CommandContext(context.Background(), executable)
+			command.Env = []string{
+				runMainVariable + "=1", "ELOHIM_AGENT_TEST_ARGUMENTS=run",
+				"ELOHIM_AGENT_STATE_DIR=" + stateDirectory, "ELOHIM_AGENT_LISTEN=" + address,
+			}
+			standardOutput := &bytes.Buffer{}
+			command.Stdout = standardOutput
+			if startError := command.Start(); startError != nil {
+				test.Fatal(startError)
+			}
+			exited := make(chan error, 1)
+			go func() { exited <- command.Wait() }()
+			stopped := false
+			test.Cleanup(func() {
+				if !stopped {
+					// The test has already failed; this only stops a leaked process.
+					killError := command.Process.Kill()
+					test.Logf("stopped the agent process left running (kill: %v, exit: %v)", killError, <-exited)
+				}
+			})
+
+			listening, processEnded := waitUntilListening(test, address, exited)
+			if !listening {
+				stopped = processEnded
+				test.Fatalf("the agent exited before listening, or didn't listen within 20s; standard output:\n%s", standardOutput)
+			}
+			if signalError := command.Process.Signal(stopSignal); signalError != nil {
+				test.Fatal(signalError)
+			}
+			select {
+			case waitError := <-exited:
+				stopped = true
+				if waitError != nil {
+					test.Errorf("the agent exited with %v, want exit code 0; standard output:\n%s", waitError, standardOutput)
+				}
+			case <-time.After(20 * time.Second):
+				test.Fatal("the agent didn't exit within 20s of the signal")
+			}
+			for _, message := range []string{`"msg":"agent listening for the hub"`, `"msg":"agent stopped"`} {
+				if !strings.Contains(standardOutput.String(), message) {
+					test.Errorf("no %s log line; standard output:\n%s", message, standardOutput)
+				}
+			}
+		})
+	}
+}
+
+// waitUntilListening reports whether something accepts TCP connections at
+// address within 20 seconds, and whether it gave up because the process
+// ended (its exit then having been read from exited).
+func waitUntilListening(test *testing.T, address string, exited <-chan error) (listening, processEnded bool) {
+	test.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		connection, dialError := (&net.Dialer{}).DialContext(context.Background(), "tcp", address)
+		if dialError == nil {
+			// Only the connect mattered; the agent may already have closed it.
+			_ = connection.Close()
+			return true, false
+		}
+		select {
+		case waitError := <-exited:
+			test.Logf("the agent exited before listening: %v", waitError)
+			return false, true
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	return false, false
+}

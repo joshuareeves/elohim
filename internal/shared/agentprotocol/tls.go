@@ -66,10 +66,15 @@ func HubTLSConfig(
 //
 // verifyHub is the only check of the hub's certificate: the hub's
 // certificate is self-signed, so there is no chain for Go to verify, and
-// the agent checks only the pinned key. verifyHub runs on every handshake,
-// after the hub proved it holds the certificate's key, and must return an
-// error unless ConnectionState.PeerCertificates[0] holds the pinned key; the
-// handshake then fails before any RPC. VerifiedChains is always empty.
+// the agent checks only the pinned key. verifyHub runs on every handshake
+// and must return an error unless ConnectionState.PeerCertificates[0] holds
+// the pinned key; the handshake then fails before any RPC. VerifiedChains
+// is always empty.
+//
+// verifyHub must only accept or refuse, with no side effect: on the server
+// side of TLS 1.3 it runs before the hub has proven it holds the
+// certificate's key. crypto/tls checks that proof after verifyHub returns,
+// and fails the handshake without it.
 //
 // Session resumption is off, so every connection runs a full handshake in
 // which the hub proves it holds its key.
