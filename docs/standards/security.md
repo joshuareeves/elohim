@@ -52,7 +52,7 @@
 
 - **Use vetted libraries only:** the Go standard library, `x/crypto`, `go-webauthn`, `lego`. No hand-rolled crypto, and no novel constructions.
 - **TLS 1.3 only on hub ↔ agent, with `X25519MLKEM768` required** (§9.6).
-- **No `InsecureSkipVerify`** outside tests.
+- **No `InsecureSkipVerify`** outside tests, with one exception: the shared hub → agent client configuration. Go's client check can't accept a pending agent's self-signed certificate, a certificate named by the machine-ID URI SAN, or an expired certificate presented only to renew. There it's always paired with a mandatory `VerifyConnection` that does the agent-certificate checks, and a test proves an unverified peer fails. No other code sets it.
 - **SSH:** agent forwarding is never enabled. Certificates are limited to the role's principals and a short lifetime.
 - **Algorithms aren't hardcoded where §9.6 requires agility** (CA algorithms).
 
