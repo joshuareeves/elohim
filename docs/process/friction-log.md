@@ -123,3 +123,10 @@ Review entries:
 - **Impact:** two fix rounds; merged with nothing carried.
 - **Triage:** spec (binding and capability model settled before the live client).
 - **Action:** none pending.
+
+### 2026-12-17: m1/ui-shell task 10d review
+- **Spec:** m1/ui-shell
+- **What happened:** full review: security 2 blocking / 4 warnings (dev proxy reopened DNS rebinding for the live socket; unbounded live series); spec 1 blocking (demo listed events as health items, against the guide) / 2 warnings / 2 questions; quality 1 blocking (names) / 5 warnings / 2 questions. Round 1's pruning fix over-reached (dropped non-live threshold series); all three reviewers caught it in verification. Rulings recorded in the spec's "Settled in review of task 10d".
+- **Impact:** two fix rounds; merged with nothing carried.
+- **Triage:** spec (the live client's hostile-data rules and the demo's gating weren't written down before the build).
+- **Action:** none pending. Noted for later specs: a records-over-time table layout (audit, alert history); half-open connection detection; the REST metrics path should apply the same label-name pattern (metrics-store).
