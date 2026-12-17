@@ -64,6 +64,7 @@ The hub ↔ agent connection: registering a machine, enrolling its agent, and ke
 
 - **Settled before building task d (AC 12–14)** *(2026-12-17)*:
   - **An interrupted enrollment needs a new token** (ruled by the owner): the token is consumed at signing, so if the certificate never reaches the agent, its next attempt presents a used token. Like a wrong token, that shows **token rejected** (AC 13) and the hub stops dialing until a new token is issued: one audit entry, not one per redial, and no retry path in the token check. Task d stores the rejection on the machine row, and a new token clears it.
+  - **AC 5's last clause is task d's** (ruled in review of task b): enrolling an already-enrolled machine with a reissued token replaces its certificate, tested there; "in any state" is tested for the enrolled states once they exist. Task d also extends the state function for used and rejected tokens.
 
 ## Acceptance criteria
 
