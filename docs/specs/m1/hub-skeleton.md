@@ -24,7 +24,7 @@ The hub process everything else in M1 builds on: configuration, logging, the dat
 ### Configuration
 
 1. The hub reads `ELOHIM_DATA_DIR`, `ELOHIM_LISTEN` (host:port) and `ELOHIM_LOG_LEVEL` (`debug`, `info`, `warn`, `error`; default `info`), with matching flags `--data-dir`, `--listen`, `--log-level`. A flag overrides its environment variable.
-2. `ELOHIM_DATA_DIR` is required. The hub creates the directory if it's missing. A missing data directory setting, an invalid log level or an unparsable listen address stops the hub with a non-zero exit and an error naming the setting.
+2. `ELOHIM_DATA_DIR` is required. The hub creates the directory if it's missing, with mode `0700`. An existing data directory that group or others can access stops the hub with an error naming the setting and the mode it needs; the hub never changes the mode of a directory it didn't create. A missing data directory setting, an invalid log level or an unparsable listen address stops the hub with a non-zero exit and an error naming the setting.
 3. With no `ELOHIM_LISTEN`, the hub listens on `127.0.0.1:8080`. Listening on a non-loopback address works, but logs a warning that the M1 hub has no authentication.
 
 ### Logging
@@ -42,8 +42,8 @@ The hub process everything else in M1 builds on: configuration, logging, the dat
 
 9. `GET /api/v1/version` returns `{"version": "<version>"}` using `internal/shared/version`. The endpoint is defined in `api/openapi.yaml`, served through the generated Go interface, and called from the UI through the generated TypeScript client.
 10. `task check` fails if the generated Go or TypeScript code differs from what `api/openapi.yaml` generates.
-11. Errors are RFC 9457 problem details: unknown `/api/` paths give 404, wrong methods 405, oversized bodies 413, and server errors 500 with a generic detail (no internal error text in the response; the error goes to the log).
-12. Request bodies are size-limited on every route (1 MiB unless an endpoint states otherwise). The server sets read-header and idle timeouts.
+11. Errors are RFC 9457 problem details: unknown `/api/` paths give 404, wrong methods 405, oversized bodies 413, and server errors 500 with a generic detail (no internal error text in the response; the error goes to the log). A panic in a handler is a server error: a 500 problem, with the panic and its stack logged.
+12. Request bodies are size-limited on every route (1 MiB unless an endpoint states otherwise). The server sets read-header, read and idle timeouts. A long-lived connection that takes over the socket (the WebSocket in `m1/ui-shell`) clears its own read deadline.
 
 ### UI serving
 
@@ -54,8 +54,14 @@ The hub process everything else in M1 builds on: configuration, logging, the dat
 
 ### Shutdown and build
 
-17. On SIGTERM or SIGINT the hub stops accepting connections, lets in-flight requests finish for up to 10 s, closes the database (WAL checkpointed, no `-wal` file left behind) and exits 0.
+17. On SIGTERM or SIGINT the hub stops accepting connections, lets in-flight requests finish for up to 10 s, closes the database (WAL checkpointed, no `-wal` file left behind) and exits 0. A signal during startup (opening the database, the snapshot, migrations) also exits 0, unless startup had already failed for another reason; a cancelled snapshot leaves no partial file.
 18. `task check` passes from a fresh clone (no prebuilt `web/dist`).
+
+### Added in review
+
+The loopback default is the mitigation for the unauthenticated API (Exception above), but a browser can still reach a loopback hub. Found in the first review round, 2026-12-17.
+
+19. When bound to a loopback address, the hub refuses with a 403 problem any request whose `Host` names something other than `localhost`, `127.0.0.1`, `::1` or the bound address, on any port (DNS rebinding). Cross-origin state-changing API requests are refused with a 403 problem (Go's `http.CrossOriginProtection`).
 
 ## Out of scope
 

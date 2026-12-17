@@ -46,3 +46,17 @@ Review entries:
 - **Triage:** review later
 - **Action:** when writing a milestone index, estimate each row's ACs. A row spanning agent and hub, or several platforms, or likely past 15 ACs, is split before drafting starts. Remaining M1 rows (module-sdk, dashboard) to be re-checked now.
 - **Outcome (2026-12-16):** dashboard became three specs (ui-shell 14 ACs, host-screens 13, settings-screens 11). Even per-row estimates ran low: settings-screens was estimated at 7 and came to 11, mostly from zones. Estimates made before the decisions are settled undercount; leave headroom below 15.
+
+### 2026-12-17: Semgrep's default ignore list skipped Go test files
+- **Spec:** m1/hub-skeleton
+- **What happened:** with no `.semgrepignore` in the repo, Semgrep applies its built-in ignore list, which skips test files. The project's naming rules (`err`, `ok`, `ctx`) never ran on `*_test.go`, so six `ctx :=` lines in tests passed `task check`. The quality reviewer caught them.
+- **Impact:** one blocking review finding the gate should have caught.
+- **Triage:** tooling
+- **Action:** a repo `.semgrepignore` replaces the default list, so test files are scanned (fixed on `m1/hub-skeleton`).
+
+### 2026-12-17: Review rounds for m1/hub-skeleton
+- **Spec:** m1/hub-skeleton
+- **What happened:** full review: security 0 blocking / 3 warnings; quality 4 blocking / 6 warnings / 1 question (`args` isn't on the abbreviation allowlist: the C# `Main` mention is an analogy, ruled not allowed); spec 2 blocking (test gaps for AC 3 and AC 7/8) / 4 warnings / 2 questions (a signal during startup now exits 0; the placeholder error state waits for ui-shell). The orchestrator added one finding from the developer's own report: a handler panic drops the connection instead of returning a 500 problem (AC 11).
+- **Impact:** a fix round.
+- **Triage:** review later
+- **Action:** rounds recorded here as they finish.
