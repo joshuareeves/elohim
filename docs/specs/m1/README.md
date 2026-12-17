@@ -7,7 +7,7 @@ The M1 scope is in [ARCHITECTURE.md §16](../../ARCHITECTURE.md#16-roadmap). How
 | # | Spec | Contents | Depends on | Status |
 |---|---|---|---|---|
 | 1 | [`m1/hub-skeleton`](hub-skeleton.md) | Hub process, config, logging, SQLite (WAL, foreign keys) + goose migrations, HTTP server from `api/openapi.yaml` (oapi-codegen, generated TS client), embedded SPA with CSP, graceful shutdown | — | Done |
-| 2 | [`m1/vault-pki`](vault-pki.md) | Master key file, per-secret data keys (AES-256-GCM), `SecretStore` and `Signer`, agent CA and hub identity key, algorithm recorded, `audit.db` with its first entries | 1 | In build |
+| 2 | [`m1/vault-pki`](vault-pki.md) | Master key file, per-secret data keys (AES-256-GCM), `SecretStore` and `Signer`, agent CA and hub identity key, algorithm recorded, `audit.db` with its first entries | 1 | Done |
 | 3 | [`m1/agent-enrollment`](agent-enrollment.md) | `api/proto`, listen-only agent pinned to the hub key, TLS 1.3 with `X25519MLKEM768` only, pre-auth rate limiting, machine registration API, one-time token → CSR → ~30-day cert, renewal, certificate-signing log entries, hub dialer with backoff and heartbeats (up/down) | 2 | Agreed |
 | 4 | [`m1/release-manifest`](release-manifest.md) | Minisign release manifest: CI signs it, the hub verifies and imports it and knows each agent artifact's SHA-256 and image digest; release key; rollback protection, import audited | 2 | Agreed |
 | 5 | [`m1/agent-update`](agent-update.md) | Hub-directed update: the hub sends the signed manifest, the agent pulls from the distribution point and checks the hash; native swap and restart, container helper | 3, 4 | Agreed |
