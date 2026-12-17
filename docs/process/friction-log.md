@@ -164,3 +164,10 @@ Review entries:
 - **Impact:** two fix rounds.
 - **Triage:** tooling (an `err`-prefixed local error name could be a Semgrep rule)
 - **Action:** raise at the spec review.
+
+### 2026-12-17: m1/agent-enrollment task b merged
+- **Spec:** m1/agent-enrollment
+- **What happened:** full review: security 0 blocking / 1 warning (hex-number hostnames) / 2 questions (no rate limit in M1, ruled; Zl/Zp in display names, refused); spec 0 / 2 warnings / 1 question (AC 5's certificate clause moved to task d); quality 1 blocking (ordered steps in a map) / 4 warnings. One verification round, all clean. The pre-build pass's 18 questions left no spec gap that cost a round.
+- **Impact:** one fix round.
+- **Triage:** review later
+- **Action:** pre-existing: `hubkeys.inTransaction` has no deferred rollback (startup only, so a panic ends the process); not fixed.
