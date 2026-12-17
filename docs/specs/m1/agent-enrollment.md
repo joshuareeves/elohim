@@ -31,7 +31,7 @@ The hub ↔ agent connection: registering a machine, enrolling its agent, and ke
   - **Connection report:** one `hardware_model` string composed by the agent. OS and architecture are strings holding GOOS and GOARCH values. Version, OS, architecture and hostname are required; the other fields may be empty (no DMI in some VMs, no `os-release` ID on Windows). Limits are shared constants beside the message: 256 bytes per string, 253 for the hostname, core count 1–4096. Task e builds the validation.
   - **Heartbeat** is a unary RPC with empty messages; the metrics spec adds fields. The version handshake service belongs to `m1/agent-update`.
 - **Settled before building task b (AC 4–7)** *(pre-build question pass, 2026-12-17)*:
-  - **Machine state is computed** in one function from stored facts (current certificate, token expiry and use, certificate expiry) plus the dialer's in-memory connection status. Nothing stale survives a crash. The OpenAPI enum is declared now: `awaitingEnrollment`, `tokenExpired`, `down`, `up`, `certificateRejected`, `certificateExpired`. Task b can only produce the first two. An enrolled machine that hasn't connected since the hub started is `down`. `state` is the connection state; `m1/host-screens` reshapes it later.
+  - **Machine state is computed** in one function from stored facts (current certificate, token expiry and use, certificate expiry) plus the dialer's in-memory connection status. Nothing stale survives a crash. The OpenAPI enum is declared now: `awaitingEnrollment`, `tokenExpired`, `tokenRejected`, `down`, `up`, `certificateRejected`, `certificateExpired`. Task b can only produce the first two. An enrolled machine that hasn't connected since the hub started is `down`. `state` is the connection state; `m1/host-screens` reshapes it later.
   - **Issuing a token changes only the token.** An enrolled machine keeps its certificate and connection until an enrollment with the new token succeeds. `tokenExpired` applies only to a machine with no current certificate. Token hash, expiry and use time are columns on the machine row, one token at a time. Reissue silently replaces a live token, as AC 5 says; the audit entry records whether an unused, unexpired token was replaced.
   - **Certificate rejected isn't stored:** the hub keeps dialing with backoff and judges each connection afresh.
   - **The agent's reported details** are one optional nested object in the list (AC 15's fields), stored in typed nullable columns, absent until task e fills them.
@@ -56,6 +56,9 @@ The hub ↔ agent connection: registering a machine, enrolling its agent, and ke
   - **The certificate is read per handshake** from in-memory state, so renewal needs no restart. The state folder is read at start only.
   - **Rate limiting:** a sliding log of admitted attempts only, with an injectable clock, wrapping the `net.Listener` so over-limit connections are closed in `Accept`. Counting only admitted attempts bounds the log at 60 entries. The source is the exact IP (unmapped, zone dropped). Limits are constants; the limiter is injectable so later in-process tests can make many connections. Closed attempts are logged as a summary at most once a minute. A connection that hasn't completed its handshake within 10 s is closed.
   - **Known limitation:** the overall limit lets any host that can reach the port keep the hub out (denial of monitoring, shown as down). The agent can't exempt the hub before the handshake.
+
+- **Settled before building task d (AC 12–14)** *(2026-12-17)*:
+  - **An interrupted enrollment needs a new token** (ruled by the owner): the token is consumed at signing, so if the certificate never reaches the agent, its next attempt presents a used token. Like a wrong token, that shows **token rejected** (AC 13) and the hub stops dialing until a new token is issued: one audit entry, not one per redial, and no retry path in the token check. Task d stores the rejection on the machine row, and a new token clears it.
 
 ## Acceptance criteria
 
@@ -82,7 +85,7 @@ The hub ↔ agent connection: registering a machine, enrolling its agent, and ke
 ### Enrollment
 
 12. The hub dials every registered machine. For a machine awaiting enrollment, the agent sends its token and a CSR. The hub checks that the token's hash matches this machine and that it's unused and unexpired, and that the CSR's key is the key the agent used in this connection. It then signs a 30-day certificate through the agent CA's `Signer`, with the machine ID as a URI SAN (`urn:elohim:machine:<id>`) and server-auth key usage. The token is consumed and can't be used again.
-13. A wrong, used or expired token, or a CSR for another key, gets no certificate and writes an audit entry. A machine whose token expired before enrollment shows **token expired**, and the hub stops dialing it until a new token is issued.
+13. A wrong, used or expired token, or a CSR for another key, gets no certificate and writes an audit entry. A machine whose token expired before enrollment shows **token expired**, and the hub stops dialing it until a new token is issued. A wrong or used token likewise shows **token rejected**, and the hub stops dialing until a new token is issued.
 14. Every later connection is mutual. The hub accepts the agent's certificate only if it chains to the agent CA, its URI SAN matches the machine being dialed, and it's the machine's current certificate (or the pending one, AC 19). Otherwise the machine shows **certificate rejected**, an audit entry is written and the connection is closed.
 
 ### Connection
