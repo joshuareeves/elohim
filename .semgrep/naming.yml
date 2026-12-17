@@ -49,3 +49,104 @@ rules:
       - pattern: ctx, $CANCEL := $VALUE
       - pattern: var ctx $TYPE
       - pattern: var ctx = $VALUE
+
+  - id: elohim-no-abbreviations
+    languages: [go]
+    severity: ERROR
+    paths:
+      exclude:
+        - "*.gen.go" # generated code follows its generator's naming
+    message: >-
+      '$NAME' contains an abbreviation (quality.md §1). Spell it out:
+      certificate not cert, request/response not req/resp, index not idx.
+      Allowed: id, ctx (passed-through parameter), config and the all-caps
+      initialisms (URL, HTTP, ...). To ban another word, add it to the list in
+      the regex below.
+    patterns:
+      - pattern-either:
+          - pattern: $NAME := $VALUE
+          - pattern: $NAME, $B := $VALUE
+          - pattern: $A, $NAME := $VALUE
+          - pattern: $NAME, $B, $C := $VALUE
+          - pattern: $A, $NAME, $C := $VALUE
+          - pattern: $A, $B, $NAME := $VALUE
+          - pattern: var $NAME $TYPE
+          - pattern: var $NAME = $VALUE
+          - pattern: var $NAME $TYPE = $VALUE
+          - pattern: const $NAME = $VALUE
+          - pattern: const $NAME $TYPE = $VALUE
+          - pattern: type $NAME $TYPE
+          - pattern: type $NAME = $TYPE
+          - pattern: |
+              for $NAME := range $X {
+                ...
+              }
+          - pattern: |
+              for $K, $NAME := range $X {
+                ...
+              }
+          - pattern: |
+              for $NAME, $V := range $X {
+                ...
+              }
+          - pattern: |
+              func $NAME(...) $RESULT {
+                ...
+              }
+          - pattern: |
+              func $NAME(...) {
+                ...
+              }
+          - pattern: |
+              func ($RECEIVER $RTYPE) $NAME(...) $RESULT {
+                ...
+              }
+          - pattern: |
+              func ($RECEIVER $RTYPE) $NAME(...) {
+                ...
+              }
+          - pattern: |
+              func $F(..., $NAME $TYPE, ...) $RESULT {
+                ...
+              }
+          - pattern: |
+              func $F(..., $NAME $TYPE, ...) {
+                ...
+              }
+          - pattern: |
+              func ($RECEIVER $RTYPE) $F(..., $NAME $TYPE, ...) $RESULT {
+                ...
+              }
+          - pattern: |
+              func ($RECEIVER $RTYPE) $F(..., $NAME $TYPE, ...) {
+                ...
+              }
+          - pattern: |
+              func(..., $NAME $TYPE, ...) $RESULT {
+                ...
+              }
+          - pattern: |
+              func(..., $NAME $TYPE, ...) {
+                ...
+              }
+          - pattern: |
+              type $T struct {
+                ...
+                $NAME $FIELDTYPE
+                ...
+              }
+      - pattern-not: |
+          func init() {
+            ...
+          }
+      - metavariable-regex:
+          metavariable: $NAME
+          # Matches names with a banned word as a camelCase word: the whole name,
+          # a lower-case first word (args, argsFor) or a
+          # capitalized word followed by an upper-case letter, digit or the end
+          # (parsedArgs, ArgsFor). So Argument, information, status, request
+          # do not match. EXTEND THE LIST BELOW (lower case, alternatives with |).
+          # Structure: skip to a word start (name start or an upper-case letter
+          # whose next char is lower case, which keeps RESTful and DB out), then
+          # a banned word (case-insensitive only for the word), then a boundary.
+          regex: '^.*?(?:^|(?=[A-Z]))(?=[A-Za-z][a-z])(?i:(?:args|arg|info|stat|chmod|chown|mkdir|getenv|stdout|stderr|stdin|cfg|conf|req|resp|res|tmp|temp|idx|buf|msg|pkg|dir|dst|src|num|cnt|val|str|fn|cb|ptr|obj|elem|env|addr|conn|db|tx|cert|priv|pub|der|pem|dist|impl|util|init))(?:[A-Z0-9]|$)'
