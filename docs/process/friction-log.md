@@ -107,7 +107,7 @@ Review entries:
 - **What happened:** after 3 verification rounds, spec and quality both raised the same warning: `web/scripts/colorLiterals.ts` exempts the guide's palette names (aqua, violet, pink, teal, orchid, magenta, lavender are also CSS colors) in every quoted value, so `.attr("fill", "teal")` or `:style="{ color: 'pink' }"` passes and draws the CSS color, not the token. Also `.style("filter", "drop-shadow(… red)")` is no longer caught in quoted form. Late user decisions (blue, validation red, Warning load errors) each added a round.
 - **Impact:** merged at the round limit; the gap matters once the chart draws identity colors.
 - **Triage:** carried to the next task
-- **Action:** spec 10 task c (renderer, panels, chart; AC 8, 10, 11) fixes it first: exempt palette names only for data keys like `chipColor`; keep `color`/`fill`/`stroke`/`background*`/`border*`/`outline*` keys and the `.attr`/`.style` comma form strict; restore `filter` in quoted values; tests both ways.
+- **Action (done in task 10c, 2026-12-17):** spec 10 task c (renderer, panels, chart; AC 8, 10, 11) fixed it first: exempt palette names only for data keys like `chipColor`; keep `color`/`fill`/`stroke`/`background*`/`border*`/`outline*` keys and the `.attr`/`.style` comma form strict; restore `filter` in quoted values; tests both ways.
 - **Resolved (2026-12-17):** the user approved adding `CSP`, `SQL`, `WAL`, `SHA`, `GCM`, `PKI` to the initialism allowlist in quality.md §1. The list stays closed; further initialisms are added by name.
 
 ### 2026-12-17: m1/ui-shell task 10b full review
@@ -116,3 +116,10 @@ Review entries:
 - **Impact:** a fix round with schema changes, before 10c builds on the contract.
 - **Triage:** process (the orchestrator re-reads the reviewer-input rule before dispatching); spec (binding model settled).
 - **Action:** verification rounds get only the diff, rulings and findings. Initialisms `CPU`, `UI`, `TCP` raised with the user.
+
+### 2026-12-17: m1/ui-shell task 10c review
+- **Spec:** m1/ui-shell (touches m1/module-sdk)
+- **What happened:** full review: security 0 blocking / 5 warnings / 2 questions; spec 5 blocking / 5 warnings / 3 questions; quality 6 blocking / 5 warnings / 2 questions. Both security and spec independently found that capabilities could run on page load, and in round 1 both found that the new render-error Retry could run an action capability with empty input. Spec gaps ruled and recorded: read-only capabilities as data, a one-shot form panel in M1, host identity colors at component level, three parts at most, stale data kept. Standard updates approved by the user: `OS`; `x`/`y` for coordinates; initialisms all caps in Go, camel case in TypeScript.
+- **Impact:** two fix rounds; merged with nothing carried.
+- **Triage:** spec (binding and capability model settled before the live client).
+- **Action:** none pending.
