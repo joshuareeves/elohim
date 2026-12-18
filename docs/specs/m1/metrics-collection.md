@@ -43,6 +43,37 @@ Core host metrics on the agent side: the core collector on Linux and Windows (in
   - **Why memory:** the buffer covers hub downtime, which doesn't restart agents. It's lost only if the agent restarts while the hub is down (a host reboot during an outage). Agent updates happen while the hub is up, with the buffer empty. Disk would add a file format, corruption handling and permissions, and SD-card writes on Pis.
   - **Backfill:** on reconnect the agent sends live samples at once and the buffered ones alongside, oldest first.
 - **Amended after agreement (2026-12-16):** series gained a namespace (`m1/module-sdk`): ACs 1, 2 and 9 changed, and the core series are in `core`.
+- **Tasks** *(2026-12-18)*: a = the contract and clock offset (ACs 1–3), b = buffer and streaming (ACs 10–12), c = the Linux collector (ACs 4–7, 9), d = the Windows collector (AC 8). a first, then b and c in parallel, then d.
+- **Settled before building task a (AC 1–3)** *(pre-build question pass, 2026-12-18)*:
+  - **Message cap:** 1 MiB for a batch, its own shared constant; every other message keeps 64 KiB. The agent's send cap rises to it (gRPC has no per-method cap on a server), its receive cap doesn't, and on the hub only `StreamMetrics` gets the larger receive limit. Equal caps on both sides make an oversized batch fail on the agent, where it can be split, instead of killing the stream at the hub and being resent forever.
+  - **Samples are flat:** each carries its namespace, name, labels (a protobuf map, so there are no duplicate names and no order), timestamp and value.
+  - **Batch numbers count from 1 on each stream.** They never identify a batch across streams; only (series, timestamp) does. A resent batch gets a new number.
+  - **One acknowledgement per batch,** with its number and a result: accepted or rejected. Accepted also covers a batch some of whose samples the hub dropped. It carries no reason: the hub logs and counts, and the agent can't act on one.
+  - **Rejection depends only on the batch's content,** so a resend gets the same answer: the patterns, lengths, label count and values, non-finite values, and the sample count (1 to 2,000; an empty batch is rejected). The 500-series limit, the clock window and duplicates drop single samples instead ([m1/metrics-store](metrics-store.md) ACs 4 and 5).
+  - **A hub that can't store a batch doesn't acknowledge it and ends the stream;** the agent sends it again on the next one. There is no "retry" result.
+  - **The newest stream wins:** when the hub opens a second one, the agent ends the first and treats its unacknowledged batches as unsent. After a dead connection the agent may not have noticed the first one end.
+  - **The 500-series limit counts series per collection on the agent, and series with stored samples on the hub.** Where series come and go, the hub can reach it first; that matters once containers are series (M4).
+  - **Label values** are 1 to 256 bytes and use the shared text predicate (`IsForbiddenTextCharacter`), as everything shown to a user does.
+  - **The sample check is one shared function** beside the limits, returning a fixed reason, never the value. Both sides call it, so they can't drift apart; a difference would cost whole batches.
+  - **Limits may only be loosened within `elohim.agent.v1`:** older agents keep to the older ones.
+  - **`StreamMetrics` joins the allowlists now,** on current-certificate connections only (never renewal-only), and the agent answers Unimplemented until task b. Task a's tests for AC 1 are the allowlists, and the cap (a typical 2,000-sample batch passes, one over the cap fails).
+  - **Clock offset:** the agent's time is Unix milliseconds, like sample timestamps. The offset is the agent's time minus the midpoint between the hub sending the heartbeat and receiving its answer, positive when the agent is ahead, from the latest answered heartbeat, not smoothed.
+    - **An agent time of 0, below 0 or past the year 9999 means not reported:** the offset is cleared and the heartbeat still counts as answered. Any other time is accepted, however wrong: a Pi without a battery clock starting in 1970 is what the flag is for.
+    - **It's stored with last seen,** in the same update, so a down machine keeps its last measured offset and flag, dated by its last seen.
+    - **API:** `clockOffsetMilliseconds`, absent until measured, and `clockSkewed`, computed by the hub: more than 30,000 ms either way, so exactly 30 s isn't flagged. Both fields, because a machine more than 60 s ahead has every sample dropped, which the flag alone can't show. Changes aren't logged or audited.
+  - **One agent clock,** injected: the one that answers heartbeats also stamps samples.
+- **Settled before building task b (AC 10–12)** *(pre-build question pass, 2026-12-18)*:
+  - **One collection is one batch,** split only if it would pass the message cap. The same samples stay together for dropping, resending and acknowledging, so a rejection costs one collection, not many.
+  - **One buffer:** every batch enters it, is sent if a stream is open, and leaves when acknowledged (accepted or rejected) or when a limit drops it. The 24-hour and 16 MiB limits always apply, also while a stream is open and to batches already sent. Collecting never waits for the stream.
+  - **Series are stored once and samples refer to them,** which is what makes 24 hours fit in 16 MiB at ~80 series. The 16 MiB counts an estimate with a fixed cost per sample and per series. A machine near the 500-series limit keeps about 8 hours.
+  - **Live before backfill:** one sender; a live batch goes out at once, and at most one backfill batch is unacknowledged at a time, so live batches never queue behind the backlog.
+  - **An acknowledgement for a number that isn't outstanding is ignored.** A result this agent doesn't know keeps the batch for the next stream and is logged once.
+  - **No acknowledgements on an open stream:** the agent does nothing. The hub owns the stream, and the limits bound the cost.
+  - **Age** is the agent's wall clock now against the sample's timestamp, judged when a batch is added and before each send, from the oldest batch on. Oldest first is the order batches were added, also after a clock step.
+  - **Logging:** one warning when dropping starts, with the reason; then a count at most once a minute; one line when it stops. Rejections the same way. Opening and closing a stream is logged at info, with the backlog at opening.
+  - **Stopping the agent ends an open stream at once,** so a stop doesn't wait out the shutdown grace. What the hub hasn't acknowledged by then is lost, also while a backlog is draining: accepted, as the buffer is in memory.
+  - **The seam with the collectors:** they hand the buffer one collection's samples as the generated message type, already checked, with their namespace and one timestamp. The buffer exists and fills before enrollment too.
+  - **AC 12's hub is a test client** with the real shared TLS configuration and dial options, against the real agent server. The hub that opens streams for real comes with [m1/metrics-store](metrics-store.md), which gets its own test of both (its AC 14). The cut leaves a received, unacknowledged batch, the case at-least-once delivery is for.
 
 ## Acceptance criteria
 

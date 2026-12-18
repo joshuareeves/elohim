@@ -21,6 +21,12 @@ Core host metrics on the hub side: strict ingest limits, `MetricsStore` on SQLit
 - **`MetricsStore` is an interface** (§8), SQLite in v1, so VictoriaMetrics can replace it later.
 
 - **Amended after agreement (2026-12-16):** series are keyed by namespace, name and labels (`m1/module-sdk`); the queries in ACs 11 and 12 take `namespace.name`.
+- **Amended after agreement (2026-12-18),** from `m1/metrics-collection`'s question pass:
+  - **AC 3 contradicted AC 5** on the 500-series limit: AC 3 now covers only what a batch's content decides, and AC 5 the series limit.
+  - **AC 14 is new:** without it, no AC ran the real hub against the real agent's stream.
+  - **Ending the stream is how the hub says "not stored":** a batch it can't store is left unacknowledged, never rejected.
+  - **Some drops are normal on a healthy machine:** repeats after each certificate renewal (batches in flight are sent again), and samples just over 24 hours old after a long outage. AC 7's reasons keep them apart, so `m1/host-screens` can leave them out of its "metrics dropped" warning.
+  - **AC 11's label filters** need a prefix, since a label may be called `from` or `name`.
 
 ## Downsampling spike
 
@@ -44,7 +50,7 @@ The first task of this spec, before any query code. Throwaway code, not merged; 
 ### Ingest
 
 2. For each machine that's up, the hub opens `StreamMetrics` after the version handshake (`m1/agent-update` AC 1). Samples are attributed to the machine from the connection's certificate, never from anything in a batch.
-3. Each batch is checked against the shared limits (`m1/metrics-collection` AC 2). A batch that breaks any of them is rejected whole: acknowledged as rejected so the agent drops it, logged, and counted for the machine. No batch can crash the hub or stop ingest for other machines; decoding and validation are fuzz-tested.
+3. Each batch is checked against the shared limits (`m1/metrics-collection` AC 2). A batch that breaks one its content alone decides (all but the 500-series limit, AC 5) is rejected whole: acknowledged as rejected so the agent drops it, logged, and counted for the machine. No batch can crash the hub or stop ingest for other machines; decoding and validation are fuzz-tested.
 4. Samples older than 24 hours or more than 60 seconds ahead of the hub's clock, and repeats of a stored (series, timestamp), are dropped and counted, never stored.
 5. At most 500 series per machine are stored. A sample for a new series beyond that is dropped and counted. A series with no samples left after retention is deleted.
 6. The hub stores at most 2,000 samples a second per machine, acknowledging batches no faster, through a bounded queue per machine. A 24-hour backlog drains in a few minutes while other machines' live samples are still stored within seconds, tested with a fake agent flooding.
@@ -61,6 +67,10 @@ The first task of this spec, before any query code. Throwaway code, not merged; 
 11. `GET /api/v1/machines/{id}/metrics` takes `name` (`namespace.name`, e.g. `core.cpu_usage_ratio`), optional exact label filters, `from`, `to` and `points` (default 300, at most 1,000). It uses the finest tier whose retention covers `from`, merges into at most `points` buckets, and returns each matching series with its labels and `[time, avg, min, max]` points. Invalid input gives 400 as problem details. Tests compare results with a brute-force computation from raw samples.
 12. `GET /api/v1/metrics/latest?name=…` (`namespace.name`) returns the newest sample of that metric for every machine and series, with its timestamp.
 13. A benchmark ingests a simulated day for 20 machines × 80 series, including a 24-hour backfill, and records the size of `metrics.db` and the query times for each view. §10.2's size estimate is updated from it.
+
+### End to end
+
+14. An integration test runs the real hub against the real agent over mTLS with injected clocks: the hub opens the stream, samples reach the store, and after a cut and after a certificate renewal the buffered samples are stored once each.
 
 ## Out of scope
 
