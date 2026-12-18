@@ -1,6 +1,6 @@
 # Spec m1/vault-pki
 
-**Status:** Agreed · **Milestone:** M1 · **Depends on:** [m1/hub-skeleton](hub-skeleton.md) · [M1 index](README.md)
+**Status:** Done · **Milestone:** M1 · **Depends on:** [m1/hub-skeleton](hub-skeleton.md) · [M1 index](README.md)
 
 The hub's secrets vault, the audit log, and the keys M1 needs: the agent CA and the hub identity key that agents pin. Security-critical: keep it small and use the standard library (ARCHITECTURE §15, Principles). It ends in a hub that, on first start, creates its master key, CA and identity, records that in the audit log, and on every later start loads the same keys.
 

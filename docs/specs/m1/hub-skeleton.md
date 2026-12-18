@@ -1,6 +1,6 @@
 # Spec m1/hub-skeleton
 
-**Status:** Agreed · **Milestone:** M1 · **Depends on:** — · [M1 index](README.md)
+**Status:** Done · **Milestone:** M1 · **Depends on:** — · [M1 index](README.md)
 
 The hub process everything else in M1 builds on: configuration, logging, the database and its migrations, the HTTP server generated from the OpenAPI contract, and the embedded UI. It ends in a hub you can start, open in a browser, and see its version through the whole contract → Go server → TypeScript client path.
 

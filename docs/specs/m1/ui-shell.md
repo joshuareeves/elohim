@@ -1,6 +1,6 @@
 # Spec m1/ui-shell
 
-**Status:** Agreed · **Milestone:** M1 · **Depends on:** [m1/hub-skeleton](hub-skeleton.md) · [M1 index](README.md)
+**Status:** Done · **Milestone:** M1 · **Depends on:** [m1/hub-skeleton](hub-skeleton.md) · [M1 index](README.md)
 
 The UI foundation every screen is built on: the app shell, design tokens and bundled fonts, the shared components the style guide defines, the catalog renderer with the panel types M1 needs, and the WebSocket live channel. It ends in a demo screen declared from panels, with live data from a fake source. The M1 screens themselves are [m1/host-screens](host-screens.md). M1 has no sign-in (M2), so the UI, like the API, is unauthenticated and served on localhost.
 

@@ -1,6 +1,6 @@
 # Spec m1/install-bundles
 
-**Status:** Agreed · **Milestone:** M1 · **Depends on:** [m1/agent-enrollment](agent-enrollment.md), [m1/release-manifest](release-manifest.md) · [M1 index](README.md)
+**Status:** In build · **Milestone:** M1 · **Depends on:** [m1/agent-enrollment](agent-enrollment.md), [m1/release-manifest](release-manifest.md) · [M1 index](README.md)
 
 What the Add host flow gives you to paste on a machine, and what that sets up there: the agent installed from the distribution point, enrolled, running as a service, and reachable only from the hub. It ends in a bundle that, pasted on a Docker host, a systemd host or a Windows machine, leaves an enrolled agent the hub shows as up.
 
