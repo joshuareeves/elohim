@@ -22,6 +22,7 @@ The orchestrator plans with the user, writes and splits specs, dispatches agents
 4. **When the developer reports:**
    1. **Run `task check` yourself.** Don't trust the report alone.
    2. Read the report for assumptions, disputes, dependencies and lint suppressions. Settle what you can; take product questions to the user.
+   3. **Try it on a real machine** when the task's system calls can't run in our tests (they're faked, or read fixtures). One short, read-only run beside the system's own figures, **with the user's OK for each run**, saying what it touches. Repeat it before merging if a later fix changes such a call. Put the result in the spec's Decisions, without the machine's details.
 5. **Review:** dispatch `security-reviewer`, `spec-reviewer` and `quality-reviewer` **in parallel**, in `full review` mode, each with the spec, the diff against `main`, and nothing else.
    - **Never pass on the developer's report** or summary.
    - **Never tell reviewers the round cap or their round number.**

@@ -283,3 +283,9 @@ Review entries:
 - **Impact:** one fix round. The second trial was needed because a fix had changed a call that no test makes.
 - **Triage:** review later
 - **Action:** raise at the spec review: code that only calls the operating system gets a trial on a real machine before it merges.
+
+### 2026-12-18: Review: m1/metrics-collection
+- **Went well:** all 12 ACs in four tasks, one fix round each, every verification clean. Trying things for real settled what reading couldn't: two queries showed that neither real Windows machine reports temperatures, before anything was built for them, and a trial confirmed a fix that no test covers. Developers checked rulings against kernel, OpenZFS and gRPC sources and corrected several.
+- **Didn't:** the question pass and the first rulings missed details of the systems themselves (how ZFS reports space, an oversized batch ending the stream, a reading range that contradicted its own example). Two flaky hub tests surfaced, both older than the spec. A developer used a broad `pkill`.
+- **Improvement for next spec:** code whose system calls our tests can't run gets a read-only trial on a real machine before it merges, with the user's OK for each run. Agreed with the user; `orchestration.md` step 4.3. The Linux collector got its trial the same day and turned up one known limit.
+- **CLAUDE.md:** one lesson added: stop only your own processes, by process ID.
