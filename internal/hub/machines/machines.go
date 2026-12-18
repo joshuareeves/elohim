@@ -101,8 +101,10 @@ type Dialer interface {
 	// may start dialing it: it was registered, or got a new token. The
 	// registry calls it after the change is committed.
 	Wake(machineID string)
-	// Connection returns what the dialer last saw of the machine.
-	Connection(machineID string) ConnectionStatus
+	// Connections returns what the dialer last saw of every machine, all at
+	// one moment. A machine missing from it has no connection
+	// (ConnectionNone). The map is the caller's: the dialer never changes it.
+	Connections() map[string]ConnectionStatus
 }
 
 // Registration is what a caller supplies to register a machine.
@@ -307,6 +309,18 @@ func (registry *Registry) IssueToken(ctx context.Context, machineID string, sour
 // List returns every registered machine with its state now, ordered by
 // display name without regard to case, then by ID. The result is never nil.
 func (registry *Registry) List(ctx context.Context) (_ []Machine, listError error) {
+	// The statuses first, then the time, then the rows. This is about write
+	// order: the hub writes a machine's rows before it sets the connection
+	// status they lead to, so every status in the snapshot already has its
+	// rows stored, and a machine listed up has its last seen and its agent's
+	// report, unless that report or last seen wasn't stored (logged): the
+	// machine still comes up without it. The reverse order could pair rows
+	// read before a heartbeat was answered with the up it led to. Rows newer
+	// than a status, such as a last seen written just before the machine
+	// went down, are only a moment's lag. A machine registered after the
+	// snapshot isn't in it, and has no connection yet.
+	connections := registry.dialer.Connections()
+	now := registry.now()
 	rows, queryError := registry.mainDatabase.QueryContext(ctx, `
 		SELECT id, display_name, address, port, token_expires_at, token_rejected_at, last_seen_at,
 			agent_version, agent_os, agent_os_version, agent_os_id, agent_architecture,
@@ -326,26 +340,18 @@ func (registry *Registry) List(ctx context.Context) (_ []Machine, listError erro
 		}
 	}()
 
-	now := registry.now()
 	listed := []Machine{}
-	var storedFacts []facts
 	for rows.Next() {
 		machine, stored, scanError := scanMachine(rows)
 		if scanError != nil {
 			return nil, scanError
 		}
+		stored.connection = connections[machine.ID]
+		machine.State = stateOf(stored, now)
 		listed = append(listed, machine)
-		storedFacts = append(storedFacts, stored)
 	}
 	if rowsError := rows.Err(); rowsError != nil {
 		return nil, fmt.Errorf("listing machines: %w", rowsError)
-	}
-	// After the rows are read, so the dialer isn't asked while a database
-	// connection is held.
-	for machineIndex := range listed {
-		stored := storedFacts[machineIndex]
-		stored.connection = registry.dialer.Connection(listed[machineIndex].ID)
-		listed[machineIndex].State = stateOf(stored, now)
 	}
 	// Sorted here, not in SQL: SQLite's NOCASE folds only ASCII letters.
 	slices.SortFunc(listed, func(first, second Machine) int {

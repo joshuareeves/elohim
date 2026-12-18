@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"log/slog"
+	"maps"
 	"net/netip"
 	"sync"
 	"time"
@@ -57,7 +58,7 @@ type Config struct {
 // one with NewDialer, queue the registered machines with WakeAll, and call
 // Run once.
 //
-// It is the machines.Dialer the registry is given: Wake and Connection are
+// It is the machines.Dialer the registry is given: Wake and Connections are
 // safe to call from any goroutine at any time, and never block.
 type Dialer struct {
 	mainDatabase   *sql.DB
@@ -153,15 +154,24 @@ func (dialer *Dialer) WakeAll(ctx context.Context) error {
 	return nil
 }
 
-// Connection returns what the dialer last saw of a machine:
-// machines.ConnectionNone for one it doesn't dial or hasn't reached.
-func (dialer *Dialer) Connection(machineID string) machines.ConnectionStatus {
+// Connections returns what the dialer last saw of every machine, as one
+// snapshot taken under its lock: a machine it doesn't dial or hasn't reached
+// isn't in it. The map is a copy, the caller's to keep. Each status is set
+// only after the writes of the rows that lead to it, so rows read after the
+// snapshot hold everything its statuses claim, except a report or last
+// seen that wasn't stored (logged): the machine comes up without it.
+func (dialer *Dialer) Connections() map[string]machines.ConnectionStatus {
 	dialer.mutex.Lock()
 	defer dialer.mutex.Unlock()
-	return dialer.connections[machineID]
+	return maps.Clone(dialer.connections)
 }
 
-// setConnection records what the dialer saw of a machine.
+// setConnection records what the dialer saw of a machine. Call it only
+// after the writes of the rows that lead to the status (the report, last
+// seen, the certificate presented or promoted, a token rejected), so a
+// listing never shows a status before them (machines.Registry.List). The
+// rule is about order: a report or last seen that wasn't stored is logged
+// and doesn't hold the status back.
 func (dialer *Dialer) setConnection(machineID string, connection machines.ConnectionStatus) {
 	dialer.mutex.Lock()
 	defer dialer.mutex.Unlock()

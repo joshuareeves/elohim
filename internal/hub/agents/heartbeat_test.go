@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"crypto/tls"
+	"maps"
 	"net"
 	"strings"
 	"sync"
@@ -121,7 +122,7 @@ func TestThreeMissedHeartbeatsInARowTakeTheMachineDown(test *testing.T) {
 	fake.heartbeat = answers.answer
 	listener, _ := listenOn(test, enrolled.port)
 	serveFakeAgent(test, fake, listener)
-	isUp := func() bool { return hub.dialer.Connection(enrolled.machineID) == machines.ConnectionUp }
+	isUp := func() bool { return hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp }
 	hub.eventually(test, "the machine is up on the fake agent's connection", func() bool { return answers.count.Load() >= 1 && isUp() })
 	firstConnectionHandshakes := fake.handshakeCount()
 
@@ -247,7 +248,7 @@ func TestConnectionThatAnswersNoHeartbeatIsAFailedAttempt(test *testing.T) {
 		hub.eventually(test, "the connection's first heartbeat was missed", func() bool {
 			return fake.callCount(agentprotocol.Agent_Heartbeat_FullMethodName) == 3*(connectionNumber-1)+1
 		})
-		if connection := hub.dialer.Connection(enrolled.machineID); connection != machines.ConnectionEstablished {
+		if connection := hub.dialer.Connections()[enrolled.machineID]; connection != machines.ConnectionEstablished {
 			test.Errorf("connection %d is %q before its heartbeats ran out, want established", connectionNumber, connection)
 		}
 		if state := hub.state(test, enrolled.machineID); state != machines.StateDown {
@@ -337,6 +338,124 @@ func TestFailedLastSeenWriteIsNotAMiss(test *testing.T) {
 	}
 }
 
+// AC-15, AC-17 (settled for the machine-list fix): the hub stores the
+// agent's report and an answered heartbeat's last seen before it makes the
+// machine up, so a listing, which takes the statuses before the rows, never
+// shows the machine up without them. The fake agent takes elohim.db's write
+// lock before it answers the call whose result is being checked: until the
+// lock is released that result can't be stored, and the machine mustn't be
+// up.
+func TestMachineIsUpOnlyOnceItsReportAndLastSeenAreStored(test *testing.T) {
+	cases := map[string]struct {
+		takesLockInReport bool
+		// clearStatement forgets what the real agent left of the result, so
+		// only the fake agent's answer can store it.
+		clearStatement string
+	}{
+		"the report":    {takesLockInReport: true, clearStatement: "UPDATE machines SET agent_version = NULL WHERE id = ?"},
+		"the last seen": {takesLockInReport: false, clearStatement: "UPDATE machines SET last_seen_at = NULL WHERE id = ?"},
+	}
+	for name, lockCase := range cases {
+		test.Run(name, func(test *testing.T) {
+			hub := startTestHub(test)
+			enrolled := hub.enrollRealAgent(test)
+			fake := hub.takeOver(test, enrolled)
+			lockConnection, connectionError := hub.mainDatabase.Conn(context.Background())
+			if connectionError != nil {
+				test.Fatal(connectionError)
+			}
+			// Set once the fake agent has taken the lock, and cleared once
+			// the test releases it: a connection back in the pool must not
+			// hold it.
+			lockHeld := false
+			defer func() {
+				if lockHeld {
+					if _, rollbackError := lockConnection.ExecContext(context.Background(), "ROLLBACK"); rollbackError != nil {
+						test.Error(rollbackError)
+					}
+				}
+				if closeError := lockConnection.Close(); closeError != nil {
+					test.Error(closeError)
+				}
+			}()
+			lockTakenSignal := make(chan struct{})
+			var takeLockOnce sync.Once
+			takeLock := func() {
+				takeLockOnce.Do(func() {
+					defer close(lockTakenSignal)
+					if _, clearError := lockConnection.ExecContext(context.Background(), lockCase.clearStatement, enrolled.machineID); clearError != nil {
+						test.Error(clearError)
+					}
+					if _, beginError := lockConnection.ExecContext(context.Background(), "BEGIN IMMEDIATE"); beginError != nil {
+						test.Error(beginError)
+					}
+				})
+			}
+			fake.report = func() (*agentprotocol.GetConnectionReportResponse, error) {
+				if lockCase.takesLockInReport {
+					takeLock()
+				}
+				return &agentprotocol.GetConnectionReportResponse{ConnectionReport: validReport()}, nil
+			}
+			fake.heartbeat = func(context.Context) error {
+				if !lockCase.takesLockInReport {
+					takeLock()
+				}
+				return nil
+			}
+			listener, _ := listenOn(test, enrolled.port)
+			serveFakeAgent(test, fake, listener)
+
+			select {
+			case <-lockTakenSignal:
+				lockHeld = true
+			case <-time.After(testTimeout):
+				test.Fatalf("the fake agent wasn't called; the end of the hub's log:\n%s", hub.logTail())
+			}
+			// Well within elohim.db's busy timeout, so the hub's write is
+			// still waiting for the lock throughout.
+			for deadline := time.Now().Add(300 * time.Millisecond); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+				if hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp {
+					test.Fatalf("the machine is up before %s was stored", name)
+				}
+			}
+			lockHeld = false
+			if _, rollbackError := lockConnection.ExecContext(context.Background(), "ROLLBACK"); rollbackError != nil {
+				test.Fatal(rollbackError)
+			}
+			hub.eventually(test, "the machine is up", func() bool {
+				return hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp
+			})
+			if listed := hub.listed(test, enrolled.machineID); listed.LastSeen == nil || listed.Agent == nil {
+				test.Errorf("the machine is up with last seen %v and report %+v, want both", listed.LastSeen, listed.Agent)
+			}
+		})
+	}
+}
+
+// AC-17 (settled for the machine-list fix): the dialer's statuses are one
+// snapshot, the caller's to keep: what the dialer sees afterwards doesn't
+// change it, and a machine it doesn't dial isn't in it.
+func TestConnectionsIsASnapshot(test *testing.T) {
+	dialer := newTestHub(test).dialer
+	dialer.setConnection("first", machines.ConnectionUp)
+	dialer.setConnection("second", machines.ConnectionCertificateRejected)
+	snapshot := dialer.Connections()
+	dialer.setConnection("first", machines.ConnectionNone)
+	dialer.setConnection("second", machines.ConnectionUp)
+	dialer.setConnection("third", machines.ConnectionEstablished)
+
+	want := map[string]machines.ConnectionStatus{"first": machines.ConnectionUp, "second": machines.ConnectionCertificateRejected}
+	if !maps.Equal(snapshot, want) {
+		test.Errorf("snapshot is %v after later changes, want %v", snapshot, want)
+	}
+	if laterSnapshot := dialer.Connections(); !maps.Equal(laterSnapshot, map[string]machines.ConnectionStatus{
+		"second": machines.ConnectionUp, "third": machines.ConnectionEstablished,
+	}) {
+		test.Errorf("a later snapshot is %v, want second up and third established, and first not dialed", laterSnapshot)
+	}
+}
+
 // AC-17: on shutdown a machine that is up isn't logged as down, and the
 // dialer forgets its connection.
 func TestStoppingTheHubIsNotTheMachineGoingDown(test *testing.T) {
@@ -347,7 +466,7 @@ func TestStoppingTheHubIsNotTheMachineGoingDown(test *testing.T) {
 	if hub.loggedFor(enrolled.machineID, "the machine is down") {
 		test.Error("stopping the hub logged the machine as down")
 	}
-	if connection := hub.dialer.Connection(enrolled.machineID); connection != machines.ConnectionNone {
+	if connection := hub.dialer.Connections()[enrolled.machineID]; connection != machines.ConnectionNone {
 		test.Errorf("connection after the stop = %q, want none", connection)
 	}
 }
@@ -424,7 +543,7 @@ func TestAgentThatAnswersOnceAndDropsDoesNotResetTheBackoff(test *testing.T) {
 		test.Helper()
 		connectionNumber++
 		hub.eventually(test, "the connection's heartbeat is answered and the machine is up", func() bool {
-			return int(answers.count.Load()) == connectionNumber && hub.dialer.Connection(enrolled.machineID) == machines.ConnectionUp
+			return int(answers.count.Load()) == connectionNumber && hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp
 		})
 		hub.clock.advance(upDuration)
 		waitsBefore := len(hub.waits.all())

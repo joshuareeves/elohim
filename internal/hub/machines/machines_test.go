@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -33,16 +34,28 @@ func (clock *testClock) now() time.Time { return clock.current }
 func (clock *testClock) advance(duration time.Duration) { clock.current = clock.current.Add(duration) }
 
 // fakeDialer stands in for the hub's dialer: it records the machines the
-// registry woke, in order, and reports the connection status a test set.
+// registry woke, in order, and reports the connection statuses a test set.
 type fakeDialer struct {
 	woken       []string
 	connections map[string]ConnectionStatus
+	// beforeSnapshot and afterSnapshot, if set, run each time the statuses
+	// are asked for, just before and just after they are taken: what the
+	// hub does meanwhile.
+	beforeSnapshot func()
+	afterSnapshot  func()
 }
 
 func (dialer *fakeDialer) Wake(machineID string) { dialer.woken = append(dialer.woken, machineID) }
 
-func (dialer *fakeDialer) Connection(machineID string) ConnectionStatus {
-	return dialer.connections[machineID]
+func (dialer *fakeDialer) Connections() map[string]ConnectionStatus {
+	if dialer.beforeSnapshot != nil {
+		dialer.beforeSnapshot()
+	}
+	snapshot := maps.Clone(dialer.connections)
+	if dialer.afterSnapshot != nil {
+		dialer.afterSnapshot()
+	}
+	return snapshot
 }
 
 // testRegistry is a registry over a migrated elohim.db and audit.db in a
@@ -826,6 +839,54 @@ func TestListComputesTheStateFromTheCertificateRejectionAndConnection(test *test
 	// AC-17: up once the agent answers heartbeats.
 	registry.dialer.connections[registered.MachineID] = ConnectionUp
 	checkState("when the agent answers heartbeats", StateUp)
+}
+
+// presentCurrentCertificate stores a current certificate for the machine
+// that its agent has presented: the machine is enrolled.
+func (registry testRegistry) presentCurrentCertificate(test *testing.T, machineID string) {
+	test.Helper()
+	registry.execute(test, "INSERT OR IGNORE INTO agent_cas (id, algorithm, certificate, created_at) VALUES ('ca', 'ed25519', x'00', '')")
+	registry.execute(test, `
+		INSERT INTO agent_certificates (machine_id, role, certificate, fingerprint, serial, not_before, not_after, agent_ca_id, first_presented_at)
+		VALUES (?, 'current', x'00', '', '', 0, 0, 'ca', 1)`, machineID)
+}
+
+// AC-17 (settled for the machine-list fix): a machine listed up always has
+// its last seen. The fake dialer, when asked for its statuses, first records
+// a last seen and turns the machine up, as the hub does for an answered
+// heartbeat. Rows read before the statuses would miss that last seen and
+// list the machine up and never seen.
+func TestListNeverShowsAMachineUpWithoutItsLastSeen(test *testing.T) {
+	registry := newTestRegistry(test)
+	registered := registry.mustRegister(test, "nas.example.com", 7475, "NAS")
+	registry.presentCurrentCertificate(test, registered.MachineID)
+	answeredAt := registry.clock.current
+	registry.dialer.beforeSnapshot = func() {
+		registry.execute(test, "UPDATE machines SET last_seen_at = ? WHERE id = ?", answeredAt.UnixMilli(), registered.MachineID)
+		registry.dialer.connections[registered.MachineID] = ConnectionUp
+	}
+
+	listed := registry.mustList(test)
+	if len(listed) != 1 || listed[0].State != StateUp || listed[0].LastSeen == nil || !listed[0].LastSeen.Equal(answeredAt) {
+		test.Errorf("listed %+v, want the machine up and last seen at %v", listed, answeredAt)
+	}
+}
+
+// AC-17 (settled for the machine-list fix): a machine registered after the
+// dialer's statuses were taken isn't in them, and is listed with no
+// connection, even if the dialer has reached it since: its rows are listed,
+// with the status from that one snapshot.
+func TestListCountsAMachineMissingFromTheStatusesAsNotConnected(test *testing.T) {
+	registry := newTestRegistry(test)
+	registry.dialer.afterSnapshot = func() {
+		registered := registry.mustRegister(test, "nas.example.com", 7475, "NAS")
+		registry.presentCurrentCertificate(test, registered.MachineID)
+		registry.dialer.connections[registered.MachineID] = ConnectionUp
+	}
+
+	if listed := registry.mustList(test); len(listed) != 1 || listed[0].State != StateDown {
+		test.Errorf("listed %+v, want the machine registered after the snapshot, down", listed)
+	}
 }
 
 // AC-12, AC-13 (settled: the dialer's wake-up): the registry wakes the

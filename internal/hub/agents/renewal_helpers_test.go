@@ -235,7 +235,7 @@ func (hub *testHub) enrollRenewingAgent(test *testing.T) (enrolledAgent, *renewi
 func (hub *testHub) awaitHeldConnection(test *testing.T, machineID string, waitsBefore int) {
 	test.Helper()
 	hub.eventually(test, "the hub holds a connection and waits for its certificate's renewal", func() bool {
-		return hub.dialer.Connection(machineID) == machines.ConnectionUp && hub.certificateWaits.startedCount() > waitsBefore
+		return hub.dialer.Connections()[machineID] == machines.ConnectionUp && hub.certificateWaits.startedCount() > waitsBefore
 	})
 }
 

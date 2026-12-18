@@ -41,7 +41,9 @@ type notDialing struct{}
 
 func (notDialing) Wake(string) {}
 
-func (notDialing) Connection(string) machines.ConnectionStatus { return machines.ConnectionNone }
+func (notDialing) Connections() map[string]machines.ConnectionStatus {
+	return map[string]machines.ConnectionStatus{}
+}
 
 func newMachineAPI(test *testing.T) *machineAPI {
 	test.Helper()

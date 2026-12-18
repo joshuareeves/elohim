@@ -706,7 +706,7 @@ func (hub *testHub) enrollRealAgent(test *testing.T) enrolledAgent {
 	enrollAgent(test, stateDirectory, hub.identity.Pin, issued.Token)
 	running := serveAgent(test, stateDirectory, listener)
 	hub.eventually(test, "the hub is connected to the enrolled agent", func() bool {
-		return hub.dialer.Connection(issued.MachineID) == machines.ConnectionUp
+		return hub.dialer.Connections()[issued.MachineID] == machines.ConnectionUp
 	})
 	return enrolledAgent{machineID: issued.MachineID, port: port, token: issued, agent: running}
 }
@@ -721,7 +721,7 @@ func (hub *testHub) serveNewAgent(test *testing.T, machineID string, port int, t
 	enrollAgent(test, stateDirectory, hub.identity.Pin, tokenText)
 	running := serveAgent(test, stateDirectory, listener)
 	hub.eventually(test, "the hub is connected to the agent enrolled with the new token", func() bool {
-		return hub.dialer.Connection(machineID) == machines.ConnectionUp
+		return hub.dialer.Connections()[machineID] == machines.ConnectionUp
 	})
 	return running
 }

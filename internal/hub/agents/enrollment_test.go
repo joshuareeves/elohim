@@ -364,7 +364,7 @@ func TestHubStopsDialingWhenTheTokenExpiresUnpresented(test *testing.T) {
 	enrollAgent(test, stateDirectory, hub.identity.Pin, reissued.Token)
 	serveAgent(test, stateDirectory, listener)
 	hub.eventually(test, "the hub is connected to the agent enrolled with the new token", func() bool {
-		return hub.dialer.Connection(issued.MachineID) == machines.ConnectionUp
+		return hub.dialer.Connections()[issued.MachineID] == machines.ConnectionUp
 	})
 }
 
@@ -389,7 +389,7 @@ func TestRejectedTokenNeverTakesAnEnrolledMachineOffline(test *testing.T) {
 	// The hub asks once, refuses, and keeps dialing: the same pending agent
 	// is then an agent with a certificate the hub doesn't accept.
 	hub.eventually(test, "the hub keeps dialing after refusing the enrollment", func() bool {
-		return fake.handshakeCount() >= 4 && hub.dialer.Connection(enrolled.machineID) == machines.ConnectionCertificateRejected
+		return fake.handshakeCount() >= 4 && hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionCertificateRejected
 	})
 	if begins := fake.callCount(agentprotocol.Agent_BeginEnrollment_FullMethodName); begins != 1 {
 		test.Errorf("the hub asked the agent to enroll %d times, want once: the refusal ended the token", begins)
@@ -415,7 +415,7 @@ func TestRejectedTokenNeverTakesAnEnrolledMachineOffline(test *testing.T) {
 	relistener, _ := listenOn(test, enrolled.port)
 	serveAgent(test, enrolled.agent.stateDirectory, relistener)
 	hub.eventually(test, "the hub is connected to the machine's own agent again", func() bool {
-		return hub.dialer.Connection(enrolled.machineID) == machines.ConnectionUp
+		return hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp
 	})
 	if state := hub.state(test, enrolled.machineID); state != machines.StateUp {
 		test.Errorf("state = %s, want up", state)
@@ -437,7 +437,7 @@ func TestEnrollingWithAReissuedTokenReplacesTheCertificate(test *testing.T) {
 			arrange: func(test *testing.T, hub *testHub, enrolled enrolledAgent) {
 				enrolled.agent.stop()
 				hub.eventually(test, "the connection has ended", func() bool {
-					return hub.dialer.Connection(enrolled.machineID) == machines.ConnectionNone
+					return hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionNone
 				})
 			},
 			wantState: machines.StateDown,
@@ -452,7 +452,7 @@ func TestEnrollingWithAReissuedTokenReplacesTheCertificate(test *testing.T) {
 				listener, _ := listenOn(test, enrolled.port)
 				stopFake := serveFakeAgent(test, &fakeAgent{presented: selfSigned(test, newKey(test))}, listener)
 				hub.eventually(test, "the other agent's certificate is rejected", func() bool {
-					return hub.dialer.Connection(enrolled.machineID) == machines.ConnectionCertificateRejected
+					return hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionCertificateRejected
 				})
 				enrolled.agent.stop = stopFake
 			},
@@ -467,7 +467,7 @@ func TestEnrollingWithAReissuedTokenReplacesTheCertificate(test *testing.T) {
 				listener, _ := listenOn(test, enrolled.port)
 				stopFake := serveFakeAgent(test, fake, listener)
 				hub.eventually(test, "the agent's certificate is found expired", func() bool {
-					return hub.dialer.Connection(enrolled.machineID) == machines.ConnectionCertificateExpired
+					return hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionCertificateExpired
 				})
 				enrolled.agent.stop = stopFake
 			},
@@ -501,7 +501,7 @@ func TestEnrollingWithAReissuedTokenReplacesTheCertificate(test *testing.T) {
 			hub.eventually(test, "the hub is connected with the replaced certificate", func() bool {
 				row, _ := hub.currentCertificate(test, enrolled.machineID)
 				return !bytes.Equal(row.certificate, oldRow.certificate) &&
-					hub.dialer.Connection(enrolled.machineID) == machines.ConnectionUp
+					hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp
 			})
 			newState := reenrolled.loadState(test)
 			newRow, _ := hub.currentCertificate(test, enrolled.machineID)
@@ -528,7 +528,7 @@ func TestEnrollingWithAReissuedTokenReplacesTheCertificate(test *testing.T) {
 			// The audit entry is written after the connection status is set.
 			hub.eventually(test, "the replaced certificate is rejected, and that is audited", func() bool {
 				rejections := hub.auditRecords(test, "machine.certificate_rejected")
-				return hub.dialer.Connection(enrolled.machineID) == machines.ConnectionCertificateRejected &&
+				return hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionCertificateRejected &&
 					len(rejections) > 0 && rejections[len(rejections)-1].Details["fingerprint"] == oldRow.fingerprint
 			})
 			rejections := hub.auditRecords(test, "machine.certificate_rejected")
@@ -696,7 +696,7 @@ func TestUnconfirmedCertificateIsConfirmedWhenTheAgentPresentsIt(test *testing.T
 	// This agent answers no heartbeat, so the connection is established and
 	// the machine stays down.
 	hub.eventually(test, "the hub is connected to the agent holding the certificate", func() bool {
-		return hub.dialer.Connection(issued.MachineID) == machines.ConnectionEstablished
+		return hub.dialer.Connections()[issued.MachineID] == machines.ConnectionEstablished
 	})
 	if presentedAt := hub.firstPresentedAt(test, issued.MachineID); !presentedAt.Valid {
 		test.Error("the certificate's first presentation wasn't recorded")
@@ -803,7 +803,7 @@ func TestSupersededTokenDoesNotBurnTheNewOne(test *testing.T) {
 	relistener, _ := listenOn(test, port)
 	serveAgent(test, stateDirectory, relistener)
 	hub.eventually(test, "the hub is connected to the agent enrolled with the new token", func() bool {
-		return hub.dialer.Connection(first.MachineID) == machines.ConnectionUp
+		return hub.dialer.Connections()[first.MachineID] == machines.ConnectionUp
 	})
 
 	// The token before the previous one is simply wrong.
@@ -855,7 +855,7 @@ func TestConnectionIsNotKeptUnlessTheFirstPresentationIsRecorded(test *testing.T
 	hub.eventually(test, "recording the first presentation has failed at three attempts", func() bool {
 		return hub.loggedTimes(issued.MachineID, failed) >= 3
 	})
-	if hub.loggedFor(issued.MachineID, "connected to the agent") || hub.dialer.Connection(issued.MachineID) != machines.ConnectionNone {
+	if hub.loggedFor(issued.MachineID, "connected to the agent") || hub.dialer.Connections()[issued.MachineID] != machines.ConnectionNone {
 		test.Error("the hub kept a connection whose certificate it couldn't record as presented")
 	}
 	if state := hub.state(test, issued.MachineID); state != machines.StateAwaitingEnrollment {
@@ -864,7 +864,7 @@ func TestConnectionIsNotKeptUnlessTheFirstPresentationIsRecorded(test *testing.T
 
 	hub.execute(test, "DROP TRIGGER refuse_presentation")
 	hub.eventually(test, "the hub is connected once it can record the presentation", func() bool {
-		return hub.dialer.Connection(issued.MachineID) == machines.ConnectionUp
+		return hub.dialer.Connections()[issued.MachineID] == machines.ConnectionUp
 	})
 	if state := hub.state(test, issued.MachineID); state != machines.StateUp {
 		test.Errorf("state = %s, want up", state)

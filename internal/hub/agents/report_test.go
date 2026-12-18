@@ -282,7 +282,7 @@ func TestHubStoresTheReportOfAConnectedAgent(test *testing.T) {
 	serveAgentReporting(test, stateDirectory, listener, agent.MachineDetails{
 		Hostname: " vm\x00\u202e-7\n", OSVersion: "\x1b \t", HardwareModel: strings.Repeat("\u200b", 400), CPUCoreCount: 100000,
 	})
-	hub.eventually(test, "the second machine is up", func() bool { return hub.dialer.Connection(issued.MachineID) == machines.ConnectionUp })
+	hub.eventually(test, "the second machine is up", func() bool { return hub.dialer.Connections()[issued.MachineID] == machines.ConnectionUp })
 	wantSparse := machines.AgentReport{Version: version.String(), OS: runtime.GOOS, Architecture: runtime.GOARCH, Hostname: "vm-7"}
 	if listedMachine := hub.listed(test, issued.MachineID); listedMachine.Agent == nil || *listedMachine.Agent != wantSparse {
 		test.Errorf("the sparse machine's listed report is %+v, want %+v", listedMachine.Agent, wantSparse)
@@ -378,7 +378,7 @@ func TestRejectedOrFailedReportIsDroppedAndTheMachineIsStillUp(test *testing.T) 
 			listener, _ := listenOn(test, enrolled.port)
 			serveFakeAgent(test, fake, listener)
 			hub.eventually(test, "the machine is up on the connection whose report was dropped", func() bool {
-				return answers.count.Load() >= 1 && hub.dialer.Connection(enrolled.machineID) == machines.ConnectionUp
+				return answers.count.Load() >= 1 && hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp
 			})
 			hub.heartbeats.tick(test)
 			hub.eventually(test, "a second heartbeat is answered", func() bool { return answers.count.Load() >= 2 })
@@ -431,7 +431,7 @@ func TestNextConnectionsReportReplacesTheStoredOne(test *testing.T) {
 	listener, _ := listenOn(test, enrolled.port)
 	serveFakeAgent(test, fake, listener)
 	hub.eventually(test, "the machine is up on the new connection", func() bool {
-		return answers.count.Load() >= 1 && hub.dialer.Connection(enrolled.machineID) == machines.ConnectionUp
+		return answers.count.Load() >= 1 && hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp
 	})
 
 	want := machines.AgentReport{Version: "v9.9.9", OS: "windows", Architecture: "amd64", Hostname: otherMachine.machineID}
