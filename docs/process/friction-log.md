@@ -239,3 +239,10 @@ Review entries:
 - **Impact:** one fix round.
 - **Triage:** review later
 - **Action:** done: the tooling items from the task a, c, e and f entries and the naming-rule timeout entry. Boolean-shaped names stay with review. For the owner: quality.md §1 doesn't mention that package-level sentinel errors (`errConnectionSpent`) are allowed; only the tooling section does.
+
+### 2026-12-18: m1/metrics-collection question passes and task a merged
+- **Spec:** m1/metrics-collection
+- **What happened:** three question passes ran in parallel before any task was dispatched (18, 19 and 38 questions), because the contract decides what the buffer and the collectors can do. They found a message cap too small for the spec's own batch size, two metrics-store ACs contradicting each other, and no AC that ran the real hub against the real agent's stream. They missed that a ZFS pool's root dataset doesn't count its children, which the orchestrator caught while writing the rulings. Task a's developer corrected one ruling (an oversized message ends the stream on the sending side too). Full review: security 0 blocking / 1 warning (a 1 MiB batch decodes to about 54 MB, for metrics-store to decide); spec 0 / 1 warning (kept, ruled); quality 0 / 1 warning (a name). Verification 1: clean.
+- **Impact:** one fix round, no behaviour changed by it.
+- **Triage:** review later
+- **Action:** rulings in the spec; metrics-store amended (ACs 3 and 14).
