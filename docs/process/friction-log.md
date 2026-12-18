@@ -268,3 +268,10 @@ Review entries:
 - **Impact:** one fix round.
 - **Triage:** log only
 - **Action:** none. The question pass had settled the stream's corner cases, and the developer tried 22 breaking edits before the review.
+
+### 2026-12-18: m1/metrics-collection task c merged
+- **Spec:** m1/metrics-collection
+- **What happened:** full review: security clean; spec 0 blocking / 1 warning / 1 question; quality 3 blocking (receiver name, `KiB` in names, a hidden loop in a test helper) / 2 warnings / 1 question (`ZFS`: the owner added it to the allowlist). Spec and quality both found that rates weren't guarded against a clock stepping back. Verification clean, with the connection to task b's buffer in the same round. Before the review, the developer checked the rulings against kernel and OpenZFS sources: one contradicted its own example (the reading range), and four cases had none.
+- **Impact:** one fix round, plus one round of rulings before the review.
+- **Triage:** tooling candidate for the spec review: receiver names came up for the second time.
+- **Action:** raise a lint rule for receiver names (named after the type, in full) at the spec review.
