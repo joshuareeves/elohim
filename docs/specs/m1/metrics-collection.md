@@ -2,7 +2,7 @@
 
 **Status:** In build · **Milestone:** M1 · **Depends on:** [m1/agent-enrollment](agent-enrollment.md) · [M1 index](README.md)
 
-Core host metrics on the agent side: the core collector on Linux and Windows (including temperatures and their thresholds), streaming over the agent connection, and a bounded agent buffer with backfill. The hub side (ingest limits, store, rollups, queries) is [m1/metrics-store](metrics-store.md); the two meet at the proto message for a batch of samples.
+Core host metrics on the agent side: the core collector on Linux and Windows (including temperatures and their thresholds, on Linux), streaming over the agent connection, and a bounded agent buffer with backfill. The hub side (ingest limits, store, rollups, queries) is [m1/metrics-store](metrics-store.md); the two meet at the proto message for a batch of samples.
 
 ## Decisions
 
@@ -10,22 +10,22 @@ Core host metrics on the agent side: the core collector on Linux and Windows (in
 - **Prometheus-style model** ([ARCHITECTURE §10.2](../../ARCHITECTURE.md#102-metrics)): a series is a namespace, a name and labels, written `namespace.name{labels}`; a sample is (series, timestamp, value). The namespace is `core` for the core collector and the module ID for a module, stamped by the agent from whichever produced the sample. A new metric is a new series, with no schema change.
 - **Sizing:** ~10–20 hosts × ~50 series every 15 s, about 40–70 samples/s; tens of MB on disk.
 - **All agent data is untrusted** (§5): strict parsing and size limits on everything an agent sends.
-- **Temperatures** ([ARCHITECTURE §7](../../ARCHITECTURE.md#core-every-machine)): every sensor the OS exposes is its own series, discovered dynamically, with the kernel's high/critical thresholds where it has them. Linux via hwmon and thermal zones; Windows best-effort via ACPI thermal zones in WMI, with no kernel driver.
+- **Temperatures** ([ARCHITECTURE §7](../../ARCHITECTURE.md#core-every-machine)): every sensor the OS exposes is its own series, discovered dynamically, with the kernel's high/critical thresholds where it has them. Linux only, via hwmon and thermal zones (Windows: see the amendment of 2026-12-18).
 - **The core collector covers CPU, memory, disk, network, temperatures and uptime.** OS details stay in the agent's connection report ([m1/agent-enrollment](agent-enrollment.md) AC 15). Pending updates and service status belong to the Updates and Services modules (M7), not the core.
 - **Core series,** all in the `core` namespace (e.g. `core.cpu_usage_ratio`):
 
   | Series | Labels | Notes |
   |---|---|---|
   | `cpu_usage_ratio` | — | Total, 0–1 |
-  | `cpu_time_ratio` | `state` | Linux: user, system, iowait, steal, irq, softirq, nice, idle. Windows: the states it reports (user, privileged, interrupt, idle; dpc where available) |
+  | `cpu_time_ratio` | `state` | Linux: user, system, iowait, steal, irq, softirq, nice, idle. Windows: user, privileged, interrupt, dpc, idle |
   | `cpu_core_usage_ratio` | `core` | Total per core (not per core and state) |
   | `load_average` | `window` (1m, 5m, 15m) | Linux only |
-  | `memory_used_bytes`, `memory_cached_bytes`, `memory_free_bytes`, `memory_total_bytes` | — | The style guide's used / cache / free bar; cached is best-effort on Windows |
+  | `memory_used_bytes`, `memory_cached_bytes`, `memory_free_bytes`, `memory_total_bytes` | — | The style guide's used / cache / free bar; no cached on Windows |
   | `swap_used_bytes`, `swap_total_bytes` | — | Page file on Windows |
   | `disk_used_bytes`, `disk_total_bytes` | `mount` | Real filesystems only (no tmpfs, overlay, squashfs, proc…) |
   | `disk_read_bytes_per_second`, `disk_write_bytes_per_second` | `device` | Whole physical disks (no partitions, loop or device-mapper devices) |
   | `network_receive_bytes_per_second`, `network_transmit_bytes_per_second` | `interface` | Physical interfaces, bonds and VLANs (no loopback, `veth*` or bridges) |
-  | `temperature_celsius`, `temperature_high_celsius`, `temperature_critical_celsius` | `sensor` | Thresholds only where the OS provides them |
+  | `temperature_celsius`, `temperature_high_celsius`, `temperature_critical_celsius` | `sensor` | Linux only; thresholds only where the OS provides them |
   | `uptime_seconds` | — | |
 
   About 50 series on a small host, about 80 on a 32-thread one.
@@ -42,6 +42,7 @@ Core host metrics on the agent side: the core collector on Linux and Windows (in
 - **The buffer is in memory and holds up to 24 hours** (matching the raw tier), with a hard byte cap; when full, the oldest samples go first and the hub sees a gap. About 7–10 MB at ~80 series.
   - **Why memory:** the buffer covers hub downtime, which doesn't restart agents. It's lost only if the agent restarts while the hub is down (a host reboot during an outage). Agent updates happen while the hub is up, with the buffer empty. Disk would add a file format, corruption handling and permissions, and SD-card writes on Pis.
   - **Backfill:** on reconnect the agent sends live samples at once and the buffered ones alongside, oldest first.
+- **Amended after agreement (2026-12-18), with the owner: no temperatures on Windows** (AC 8). Without a driver, Windows offers only the motherboard's ACPI thermal zones, never the CPU's cores, and neither of the two Windows machines we asked reported any. That would be code nobody has seen work. LibreHardwareMonitor is the way to real readings ([ARCHITECTURE §7](../../ARCHITECTURE.md#core-every-machine), later).
 - **Amended after agreement (2026-12-16):** series gained a namespace (`m1/module-sdk`): ACs 1, 2 and 9 changed, and the core series are in `core`.
 - **Tasks** *(2026-12-18)*: a = the contract and clock offset (ACs 1–3), b = buffer and streaming (ACs 10–12), c = the Linux collector (ACs 4–7, 9), d = the Windows collector (AC 8). a first, then b and c in parallel, then d.
 - **Settled before building task a (AC 1–3)** *(pre-build question pass, 2026-12-18)*:
@@ -96,6 +97,14 @@ Core host metrics on the agent side: the core collector on Linux and Windows (in
     - **hwmon comes first.** A thermal zone adds a series only if no hwmon sensor mirrors it; for a mirrored one its trip points fill in thresholds hwmon lacks. `x86_pkg_temp` counts as mirrored when there is a `coretemp` package sensor: it's the same reading. A zone counts as mirrored once an hwmon chip carries its type's name, whatever that sensor reads at the moment, so series don't come and go with a bad reading. The kernel gives each zone of a type its own input on that chip, so no zone is lost on a normal machine.
     - **Duplicate names** get a number from the second on, in the order of their device addresses (`nvme_composite`, `nvme_composite_2`). A sensor without its own name is `<chip>_temp<n>`, or just `<chip>` when it's the chip's only one (`cpu_thermal` on a Pi). Labels use only `a-z`, `0-9` and `_`.
     - **Implausible values aren't sent:** readings outside −40 to 125 °C (unconnected inputs report −128, 127 or 127.5), and thresholds that aren't above 0 and at most 120 °C (chips report 0, 127 or 255 for "not set").
+- **Settled before building task d (AC 8)** *(pre-build question pass, 2026-12-18)*:
+  - **System calls directly, through `golang.org/x/sys/windows`, not `gopsutil`:** it drops DPC time, counts disk traffic per drive letter, estimates the page file and filters no adapters, and what is left isn't worth its dependencies.
+  - **Structure as for the connection report:** an untagged function turns what the calls returned into samples, tested on Linux, and a thin tagged reader makes the calls. The schedule, the limits and the rules on rates, sources that can't be read and devices that come and go are task c's. The host root doesn't apply.
+  - **CPU:** the states don't overlap and add up to 1. Windows counts idle, interrupt and DPC time inside kernel time, so privileged is what is left of it. Every processor group counts, and `core` numbers on across groups.
+  - **Memory:** free is what Windows calls available, used is the rest, and `memory_cached_bytes` isn't sent: available already includes the cache, and a 0 would be wrong. Swap is the sum of the page files, 0 without one.
+  - **Disk usage:** fixed volumes with a drive letter, labeled `C:`. Volumes mounted only in a folder are missing (known limit).
+  - **Disk traffic:** per physical drive, labeled `PhysicalDrive0`, so `device` means the same as on Linux. Mounted disk images (WSL's, for one) are left out, since the drive they are stored on already counts their traffic.
+  - **Network:** adapters Windows marks as hardware, without filter interfaces, labeled with their alias (`Ethernet`). Renaming one starts a new series. Teams are left out, since their members are counted.
 
 ## Acceptance criteria
 
@@ -115,7 +124,7 @@ Core host metrics on the agent side: the core collector on Linux and Windows (in
 5. On Linux, tests run the collector against fixture `/proc` and `/sys` trees and check the exact series produced: a Docker host (with `veth*` interfaces, bridges and overlay mounts, all left out), a Raspberry Pi (`cpu_thermal`), and a many-core x86 host.
 6. The container agent reads the host's `/proc` and `/sys` through its read-only host root mount, tested with the same fixtures under a prefix.
 7. Temperatures: every hwmon sensor and thermal zone becomes a series with a stable `sensor` label built from chip and sensor name (e.g. `coretemp_core_5`), plus its high and critical thresholds where the kernel exposes them (hwmon `max`/`crit`, thermal trip points of type `hot`/`critical`). Sensors that appear or disappear are picked up without a restart.
-8. On Windows the agent collects CPU, memory, page file, fixed disks, physical network adapters and uptime, and temperatures from ACPI thermal zones in WMI where present. A machine without them sends no temperature series and logs that once. It cross-compiles, and its tests run with the Windows calls faked (CI is Linux).
+8. On Windows the agent collects CPU, memory, page file, fixed disks, physical network adapters and uptime, but no temperatures. It cross-compiles, and its tests run with the Windows calls faked (CI is Linux).
 9. A series that doesn't fit the shared limits (e.g. an over-long mount path) is dropped, never truncated, and logged once. Past 500 series, the extra series are dropped in a stable order and logged once: core series count first, and modules share the rest in module ID order.
 
 ### Buffer and streaming
