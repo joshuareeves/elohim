@@ -82,10 +82,11 @@ Many rules are also enforced by tooling (see the last section). The reviewer sti
   // RenewCertificate renews the certificate.
 
   // Yes
-  // RenewCertificate requests a new agent certificate over the live connection,
-  // keeping the agent's existing key. Call it from the renewal scheduler; for a
-  // compromised or rotated key use Reenroll instead, which generates a new key.
-  // Returns ErrAgentOffline if the agent has no live connection.
+  // RenewCertificate has the agent generate a new key over the live connection
+  // and issues a certificate for it, which the agent presents from its next
+  // connection. Call it once two-thirds of the current certificate's lifetime
+  // has passed; for a lost or compromised key, issue a new enrollment token
+  // instead. Returns ErrAgentOffline if the agent has no live connection.
   ```
 
 ## 3. Explicit loops and algorithmic cost
