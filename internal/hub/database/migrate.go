@@ -190,3 +190,66 @@ func MigrateAudit(ctx context.Context, auditDatabase *sql.DB, migrations fs.FS, 
 	logger.Info("migrated the audit database", "from_version", currentVersion, "to_version", newestVersion)
 	return nil
 }
+
+// NewerSchemaError is returned by MigrateMetrics for a database whose schema
+// a newer hub wrote.
+type NewerSchemaError struct {
+	// SchemaVersion is the database's, NewestKnownVersion the newest of the
+	// migrations it was to be brought up to.
+	SchemaVersion, NewestKnownVersion int64
+}
+
+func (schemaError *NewerSchemaError) Error() string {
+	return fmt.Sprintf("the schema version is %d, newer than this hub's newest migration %d", schemaError.SchemaVersion, schemaError.NewestKnownVersion)
+}
+
+// MigrateMetrics brings the metrics database (metrics.db) up to the newest
+// of migrations, and reports whether it was empty before, with no schema at
+// all. Its policy is that of data that can be given up
+// (docs/specs/m1/metrics-store.md):
+//
+//   - a schema newer than the newest migration gives a *NewerSchemaError,
+//     and the database is left as it was: the caller replaces the file;
+//   - pending migrations are applied without a snapshot.
+//
+// An error for which IsUnreadable is true means that the file is corrupt.
+// Call it before anything else uses the database. The main and the audit
+// database can't be given up, and have functions of their own.
+func MigrateMetrics(ctx context.Context, metricsDatabase *sql.DB, migrations fs.FS, logger *slog.Logger) (wasEmpty bool, migrateError error) {
+	if readError := readVersionTable(ctx, metricsDatabase); readError != nil {
+		return false, fmt.Errorf("reading the metrics schema version: %w", readError)
+	}
+	provider, providerError := goose.NewProvider(goose.DialectSQLite3, metricsDatabase, migrations)
+	if providerError != nil {
+		return false, fmt.Errorf("loading metrics migrations: %w", providerError)
+	}
+	currentVersion, newestVersion, versionsError := provider.GetVersions(ctx)
+	if versionsError != nil {
+		return false, fmt.Errorf("reading the metrics schema version: %w", versionsError)
+	}
+	if currentVersion > newestVersion {
+		return false, &NewerSchemaError{SchemaVersion: currentVersion, NewestKnownVersion: newestVersion}
+	}
+	if currentVersion == newestVersion {
+		return false, nil
+	}
+	if _, upError := provider.Up(ctx); upError != nil {
+		return false, fmt.Errorf("applying metrics migrations: %w", upError)
+	}
+	logger.Info("migrated the metrics database", "from_version", currentVersion, "to_version", newestVersion)
+	return currentVersion == 0, nil
+}
+
+// readVersionTable reads goose's version table, if there is one, and returns
+// SQLite's error if that fails. Goose itself takes any failure to read it
+// for a missing table and then fails to create it, which would hide that
+// the file is corrupt.
+func readVersionTable(ctx context.Context, pool *sql.DB) error {
+	var exists bool
+	existsError := pool.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = ?)", goose.DefaultTablename).Scan(&exists)
+	if existsError != nil || !exists {
+		return existsError
+	}
+	var newestVersion sql.NullInt64
+	return pool.QueryRowContext(ctx, "SELECT MAX(version_id) FROM goose_db_version").Scan(&newestVersion)
+}

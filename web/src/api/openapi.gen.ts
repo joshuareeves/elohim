@@ -94,7 +94,7 @@ export interface paths {
         };
         /**
          * The hub's settings.
-         * @description A setting that has no value is absent.
+         * @description A setting that has no value is absent. The retention settings always have one.
          */
         get: operations["getSettings"];
         put?: never;
@@ -104,7 +104,7 @@ export interface paths {
         head?: never;
         /**
          * Change some of the hub's settings.
-         * @description A field that's absent is left as it is, and null clears a setting. If any field is invalid nothing changes, and the 400 problem points at each wrong field. A body with an unknown field or a repeated name is refused. Each setting whose value changes is audited.
+         * @description A field that's absent is left as it is, and null clears a setting, or sets its default again if it has one. If any field is invalid nothing changes, and the 400 problem points at each wrong field. A body with an unknown field or a repeated name is refused. Each setting whose value changes is audited.
          */
         patch: operations["updateSettings"];
         trace?: never;
@@ -232,13 +232,25 @@ export interface components {
             releaseFilesUrl?: string;
             /** @description The agent image's repository, with its registry host and no tag or digest (the digest comes from the release manifest), e.g. ghcr.io/owner/elohim-agent. */
             agentImageRepository?: string;
+            /** @description How long raw metric samples are kept, in hours. */
+            metricsRawRetentionHours: number;
+            /** @description How long one-minute rollups of metrics are kept, in hours. */
+            metricsOneMinuteRetentionHours: number;
+            /** @description How long ten-minute rollups of metrics are kept, in hours. */
+            metricsTenMinuteRetentionHours: number;
         };
-        /** @description The settings to change. An absent field is left as it is; null clears the setting. */
+        /** @description The settings to change. An absent field is left as it is; null clears the setting, or sets its default again if it has one. Raw samples can't be kept longer than one-minute rollups, nor those longer than ten-minute rollups. A shorter time deletes the older history within minutes. */
         SettingsChange: {
             /** @description An https:// URL of at most 2048 characters, with no user info, query or fragment. Trailing slashes are removed. Any host is allowed, private and loopback ones included. */
             releaseFilesUrl?: string | null;
             /** @description A registry host (a name with a dot, localhost, or either with a port) followed by lower-case repository path components, with no tag or digest. */
             agentImageRepository?: string | null;
+            /** @description Whole hours, written without a fraction or an exponent. The default is 24. */
+            metricsRawRetentionHours?: number | null;
+            /** @description Whole hours, written without a fraction or an exponent. The default is 168. */
+            metricsOneMinuteRetentionHours?: number | null;
+            /** @description Whole hours, written without a fraction or an exponent. The default is 720. */
+            metricsTenMinuteRetentionHours?: number | null;
         };
         ReleaseStatus: {
             /**

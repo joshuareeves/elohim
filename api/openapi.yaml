@@ -115,7 +115,9 @@ paths:
     get:
       operationId: getSettings
       summary: The hub's settings.
-      description: A setting that has no value is absent.
+      description: >-
+        A setting that has no value is absent. The retention settings always
+        have one.
       responses:
         "200":
           description: The settings.
@@ -129,10 +131,11 @@ paths:
       operationId: updateSettings
       summary: Change some of the hub's settings.
       description: >-
-        A field that's absent is left as it is, and null clears a setting. If
-        any field is invalid nothing changes, and the 400 problem points at
-        each wrong field. A body with an unknown field or a repeated name is
-        refused. Each setting whose value changes is audited.
+        A field that's absent is left as it is, and null clears a setting, or
+        sets its default again if it has one. If any field is invalid nothing
+        changes, and the 400 problem points at each wrong field. A body with
+        an unknown field or a repeated name is refused. Each setting whose
+        value changes is audited.
       requestBody:
         required: true
         content:
@@ -363,6 +366,7 @@ components:
           maximum: 4096
     Settings:
       type: object
+      required: [metricsRawRetentionHours, metricsOneMinuteRetentionHours, metricsTenMinuteRetentionHours]
       properties:
         releaseFilesUrl:
           description: >-
@@ -376,10 +380,28 @@ components:
             or digest (the digest comes from the release manifest), e.g.
             ghcr.io/owner/elohim-agent.
           type: string
+        metricsRawRetentionHours:
+          description: How long raw metric samples are kept, in hours.
+          type: integer
+          minimum: 24
+          maximum: 168
+        metricsOneMinuteRetentionHours:
+          description: How long one-minute rollups of metrics are kept, in hours.
+          type: integer
+          minimum: 24
+          maximum: 720
+        metricsTenMinuteRetentionHours:
+          description: How long ten-minute rollups of metrics are kept, in hours.
+          type: integer
+          minimum: 24
+          maximum: 17520
     SettingsChange:
       description: >-
         The settings to change. An absent field is left as it is; null
-        clears the setting.
+        clears the setting, or sets its default again if it has one. Raw
+        samples can't be kept longer than one-minute rollups, nor those
+        longer than ten-minute rollups. A shorter time deletes the older
+        history within minutes.
       type: object
       additionalProperties: false
       # The hub decodes this itself, strictly (unknown fields and repeated
@@ -403,6 +425,24 @@ components:
           type: string
           nullable: true
           maxLength: 255
+        metricsRawRetentionHours:
+          description: Whole hours, written without a fraction or an exponent. The default is 24.
+          type: integer
+          nullable: true
+          minimum: 24
+          maximum: 168
+        metricsOneMinuteRetentionHours:
+          description: Whole hours, written without a fraction or an exponent. The default is 168.
+          type: integer
+          nullable: true
+          minimum: 24
+          maximum: 720
+        metricsTenMinuteRetentionHours:
+          description: Whole hours, written without a fraction or an exponent. The default is 720.
+          type: integer
+          nullable: true
+          minimum: 24
+          maximum: 17520
     ReleaseStatus:
       type: object
       required: [status, version, artifacts]

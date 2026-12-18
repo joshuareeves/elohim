@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"unicode/utf8"
 
 	"elohim/internal/hub/settings"
@@ -46,16 +47,28 @@ func (operations operations) UpdateSettings(ctx context.Context, request UpdateS
 
 func settingsResponse(values settings.Values) Settings {
 	return Settings{
-		ReleaseFilesUrl:      unlessEmpty(values.ReleaseFilesURL),
-		AgentImageRepository: unlessEmpty(values.AgentImageRepository),
+		ReleaseFilesUrl:                unlessEmpty(values.ReleaseFilesURL),
+		AgentImageRepository:           unlessEmpty(values.AgentImageRepository),
+		MetricsRawRetentionHours:       values.MetricsRawRetentionHours,
+		MetricsOneMinuteRetentionHours: values.MetricsOneMinuteRetentionHours,
+		MetricsTenMinuteRetentionHours: values.MetricsTenMinuteRetentionHours,
 	}
 }
 
+// knownSettings are the names a settings change may hold.
+var knownSettings = map[settings.Name]struct{}{
+	settings.NameReleaseFilesURL:                {},
+	settings.NameAgentImageRepository:           {},
+	settings.NameMetricsRawRetentionHours:       {},
+	settings.NameMetricsOneMinuteRetentionHours: {},
+	settings.NameMetricsTenMinuteRetentionHours: {},
+}
+
 // decodeSettingsChange reads a settings change strictly: valid UTF-8, one
-// JSON object, no name twice, no unknown name, and each field a string or
-// null (which clears it). It returns a 400 problem, with an entry per wrong
-// field, for a body that fails; whether the values are acceptable is for
-// settings.Store.Update to say.
+// JSON object, no name twice, no unknown name, and each field of its
+// setting's type or null (which clears it). It returns a 400 problem, with an
+// entry per wrong field, for a body that fails; whether the values are
+// acceptable is for settings.Store.Update to say.
 //
 // The generated decoder has already checked that body is one JSON value; it
 // would also accept unknown and repeated names, turn invalid UTF-8 into
@@ -81,10 +94,13 @@ func decodeSettingsChange(body json.RawMessage) (settings.Update, *Problem) {
 	var fieldErrors []FieldError
 	update.ReleaseFilesURL, fieldErrors = optionalChange(fields, settings.NameReleaseFilesURL, fieldErrors)
 	update.AgentImageRepository, fieldErrors = optionalChange(fields, settings.NameAgentImageRepository, fieldErrors)
+	update.MetricsRawRetentionHours, fieldErrors = optionalHoursChange(fields, settings.NameMetricsRawRetentionHours, fieldErrors)
+	update.MetricsOneMinuteRetentionHours, fieldErrors = optionalHoursChange(fields, settings.NameMetricsOneMinuteRetentionHours, fieldErrors)
+	update.MetricsTenMinuteRetentionHours, fieldErrors = optionalHoursChange(fields, settings.NameMetricsTenMinuteRetentionHours, fieldErrors)
 
 	unknownNames := make([]string, 0, len(fields))
 	for name := range fields {
-		if name != string(settings.NameReleaseFilesURL) && name != string(settings.NameAgentImageRepository) {
+		if _, isKnown := knownSettings[settings.Name(name)]; !isKnown {
 			unknownNames = append(unknownNames, name)
 		}
 	}
@@ -116,4 +132,29 @@ func optionalChange(fields map[string]any, name settings.Name, fieldErrors []Fie
 		return nil, append(fieldErrors, FieldError{Pointer: "/" + string(name), Detail: "Must be a string or null."})
 	}
 	return &settings.Change{Value: text}, fieldErrors
+}
+
+// optionalHoursChange is optionalChange for a setting in whole hours. Only a
+// number written as an integer is one: 24.0 and 2.4e1 are refused, as is an
+// integer too large to be an int.
+func optionalHoursChange(fields map[string]any, name settings.Name, fieldErrors []FieldError) (*settings.HoursChange, []FieldError) {
+	value, present := fields[string(name)]
+	if !present {
+		return nil, fieldErrors
+	}
+	if value == nil {
+		return &settings.HoursChange{SetsDefault: true}, fieldErrors
+	}
+	hoursError := FieldError{
+		Pointer: "/" + string(name), Detail: "Must be null or a whole number of hours, as a JSON number within the setting's bounds.",
+	}
+	number, isNumber := value.(json.Number)
+	if !isNumber {
+		return nil, append(fieldErrors, hoursError)
+	}
+	hours, parseError := strconv.Atoi(number.String())
+	if parseError != nil {
+		return nil, append(fieldErrors, hoursError)
+	}
+	return &settings.HoursChange{Hours: hours}, fieldErrors
 }

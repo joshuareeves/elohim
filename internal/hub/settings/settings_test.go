@@ -202,22 +202,24 @@ func TestAgentImageRepositoryRules(test *testing.T) {
 // removes a value.
 func TestUpdateStoresAndClearsSettings(test *testing.T) {
 	store := newTestStore(test)
-	if values := store.mustGet(test); values != (Values{}) {
-		test.Fatalf("new settings %+v, want none set", values)
+	if values := store.mustGet(test); values != DefaultValues() {
+		test.Fatalf("new settings %+v, want %+v", values, DefaultValues())
 	}
 
 	updated := store.mustUpdate(test, Update{
 		ReleaseFilesURL:      set("https://github.com/owner/elohim/releases/download/"),
 		AgentImageRepository: set("ghcr.io/owner/elohim-agent"),
 	})
-	want := Values{ReleaseFilesURL: "https://github.com/owner/elohim/releases/download", AgentImageRepository: "ghcr.io/owner/elohim-agent"}
+	want := DefaultValues()
+	want.ReleaseFilesURL = "https://github.com/owner/elohim/releases/download"
+	want.AgentImageRepository = "ghcr.io/owner/elohim-agent"
 	if updated != want || store.mustGet(test) != want {
 		test.Errorf("Update returned %+v and Get %+v, want %+v", updated, store.mustGet(test), want)
 	}
 
 	// A nil field is left as it is.
 	cleared := store.mustUpdate(test, Update{AgentImageRepository: &Change{ClearsValue: true}})
-	want = Values{ReleaseFilesURL: "https://github.com/owner/elohim/releases/download"}
+	want.AgentImageRepository = ""
 	if cleared != want || store.mustGet(test) != want {
 		test.Errorf("after a clear, Update returned %+v and Get %+v, want %+v", cleared, store.mustGet(test), want)
 	}

@@ -294,11 +294,20 @@ type Settings struct {
 	// AgentImageRepository The agent image's repository, with its registry host and no tag or digest (the digest comes from the release manifest), e.g. ghcr.io/owner/elohim-agent.
 	AgentImageRepository *string `json:"agentImageRepository,omitempty"`
 
+	// MetricsOneMinuteRetentionHours How long one-minute rollups of metrics are kept, in hours.
+	MetricsOneMinuteRetentionHours int `json:"metricsOneMinuteRetentionHours"`
+
+	// MetricsRawRetentionHours How long raw metric samples are kept, in hours.
+	MetricsRawRetentionHours int `json:"metricsRawRetentionHours"`
+
+	// MetricsTenMinuteRetentionHours How long ten-minute rollups of metrics are kept, in hours.
+	MetricsTenMinuteRetentionHours int `json:"metricsTenMinuteRetentionHours"`
+
 	// ReleaseFilesUrl Where release files are fetched from: each release's files are under v<version>/ beneath it. An HTTPS URL with no user info, query or fragment, and no trailing slash.
 	ReleaseFilesUrl *string `json:"releaseFilesUrl,omitempty"`
 }
 
-// SettingsChange The settings to change. An absent field is left as it is; null clears the setting.
+// SettingsChange The settings to change. An absent field is left as it is; null clears the setting, or sets its default again if it has one. Raw samples can't be kept longer than one-minute rollups, nor those longer than ten-minute rollups. A shorter time deletes the older history within minutes.
 type SettingsChange = json.RawMessage
 
 // Version defines model for Version.

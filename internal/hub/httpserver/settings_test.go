@@ -19,6 +19,10 @@ import (
 
 // Tests for spec m1/release-manifest; AC numbers refer to it.
 
+// defaultRetention is what the retention settings add to a settings response
+// while none of them was changed.
+const defaultRetention = `"metricsOneMinuteRetentionHours":168,"metricsRawRetentionHours":24,"metricsTenMinuteRetentionHours":720`
+
 // settingsAPI is the real settings operations over a fresh, migrated
 // elohim.db and audit.db.
 type settingsAPI struct {
@@ -81,13 +85,13 @@ func checkSettingsResponse(test *testing.T, response *httptest.ResponseRecorder)
 // slash), returns them, and null clears one.
 func TestSettingsCanBeSetAndCleared(test *testing.T) {
 	api := newSettingsAPI(test)
-	if body := api.get(test); strings.TrimSpace(body) != "{}" {
-		test.Errorf("new settings %s, want {}", body)
+	if body := api.get(test); strings.TrimSpace(body) != "{"+defaultRetention+"}" {
+		test.Errorf("new settings %s, want only {%s}", body, defaultRetention)
 	}
 
 	response := api.patch(`{"releaseFilesUrl": "https://github.com/owner/elohim/releases/download/", "agentImageRepository": "ghcr.io/owner/elohim-agent"}`)
 	checkSettingsResponse(test, response)
-	want := `{"agentImageRepository":"ghcr.io/owner/elohim-agent","releaseFilesUrl":"https://github.com/owner/elohim/releases/download"}`
+	want := `{"agentImageRepository":"ghcr.io/owner/elohim-agent",` + defaultRetention + `,"releaseFilesUrl":"https://github.com/owner/elohim/releases/download"}`
 	if body := strings.TrimSpace(response.Body.String()); body != want {
 		test.Errorf("PATCH returned %s, want %s", body, want)
 	}
@@ -98,7 +102,7 @@ func TestSettingsCanBeSetAndCleared(test *testing.T) {
 	// An absent field is left as it is; an empty object changes nothing.
 	checkSettingsResponse(test, api.patch(`{"agentImageRepository": null}`))
 	checkSettingsResponse(test, api.patch(`{}`))
-	want = `{"releaseFilesUrl":"https://github.com/owner/elohim/releases/download"}`
+	want = `{` + defaultRetention + `,"releaseFilesUrl":"https://github.com/owner/elohim/releases/download"}`
 	if body := strings.TrimSpace(api.get(test)); body != want {
 		test.Errorf("after clearing, GET returned %s, want %s", body, want)
 	}
@@ -192,6 +196,74 @@ func TestSettingsRejectInvalidInput(test *testing.T) {
 			}
 			if after := api.get(test); after != before {
 				test.Errorf("settings %s after a refused change, want them unchanged at %s", after, before)
+			}
+		})
+	}
+}
+
+// Spec m1/metrics-store, AC-10: the retention settings are JSON numbers of
+// whole hours; null sets the default again, and every response has them.
+func TestRetentionSettingsCanBeSetAndReset(test *testing.T) {
+	api := newSettingsAPI(test)
+	response := api.patch(`{"metricsRawRetentionHours": 48, "metricsOneMinuteRetentionHours": 720, "metricsTenMinuteRetentionHours": 17520}`)
+	checkSettingsResponse(test, response)
+	want := `{"metricsOneMinuteRetentionHours":720,"metricsRawRetentionHours":48,"metricsTenMinuteRetentionHours":17520}`
+	if body := strings.TrimSpace(response.Body.String()); body != want || strings.TrimSpace(api.get(test)) != want {
+		test.Errorf("PATCH returned %s and GET %s, want %s", body, api.get(test), want)
+	}
+
+	checkSettingsResponse(test, api.patch(`{"metricsOneMinuteRetentionHours": null, "metricsTenMinuteRetentionHours": null}`))
+	want = `{"metricsOneMinuteRetentionHours":168,"metricsRawRetentionHours":48,"metricsTenMinuteRetentionHours":720}`
+	if body := strings.TrimSpace(api.get(test)); body != want {
+		test.Errorf("after null, GET returned %s, want %s", body, want)
+	}
+}
+
+// Spec m1/metrics-store, AC-10: an age that isn't a whole number of hours
+// within its bounds, or is out of order with the others, is a 400 problem
+// pointing at the fields that were sent, and changes nothing.
+func TestRetentionSettingsRejectInvalidInput(test *testing.T) {
+	for name, testCase := range map[string]struct {
+		body         string
+		wantPointers []string
+	}{
+		"a string":                 {`{"metricsRawRetentionHours": "48"}`, []string{"/metricsRawRetentionHours"}},
+		"a boolean":                {`{"metricsRawRetentionHours": true}`, []string{"/metricsRawRetentionHours"}},
+		"a fraction":               {`{"metricsRawRetentionHours": 48.5}`, []string{"/metricsRawRetentionHours"}},
+		"a whole number as 48.0":   {`{"metricsRawRetentionHours": 48.0}`, []string{"/metricsRawRetentionHours"}},
+		"an exponent":              {`{"metricsRawRetentionHours": 4e1}`, []string{"/metricsRawRetentionHours"}},
+		"too large for an integer": {`{"metricsTenMinuteRetentionHours": 99999999999999999999}`, []string{"/metricsTenMinuteRetentionHours"}},
+		"below the minimum":        {`{"metricsRawRetentionHours": 23}`, []string{"/metricsRawRetentionHours"}},
+		"above the maximum":        {`{"metricsOneMinuteRetentionHours": 721}`, []string{"/metricsOneMinuteRetentionHours"}},
+		"out of order":             {`{"metricsTenMinuteRetentionHours": 167}`, []string{"/metricsTenMinuteRetentionHours"}},
+		"each field wrong": {
+			`{"releaseFilesUrl": 1, "metricsTenMinuteRetentionHours": [], "metricsOneMinuteRetentionHours": {}, "metricsRawRetentionHours": ""}`,
+			[]string{"/releaseFilesUrl", "/metricsRawRetentionHours", "/metricsOneMinuteRetentionHours", "/metricsTenMinuteRetentionHours"},
+		},
+	} {
+		test.Run(name, func(test *testing.T) {
+			api := newSettingsAPI(test)
+			before := api.get(test)
+
+			response := api.patch(testCase.body)
+
+			checkProblem(test, response, http.StatusBadRequest)
+			var problem Problem
+			if decodeError := json.Unmarshal(response.Body.Bytes(), &problem); decodeError != nil {
+				test.Fatal(decodeError)
+			}
+			if problem.Errors == nil {
+				test.Fatalf("body %s names no field", response.Body.String())
+			}
+			pointers := make([]string, 0, len(*problem.Errors))
+			for _, fieldError := range *problem.Errors {
+				pointers = append(pointers, fieldError.Pointer)
+			}
+			if strings.Join(pointers, " ") != strings.Join(testCase.wantPointers, " ") {
+				test.Errorf("errors point at %v, want %v", pointers, testCase.wantPointers)
+			}
+			if after := api.get(test); after != before {
+				test.Errorf("settings %s after a refused change, want %s", after, before)
 			}
 		})
 	}

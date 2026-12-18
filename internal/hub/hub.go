@@ -17,6 +17,7 @@ import (
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
 	"elohim/internal/hub/demo"
+	"elohim/internal/hub/history"
 	"elohim/internal/hub/httpserver"
 	"elohim/internal/hub/hubkeys"
 	"elohim/internal/hub/hubrelease"
@@ -42,6 +43,11 @@ func auditDatabasePath(dataDirectory string) string {
 	return filepath.Join(dataDirectory, "audit.db")
 }
 
+// metricsDatabasePath is where the hub keeps metrics.db.
+func metricsDatabasePath(dataDirectory string) string {
+	return filepath.Join(dataDirectory, "metrics.db")
+}
+
 // snapshotDirectory is where pre-migration snapshots of elohim.db go.
 func snapshotDirectory(dataDirectory string) string {
 	return filepath.Join(dataDirectory, "snapshots")
@@ -63,7 +69,10 @@ func snapshotDirectory(dataDirectory string) string {
 // of its release, if any, and then fetches it in the background until it has
 // a verified one (hubrelease), stopping that before it returns. It dials
 // the agents of the registered machines in the background too (agents), and
-// closes those connections before it returns.
+// closes those connections before it returns. It opens metrics.db before
+// dialing and deletes expired metric history in the background (history);
+// when it stops, that ends after the agents' connections have closed, and
+// metrics.db is closed last of the three.
 //
 // It returns nil after a clean shutdown, including when ctx is cancelled
 // during startup (logged as interrupted), and an error if the hub couldn't
@@ -93,6 +102,10 @@ func run(ctx context.Context, config Config, logger *slog.Logger, source release
 		return createDirectoryError
 	}
 
+	hasMainDatabase, inspectError := fileExists(mainDatabasePath(config.DataDirectory))
+	if inspectError != nil {
+		return inspectError
+	}
 	mainDatabase, openError := database.Open(ctx, mainDatabasePath(config.DataDirectory))
 	if openError != nil {
 		return unlessInterrupted(ctx, logger, openError)
@@ -124,6 +137,24 @@ func run(ctx context.Context, config Config, logger *slog.Logger, source release
 	if keysError != nil {
 		return unlessInterrupted(ctx, logger, keysError)
 	}
+	// Buffered, so a settings change never waits for the fetcher.
+	releaseFilesURLChanged := make(chan struct{}, 1)
+	settingsStore := settings.NewStore(mainDatabase, auditLog, releaseFilesURLChanged)
+	// Before the dialer, so that the dialer is also stopped first: nothing
+	// stores samples once the store closes.
+	metricsStore, openMetricsError := history.Open(ctx, history.Config{
+		Path: metricsDatabasePath(config.DataDirectory), IsFirstStart: !hasMainDatabase, Settings: settingsStore, Now: time.Now, Logger: logger,
+	})
+	if openMetricsError != nil {
+		return unlessInterrupted(ctx, logger, openMetricsError)
+	}
+	defer func() {
+		if closeError := metricsStore.Close(); closeError != nil {
+			runError = errors.Join(runError, closeError)
+		}
+	}()
+	stopRetention := startRetention(ctx, metricsStore)
+	defer stopRetention()
 	agentDialer, dialerError := agents.NewDialer(agents.Config{
 		MainDatabase: mainDatabase, AuditLog: auditLog, AgentCA: agentCA, Identity: identity, Now: time.Now, Logger: logger,
 		LookupIP: func(ctx context.Context, hostname string) ([]netip.Addr, error) {
@@ -141,9 +172,6 @@ func run(ctx context.Context, config Config, logger *slog.Logger, source release
 	}
 	stopDialer := startDialer(ctx, agentDialer)
 	defer stopDialer()
-	// Buffered, so a settings change never waits for the fetcher.
-	releaseFilesURLChanged := make(chan struct{}, 1)
-	settingsStore := settings.NewStore(mainDatabase, auditLog, releaseFilesURLChanged)
 	releaseFetcher := hubrelease.New(hubrelease.Config{
 		MainDatabase: mainDatabase, AuditLog: auditLog, Settings: settingsStore, ReleaseFilesURLChanged: releaseFilesURLChanged,
 		BuildVersion: source.buildVersion, TrustedKeys: source.trustedKeys, HTTPClient: source.httpClient, Now: time.Now, Logger: logger,
@@ -225,6 +253,21 @@ func startReleaseFetcher(ctx context.Context, releaseFetcher *hubrelease.Fetcher
 	}
 }
 
+// startRetention runs the deletion of expired metric history in the
+// background and returns the function that stops it and waits for it to end.
+func startRetention(ctx context.Context, metricsStore *history.SQLiteStore) func() {
+	retentionContext, cancelRetention := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		metricsStore.RunRetention(retentionContext)
+	}()
+	return func() {
+		cancelRetention()
+		<-stopped
+	}
+}
+
 // startDialer runs the dialer of agents in the background and returns the
 // function that stops it and waits for its connections to close.
 func startDialer(ctx context.Context, agentDialer *agents.Dialer) func() {
@@ -265,6 +308,18 @@ func loadKeys(
 	}
 	logger.Info("hub identity ready", "id", identity.ID, "algorithm", string(identity.Algorithm), "pin", identity.Pin)
 	return agentCA, identity, nil
+}
+
+// fileExists reports whether there is anything at path.
+func fileExists(path string) (bool, error) {
+	_, inspectError := os.Stat(path)
+	if errors.Is(inspectError, os.ErrNotExist) {
+		return false, nil
+	}
+	if inspectError != nil {
+		return false, fmt.Errorf("checking for %s: %w", path, inspectError)
+	}
+	return true, nil
 }
 
 // createDataDirectory creates the data directory, owner-only, if it's

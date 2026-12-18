@@ -85,3 +85,61 @@ func checkAgentImageRepository(repository string) (detail string) {
 	}
 	return ""
 }
+
+// The bounds of the retention settings, in hours.
+const (
+	// minimumRetentionHours is how old a sample may be when it arrives. A
+	// sample sent again is recognized by its raw row, so without that row it
+	// would count twice in the rollups.
+	minimumRetentionHours = 24
+	// The maximums keep a typo from filling the disk.
+	maximumRawRetentionHours       = 7 * 24
+	maximumOneMinuteRetentionHours = 30 * 24
+	maximumTenMinuteRetentionHours = 2 * 365 * 24
+)
+
+var retentionOrderDetail = fmt.Sprintf("Each must be at least as long as the one before: %s, %s, %s.",
+	NameMetricsRawRetentionHours, NameMetricsOneMinuteRetentionHours, NameMetricsTenMinuteRetentionHours)
+
+// checkRetentionBounds returns the retention settings in the update that are
+// outside their own bounds.
+func (update Update) checkRetentionBounds() []InvalidField {
+	var invalidFields []InvalidField
+	for _, setting := range []struct {
+		name         Name
+		change       *HoursChange
+		maximumHours int
+	}{
+		{NameMetricsRawRetentionHours, update.MetricsRawRetentionHours, maximumRawRetentionHours},
+		{NameMetricsOneMinuteRetentionHours, update.MetricsOneMinuteRetentionHours, maximumOneMinuteRetentionHours},
+		{NameMetricsTenMinuteRetentionHours, update.MetricsTenMinuteRetentionHours, maximumTenMinuteRetentionHours},
+	} {
+		if setting.change == nil || setting.change.SetsDefault {
+			continue
+		}
+		if setting.change.Hours < minimumRetentionHours || setting.change.Hours > setting.maximumHours {
+			detail := fmt.Sprintf("Must be a whole number of hours from %d to %d.", minimumRetentionHours, setting.maximumHours)
+			invalidFields = append(invalidFields, InvalidField{Name: setting.name, Detail: detail})
+		}
+	}
+	return invalidFields
+}
+
+// checkRetentionOrder returns the retention settings in the update because of
+// which a tier would be kept for less time than the one before it in
+// updatedValues, the settings as they would be after the update.
+func (update Update) checkRetentionOrder(updatedValues Values) []InvalidField {
+	rawOutlastsOneMinute := updatedValues.MetricsRawRetentionHours > updatedValues.MetricsOneMinuteRetentionHours
+	oneMinuteOutlastsTenMinute := updatedValues.MetricsOneMinuteRetentionHours > updatedValues.MetricsTenMinuteRetentionHours
+	var invalidFields []InvalidField
+	if update.MetricsRawRetentionHours != nil && rawOutlastsOneMinute {
+		invalidFields = append(invalidFields, InvalidField{Name: NameMetricsRawRetentionHours, Detail: retentionOrderDetail})
+	}
+	if update.MetricsOneMinuteRetentionHours != nil && (rawOutlastsOneMinute || oneMinuteOutlastsTenMinute) {
+		invalidFields = append(invalidFields, InvalidField{Name: NameMetricsOneMinuteRetentionHours, Detail: retentionOrderDetail})
+	}
+	if update.MetricsTenMinuteRetentionHours != nil && oneMinuteOutlastsTenMinute {
+		invalidFields = append(invalidFields, InvalidField{Name: NameMetricsTenMinuteRetentionHours, Detail: retentionOrderDetail})
+	}
+	return invalidFields
+}

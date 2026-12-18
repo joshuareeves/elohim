@@ -23,10 +23,19 @@ const (
 	// NameAgentImageRepository is the agent image repository (spec
 	// m1/release-manifest).
 	NameAgentImageRepository Name = "agentImageRepository"
+	// NameMetricsRawRetentionHours is how long raw metric samples are kept
+	// (spec m1/metrics-store, like the two below).
+	NameMetricsRawRetentionHours Name = "metricsRawRetentionHours"
+	// NameMetricsOneMinuteRetentionHours is how long the one-minute rollups
+	// are kept.
+	NameMetricsOneMinuteRetentionHours Name = "metricsOneMinuteRetentionHours"
+	// NameMetricsTenMinuteRetentionHours is how long the ten-minute rollups
+	// are kept.
+	NameMetricsTenMinuteRetentionHours Name = "metricsTenMinuteRetentionHours"
 )
 
 // Values is every setting's current value. An empty string is a setting
-// with no value.
+// with no value; the retention hours always have one.
 type Values struct {
 	// ReleaseFilesURL is an https:// URL without a trailing slash, under
 	// which each release's files are in v<version>/.
@@ -34,6 +43,21 @@ type Values struct {
 	// AgentImageRepository is a registry host and repository path, with no
 	// tag or digest.
 	AgentImageRepository string
+	// How long each tier of metric history is kept, each at least as long as
+	// the one before.
+	MetricsRawRetentionHours       int
+	MetricsOneMinuteRetentionHours int
+	MetricsTenMinuteRetentionHours int
+}
+
+// DefaultValues returns the settings of a hub on which none was changed. A
+// retention setting that is cleared goes back to its value here.
+func DefaultValues() Values {
+	return Values{
+		MetricsRawRetentionHours:       24,
+		MetricsOneMinuteRetentionHours: 7 * 24,
+		MetricsTenMinuteRetentionHours: 30 * 24,
+	}
 }
 
 // Change is a new value for one setting: Value, or no value if ClearsValue
@@ -43,11 +67,21 @@ type Change struct {
 	Value       string
 }
 
+// HoursChange is a new value for a setting in whole hours: Hours, or the
+// setting's default if SetsDefault is set.
+type HoursChange struct {
+	SetsDefault bool
+	Hours       int
+}
+
 // Update is a change to some settings. A nil field leaves its setting as it
 // is.
 type Update struct {
-	ReleaseFilesURL      *Change
-	AgentImageRepository *Change
+	ReleaseFilesURL                *Change
+	AgentImageRepository           *Change
+	MetricsRawRetentionHours       *HoursChange
+	MetricsOneMinuteRetentionHours *HoursChange
+	MetricsTenMinuteRetentionHours *HoursChange
 }
 
 // InvalidField is one setting in an update that broke its rules. Detail is
@@ -97,14 +131,29 @@ func NewStore(mainDatabase *sql.DB, auditLog *audit.Log, releaseFilesURLChanged 
 // each time it's used, rather than keeping a copy, so a change applies
 // without a restart.
 func (store *Store) Get(ctx context.Context) (Values, error) {
-	var releaseFilesURL, agentImageRepository sql.NullString
-	scanError := store.mainDatabase.QueryRowContext(ctx,
-		"SELECT release_files_url, agent_image_repository FROM settings WHERE id = 1").
-		Scan(&releaseFilesURL, &agentImageRepository)
+	values, scanError := scanValues(store.mainDatabase.QueryRowContext(ctx, `
+		SELECT release_files_url, agent_image_repository,
+			metrics_raw_retention_hours, metrics_one_minute_retention_hours, metrics_ten_minute_retention_hours
+		FROM settings WHERE id = 1`))
 	if scanError != nil {
 		return Values{}, fmt.Errorf("reading the settings: %w", scanError)
 	}
-	return Values{ReleaseFilesURL: releaseFilesURL.String, AgentImageRepository: agentImageRepository.String}, nil
+	return values, nil
+}
+
+// scanValues reads the settings from a row of all their columns, in the
+// order of Values' fields.
+func scanValues(row *sql.Row) (Values, error) {
+	var values Values
+	var releaseFilesURL, agentImageRepository sql.NullString
+	scanError := row.Scan(&releaseFilesURL, &agentImageRepository,
+		&values.MetricsRawRetentionHours, &values.MetricsOneMinuteRetentionHours, &values.MetricsTenMinuteRetentionHours)
+	if scanError != nil {
+		return Values{}, scanError
+	}
+	values.ReleaseFilesURL = releaseFilesURL.String
+	values.AgentImageRepository = agentImageRepository.String
+	return values, nil
 }
 
 // Update validates every change in update and applies them together, or,
@@ -114,7 +163,9 @@ func (store *Store) Get(ctx context.Context) (Values, error) {
 // Each setting whose value changes gets a setting.changed audit entry with
 // its old and new values, appended before the update commits; a change to
 // the value a setting already has writes nothing. It returns an
-// *InvalidUpdateError naming each invalid value.
+// *InvalidUpdateError naming each invalid value. The order of the retention
+// settings is judged as it would be after the update, once each value is
+// acceptable by itself.
 func (store *Store) Update(ctx context.Context, update Update, sourceIP string) (Values, error) {
 	normalized, invalidError := update.normalize()
 	if invalidError != nil {
@@ -128,38 +179,37 @@ func (store *Store) Update(ctx context.Context, update Update, sourceIP string) 
 		// lock from the start: reading first and writing after would fail
 		// (SQLITE_BUSY) whenever another connection wrote in between. This
 		// one changes nothing and returns the current values.
-		var currentReleaseFilesURL, currentAgentImageRepository sql.NullString
-		scanError := transaction.QueryRowContext(ctx, `
+		current, scanError := scanValues(transaction.QueryRowContext(ctx, `
 			UPDATE settings SET id = id WHERE id = 1
-			RETURNING release_files_url, agent_image_repository`).
-			Scan(&currentReleaseFilesURL, &currentAgentImageRepository)
+			RETURNING release_files_url, agent_image_repository,
+				metrics_raw_retention_hours, metrics_one_minute_retention_hours, metrics_ten_minute_retention_hours`))
 		if scanError != nil {
 			return fmt.Errorf("reading the settings: %w", scanError)
 		}
-		updated = Values{ReleaseFilesURL: currentReleaseFilesURL.String, AgentImageRepository: currentAgentImageRepository.String}
-		changedReleaseFilesURL := applyChange(&updated.ReleaseFilesURL, normalized.ReleaseFilesURL)
-		changedAgentImageRepository := applyChange(&updated.AgentImageRepository, normalized.AgentImageRepository)
-		if !changedReleaseFilesURL && !changedAgentImageRepository {
+		updated = normalized.applyTo(current)
+		if invalidFields := normalized.checkRetentionOrder(updated); len(invalidFields) > 0 {
+			return &InvalidUpdateError{Fields: invalidFields}
+		}
+		changes := changesBetween(current, updated)
+		if len(changes) == 0 {
 			return nil
 		}
 
-		_, writeError := transaction.ExecContext(ctx,
-			"UPDATE settings SET release_files_url = ?, agent_image_repository = ? WHERE id = 1",
-			nullUnlessSet(updated.ReleaseFilesURL), nullUnlessSet(updated.AgentImageRepository))
+		_, writeError := transaction.ExecContext(ctx, `
+			UPDATE settings SET release_files_url = ?, agent_image_repository = ?,
+				metrics_raw_retention_hours = ?, metrics_one_minute_retention_hours = ?, metrics_ten_minute_retention_hours = ?
+			WHERE id = 1`,
+			nullUnlessSet(updated.ReleaseFilesURL), nullUnlessSet(updated.AgentImageRepository),
+			updated.MetricsRawRetentionHours, updated.MetricsOneMinuteRetentionHours, updated.MetricsTenMinuteRetentionHours)
 		if writeError != nil {
 			return fmt.Errorf("storing the settings: %w", writeError)
 		}
-		if changedReleaseFilesURL {
-			if auditError := store.auditChange(ctx, NameReleaseFilesURL, currentReleaseFilesURL.String, updated.ReleaseFilesURL, sourceIP); auditError != nil {
+		for _, change := range changes {
+			if auditError := store.auditChange(ctx, change, sourceIP); auditError != nil {
 				return auditError
 			}
 		}
-		if changedAgentImageRepository {
-			if auditError := store.auditChange(ctx, NameAgentImageRepository, currentAgentImageRepository.String, updated.AgentImageRepository, sourceIP); auditError != nil {
-				return auditError
-			}
-		}
-		releaseFilesURLChanged = changedReleaseFilesURL
+		releaseFilesURLChanged = updated.ReleaseFilesURL != current.ReleaseFilesURL
 		return nil
 	})
 	if updateError != nil {
@@ -176,35 +226,76 @@ func (store *Store) Update(ctx context.Context, update Update, sourceIP string) 
 	return updated, nil
 }
 
-// applyChange applies change, if any, to the value at setting and reports
-// whether that changed it.
-func applyChange(setting *string, change *Change) (changed bool) {
-	if change == nil {
-		return false
-	}
-	newValue := change.Value
-	if change.ClearsValue {
-		newValue = ""
-	}
-	if newValue == *setting {
-		return false
-	}
-	*setting = newValue
-	return true
+// applyTo returns values with the update's changes made.
+func (update Update) applyTo(values Values) Values {
+	defaults := DefaultValues()
+	applyChange(&values.ReleaseFilesURL, update.ReleaseFilesURL)
+	applyChange(&values.AgentImageRepository, update.AgentImageRepository)
+	applyHoursChange(&values.MetricsRawRetentionHours, update.MetricsRawRetentionHours, defaults.MetricsRawRetentionHours)
+	applyHoursChange(&values.MetricsOneMinuteRetentionHours, update.MetricsOneMinuteRetentionHours, defaults.MetricsOneMinuteRetentionHours)
+	applyHoursChange(&values.MetricsTenMinuteRetentionHours, update.MetricsTenMinuteRetentionHours, defaults.MetricsTenMinuteRetentionHours)
+	return values
 }
 
-// auditChange appends the setting.changed entry for name. A setting with no
-// value is recorded as null.
-func (store *Store) auditChange(ctx context.Context, name Name, oldValue, newValue string, sourceIP string) error {
+// applyChange applies change, if any, to the value at setting.
+func applyChange(setting *string, change *Change) {
+	if change == nil {
+		return
+	}
+	*setting = change.Value
+	if change.ClearsValue {
+		*setting = ""
+	}
+}
+
+// applyHoursChange applies change, if any, to the hours at setting.
+func applyHoursChange(setting *int, change *HoursChange, defaultHours int) {
+	if change == nil {
+		return
+	}
+	*setting = change.Hours
+	if change.SetsDefault {
+		*setting = defaultHours
+	}
+}
+
+// valueChange is a setting whose value an update changed, with the values as
+// the audit log records them: null for a setting with no value.
+type valueChange struct {
+	name               Name
+	oldValue, newValue any
+}
+
+// changesBetween returns the settings that differ between currentValues and
+// updatedValues, in the order of Values' fields.
+func changesBetween(currentValues, updatedValues Values) []valueChange {
+	settings := []valueChange{
+		{NameReleaseFilesURL, nullUnlessSet(currentValues.ReleaseFilesURL), nullUnlessSet(updatedValues.ReleaseFilesURL)},
+		{NameAgentImageRepository, nullUnlessSet(currentValues.AgentImageRepository), nullUnlessSet(updatedValues.AgentImageRepository)},
+		{NameMetricsRawRetentionHours, currentValues.MetricsRawRetentionHours, updatedValues.MetricsRawRetentionHours},
+		{NameMetricsOneMinuteRetentionHours, currentValues.MetricsOneMinuteRetentionHours, updatedValues.MetricsOneMinuteRetentionHours},
+		{NameMetricsTenMinuteRetentionHours, currentValues.MetricsTenMinuteRetentionHours, updatedValues.MetricsTenMinuteRetentionHours},
+	}
+	changes := make([]valueChange, 0, len(settings))
+	for _, setting := range settings {
+		if setting.oldValue != setting.newValue {
+			changes = append(changes, setting)
+		}
+	}
+	return changes
+}
+
+// auditChange appends the setting.changed entry for change.
+func (store *Store) auditChange(ctx context.Context, change valueChange, sourceIP string) error {
 	return store.auditLog.Append(ctx, audit.Entry{
 		ActorType:  audit.ActorAnonymous,
 		Action:     "setting.changed",
 		TargetType: "setting",
-		TargetID:   string(name),
-		TargetName: string(name),
+		TargetID:   string(change.name),
+		TargetName: string(change.name),
 		Result:     audit.ResultSuccess,
 		SourceIP:   sourceIP,
-		Details:    map[string]any{"old": nullUnlessSet(oldValue), "new": nullUnlessSet(newValue)},
+		Details:    map[string]any{"old": change.oldValue, "new": change.newValue},
 	})
 }
 
@@ -242,6 +333,10 @@ func (update Update) normalize() (Update, error) {
 			normalized.AgentImageRepository.Value = update.AgentImageRepository.Value
 		}
 	}
+	normalized.MetricsRawRetentionHours = update.MetricsRawRetentionHours
+	normalized.MetricsOneMinuteRetentionHours = update.MetricsOneMinuteRetentionHours
+	normalized.MetricsTenMinuteRetentionHours = update.MetricsTenMinuteRetentionHours
+	invalidFields = append(invalidFields, update.checkRetentionBounds()...)
 	if len(invalidFields) > 0 {
 		return Update{}, &InvalidUpdateError{Fields: invalidFields}
 	}

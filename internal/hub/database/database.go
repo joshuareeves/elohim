@@ -12,8 +12,10 @@ import (
 	"net/url"
 	"path/filepath"
 
-	// Registers the pure-Go "sqlite" driver; the hub builds with CGO_ENABLED=0.
-	_ "modernc.org/sqlite"
+	// Also registers the pure-Go "sqlite" driver; the hub builds with
+	// CGO_ENABLED=0.
+	"modernc.org/sqlite"
+	sqlitecodes "modernc.org/sqlite/lib"
 )
 
 // busyTimeoutMilliseconds is how long a connection waits for another
@@ -25,6 +27,9 @@ var mainMigrationFiles embed.FS
 
 //go:embed migrations/audit/*.sql
 var auditMigrationFiles embed.FS
+
+//go:embed migrations/metrics/*.sql
+var metricsMigrationFiles embed.FS
 
 // MainMigrations returns the embedded goose migrations of elohim.db, for
 // MigrateMain. They are forward-only: there are no down migrations.
@@ -46,6 +51,17 @@ func AuditMigrations() fs.FS {
 	if subError != nil {
 		// fs.Sub only fails on an invalid path, and the path is a constant.
 		panic(fmt.Sprintf("embedded audit migrations: %v", subError))
+	}
+	return migrations
+}
+
+// MetricsMigrations returns the embedded goose migrations of metrics.db, for
+// MigrateMetrics. They are forward-only.
+func MetricsMigrations() fs.FS {
+	migrations, subError := fs.Sub(metricsMigrationFiles, "migrations/metrics")
+	if subError != nil {
+		// fs.Sub only fails on an invalid path, and the path is a constant.
+		panic(fmt.Sprintf("embedded metrics migrations: %v", subError))
 	}
 	return migrations
 }
@@ -77,6 +93,24 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 		return nil, fmt.Errorf("opening database %s: %w", absolutePath, errors.Join(pingError, closeError))
 	}
 	return pool, nil
+}
+
+// primaryCodeMask leaves the primary code of a SQLite result code, whose
+// higher bits may say more (SQLITE_CORRUPT_INDEX is a SQLITE_CORRUPT).
+const primaryCodeMask = 0xff
+
+// IsUnreadable reports whether failure is SQLite saying that the file isn't
+// a database or is corrupt: the failures that trying again, or freeing disk
+// space, can't cure. Use it to decide whether a database whose content can
+// be given up is replaced. A missing permission, a full disk, a lock or a
+// failed migration isn't one, however the file was opened.
+func IsUnreadable(failure error) bool {
+	sqliteError, isSQLiteError := errors.AsType[*sqlite.Error](failure)
+	if !isSQLiteError {
+		return false
+	}
+	primaryCode := sqliteError.Code() & primaryCodeMask
+	return primaryCode == sqlitecodes.SQLITE_NOTADB || primaryCode == sqlitecodes.SQLITE_CORRUPT
 }
 
 // InTransaction runs change in a transaction on pool and commits it only if
