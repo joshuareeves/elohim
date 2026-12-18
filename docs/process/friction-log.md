@@ -219,3 +219,9 @@ Review entries:
 - **Impact:** two fix rounds; no owner ruling needed after dispatch.
 - **Triage:** review later
 - **Action:** two flaky tests on main surfaced: `TestEnrollingWithAReissuedTokenReplacesTheCertificate` (fixed in this task) and `TestRunDialsAndEnrollsRegisteredMachines` (sees `up` before last seen is read; not fixed). Task d's `fakeAgent.CompleteEnrollment` holds its mutex across a callback (same §8 pattern; not fixed).
+
+### 2026-12-17: Review: m1/agent-enrollment
+- **Went well:** all 21 ACs across six tasks implemented and tested, with no disputed findings. Security caught real attack and failure paths: an agent's status text outside the size cap, an audit entry per redial, a hostile agent forcing 1 s redials, a late certificate delivery stranding an agent, and a stepped hub clock keeping a connection up on an expired certificate. Task f's question pass walked each pair of owner rulings, and no owner ruling was needed after dispatch.
+- **Didn't:** task d hit the cap where owner rulings combined (interrupted enrollment × enrolled-machine rule × reissued token), needing two owner rulings mid-review. Naming cost a round in tasks c, d and e: boolean-shaped names holding non-booleans, `errXxx` locals, renames that garbled comments. Tooling gaps: two flaky tests on main (one fixed), the naming-rule test timeout, Windows-tagged files never linted.
+- **Improvement for next spec:** the question pass walks each pair of the user's rulings through the task's states. Agreed with the user; `orchestration.md` step 3.3. The naming and lint gaps go to a tooling task.
+- **CLAUDE.md:** one lesson added: rename identifiers, not comment prose.
