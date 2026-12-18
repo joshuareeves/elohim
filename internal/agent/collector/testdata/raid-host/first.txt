@@ -1,0 +1,245 @@
+-- proc/1/mountinfo --
+22 27 0:21 / /sys rw,nosuid,nodev,noexec,relatime shared:7 - sysfs sysfs rw
+23 27 0:22 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw
+24 27 0:5 / /dev rw,nosuid,relatime shared:2 - devtmpfs udev rw,size=3905224k,nr_inodes=976306,mode=755,inode64
+25 24 0:23 / /dev/pts rw,nosuid,noexec,relatime shared:3 - devpts devpts rw,gid=5,mode=620,ptmxmode=000
+26 27 0:24 / /run rw,nosuid,nodev,noexec,relatime shared:5 - tmpfs tmpfs rw,size=786528k,mode=755,inode64
+27 1 253:0 / / rw,relatime shared:1 - ext4 /dev/mapper/vg0-root rw,errors=remount-ro
+28 22 0:6 / /sys/kernel/security rw,nosuid,nodev,noexec,relatime shared:8 - securityfs securityfs rw
+29 24 0:25 / /dev/shm rw,nosuid,nodev shared:4 - tmpfs tmpfs rw,inode64
+30 22 0:27 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:9 - cgroup2 cgroup2 rw,nsdelegate,memory_recursiveprot
+60 27 9:1 / /boot rw,relatime shared:33 - ext4 /dev/md1 rw
+62 27 253:1 / /srv rw,relatime shared:35 - xfs /dev/mapper/vg0-srv rw,attr2,inode64,logbufs=8,logbsize=32k,noquota
+64 27 11:0 / /media/cdrom0 ro,nosuid,nodev,noexec,relatime shared:37 - iso9660 /dev/sr0 ro,nojoliet,check=s,map=n,blocksize=2048,iocharset=utf8
+-- proc/loadavg --
+0.10 0.20 0.30 1/400 1000
+-- proc/meminfo --
+MemTotal:        8052536 kB
+MemFree:          501000 kB
+MemAvailable:    5701000 kB
+Buffers:          200000 kB
+Cached:          5200000 kB
+SwapCached:            0 kB
+Active:          5200000 kB
+Inactive:        2600000 kB
+Active(anon):       4096 kB
+Inactive(anon):     4096 kB
+Active(file):    2600000 kB
+Inactive(file):  1733333 kB
+Unevictable:          32 kB
+Mlocked:              32 kB
+SwapTotal:       4194300 kB
+SwapFree:        4194300 kB
+Dirty:              1052 kB
+Writeback:             0 kB
+AnonPages:          8192 kB
+Mapped:             4096 kB
+Shmem:             20000 kB
+KReclaimable:     300000 kB
+Slab:             354160 kB
+SReclaimable:     300000 kB
+SUnreclaim:        54160 kB
+KernelStack:        5800 kB
+PageTables:         7512 kB
+CommitLimit:     8052536 kB
+Committed_AS:    4026268 kB
+VmallocTotal:  34359738367 kB
+VmallocUsed:      352840 kB
+HardwareCorrupted:        0 kB
+HugePages_Total:       0
+HugePages_Free:        0
+Hugepagesize:       2048 kB
+-- proc/stat --
+cpu  120000 40 36000 7200000 16000 0 800 0 0 0
+cpu0 30000 10 9000 1800000 4000 0 200 0 0 0
+cpu1 30000 10 9000 1800000 4000 0 200 0 0 0
+cpu2 30000 10 9000 1800000 4000 0 200 0 0 0
+cpu3 30000 10 9000 1800000 4000 0 200 0 0 0
+intr 8885917 17 0 0 0 0 0 0 0 1 79281 0 0 0 0 0 0 0 231237 0 0 0 0 250586 103
+ctxt 38014093
+btime 1418183276
+processes 26442
+procs_running 2
+procs_blocked 0
+softirq 5057579 250191 1481983 1647 211099 186066 0 1783454 622196 12499 508444
+-- proc/uptime --
+250000.00 750000.00
+-- sys/block/dm-0 -> ../devices/virtual/block/dm-0 --
+-- sys/block/dm-1 -> ../devices/virtual/block/dm-1 --
+-- sys/block/md0 -> ../devices/virtual/block/md0 --
+-- sys/block/md1 -> ../devices/virtual/block/md1 --
+-- sys/block/sda -> ../devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda --
+-- sys/block/sdb -> ../devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/block/sdb --
+-- sys/block/sr0 -> ../devices/pci0000:00/0000:00:17.0/ata3/host2/target2:0:0/2:0:0:0/block/sr0 --
+-- sys/class/hwmon/hwmon0 -> ../../devices/platform/coretemp.0/hwmon/hwmon0 --
+-- sys/class/hwmon/hwmon1 -> ../../devices/platform/nct6775.656/hwmon/hwmon1 --
+-- sys/class/hwmon/hwmon4 -> ../../devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/hwmon/hwmon4 --
+-- sys/class/hwmon/hwmon5 -> ../../devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/hwmon/hwmon5 --
+-- sys/class/net/enp3s0 -> ../../devices/pci0000:00/0000:00:1c.0/0000:03:00.0/net/enp3s0 --
+-- sys/class/net/lo -> ../../devices/virtual/net/lo --
+-- sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/device -> ../../../0:0:0:0 --
+-- sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/hidden --
+0
+-- sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/stat --
+  350000    77777  7000000  1000000   450000   180000  9000000  1800000        0   777777  2250000        0        0        0        0      200      150
+-- sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/hwmon/hwmon5/name --
+drivetemp
+-- sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/hwmon/hwmon5/temp1_crit --
+70000
+-- sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/hwmon/hwmon5/temp1_highest --
+45000
+-- sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/hwmon/hwmon5/temp1_input --
+33000
+-- sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/hwmon/hwmon5/temp1_lcrit --
+-40000
+-- sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/hwmon/hwmon5/temp1_lowest --
+21000
+-- sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/hwmon/hwmon5/temp1_max --
+60000
+-- sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/hwmon/hwmon5/temp1_min --
+0
+-- sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/type --
+0
+-- sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/block/sdb/device -> ../../../1:0:0:0 --
+-- sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/block/sdb/hidden --
+0
+-- sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/block/sdb/stat --
+  300000    66666  6000000   857142   450000   180000  9000000  1800000        0   666666  2250000        0        0        0        0      200      150
+-- sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/hwmon/hwmon4/name --
+drivetemp
+-- sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/hwmon/hwmon4/temp1_crit --
+70000
+-- sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/hwmon/hwmon4/temp1_highest --
+45000
+-- sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/hwmon/hwmon4/temp1_input --
+35000
+-- sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/hwmon/hwmon4/temp1_lcrit --
+-40000
+-- sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/hwmon/hwmon4/temp1_lowest --
+21000
+-- sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/hwmon/hwmon4/temp1_max --
+60000
+-- sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/hwmon/hwmon4/temp1_min --
+0
+-- sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/type --
+0
+-- sys/devices/pci0000:00/0000:00:17.0/ata3/host2/target2:0:0/2:0:0:0/block/sr0/device -> ../../../2:0:0:0 --
+-- sys/devices/pci0000:00/0000:00:17.0/ata3/host2/target2:0:0/2:0:0:0/block/sr0/hidden --
+0
+-- sys/devices/pci0000:00/0000:00:17.0/ata3/host2/target2:0:0/2:0:0:0/block/sr0/stat --
+   25000     5555   500000    71428    45000    18000   900000   180000        0    55555   225000        0        0        0        0      200      150
+-- sys/devices/pci0000:00/0000:00:17.0/ata3/host2/target2:0:0/2:0:0:0/type --
+5
+-- sys/devices/pci0000:00/0000:00:1c.0/0000:03:00.0/net/enp3s0/device -> ../../../0000:03:00.0 --
+-- sys/devices/pci0000:00/0000:00:1c.0/0000:03:00.0/net/enp3s0/statistics/rx_bytes --
+1000
+-- sys/devices/pci0000:00/0000:00:1c.0/0000:03:00.0/net/enp3s0/statistics/tx_bytes --
+2000
+-- sys/devices/pci0000:00/0000:00:1c.0/0000:03:00.0/net/enp3s0/uevent --
+INTERFACE=enp3s0
+IFINDEX=2
+-- sys/devices/pci0000:00/0000:00:1c.0/0000:03:00.0/uevent --
+DRIVER=r8169
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/name --
+coretemp
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp1_crit --
+100000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp1_input --
+43000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp1_label --
+Package id 0
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp1_max --
+84000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp2_crit --
+100000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp2_input --
+44000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp2_label --
+Core 0
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp2_max --
+84000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp3_crit --
+100000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp3_input --
+45000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp3_label --
+Core 1
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp3_max --
+84000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp4_crit --
+100000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp4_input --
+46000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp4_label --
+Core 2
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp4_max --
+84000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp5_crit --
+100000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp5_input --
+47000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp5_label --
+Core 3
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp5_max --
+84000
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/name --
+nct6791
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp1_input --
+32000
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp1_label --
+SYSTIN
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp1_max --
+0
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp2_input --
+35500
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp2_label --
+CPUTIN
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp2_max --
+80000
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp3_input --
+-128000
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp3_label --
+AUXTIN0
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp3_max --
+80000
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp4_input --
+28000
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp4_label --
+AUXTIN2
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp4_max --
+255000
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp5_input --
+127000
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp5_label --
+AUXTIN3
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp5_max --
+80000
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp7_crit --
+127000
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp7_input --
+43000
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp7_label --
+PECI Agent 0
+-- sys/devices/virtual/block/dm-0/hidden --
+0
+-- sys/devices/virtual/block/dm-0/stat --
+   25000     5555   500000    71428    45000    18000   900000   180000        0    55555   225000        0        0        0        0      200      150
+-- sys/devices/virtual/block/dm-1/hidden --
+0
+-- sys/devices/virtual/block/dm-1/stat --
+   25000     5555   500000    71428    45000    18000   900000   180000        0    55555   225000        0        0        0        0      200      150
+-- sys/devices/virtual/block/md0/hidden --
+0
+-- sys/devices/virtual/block/md0/stat --
+   25000     5555   500000    71428    45000    18000   900000   180000        0    55555   225000        0        0        0        0      200      150
+-- sys/devices/virtual/block/md1/hidden --
+0
+-- sys/devices/virtual/block/md1/stat --
+   25000     5555   500000    71428    45000    18000   900000   180000        0    55555   225000        0        0        0        0      200      150
+-- sys/devices/virtual/net/lo/statistics/rx_bytes --
+1000
+-- sys/devices/virtual/net/lo/statistics/tx_bytes --
+2000
+-- sys/devices/virtual/net/lo/uevent --
+INTERFACE=lo
+IFINDEX=1

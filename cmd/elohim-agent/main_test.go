@@ -200,6 +200,8 @@ func TestRunCommandListensAndStopsOnSignals(test *testing.T) {
 			command.Env = []string{
 				runMainVariable + "=1", "ELOHIM_AGENT_TEST_ARGUMENTS=run",
 				"ELOHIM_AGENT_STATE_DIR=" + stateDirectory, "ELOHIM_AGENT_LISTEN=" + address,
+				// An empty one, so that no metrics are read from the machine the tests run on.
+				"ELOHIM_AGENT_HOST_ROOT=" + test.TempDir(),
 			}
 			standardOutput := &bytes.Buffer{}
 			command.Stdout = standardOutput

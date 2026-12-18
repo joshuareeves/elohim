@@ -7,32 +7,56 @@ package metrics
 // use it as its ID (docs/specs/m1/module-sdk.md).
 const CoreNamespace = "core"
 
-// coreSeries are the core collector's series names, without the namespace:
-// the "Core series" table of docs/specs/m1/metrics-collection.md, kept only
-// here. A test compares it with the table, so a change to either fails task
-// check until the other follows. The core collector, when it's built, should
-// name its series from this list rather than repeat the names.
+// The core collector's series names, without the namespace: the "Core series"
+// table of docs/specs/m1/metrics-collection.md, which gives each one's labels
+// and meaning, in its order. The collector names its samples with these.
+const (
+	CPUUsageRatio                 = "cpu_usage_ratio"
+	CPUTimeRatio                  = "cpu_time_ratio"
+	CPUCoreUsageRatio             = "cpu_core_usage_ratio"
+	LoadAverage                   = "load_average"
+	MemoryUsedBytes               = "memory_used_bytes"
+	MemoryCachedBytes             = "memory_cached_bytes"
+	MemoryFreeBytes               = "memory_free_bytes"
+	MemoryTotalBytes              = "memory_total_bytes"
+	SwapUsedBytes                 = "swap_used_bytes"
+	SwapTotalBytes                = "swap_total_bytes"
+	DiskUsedBytes                 = "disk_used_bytes"
+	DiskTotalBytes                = "disk_total_bytes"
+	DiskReadBytesPerSecond        = "disk_read_bytes_per_second"
+	DiskWriteBytesPerSecond       = "disk_write_bytes_per_second"
+	NetworkReceiveBytesPerSecond  = "network_receive_bytes_per_second"
+	NetworkTransmitBytesPerSecond = "network_transmit_bytes_per_second"
+	TemperatureCelsius            = "temperature_celsius"
+	TemperatureHighCelsius        = "temperature_high_celsius"
+	TemperatureCriticalCelsius    = "temperature_critical_celsius"
+	UptimeSeconds                 = "uptime_seconds"
+)
+
+// coreSeries is the set of the names above. A test compares it with the
+// spec's table, so a change to either fails task check until the other
+// follows.
 var coreSeries = map[string]struct{}{
-	"cpu_usage_ratio":                   {},
-	"cpu_time_ratio":                    {},
-	"cpu_core_usage_ratio":              {},
-	"load_average":                      {},
-	"memory_used_bytes":                 {},
-	"memory_cached_bytes":               {},
-	"memory_free_bytes":                 {},
-	"memory_total_bytes":                {},
-	"swap_used_bytes":                   {},
-	"swap_total_bytes":                  {},
-	"disk_used_bytes":                   {},
-	"disk_total_bytes":                  {},
-	"disk_read_bytes_per_second":        {},
-	"disk_write_bytes_per_second":       {},
-	"network_receive_bytes_per_second":  {},
-	"network_transmit_bytes_per_second": {},
-	"temperature_celsius":               {},
-	"temperature_high_celsius":          {},
-	"temperature_critical_celsius":      {},
-	"uptime_seconds":                    {},
+	CPUUsageRatio:                 {},
+	CPUTimeRatio:                  {},
+	CPUCoreUsageRatio:             {},
+	LoadAverage:                   {},
+	MemoryUsedBytes:               {},
+	MemoryCachedBytes:             {},
+	MemoryFreeBytes:               {},
+	MemoryTotalBytes:              {},
+	SwapUsedBytes:                 {},
+	SwapTotalBytes:                {},
+	DiskUsedBytes:                 {},
+	DiskTotalBytes:                {},
+	DiskReadBytesPerSecond:        {},
+	DiskWriteBytesPerSecond:       {},
+	NetworkReceiveBytesPerSecond:  {},
+	NetworkTransmitBytesPerSecond: {},
+	TemperatureCelsius:            {},
+	TemperatureHighCelsius:        {},
+	TemperatureCriticalCelsius:    {},
+	UptimeSeconds:                 {},
 }
 
 // IsCoreSeries reports whether name (without the namespace, such as

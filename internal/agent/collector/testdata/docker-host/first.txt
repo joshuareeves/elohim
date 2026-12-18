@@ -1,0 +1,315 @@
+-- proc/1/mountinfo --
+22 27 0:21 / /sys rw,nosuid,nodev,noexec,relatime shared:7 - sysfs sysfs rw
+23 27 0:22 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw
+24 27 0:5 / /dev rw,nosuid,relatime shared:2 - devtmpfs udev rw,size=3905224k,nr_inodes=976306,mode=755,inode64
+25 24 0:23 / /dev/pts rw,nosuid,noexec,relatime shared:3 - devpts devpts rw,gid=5,mode=620,ptmxmode=000
+26 27 0:24 / /run rw,nosuid,nodev,noexec,relatime shared:5 - tmpfs tmpfs rw,size=786528k,mode=755,inode64
+27 1 253:0 / / rw,relatime shared:1 - ext4 /dev/mapper/docker--vg-root rw,errors=remount-ro
+28 22 0:6 / /sys/kernel/security rw,nosuid,nodev,noexec,relatime shared:8 - securityfs securityfs rw
+29 24 0:25 / /dev/shm rw,nosuid,nodev shared:4 - tmpfs tmpfs rw,inode64
+30 22 0:27 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:9 - cgroup2 cgroup2 rw,nsdelegate,memory_recursiveprot
+33 23 0:29 / /proc/sys/fs/binfmt_misc rw,relatime shared:14 - autofs systemd-1 rw,fd=35,pgrp=1,timeout=0,minproto=5,maxproto=5,direct,pipe_ino=2344
+90 27 259:2 / /boot rw,relatime shared:30 - ext4 /dev/nvme0n1p2 rw
+92 27 0:40 / /boot/efi rw,relatime shared:31 - autofs systemd-1 rw,fd=42,pgrp=1,timeout=120,minproto=5,maxproto=5,direct,pipe_ino=2399
+93 92 259:1 / /boot/efi rw,relatime shared:32 - vfat /dev/nvme0n1p1 rw,fmask=0077,dmask=0077,codepage=437,iocharset=ascii,shortname=mixed,utf8,errors=remount-ro
+96 27 7:0 / /snap/core22/1380 ro,nodev,relatime shared:40 - squashfs /dev/loop0 ro,errors=continue,threads=single
+99 27 8:1 / /mnt/usb\040backup rw,relatime shared:44 - ext4 /dev/sda1 rw
+102 27 8:1 /nextcloud /srv/containers/nextcloud/backup rw,relatime shared:44 - ext4 /dev/sda1 rw
+105 27 253:0 /var/lib/docker/volumes /srv/volumes rw,relatime shared:1 - ext4 /dev/mapper/docker--vg-root rw,errors=remount-ro
+120 27 0:52 / /mnt/media rw,relatime shared:60 - nfs4 192.0.2.10:/tank/media rw,vers=4.2,rsize=1048576,wsize=1048576,namlen=255,hard,proto=tcp,timeo=600,retrans=2,sec=sys,clientaddr=192.0.2.20,local_lock=none,addr=192.0.2.10
+123 27 0:53 / /mnt/pool rw,relatime shared:62 - fuse.mergerfs a:b rw,user_id=0,group_id=0,default_permissions,allow_other
+300 27 0:60 / /var/lib/docker/overlay2/6b0c2f/merged rw,relatime shared:150 - overlay overlay rw,lowerdir=/var/lib/docker/overlay2/l/00000000000000000000000000:/var/lib/docker/overlay2/l/00000000000000000000000001:/var/lib/docker/overlay2/l/00000000000000000000000002:/var/lib/docker/overlay2/l/00000000000000000000000003,upperdir=/var/lib/docker/overlay2/6b0c2f/diff,workdir=/var/lib/docker/overlay2/6b0c2f/work,nouserxattr
+310 26 0:4 net:[4026532519] /run/docker/netns/3c1b7a0f9d2e rw shared:152 - nsfs nsfs rw
+320 27 0:61 / /var/lib/docker/overlay2/91ad7e/merged rw,relatime shared:160 - overlay overlay rw,lowerdir=/var/lib/docker/overlay2/l/00000000000000000000000000:/var/lib/docker/overlay2/l/00000000000000000000000001:/var/lib/docker/overlay2/l/00000000000000000000000002:/var/lib/docker/overlay2/l/00000000000000000000000003,upperdir=/var/lib/docker/overlay2/91ad7e/diff,workdir=/var/lib/docker/overlay2/91ad7e/work,nouserxattr
+330 26 0:4 net:[4026532633] /run/docker/netns/8e5f2b6c4a1d rw shared:162 - nsfs nsfs rw
+-- proc/loadavg --
+0.10 0.20 0.30 1/400 1000
+-- proc/meminfo --
+MemTotal:       16215432 kB
+MemFree:         1201000 kB
+MemAvailable:   10301000 kB
+Buffers:          310000 kB
+Cached:          9100000 kB
+SwapCached:            0 kB
+Active:          9100000 kB
+Inactive:        4550000 kB
+Active(anon):       4096 kB
+Inactive(anon):     4096 kB
+Active(file):    4550000 kB
+Inactive(file):  3033333 kB
+Unevictable:          32 kB
+Mlocked:              32 kB
+SwapTotal:        999420 kB
+SwapFree:         876540 kB
+Dirty:              1052 kB
+Writeback:             0 kB
+AnonPages:          8192 kB
+Mapped:             4096 kB
+Shmem:            180000 kB
+KReclaimable:     620000 kB
+Slab:             674160 kB
+SReclaimable:     620000 kB
+SUnreclaim:        54160 kB
+KernelStack:        5800 kB
+PageTables:         7512 kB
+CommitLimit:    16215432 kB
+Committed_AS:    8107716 kB
+VmallocTotal:  34359738367 kB
+VmallocUsed:      352840 kB
+HardwareCorrupted:        0 kB
+HugePages_Total:       0
+HugePages_Free:        0
+Hugepagesize:       2048 kB
+-- proc/stat --
+cpu  185917 180 69118 4423407 17850 1 3842 0 0 0
+cpu0 44490 19 21045 1087069 2200 1 3410 0 0 0
+cpu1 47869 23 16474 1110787 5910 0 46 0 0 0
+cpu2 46504 36 15916 1112321 4410 0 326 0 0 0
+cpu3 47054 102 15683 1113230 5330 0 60 0 0 0
+intr 8885917 17 0 0 0 0 0 0 0 1 79281 0 0 0 0 0 0 0 231237 0 0 0 0 250586 103
+ctxt 38014093
+btime 1418183276
+processes 26442
+procs_running 2
+procs_blocked 0
+softirq 5057579 250191 1481983 1647 211099 186066 0 1783454 622196 12499 508444
+-- proc/uptime --
+431200.11 1293600.33
+-- sys/block/dm-0 -> ../devices/virtual/block/dm-0 --
+-- sys/block/dm-1 -> ../devices/virtual/block/dm-1 --
+-- sys/block/loop0 -> ../devices/virtual/block/loop0 --
+-- sys/block/loop1 -> ../devices/virtual/block/loop1 --
+-- sys/block/nvme0n1 -> ../devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/nvme0n1 --
+-- sys/block/sda -> ../devices/pci0000:00/0000:00:14.0/usb2/2-3/2-3:1.0/host2/target2:0:0/2:0:0:0/block/sda --
+-- sys/class/hwmon/hwmon0 -> ../../devices/virtual/thermal/thermal_zone0/hwmon0 --
+-- sys/class/hwmon/hwmon1 -> ../../devices/virtual/thermal/thermal_zone2/hwmon1 --
+-- sys/class/hwmon/hwmon2 -> ../../devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/hwmon2 --
+-- sys/class/hwmon/hwmon3 -> ../../devices/platform/coretemp.0/hwmon/hwmon3 --
+-- sys/class/hwmon/hwmon4 -> ../../devices/virtual/thermal/thermal_zone3/hwmon4 --
+-- sys/class/net/br-1f0c5d2a9b3e -> ../../devices/virtual/net/br-1f0c5d2a9b3e --
+-- sys/class/net/docker0 -> ../../devices/virtual/net/docker0 --
+-- sys/class/net/eno1 -> ../../devices/pci0000:00/0000:00:1f.6/net/eno1 --
+-- sys/class/net/lo -> ../../devices/virtual/net/lo --
+-- sys/class/net/veth2f1a9c4 -> ../../devices/virtual/net/veth2f1a9c4 --
+-- sys/class/net/vethb07d3e1 -> ../../devices/virtual/net/vethb07d3e1 --
+-- sys/class/net/wg0 -> ../../devices/virtual/net/wg0 --
+-- sys/class/net/wlp58s0 -> ../../devices/pci0000:00/0000:00:1c.0/0000:3a:00.0/net/wlp58s0 --
+-- sys/class/thermal/thermal_zone0 -> ../../devices/virtual/thermal/thermal_zone0 --
+-- sys/class/thermal/thermal_zone1 -> ../../devices/virtual/thermal/thermal_zone1 --
+-- sys/class/thermal/thermal_zone2 -> ../../devices/virtual/thermal/thermal_zone2 --
+-- sys/class/thermal/thermal_zone3 -> ../../devices/virtual/thermal/thermal_zone3 --
+-- sys/class/thermal/thermal_zone4 -> ../../devices/virtual/thermal/thermal_zone4 --
+-- sys/devices/pci0000:00/0000:00:14.0/usb2/2-3/2-3:1.0/host2/target2:0:0/2:0:0:0/block/sda/device -> ../../../2:0:0:0 --
+-- sys/devices/pci0000:00/0000:00:14.0/usb2/2-3/2-3:1.0/host2/target2:0:0/2:0:0:0/block/sda/hidden --
+0
+-- sys/devices/pci0000:00/0000:00:14.0/usb2/2-3/2-3:1.0/host2/target2:0:0/2:0:0:0/block/sda/stat --
+   25000     5555   500000    71428    45000    18000   900000   180000        0    55555   225000        0        0        0        0      200      150
+-- sys/devices/pci0000:00/0000:00:14.0/usb2/2-3/2-3:1.0/host2/target2:0:0/2:0:0:0/type --
+0
+-- sys/devices/pci0000:00/0000:00:1c.0/0000:3a:00.0/net/wlp58s0/device -> ../../../0000:3a:00.0 --
+-- sys/devices/pci0000:00/0000:00:1c.0/0000:3a:00.0/net/wlp58s0/statistics/rx_bytes --
+1000
+-- sys/devices/pci0000:00/0000:00:1c.0/0000:3a:00.0/net/wlp58s0/statistics/tx_bytes --
+2000
+-- sys/devices/pci0000:00/0000:00:1c.0/0000:3a:00.0/net/wlp58s0/uevent --
+DEVTYPE=wlan
+INTERFACE=wlp58s0
+IFINDEX=3
+-- sys/devices/pci0000:00/0000:00:1c.0/0000:3a:00.0/uevent --
+DRIVER=iwlwifi
+-- sys/devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/hwmon2/name --
+nvme
+-- sys/devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/hwmon2/temp1_alarm --
+0
+-- sys/devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/hwmon2/temp1_crit --
+94850
+-- sys/devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/hwmon2/temp1_input --
+37850
+-- sys/devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/hwmon2/temp1_label --
+Composite
+-- sys/devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/hwmon2/temp1_max --
+84850
+-- sys/devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/hwmon2/temp1_min --
+-150
+-- sys/devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/hwmon2/temp2_input --
+37850
+-- sys/devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/hwmon2/temp2_label --
+Sensor 1
+-- sys/devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/hwmon2/temp2_max --
+65261850
+-- sys/devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/hwmon2/temp2_min --
+-273150
+-- sys/devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/hwmon2/temp3_input --
+44850
+-- sys/devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/hwmon2/temp3_label --
+Sensor 2
+-- sys/devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/hwmon2/temp3_max --
+65261850
+-- sys/devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/hwmon2/temp3_min --
+-273150
+-- sys/devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/nvme0n1/device -> ../../nvme0 --
+-- sys/devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/nvme0n1/hidden --
+0
+-- sys/devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/nvme0n1/stat --
+   25000     5555   500000    71428    45000    18000   900000   180000        0    55555   225000        0        0        0        0      200      150
+-- sys/devices/pci0000:00/0000:00:1f.6/net/eno1/device -> ../../../0000:00:1f.6 --
+-- sys/devices/pci0000:00/0000:00:1f.6/net/eno1/statistics/rx_bytes --
+98765432100
+-- sys/devices/pci0000:00/0000:00:1f.6/net/eno1/statistics/tx_bytes --
+12345678900
+-- sys/devices/pci0000:00/0000:00:1f.6/net/eno1/uevent --
+INTERFACE=eno1
+IFINDEX=2
+-- sys/devices/pci0000:00/0000:00:1f.6/uevent --
+DRIVER=e1000e
+-- sys/devices/platform/coretemp.0/hwmon/hwmon3/name --
+coretemp
+-- sys/devices/platform/coretemp.0/hwmon/hwmon3/temp1_crit --
+100000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon3/temp1_crit_alarm --
+0
+-- sys/devices/platform/coretemp.0/hwmon/hwmon3/temp1_input --
+51000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon3/temp1_label --
+Package id 0
+-- sys/devices/platform/coretemp.0/hwmon/hwmon3/temp1_max --
+100000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon3/temp2_crit --
+100000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon3/temp2_crit_alarm --
+0
+-- sys/devices/platform/coretemp.0/hwmon/hwmon3/temp2_input --
+51000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon3/temp2_label --
+Core 0
+-- sys/devices/platform/coretemp.0/hwmon/hwmon3/temp2_max --
+100000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon3/temp3_crit --
+100000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon3/temp3_crit_alarm --
+0
+-- sys/devices/platform/coretemp.0/hwmon/hwmon3/temp3_input --
+49000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon3/temp3_label --
+Core 1
+-- sys/devices/platform/coretemp.0/hwmon/hwmon3/temp3_max --
+100000
+-- sys/devices/virtual/block/dm-0/hidden --
+0
+-- sys/devices/virtual/block/dm-0/stat --
+   25000     5555   500000    71428    45000    18000   900000   180000        0    55555   225000        0        0        0        0      200      150
+-- sys/devices/virtual/block/dm-1/hidden --
+0
+-- sys/devices/virtual/block/dm-1/stat --
+   25000     5555   500000    71428    45000    18000   900000   180000        0    55555   225000        0        0        0        0      200      150
+-- sys/devices/virtual/block/loop0/hidden --
+0
+-- sys/devices/virtual/block/loop0/stat --
+   25000     5555   500000    71428    45000    18000   900000   180000        0    55555   225000        0        0        0        0      200      150
+-- sys/devices/virtual/block/loop1/hidden --
+0
+-- sys/devices/virtual/block/loop1/stat --
+   25000     5555   500000    71428    45000    18000   900000   180000        0    55555   225000        0        0        0        0      200      150
+-- sys/devices/virtual/net/br-1f0c5d2a9b3e/statistics/rx_bytes --
+1000
+-- sys/devices/virtual/net/br-1f0c5d2a9b3e/statistics/tx_bytes --
+2000
+-- sys/devices/virtual/net/br-1f0c5d2a9b3e/uevent --
+DEVTYPE=bridge
+INTERFACE=br-1f0c5d2a9b3e
+IFINDEX=5
+-- sys/devices/virtual/net/docker0/statistics/rx_bytes --
+1000
+-- sys/devices/virtual/net/docker0/statistics/tx_bytes --
+2000
+-- sys/devices/virtual/net/docker0/uevent --
+DEVTYPE=bridge
+INTERFACE=docker0
+IFINDEX=4
+-- sys/devices/virtual/net/lo/statistics/rx_bytes --
+1000
+-- sys/devices/virtual/net/lo/statistics/tx_bytes --
+2000
+-- sys/devices/virtual/net/lo/uevent --
+INTERFACE=lo
+IFINDEX=1
+-- sys/devices/virtual/net/veth2f1a9c4/statistics/rx_bytes --
+1000
+-- sys/devices/virtual/net/veth2f1a9c4/statistics/tx_bytes --
+2000
+-- sys/devices/virtual/net/veth2f1a9c4/uevent --
+INTERFACE=veth2f1a9c4
+IFINDEX=7
+-- sys/devices/virtual/net/vethb07d3e1/statistics/rx_bytes --
+1000
+-- sys/devices/virtual/net/vethb07d3e1/statistics/tx_bytes --
+2000
+-- sys/devices/virtual/net/vethb07d3e1/uevent --
+INTERFACE=vethb07d3e1
+IFINDEX=9
+-- sys/devices/virtual/net/wg0/statistics/rx_bytes --
+1000
+-- sys/devices/virtual/net/wg0/statistics/tx_bytes --
+2000
+-- sys/devices/virtual/net/wg0/uevent --
+DEVTYPE=wireguard
+INTERFACE=wg0
+IFINDEX=10
+-- sys/devices/virtual/thermal/thermal_zone0/hwmon0/name --
+acpitz
+-- sys/devices/virtual/thermal/thermal_zone0/hwmon0/temp1_input --
+-263200
+-- sys/devices/virtual/thermal/thermal_zone0/hwmon0/temp2_input --
+26800
+-- sys/devices/virtual/thermal/thermal_zone0/temp --
+-263200
+-- sys/devices/virtual/thermal/thermal_zone0/trip_point_0_temp --
+105000
+-- sys/devices/virtual/thermal/thermal_zone0/trip_point_0_type --
+critical
+-- sys/devices/virtual/thermal/thermal_zone0/type --
+acpitz
+-- sys/devices/virtual/thermal/thermal_zone1/temp --
+26800
+-- sys/devices/virtual/thermal/thermal_zone1/trip_point_0_temp --
+97000
+-- sys/devices/virtual/thermal/thermal_zone1/trip_point_0_type --
+critical
+-- sys/devices/virtual/thermal/thermal_zone1/trip_point_1_temp --
+95000
+-- sys/devices/virtual/thermal/thermal_zone1/trip_point_1_type --
+hot
+-- sys/devices/virtual/thermal/thermal_zone1/trip_point_2_temp --
+90000
+-- sys/devices/virtual/thermal/thermal_zone1/trip_point_2_type --
+passive
+-- sys/devices/virtual/thermal/thermal_zone1/type --
+acpitz
+-- sys/devices/virtual/thermal/thermal_zone2/hwmon1/name --
+pch_skylake
+-- sys/devices/virtual/thermal/thermal_zone2/hwmon1/temp1_input --
+40500
+-- sys/devices/virtual/thermal/thermal_zone2/temp --
+40500
+-- sys/devices/virtual/thermal/thermal_zone2/type --
+pch_skylake
+-- sys/devices/virtual/thermal/thermal_zone3/hwmon4/name --
+iwlwifi_1
+-- sys/devices/virtual/thermal/thermal_zone3/hwmon4/temp1_input --
+42000
+-- sys/devices/virtual/thermal/thermal_zone3/temp --
+42000
+-- sys/devices/virtual/thermal/thermal_zone3/type --
+iwlwifi_1
+-- sys/devices/virtual/thermal/thermal_zone4/temp --
+51000
+-- sys/devices/virtual/thermal/thermal_zone4/trip_point_0_temp --
+-274000
+-- sys/devices/virtual/thermal/thermal_zone4/trip_point_0_type --
+passive
+-- sys/devices/virtual/thermal/thermal_zone4/trip_point_1_temp --
+-274000
+-- sys/devices/virtual/thermal/thermal_zone4/trip_point_1_type --
+passive
+-- sys/devices/virtual/thermal/thermal_zone4/type --
+x86_pkg_temp

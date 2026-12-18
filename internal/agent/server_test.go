@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -526,14 +527,21 @@ func TestHandshakeTimeoutIsTenSeconds(test *testing.T) {
 }
 
 // startRun runs the run command's Run on a loopback port until the test
-// ends, and returns the address it logged that it listens on.
+// ends, and returns the address it logged that it listens on. Its host root
+// is empty, so that no metrics are read from the machine the tests run on.
 func startRun(test *testing.T, stateDirectory string) string {
+	test.Helper()
+	return startRunUnder(test, stateDirectory, test.TempDir())
+}
+
+// startRunUnder is startRun with the host root chosen by the caller.
+func startRunUnder(test *testing.T, stateDirectory, hostRoot string) string {
 	test.Helper()
 	logOutput := &synchronizedBuffer{}
 	runContext, stopRunning := context.WithCancel(context.Background())
 	finished := make(chan error, 1)
 	go func() {
-		finished <- Run(runContext, RunConfig{StateDirectory: stateDirectory, ListenAddress: "127.0.0.1:0"},
+		finished <- Run(runContext, RunConfig{StateDirectory: stateDirectory, ListenAddress: "127.0.0.1:0", HostRoot: hostRoot},
 			slog.New(slog.NewJSONHandler(logOutput, nil)))
 	}()
 	test.Cleanup(func() {
@@ -596,6 +604,40 @@ func TestRunServesThePinnedHubWhenPendingOrEnrolled(test *testing.T) {
 				test.Errorf("another hub's call error = %v, want the connection refused (Unavailable)", callError)
 			}
 		})
+	}
+}
+
+// m1/metrics-collection AC-4, AC-6: run collects metrics under the host root
+// it was given, from the start and also before enrollment, and has stopped
+// doing so when it returns. This host root has a folder in a file's place,
+// which the collector logs.
+func TestRunCollectsMetricsUnderTheHostRoot(test *testing.T) {
+	stateDirectory := test.TempDir()
+	if saveError := SaveState(stateDirectory, pendingState(test, validPin)); saveError != nil {
+		test.Fatal(saveError)
+	}
+	hostRoot := test.TempDir()
+	if createError := os.MkdirAll(filepath.Join(hostRoot, "proc/uptime"), 0o700); createError != nil {
+		test.Fatal(createError)
+	}
+	logOutput := &synchronizedBuffer{}
+	runContext, stopRunning := context.WithTimeout(context.Background(), testTimeout)
+	defer stopRunning()
+	config := RunConfig{StateDirectory: stateDirectory, ListenAddress: "127.0.0.1:0", HostRoot: hostRoot}
+	finished := make(chan error, 1)
+	go func() { finished <- Run(runContext, config, slog.New(slog.NewJSONHandler(logOutput, nil))) }()
+	isCollecting := func() bool {
+		return strings.Contains(logOutput.String(), `"source":"proc/uptime","error":"is a directory"`)
+	}
+	for !isCollecting() && runContext.Err() == nil {
+		time.Sleep(time.Millisecond)
+	}
+	stopRunning()
+	if runError := <-finished; runError != nil {
+		test.Errorf("Run: %v", runError)
+	}
+	if !isCollecting() {
+		test.Errorf("no metrics were collected under the host root: %s", logOutput.String())
 	}
 }
 

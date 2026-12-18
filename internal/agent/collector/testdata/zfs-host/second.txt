@@ -1,0 +1,102 @@
+-- proc/loadavg --
+2.00 1.50 1.00 2/412 1034
+-- proc/meminfo --
+MemTotal:       32795240 kB
+MemFree:         9000000 kB
+MemAvailable:   10500000 kB
+Buffers:           40000 kB
+Cached:          1500000 kB
+SwapCached:            0 kB
+Active:          1500000 kB
+Inactive:         750000 kB
+Active(anon):       4096 kB
+Inactive(anon):     4096 kB
+Active(file):     750000 kB
+Inactive(file):   500000 kB
+Unevictable:          32 kB
+Mlocked:              32 kB
+SwapTotal:             0 kB
+SwapFree:              0 kB
+Dirty:              1052 kB
+Writeback:             0 kB
+AnonPages:          8192 kB
+Mapped:             4096 kB
+Shmem:            100000 kB
+KReclaimable:     450000 kB
+Slab:             504160 kB
+SReclaimable:     450000 kB
+SUnreclaim:        54160 kB
+KernelStack:        5800 kB
+PageTables:         7512 kB
+CommitLimit:    32795240 kB
+Committed_AS:   16397620 kB
+VmallocTotal:  34359738367 kB
+VmallocUsed:      352840 kB
+HardwareCorrupted:        0 kB
+HugePages_Total:       0
+HugePages_Free:        0
+Hugepagesize:       2048 kB
+-- proc/spl/kstat/zfs/arcstats --
+9 1 0x01 147 39984 2876436870 777014993128761
+name                            type data
+hits                            4    401276530
+misses                          4    2188461
+c                               4    13958643712
+c_min                           4    1049447680
+c_max                           4    17179869184
+size                            4    12884901888
+compressed_size                 4    9663676416
+uncompressed_size               4    14495514624
+overhead_size                   4    1073741824
+hdr_size                        4    61000000
+data_size                       4    8589934592
+metadata_size                   4    2147483648
+l2_size                         4    0
+memory_throttle_count           4    0
+-- proc/stat --
+cpu  241200 0 161800 8003000 4000 0 1200 0 0 0
+cpu0 60300 0 40450 2000750 1000 0 300 0 0 0
+cpu1 60300 0 40450 2000750 1000 0 300 0 0 0
+cpu2 60300 0 40450 2000750 1000 0 300 0 0 0
+cpu3 60300 0 40450 2000750 1000 0 300 0 0 0
+intr 8885917 17 0 0 0 0 0 0 0 1 79281 0 0 0 0 0 0 0 231237 0 0 0 0 250586 103
+ctxt 38014093
+btime 1418183276
+processes 26442
+procs_running 2
+procs_blocked 0
+softirq 5057579 250191 1481983 1647 211099 186066 0 1783454 622196 12499 508444
+-- proc/uptime --
+777015.00 2331040.00
+-- sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0/nvme/nvme0/hwmon0/temp1_input --
+41850
+-- sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0/nvme/nvme0/nvme0n1/stat --
+   25000     5555   500000    71428    45750    18300   915000   183000        0    55555   228750        0        0        0        0      200      150
+-- sys/devices/pci0000:00/0000:00:02.1/0000:02:00.0/net/enp2s0/statistics/rx_bytes --
+30001000
+-- sys/devices/pci0000:00/0000:00:02.1/0000:02:00.0/net/enp2s0/statistics/tx_bytes --
+60002000
+-- sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/stat --
+   32500     7222   650000    92857    46500    18600   930000   186000        0    72222   232500        0        0        0        0      200      150
+-- sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/block/sdb/stat --
+   32500     7222   650000    92857    46500    18600   930000   186000        0    72222   232500        0        0        0        0      200      150
+-- sys/devices/pci0000:00/0000:00:18.3/hwmon/hwmon1/temp1_input --
+55250
+-- sys/devices/pci0000:00/0000:00:18.3/hwmon/hwmon1/temp3_input --
+47000
+-- sys/devices/virtual/block/zd0/stat --
+   32500     7222   650000    92857    46500    18600   930000   186000        0    72222   232500        0        0        0        0      200      150
+-- sys/devices/virtual/block/zd16/stat --
+   32500     7222   650000    92857    46500    18600   930000   186000        0    72222   232500        0        0        0        0      200      150
+-- sys/devices/virtual/net/lo/statistics/rx_bytes --
+1009
+-- sys/devices/virtual/net/lo/statistics/tx_bytes --
+2009
+-- sys/devices/virtual/net/tap100i0/statistics/rx_bytes --
+6000
+-- sys/devices/virtual/net/tap100i0/statistics/tx_bytes --
+8000
+-- sys/devices/virtual/net/vmbr0/statistics/rx_bytes --
+6000
+-- sys/devices/virtual/net/vmbr0/statistics/tx_bytes --
+8000

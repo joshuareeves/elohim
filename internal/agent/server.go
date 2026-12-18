@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 
+	"elohim/internal/agent/collector"
 	"elohim/internal/shared/agentprotocol"
 	"elohim/internal/shared/version"
 )
@@ -272,7 +273,8 @@ func (server *Server) stop() {
 
 // Run is the run command: it loads the agent's state from the state
 // folder, reads the machine's details for the connection report, listens on
-// config.ListenAddress and serves the hub until ctx is cancelled.
+// config.ListenAddress, and then serves the hub and collects metrics, enrolled
+// or not, until ctx is cancelled.
 //
 // It returns an error wrapping ErrNoState when the folder holds no
 // enrollment, and one wrapping ErrInvalidState when what it holds is
@@ -282,8 +284,11 @@ func Run(ctx context.Context, config RunConfig, logger *slog.Logger) error {
 	if loadError != nil {
 		return loadError
 	}
-	metricBuffer := NewMetricBuffer(time.Now, logger)
-	server, serverError := NewServer(state, config.StateDirectory, CollectMachineDetails(logger), NewRateLimiter(time.Now), metricBuffer, time.Now, logger)
+	// One clock for all that stamps or judges the times the hub sees, as
+	// NewServer asks.
+	now := time.Now
+	metricBuffer := NewMetricBuffer(now, logger)
+	server, serverError := NewServer(state, config.StateDirectory, CollectMachineDetails(logger), NewRateLimiter(time.Now), metricBuffer, now, logger)
 	if serverError != nil {
 		return serverError
 	}
@@ -293,5 +298,9 @@ func Run(ctx context.Context, config RunConfig, logger *slog.Logger) error {
 	}
 	logger.Info("agent listening for the hub",
 		"address", listener.Addr().String(), "version", version.String(), "enrolled", state.Enrolled(), "hubPin", state.HubPin)
+	stopCollecting := collector.Start(ctx, config.HostRoot, now, metricBuffer.Add, logger)
+	// Also when the server fails. A collection that ends after the server has
+	// stopped only goes to memory: the buffer has no stream left to wake.
+	defer stopCollecting()
 	return server.Serve(ctx, listener)
 }

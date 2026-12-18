@@ -1,0 +1,179 @@
+-- proc/1/mountinfo --
+22 27 0:21 / /sys rw,nosuid,nodev,noexec,relatime shared:7 - sysfs sysfs rw
+23 27 0:22 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw
+24 27 0:5 / /dev rw,nosuid,relatime shared:2 - devtmpfs udev rw,size=3905224k,nr_inodes=976306,mode=755,inode64
+25 24 0:23 / /dev/pts rw,nosuid,noexec,relatime shared:3 - devpts devpts rw,gid=5,mode=620,ptmxmode=000
+26 27 0:24 / /run rw,nosuid,nodev,noexec,relatime shared:5 - tmpfs tmpfs rw,size=786528k,mode=755,inode64
+27 1 0:26 / / rw,relatime shared:1 - zfs rpool/ROOT/pve-1 rw,xattr,posixacl,casesensitive
+28 22 0:6 / /sys/kernel/security rw,nosuid,nodev,noexec,relatime shared:8 - securityfs securityfs rw
+29 24 0:25 / /dev/shm rw,nosuid,nodev shared:4 - tmpfs tmpfs rw,inode64
+30 22 0:27 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:9 - cgroup2 cgroup2 rw,nsdelegate,memory_recursiveprot
+58 27 259:1 / /boot/efi rw,relatime shared:30 - vfat /dev/nvme0n1p2 rw,fmask=0022,dmask=0022,codepage=437,iocharset=iso8859-1,shortname=mixed,errors=remount-ro
+60 27 0:41 / /rpool rw,relatime shared:32 - zfs rpool rw,xattr,noacl,casesensitive
+61 60 0:42 / /rpool/ROOT rw,relatime shared:34 - zfs rpool/ROOT rw,xattr,noacl,casesensitive
+62 60 0:43 / /rpool/data rw,relatime shared:36 - zfs rpool/data rw,xattr,noacl,casesensitive
+70 27 0:50 / /tank rw,relatime shared:40 - zfs tank rw,xattr,noacl,casesensitive
+71 70 0:51 / /tank/media rw,relatime shared:42 - zfs tank/media rw,xattr,noacl,casesensitive
+72 70 0:52 / /tank/backup rw,relatime shared:44 - zfs tank/backup rw,xattr,noacl,casesensitive
+75 27 0:51 /films /srv/films rw,relatime shared:42 - zfs tank/media rw,xattr,noacl,casesensitive
+80 71 0:60 / /tank/media/.zfs/snapshot/autosnap_2026-01-31_19:00:04_daily ro,relatime shared:42 - zfs tank/media@autosnap_2026-01-31_19:00:04_daily ro,xattr,noacl,casesensitive
+-- proc/loadavg --
+0.10 0.20 0.30 1/400 1000
+-- proc/meminfo --
+MemTotal:       32795240 kB
+MemFree:         9001000 kB
+MemAvailable:   10501000 kB
+Buffers:           40000 kB
+Cached:          1500000 kB
+SwapCached:            0 kB
+Active:          1500000 kB
+Inactive:         750000 kB
+Active(anon):       4096 kB
+Inactive(anon):     4096 kB
+Active(file):     750000 kB
+Inactive(file):   500000 kB
+Unevictable:          32 kB
+Mlocked:              32 kB
+SwapTotal:             0 kB
+SwapFree:              0 kB
+Dirty:              1052 kB
+Writeback:             0 kB
+AnonPages:          8192 kB
+Mapped:             4096 kB
+Shmem:            100000 kB
+KReclaimable:     450000 kB
+Slab:             504160 kB
+SReclaimable:     450000 kB
+SUnreclaim:        54160 kB
+KernelStack:        5800 kB
+PageTables:         7512 kB
+CommitLimit:    32795240 kB
+Committed_AS:   16397620 kB
+VmallocTotal:  34359738367 kB
+VmallocUsed:      352840 kB
+HardwareCorrupted:        0 kB
+HugePages_Total:       0
+HugePages_Free:        0
+Hugepagesize:       2048 kB
+-- proc/spl/kstat/zfs/arcstats --
+9 1 0x01 147 39984 2876436870 777014993128761
+name                            type data
+hits                            4    401276530
+misses                          4    2188461
+c                               4    13958643712
+c_min                           4    1049447680
+c_max                           4    17179869184
+size                            4    12884897792
+compressed_size                 4    9663676416
+uncompressed_size               4    14495514624
+overhead_size                   4    1073741824
+hdr_size                        4    61000000
+data_size                       4    8589934592
+metadata_size                   4    2147483648
+l2_size                         4    0
+memory_throttle_count           4    0
+-- proc/stat --
+cpu  240000 0 160000 8000000 4000 0 1200 0 0 0
+cpu0 60000 0 40000 2000000 1000 0 300 0 0 0
+cpu1 60000 0 40000 2000000 1000 0 300 0 0 0
+cpu2 60000 0 40000 2000000 1000 0 300 0 0 0
+cpu3 60000 0 40000 2000000 1000 0 300 0 0 0
+intr 8885917 17 0 0 0 0 0 0 0 1 79281 0 0 0 0 0 0 0 231237 0 0 0 0 250586 103
+ctxt 38014093
+btime 1418183276
+processes 26442
+procs_running 2
+procs_blocked 0
+softirq 5057579 250191 1481983 1647 211099 186066 0 1783454 622196 12499 508444
+-- proc/uptime --
+777000.00 2331000.00
+-- sys/block/nvme0n1 -> ../devices/pci0000:00/0000:00:01.1/0000:01:00.0/nvme/nvme0/nvme0n1 --
+-- sys/block/sda -> ../devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda --
+-- sys/block/sdb -> ../devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/block/sdb --
+-- sys/block/zd0 -> ../devices/virtual/block/zd0 --
+-- sys/block/zd16 -> ../devices/virtual/block/zd16 --
+-- sys/class/hwmon/hwmon0 -> ../../devices/pci0000:00/0000:00:01.1/0000:01:00.0/nvme/nvme0/hwmon0 --
+-- sys/class/hwmon/hwmon1 -> ../../devices/pci0000:00/0000:00:18.3/hwmon/hwmon1 --
+-- sys/class/net/enp2s0 -> ../../devices/pci0000:00/0000:00:02.1/0000:02:00.0/net/enp2s0 --
+-- sys/class/net/lo -> ../../devices/virtual/net/lo --
+-- sys/class/net/tap100i0 -> ../../devices/virtual/net/tap100i0 --
+-- sys/class/net/vmbr0 -> ../../devices/virtual/net/vmbr0 --
+-- sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0/nvme/nvme0/hwmon0/name --
+nvme
+-- sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0/nvme/nvme0/hwmon0/temp1_crit --
+84850
+-- sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0/nvme/nvme0/hwmon0/temp1_input --
+40850
+-- sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0/nvme/nvme0/hwmon0/temp1_label --
+Composite
+-- sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0/nvme/nvme0/hwmon0/temp1_max --
+81850
+-- sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0/nvme/nvme0/nvme0n1/device -> ../../nvme0 --
+-- sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0/nvme/nvme0/nvme0n1/hidden --
+0
+-- sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0/nvme/nvme0/nvme0n1/stat --
+   25000     5555   500000    71428    45000    18000   900000   180000        0    55555   225000        0        0        0        0      200      150
+-- sys/devices/pci0000:00/0000:00:02.1/0000:02:00.0/net/enp2s0/device -> ../../../0000:02:00.0 --
+-- sys/devices/pci0000:00/0000:00:02.1/0000:02:00.0/net/enp2s0/statistics/rx_bytes --
+1000
+-- sys/devices/pci0000:00/0000:00:02.1/0000:02:00.0/net/enp2s0/statistics/tx_bytes --
+2000
+-- sys/devices/pci0000:00/0000:00:02.1/0000:02:00.0/net/enp2s0/uevent --
+INTERFACE=enp2s0
+IFINDEX=2
+-- sys/devices/pci0000:00/0000:00:02.1/0000:02:00.0/uevent --
+DRIVER=igc
+-- sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/device -> ../../../0:0:0:0 --
+-- sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/hidden --
+0
+-- sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/stat --
+   25000     5555   500000    71428    45000    18000   900000   180000        0    55555   225000        0        0        0        0      200      150
+-- sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/type --
+0
+-- sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/block/sdb/device -> ../../../1:0:0:0 --
+-- sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/block/sdb/hidden --
+0
+-- sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/block/sdb/stat --
+   25000     5555   500000    71428    45000    18000   900000   180000        0    55555   225000        0        0        0        0      200      150
+-- sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/type --
+0
+-- sys/devices/pci0000:00/0000:00:18.3/hwmon/hwmon1/name --
+k10temp
+-- sys/devices/pci0000:00/0000:00:18.3/hwmon/hwmon1/temp1_input --
+54250
+-- sys/devices/pci0000:00/0000:00:18.3/hwmon/hwmon1/temp1_label --
+Tctl
+-- sys/devices/pci0000:00/0000:00:18.3/hwmon/hwmon1/temp3_input --
+46000
+-- sys/devices/pci0000:00/0000:00:18.3/hwmon/hwmon1/temp3_label --
+Tccd1
+-- sys/devices/virtual/block/zd0/hidden --
+0
+-- sys/devices/virtual/block/zd0/stat --
+   25000     5555   500000    71428    45000    18000   900000   180000        0    55555   225000        0        0        0        0      200      150
+-- sys/devices/virtual/block/zd16/hidden --
+0
+-- sys/devices/virtual/block/zd16/stat --
+   25000     5555   500000    71428    45000    18000   900000   180000        0    55555   225000        0        0        0        0      200      150
+-- sys/devices/virtual/net/lo/statistics/rx_bytes --
+1000
+-- sys/devices/virtual/net/lo/statistics/tx_bytes --
+2000
+-- sys/devices/virtual/net/lo/uevent --
+INTERFACE=lo
+IFINDEX=1
+-- sys/devices/virtual/net/tap100i0/statistics/rx_bytes --
+1000
+-- sys/devices/virtual/net/tap100i0/statistics/tx_bytes --
+2000
+-- sys/devices/virtual/net/tap100i0/uevent --
+INTERFACE=tap100i0
+IFINDEX=4
+-- sys/devices/virtual/net/vmbr0/statistics/rx_bytes --
+1000
+-- sys/devices/virtual/net/vmbr0/statistics/tx_bytes --
+2000
+-- sys/devices/virtual/net/vmbr0/uevent --
+DEVTYPE=bridge
+INTERFACE=vmbr0
+IFINDEX=3

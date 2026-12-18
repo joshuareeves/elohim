@@ -1,0 +1,127 @@
+-- proc/loadavg --
+1.52 0.98 0.75 2/412 1034
+-- proc/meminfo --
+MemTotal:       16215432 kB
+MemFree:         1200000 kB
+MemAvailable:   10300000 kB
+Buffers:          310000 kB
+Cached:          9100000 kB
+SwapCached:            0 kB
+Active:          9100000 kB
+Inactive:        4550000 kB
+Active(anon):       4096 kB
+Inactive(anon):     4096 kB
+Active(file):    4550000 kB
+Inactive(file):  3033333 kB
+Unevictable:          32 kB
+Mlocked:              32 kB
+SwapTotal:        999420 kB
+SwapFree:         876540 kB
+Dirty:              1052 kB
+Writeback:             0 kB
+AnonPages:          8192 kB
+Mapped:             4096 kB
+Shmem:            180000 kB
+KReclaimable:     620000 kB
+Slab:             674160 kB
+SReclaimable:     620000 kB
+SUnreclaim:        54160 kB
+KernelStack:        5800 kB
+PageTables:         7512 kB
+CommitLimit:    16215432 kB
+Committed_AS:    8107716 kB
+VmallocTotal:  34359738367 kB
+VmallocUsed:      352840 kB
+HardwareCorrupted:        0 kB
+HugePages_Total:       0
+HugePages_Free:        0
+Hugepagesize:       2048 kB
+-- proc/stat --
+cpu  186967 195 69403 4428047 17820 1 3842 0 0 0
+cpu0 45090 19 21195 1087809 2210 1 3410 0 0 0
+cpu1 48169 23 16549 1111912 5870 0 46 0 0 0
+cpu2 46654 51 15976 1113596 4410 0 326 0 0 0
+cpu3 47054 102 15683 1114730 5330 0 60 0 0 0
+intr 8885917 17 0 0 0 0 0 0 0 1 79281 0 0 0 0 0 0 0 231237 0 0 0 0 250586 103
+ctxt 38014093
+btime 1418183276
+processes 26442
+procs_running 2
+procs_blocked 0
+softirq 5057579 250191 1481983 1647 211099 186066 0 1783454 622196 12499 508444
+-- proc/uptime --
+431215.11 1293640.33
+-- sys/devices/pci0000:00/0000:00:14.0/usb2/2-3/2-3:1.0/host2/target2:0:0/2:0:0:0/block/sda/stat --
+   25000     5555   500000    71428    45075    18030   901500   180300        0    55555   225375        0        0        0        0      200      150
+-- sys/devices/pci0000:00/0000:00:1c.0/0000:3a:00.0/net/wlp58s0/statistics/rx_bytes --
+1000
+-- sys/devices/pci0000:00/0000:00:1c.0/0000:3a:00.0/net/wlp58s0/statistics/tx_bytes --
+2000
+-- sys/devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/hwmon2/temp1_input --
+38850
+-- sys/devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/hwmon2/temp2_input --
+38850
+-- sys/devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/hwmon2/temp3_input --
+45850
+-- sys/devices/pci0000:00/0000:00:1d.0/0000:6c:00.0/nvme/nvme0/nvme0n1/stat --
+   26500     5888   530000    75714    48000    19200   960000   192000        0    58888   240000        0        0        0        0      200      150
+-- sys/devices/pci0000:00/0000:00:1f.6/net/eno1/statistics/rx_bytes --
+98766932100
+-- sys/devices/pci0000:00/0000:00:1f.6/net/eno1/statistics/tx_bytes --
+12346428900
+-- sys/devices/platform/coretemp.0/hwmon/hwmon3/temp1_input --
+52000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon3/temp2_input --
+52000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon3/temp3_input --
+50000
+-- sys/devices/virtual/block/dm-0/stat --
+   26500     5888   530000    75714    48000    19200   960000   192000        0    58888   240000        0        0        0        0      200      150
+-- sys/devices/virtual/block/dm-1/stat --
+   26500     5888   530000    75714    48000    19200   960000   192000        0    58888   240000        0        0        0        0      200      150
+-- sys/devices/virtual/block/loop0/stat --
+   26500     5888   530000    75714    48000    19200   960000   192000        0    58888   240000        0        0        0        0      200      150
+-- sys/devices/virtual/block/loop1/stat --
+   26500     5888   530000    75714    48000    19200   960000   192000        0    58888   240000        0        0        0        0      200      150
+-- sys/devices/virtual/net/br-1f0c5d2a9b3e/statistics/rx_bytes --
+6000
+-- sys/devices/virtual/net/br-1f0c5d2a9b3e/statistics/tx_bytes --
+8000
+-- sys/devices/virtual/net/docker0/statistics/rx_bytes --
+6000
+-- sys/devices/virtual/net/docker0/statistics/tx_bytes --
+8000
+-- sys/devices/virtual/net/lo/statistics/rx_bytes --
+100999
+-- sys/devices/virtual/net/lo/statistics/tx_bytes --
+101999
+-- sys/devices/virtual/net/veth2f1a9c4/statistics/rx_bytes --
+6000
+-- sys/devices/virtual/net/veth2f1a9c4/statistics/tx_bytes --
+8000
+-- sys/devices/virtual/net/vethb07d3e1/statistics/rx_bytes --
+6000
+-- sys/devices/virtual/net/vethb07d3e1/statistics/tx_bytes --
+8000
+-- sys/devices/virtual/net/wg0/statistics/rx_bytes --
+6000
+-- sys/devices/virtual/net/wg0/statistics/tx_bytes --
+8000
+-- sys/devices/virtual/thermal/thermal_zone0/hwmon0/temp1_input --
+-263200
+-- sys/devices/virtual/thermal/thermal_zone0/hwmon0/temp2_input --
+27800
+-- sys/devices/virtual/thermal/thermal_zone0/temp --
+-263200
+-- sys/devices/virtual/thermal/thermal_zone1/temp --
+27800
+-- sys/devices/virtual/thermal/thermal_zone2/hwmon1/temp1_input --
+41500
+-- sys/devices/virtual/thermal/thermal_zone2/temp --
+41500
+-- sys/devices/virtual/thermal/thermal_zone3/hwmon4/temp1_input --
+43000
+-- sys/devices/virtual/thermal/thermal_zone3/temp --
+43000
+-- sys/devices/virtual/thermal/thermal_zone4/temp --
+52000

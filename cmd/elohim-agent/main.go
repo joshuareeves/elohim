@@ -22,8 +22,8 @@ const usage = `Usage:
   elohim-agent enroll --state-dir <folder> --hub-pin <pin> --token <token>
       Store a new key, the hub's pin and the one-time token, replacing any
       earlier enrollment.
-  elohim-agent run --state-dir <folder> [--listen <host:port>]
-      Listen for the hub.
+  elohim-agent run --state-dir <folder> [--listen <host:port>] [--host-root <folder>]
+      Collect the machine's metrics and listen for the hub.
 
 Every setting is also an ELOHIM_AGENT_* variable: elohim-agent <command> -help.
 `

@@ -1,0 +1,101 @@
+-- proc/loadavg --
+0.50 0.40 0.30 2/412 1034
+-- proc/meminfo --
+MemTotal:        8052536 kB
+MemFree:          500000 kB
+MemAvailable:    5700000 kB
+Buffers:          200000 kB
+Cached:          5200000 kB
+SwapCached:            0 kB
+Active:          5200000 kB
+Inactive:        2600000 kB
+Active(anon):       4096 kB
+Inactive(anon):     4096 kB
+Active(file):    2600000 kB
+Inactive(file):  1733333 kB
+Unevictable:          32 kB
+Mlocked:              32 kB
+SwapTotal:       4194300 kB
+SwapFree:        4194300 kB
+Dirty:              1052 kB
+Writeback:             0 kB
+AnonPages:          8192 kB
+Mapped:             4096 kB
+Shmem:             20000 kB
+KReclaimable:     300000 kB
+Slab:             354160 kB
+SReclaimable:     300000 kB
+SUnreclaim:        54160 kB
+KernelStack:        5800 kB
+PageTables:         7512 kB
+CommitLimit:     8052536 kB
+Committed_AS:    4026268 kB
+VmallocTotal:  34359738367 kB
+VmallocUsed:      352840 kB
+HardwareCorrupted:        0 kB
+HugePages_Total:       0
+HugePages_Free:        0
+Hugepagesize:       2048 kB
+-- proc/stat --
+cpu  120600 40 36180 7204920 16300 0 800 0 0 0
+cpu0 30150 10 9045 1801230 4075 0 200 0 0 0
+cpu1 30150 10 9045 1801230 4075 0 200 0 0 0
+cpu2 30150 10 9045 1801230 4075 0 200 0 0 0
+cpu3 30150 10 9045 1801230 4075 0 200 0 0 0
+intr 8885917 17 0 0 0 0 0 0 0 1 79281 0 0 0 0 0 0 0 231237 0 0 0 0 250586 103
+ctxt 38014093
+btime 1418183276
+processes 26442
+procs_running 2
+procs_blocked 0
+softirq 5057579 250191 1481983 1647 211099 186066 0 1783454 622196 12499 508444
+-- proc/uptime --
+250015.00 750040.00
+-- sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/stat --
+  350750    77944  7015000  1002142   452250   180900  9045000  1809000        0   779444  2261250        0        0        0        0      200      150
+-- sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/hwmon/hwmon5/temp1_input --
+34000
+-- sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/block/sdb/stat --
+  300000    66666  6000000   857142   452250   180900  9045000  1809000        0   666666  2261250        0        0        0        0      200      150
+-- sys/devices/pci0000:00/0000:00:17.0/ata2/host1/target1:0:0/1:0:0:0/hwmon/hwmon4/temp1_input --
+36000
+-- sys/devices/pci0000:00/0000:00:17.0/ata3/host2/target2:0:0/2:0:0:0/block/sr0/stat --
+   25075     5572   501500    71642    45000    18000   900000   180000        0    55722   225000        0        0        0        0      200      150
+-- sys/devices/pci0000:00/0000:00:1c.0/0000:03:00.0/net/enp3s0/statistics/rx_bytes --
+15001000
+-- sys/devices/pci0000:00/0000:00:1c.0/0000:03:00.0/net/enp3s0/statistics/tx_bytes --
+302000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp1_input --
+44000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp2_input --
+45000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp3_input --
+46000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp4_input --
+47000
+-- sys/devices/platform/coretemp.0/hwmon/hwmon0/temp5_input --
+48000
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp1_input --
+33000
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp2_input --
+36500
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp3_input --
+-128000
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp4_input --
+29000
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp5_input --
+127000
+-- sys/devices/platform/nct6775.656/hwmon/hwmon1/temp7_input --
+44000
+-- sys/devices/virtual/block/dm-0/stat --
+   25750     5722   515000    73571    47250    18900   945000   189000        0    57222   236250        0        0        0        0      200      150
+-- sys/devices/virtual/block/dm-1/stat --
+   25750     5722   515000    73571    47250    18900   945000   189000        0    57222   236250        0        0        0        0      200      150
+-- sys/devices/virtual/block/md0/stat --
+   25750     5722   515000    73571    47250    18900   945000   189000        0    57222   236250        0        0        0        0      200      150
+-- sys/devices/virtual/block/md1/stat --
+   25750     5722   515000    73571    47250    18900   945000   189000        0    57222   236250        0        0        0        0      200      150
+-- sys/devices/virtual/net/lo/statistics/rx_bytes --
+1009
+-- sys/devices/virtual/net/lo/statistics/tx_bytes --
+2009

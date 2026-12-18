@@ -1,0 +1,139 @@
+-- proc/1/mountinfo --
+22 27 0:21 / /sys rw,nosuid,nodev,noexec,relatime shared:7 - sysfs sysfs rw
+23 27 0:22 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw
+24 27 0:5 / /dev rw,nosuid,relatime shared:2 - devtmpfs udev rw,size=3905224k,nr_inodes=976306,mode=755,inode64
+25 24 0:23 / /dev/pts rw,nosuid,noexec,relatime shared:3 - devpts devpts rw,gid=5,mode=620,ptmxmode=000
+26 27 0:24 / /run rw,nosuid,nodev,noexec,relatime shared:5 - tmpfs tmpfs rw,size=786528k,mode=755,inode64
+27 1 179:2 / / rw,noatime shared:1 - ext4 /dev/mmcblk0p2 rw
+28 22 0:6 / /sys/kernel/security rw,nosuid,nodev,noexec,relatime shared:8 - securityfs securityfs rw
+29 24 0:25 / /dev/shm rw,nosuid,nodev shared:4 - tmpfs tmpfs rw,inode64
+30 22 0:27 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:9 - cgroup2 cgroup2 rw,nsdelegate,memory_recursiveprot
+81 27 179:1 / /boot/firmware rw,relatime shared:38 - vfat /dev/mmcblk0p1 rw,fmask=0022,dmask=0022,codepage=437,iocharset=ascii,shortname=mixed,errors=remount-ro
+-- proc/loadavg --
+0.10 0.20 0.30 1/400 1000
+-- proc/meminfo --
+MemTotal:        3884348 kB
+MemFree:         2101000 kB
+MemAvailable:    3301000 kB
+Buffers:           58000 kB
+Cached:          1200000 kB
+SwapCached:            0 kB
+Active:          1200000 kB
+Inactive:         600000 kB
+Active(anon):       4096 kB
+Inactive(anon):     4096 kB
+Active(file):     600000 kB
+Inactive(file):   400000 kB
+Unevictable:          32 kB
+Mlocked:              32 kB
+SwapTotal:             0 kB
+SwapFree:              0 kB
+Dirty:              1052 kB
+Writeback:             0 kB
+AnonPages:          8192 kB
+Mapped:             4096 kB
+Shmem:             30000 kB
+KReclaimable:      61000 kB
+Slab:             115160 kB
+SReclaimable:      61000 kB
+SUnreclaim:        54160 kB
+KernelStack:        5800 kB
+PageTables:         7512 kB
+CommitLimit:     3884348 kB
+Committed_AS:    1942174 kB
+VmallocTotal:  34359738367 kB
+VmallocUsed:      352840 kB
+HardwareCorrupted:        0 kB
+HugePages_Total:       0
+HugePages_Free:        0
+Hugepagesize:       2048 kB
+-- proc/stat --
+cpu  36006 0 12000 3600000 480 0 40 0 0 0
+cpu0 9000 0 3000 900000 120 0 40 0 0 0
+cpu1 9001 0 3000 900000 120 0 0 0 0 0
+cpu2 9002 0 3000 900000 120 0 0 0 0 0
+cpu3 9003 0 3000 900000 120 0 0 0 0 0
+intr 8885917 17 0 0 0 0 0 0 0 1 79281 0 0 0 0 0 0 0 231237 0 0 0 0 250586 103
+ctxt 38014093
+btime 1418183276
+processes 26442
+procs_running 2
+procs_blocked 0
+softirq 5057579 250191 1481983 1647 211099 186066 0 1783454 622196 12499 508444
+-- proc/uptime --
+86400.50 259201.50
+-- sys/block/mmcblk0 -> ../devices/platform/emmc2bus/fe340000.mmc/mmc_host/mmc0/mmc0:0001/block/mmcblk0 --
+-- sys/block/mmcblk0boot0 -> ../devices/platform/emmc2bus/fe340000.mmc/mmc_host/mmc0/mmc0:0001/block/mmcblk0/mmcblk0boot0 --
+-- sys/block/mmcblk0boot1 -> ../devices/platform/emmc2bus/fe340000.mmc/mmc_host/mmc0/mmc0:0001/block/mmcblk0/mmcblk0boot1 --
+-- sys/block/zram0 -> ../devices/virtual/block/zram0 --
+-- sys/class/hwmon/hwmon0 -> ../../devices/virtual/thermal/thermal_zone0/hwmon0 --
+-- sys/class/hwmon/hwmon1 -> ../../devices/platform/soc/soc:firmware/raspberrypi-hwmon/hwmon/hwmon1 --
+-- sys/class/net/eth0 -> ../../devices/platform/scb/fd580000.ethernet/net/eth0 --
+-- sys/class/net/lo -> ../../devices/virtual/net/lo --
+-- sys/class/net/wlan0 -> ../../devices/platform/soc/fe300000.mmcnr/mmc_host/mmc1/mmc1:0001/mmc1:0001:1/net/wlan0 --
+-- sys/class/thermal/thermal_zone0 -> ../../devices/virtual/thermal/thermal_zone0 --
+-- sys/devices/platform/emmc2bus/fe340000.mmc/mmc_host/mmc0/mmc0:0001/block/mmcblk0/device -> ../../../mmc0:0001 --
+-- sys/devices/platform/emmc2bus/fe340000.mmc/mmc_host/mmc0/mmc0:0001/block/mmcblk0/hidden --
+0
+-- sys/devices/platform/emmc2bus/fe340000.mmc/mmc_host/mmc0/mmc0:0001/block/mmcblk0/mmcblk0boot0/device -> ../../mmcblk0 --
+-- sys/devices/platform/emmc2bus/fe340000.mmc/mmc_host/mmc0/mmc0:0001/block/mmcblk0/mmcblk0boot0/hidden --
+0
+-- sys/devices/platform/emmc2bus/fe340000.mmc/mmc_host/mmc0/mmc0:0001/block/mmcblk0/mmcblk0boot0/stat --
+   25000     5555   500000    71428    45000    18000   900000   180000        0    55555   225000        0        0        0        0      200      150
+-- sys/devices/platform/emmc2bus/fe340000.mmc/mmc_host/mmc0/mmc0:0001/block/mmcblk0/mmcblk0boot1/device -> ../../mmcblk0 --
+-- sys/devices/platform/emmc2bus/fe340000.mmc/mmc_host/mmc0/mmc0:0001/block/mmcblk0/mmcblk0boot1/hidden --
+0
+-- sys/devices/platform/emmc2bus/fe340000.mmc/mmc_host/mmc0/mmc0:0001/block/mmcblk0/mmcblk0boot1/stat --
+   25000     5555   500000    71428    45000    18000   900000   180000        0    55555   225000        0        0        0        0      200      150
+-- sys/devices/platform/emmc2bus/fe340000.mmc/mmc_host/mmc0/mmc0:0001/block/mmcblk0/stat --
+   25000     5555   500000    71428    45000    18000   900000   180000        0    55555   225000        0        0        0        0      200      150
+-- sys/devices/platform/emmc2bus/fe340000.mmc/mmc_host/mmc0/mmc0:0001/type --
+MMC
+-- sys/devices/platform/scb/fd580000.ethernet/net/eth0/device -> ../../../fd580000.ethernet --
+-- sys/devices/platform/scb/fd580000.ethernet/net/eth0/statistics/rx_bytes --
+1000
+-- sys/devices/platform/scb/fd580000.ethernet/net/eth0/statistics/tx_bytes --
+2000
+-- sys/devices/platform/scb/fd580000.ethernet/net/eth0/uevent --
+INTERFACE=eth0
+IFINDEX=2
+-- sys/devices/platform/scb/fd580000.ethernet/uevent --
+DRIVER=bcmgenet
+-- sys/devices/platform/soc/fe300000.mmcnr/mmc_host/mmc1/mmc1:0001/mmc1:0001:1/net/wlan0/device -> ../../../mmc1:0001:1 --
+-- sys/devices/platform/soc/fe300000.mmcnr/mmc_host/mmc1/mmc1:0001/mmc1:0001:1/net/wlan0/statistics/rx_bytes --
+1000
+-- sys/devices/platform/soc/fe300000.mmcnr/mmc_host/mmc1/mmc1:0001/mmc1:0001:1/net/wlan0/statistics/tx_bytes --
+2000
+-- sys/devices/platform/soc/fe300000.mmcnr/mmc_host/mmc1/mmc1:0001/mmc1:0001:1/net/wlan0/uevent --
+DEVTYPE=wlan
+INTERFACE=wlan0
+IFINDEX=3
+-- sys/devices/platform/soc/fe300000.mmcnr/mmc_host/mmc1/mmc1:0001/mmc1:0001:1/uevent --
+DRIVER=brcmfmac
+-- sys/devices/platform/soc/soc:firmware/raspberrypi-hwmon/hwmon/hwmon1/in0_lcrit_alarm --
+0
+-- sys/devices/platform/soc/soc:firmware/raspberrypi-hwmon/hwmon/hwmon1/name --
+rpi_volt
+-- sys/devices/virtual/block/zram0/hidden --
+0
+-- sys/devices/virtual/block/zram0/stat --
+   25000     5555   500000    71428    45000    18000   900000   180000        0    55555   225000        0        0        0        0      200      150
+-- sys/devices/virtual/net/lo/statistics/rx_bytes --
+1000
+-- sys/devices/virtual/net/lo/statistics/tx_bytes --
+2000
+-- sys/devices/virtual/net/lo/uevent --
+INTERFACE=lo
+IFINDEX=1
+-- sys/devices/virtual/thermal/thermal_zone0/hwmon0/name --
+cpu_thermal
+-- sys/devices/virtual/thermal/thermal_zone0/hwmon0/temp1_input --
+46712
+-- sys/devices/virtual/thermal/thermal_zone0/temp --
+46712
+-- sys/devices/virtual/thermal/thermal_zone0/trip_point_0_temp --
+90000
+-- sys/devices/virtual/thermal/thermal_zone0/trip_point_0_type --
+critical
+-- sys/devices/virtual/thermal/thermal_zone0/type --
+cpu-thermal

@@ -1,0 +1,77 @@
+-- proc/loadavg --
+0.21 0.14 0.09 2/412 1034
+-- proc/meminfo --
+MemTotal:        3884348 kB
+MemFree:         2100000 kB
+MemAvailable:    3300000 kB
+Buffers:           58000 kB
+Cached:          1200000 kB
+SwapCached:            0 kB
+Active:          1200000 kB
+Inactive:         600000 kB
+Active(anon):       4096 kB
+Inactive(anon):     4096 kB
+Active(file):     600000 kB
+Inactive(file):   400000 kB
+Unevictable:          32 kB
+Mlocked:              32 kB
+SwapTotal:             0 kB
+SwapFree:              0 kB
+Dirty:              1052 kB
+Writeback:             0 kB
+AnonPages:          8192 kB
+Mapped:             4096 kB
+Shmem:             30000 kB
+KReclaimable:      61000 kB
+Slab:             115160 kB
+SReclaimable:      61000 kB
+SUnreclaim:        54160 kB
+KernelStack:        5800 kB
+PageTables:         7512 kB
+CommitLimit:     3884348 kB
+Committed_AS:    1942174 kB
+VmallocTotal:  34359738367 kB
+VmallocUsed:      352840 kB
+HardwareCorrupted:        0 kB
+HugePages_Total:       0
+HugePages_Free:        0
+Hugepagesize:       2048 kB
+-- proc/stat --
+cpu  36606 0 12120 3605040 480 0 40 0 0 0
+cpu0 9060 0 3030 901350 120 0 40 0 0 0
+cpu1 9121 0 3030 901290 120 0 0 0 0 0
+cpu2 9182 0 3030 901230 120 0 0 0 0 0
+cpu3 9243 0 3030 901170 120 0 0 0 0 0
+intr 8885917 17 0 0 0 0 0 0 0 1 79281 0 0 0 0 0 0 0 231237 0 0 0 0 250586 103
+ctxt 38014093
+btime 1418183276
+processes 26442
+procs_running 2
+procs_blocked 0
+softirq 5057579 250191 1481983 1647 211099 186066 0 1783454 622196 12499 508444
+-- proc/uptime --
+86415.50 259241.50
+-- sys/devices/platform/emmc2bus/fe340000.mmc/mmc_host/mmc0/mmc0:0001/block/mmcblk0/mmcblk0boot0/stat --
+   25000     5555   500015    71430    45000    18000   900000   180000        0    55557   225000        0        0        0        0      200      150
+-- sys/devices/platform/emmc2bus/fe340000.mmc/mmc_host/mmc0/mmc0:0001/block/mmcblk0/mmcblk0boot1/stat --
+   25000     5555   500015    71430    45000    18000   900000   180000        0    55557   225000        0        0        0        0      200      150
+-- sys/devices/platform/emmc2bus/fe340000.mmc/mmc_host/mmc0/mmc0:0001/block/mmcblk0/stat --
+   25075     5572   501500    71642    45150    18060   903000   180600        0    55722   225750        0        0        0        0      200      150
+-- sys/devices/platform/scb/fd580000.ethernet/net/eth0/statistics/rx_bytes --
+151000
+-- sys/devices/platform/scb/fd580000.ethernet/net/eth0/statistics/tx_bytes --
+32000
+-- sys/devices/platform/soc/fe300000.mmcnr/mmc_host/mmc1/mmc1:0001/mmc1:0001:1/net/wlan0/statistics/rx_bytes --
+1000
+-- sys/devices/platform/soc/fe300000.mmcnr/mmc_host/mmc1/mmc1:0001/mmc1:0001:1/net/wlan0/statistics/tx_bytes --
+2000
+-- sys/devices/virtual/block/zram0/stat --
+   25000     5555   500015    71430    45000    18000   900015   180003        0    55557   225003        0        0        0        0      200      150
+-- sys/devices/virtual/net/lo/statistics/rx_bytes --
+1009
+-- sys/devices/virtual/net/lo/statistics/tx_bytes --
+2009
+-- sys/devices/virtual/thermal/thermal_zone0/hwmon0/temp1_input --
+47712
+-- sys/devices/virtual/thermal/thermal_zone0/temp --
+47712

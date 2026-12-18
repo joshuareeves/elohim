@@ -209,6 +209,39 @@ func TestLoadRunConfigListenAddress(test *testing.T) {
 	}
 }
 
+// m1/metrics-collection AC-6: the host root is / unless
+// ELOHIM_AGENT_HOST_ROOT or --host-root says otherwise, the flag wins, and a
+// relative folder is made absolute.
+func TestLoadRunConfigHostRoot(test *testing.T) {
+	absoluteFolder, absoluteError := filepath.Abs("host")
+	if absoluteError != nil {
+		test.Fatal(absoluteError)
+	}
+	cases := map[string]struct {
+		arguments []string
+		variable  string
+		want      string
+	}{
+		"default":                 {want: "/"},
+		"variable":                {variable: "/host", want: "/host"},
+		"flag":                    {arguments: []string{"--host-root", "/mnt/host"}, want: "/mnt/host"},
+		"flag overrides variable": {arguments: []string{"--host-root", "/mnt/host"}, variable: "/host", want: "/mnt/host"},
+		"relative":                {variable: "host", want: absoluteFolder},
+	}
+	for name, testCase := range cases {
+		test.Run(name, func(test *testing.T) {
+			variables := map[string]string{"ELOHIM_AGENT_STATE_DIR": "state", "ELOHIM_AGENT_HOST_ROOT": testCase.variable}
+			config, configError := LoadRunConfig(testCase.arguments, environment(variables), &bytes.Buffer{})
+			if configError != nil {
+				test.Fatal(configError)
+			}
+			if config.HostRoot != testCase.want {
+				test.Errorf("the host root is %s, want %s", config.HostRoot, testCase.want)
+			}
+		})
+	}
+}
+
 // AC-8: run never repeats a stray argument or an invalid listen address,
 // either of which a command line meant for enroll could make the token.
 func TestLoadRunConfigNeverEchoesAMisplacedToken(test *testing.T) {
@@ -264,10 +297,10 @@ func TestLoadRunConfigHelp(test *testing.T) {
 	}
 }
 
-// AC-8: a state folder that can't be made absolute is reported without its
+// AC-8: a state folder or host root that can't be made absolute is reported without its
 // value, which a mistyped command line could make the token. A relative
 // path can't be made absolute when the working directory no longer exists.
-func TestStateDirectoryErrorNeverEchoesTheValue(test *testing.T) {
+func TestFolderErrorsNeverEchoTheValue(test *testing.T) {
 	token, tokenText := newToken(test)
 	removedDirectory := filepath.Join(test.TempDir(), "removed")
 	if createError := os.Mkdir(removedDirectory, 0o700); createError != nil {
@@ -286,4 +319,10 @@ func TestStateDirectoryErrorNeverEchoesTheValue(test *testing.T) {
 		}
 		wantNoSecret(test, command+"'s error", configError.Error(), token)
 	}
+
+	_, hostRootError := LoadRunConfig([]string{"--state-dir", "/state", "--host-root", tokenText}, environment(nil), &bytes.Buffer{})
+	if hostRootError == nil || !strings.Contains(hostRootError.Error(), "ELOHIM_AGENT_HOST_ROOT (--host-root)") {
+		test.Fatalf("error = %v, want one naming --host-root", hostRootError)
+	}
+	wantNoSecret(test, "the host root's error", hostRootError.Error(), token)
 }

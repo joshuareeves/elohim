@@ -1,0 +1,147 @@
+-- proc/loadavg --
+12.40 10.05 8.50 2/412 1034
+-- proc/meminfo --
+MemTotal:      131812340 kB
+MemFree:        40000000 kB
+MemAvailable:  100000000 kB
+Buffers:          900000 kB
+Cached:         60000000 kB
+SwapCached:            0 kB
+Active:         60000000 kB
+Inactive:       30000000 kB
+Active(anon):       4096 kB
+Inactive(anon):     4096 kB
+Active(file):   30000000 kB
+Inactive(file): 20000000 kB
+Unevictable:          32 kB
+Mlocked:              32 kB
+SwapTotal:       8388604 kB
+SwapFree:        8388604 kB
+Dirty:              1052 kB
+Writeback:             0 kB
+AnonPages:          8192 kB
+Mapped:             4096 kB
+Shmem:            700000 kB
+KReclaimable:    3000000 kB
+Slab:            3054160 kB
+SReclaimable:    3000000 kB
+SUnreclaim:        54160 kB
+KernelStack:        5800 kB
+PageTables:         7512 kB
+CommitLimit:   131812340 kB
+Committed_AS:   65906170 kB
+VmallocTotal:  34359738367 kB
+VmallocUsed:      352840 kB
+HardwareCorrupted:        0 kB
+HugePages_Total:       0
+HugePages_Free:        0
+Hugepagesize:       2048 kB
+-- proc/stat --
+cpu  3207936 1600 1280480 288040080 9600 0 2880 0 0 0
+cpu0 100000 50 40015 9001485 300 0 90 0 0 0
+cpu1 100016 50 40015 9001470 300 0 90 0 0 0
+cpu2 100032 50 40015 9001455 300 0 90 0 0 0
+cpu3 100048 50 40015 9001440 300 0 90 0 0 0
+cpu4 100064 50 40015 9001425 300 0 90 0 0 0
+cpu5 100080 50 40015 9001410 300 0 90 0 0 0
+cpu6 100096 50 40015 9001395 300 0 90 0 0 0
+cpu7 100112 50 40015 9001380 300 0 90 0 0 0
+cpu8 100128 50 40015 9001365 300 0 90 0 0 0
+cpu9 100144 50 40015 9001350 300 0 90 0 0 0
+cpu10 100160 50 40015 9001335 300 0 90 0 0 0
+cpu11 100176 50 40015 9001320 300 0 90 0 0 0
+cpu12 100192 50 40015 9001305 300 0 90 0 0 0
+cpu13 100208 50 40015 9001290 300 0 90 0 0 0
+cpu14 100224 50 40015 9001275 300 0 90 0 0 0
+cpu15 100240 50 40015 9001260 300 0 90 0 0 0
+cpu16 100256 50 40015 9001245 300 0 90 0 0 0
+cpu17 100272 50 40015 9001230 300 0 90 0 0 0
+cpu18 100288 50 40015 9001215 300 0 90 0 0 0
+cpu19 100304 50 40015 9001200 300 0 90 0 0 0
+cpu20 100320 50 40015 9001185 300 0 90 0 0 0
+cpu21 100336 50 40015 9001170 300 0 90 0 0 0
+cpu22 100352 50 40015 9001155 300 0 90 0 0 0
+cpu23 100368 50 40015 9001140 300 0 90 0 0 0
+cpu24 100384 50 40015 9001125 300 0 90 0 0 0
+cpu25 100400 50 40015 9001110 300 0 90 0 0 0
+cpu26 100416 50 40015 9001095 300 0 90 0 0 0
+cpu27 100432 50 40015 9001080 300 0 90 0 0 0
+cpu28 100448 50 40015 9001065 300 0 90 0 0 0
+cpu29 100464 50 40015 9001050 300 0 90 0 0 0
+cpu30 100480 50 40015 9001035 300 0 90 0 0 0
+cpu31 100496 50 40015 9001020 300 0 90 0 0 0
+intr 8885917 17 0 0 0 0 0 0 0 1 79281 0 0 0 0 0 0 0 231237 0 0 0 0 250586 103
+ctxt 38014093
+btime 1418183276
+processes 26442
+procs_running 2
+procs_blocked 0
+softirq 5057579 250191 1481983 1647 211099 186066 0 1783454 622196 12499 508444
+-- proc/uptime --
+5000015.25 15000040.75
+-- sys/devices/pci0000:00/0000:00:18.3/hwmon/hwmon3/temp1_input --
+48125
+-- sys/devices/pci0000:00/0000:00:18.3/hwmon/hwmon3/temp3_input --
+41000
+-- sys/devices/pci0000:00/0000:00:18.3/hwmon/hwmon3/temp5_input --
+42250
+-- sys/devices/pci0000:00/0000:00:18.3/hwmon/hwmon3/temp7_input --
+40500
+-- sys/devices/pci0000:00/0000:00:18.3/hwmon/hwmon3/temp9_input --
+41750
+-- sys/devices/pci0000:40/0000:40:01.3/0000:45:00.0/hwmon/hwmon0/temp1_input --
+50000
+-- sys/devices/pci0000:40/0000:40:01.3/0000:45:00.0/net/enp69s0f0/statistics/rx_bytes --
+3001000
+-- sys/devices/pci0000:40/0000:40:01.3/0000:45:00.0/net/enp69s0f0/statistics/tx_bytes --
+1502000
+-- sys/devices/pci0000:40/0000:40:01.3/0000:45:00.1/net/enp69s0f1/statistics/rx_bytes --
+1501000
+-- sys/devices/pci0000:40/0000:40:01.3/0000:45:00.1/net/enp69s0f1/statistics/tx_bytes --
+2000
+-- sys/devices/pci0000:40/0000:40:03.1/0000:41:00.0/nvme/nvme1/hwmon2/temp1_input --
+36850
+-- sys/devices/pci0000:40/0000:40:03.1/0000:41:00.0/nvme/nvme1/hwmon2/temp2_input --
+36850
+-- sys/devices/pci0000:40/0000:40:03.1/0000:41:00.0/nvme/nvme1/hwmon2/temp3_input --
+38850
+-- sys/devices/pci0000:40/0000:40:03.1/0000:41:00.0/nvme/nvme1/nvme1n1/stat --
+   32500     7222   650000    92857    60000    24000  1200000   240000        0    72222   300000        0        0        0        0      200      150
+-- sys/devices/pci0000:40/0000:40:03.2/0000:42:00.0/nvme/nvme0/hwmon1/temp1_input --
+43850
+-- sys/devices/pci0000:40/0000:40:03.2/0000:42:00.0/nvme/nvme0/hwmon1/temp2_input --
+43850
+-- sys/devices/pci0000:40/0000:40:03.2/0000:42:00.0/nvme/nvme0/hwmon1/temp3_input --
+45850
+-- sys/devices/pci0000:40/0000:40:03.2/0000:42:00.0/nvme/nvme0/nvme0c0n1/stat --
+   25000     5555   500000    71428    60000    24000  1200000   240000        0    55555   300000        0        0        0        0      200      150
+-- sys/devices/virtual/net/bond0.20/statistics/rx_bytes --
+1501000
+-- sys/devices/virtual/net/bond0.20/statistics/tx_bytes --
+752000
+-- sys/devices/virtual/net/bond0/statistics/rx_bytes --
+4501000
+-- sys/devices/virtual/net/bond0/statistics/tx_bytes --
+1502000
+-- sys/devices/virtual/net/dummy0/statistics/rx_bytes --
+6000
+-- sys/devices/virtual/net/dummy0/statistics/tx_bytes --
+8000
+-- sys/devices/virtual/net/lo/statistics/rx_bytes --
+1009
+-- sys/devices/virtual/net/lo/statistics/tx_bytes --
+2009
+-- sys/devices/virtual/net/macvtap0/statistics/rx_bytes --
+6000
+-- sys/devices/virtual/net/macvtap0/statistics/tx_bytes --
+8000
+-- sys/devices/virtual/net/virbr0/statistics/rx_bytes --
+6000
+-- sys/devices/virtual/net/virbr0/statistics/tx_bytes --
+8000
+-- sys/devices/virtual/net/vnet0/statistics/rx_bytes --
+6000
+-- sys/devices/virtual/net/vnet0/statistics/tx_bytes --
+8000
+-- sys/devices/virtual/nvme-subsystem/nvme-subsys0/nvme0n1/stat --
+   25000     5555   500000    71428    60000    24000  1200000   240000        0    55555   300000        0        0        0        0      200      150

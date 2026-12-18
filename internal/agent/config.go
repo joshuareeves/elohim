@@ -19,6 +19,10 @@ import (
 // m1/agent-enrollment.
 const defaultListenAddress = ":7475"
 
+// defaultHostRoot is where an agent that isn't in a container sees its
+// machine's file system.
+const defaultHostRoot = "/"
+
 // tokenBytes is the length of an enrollment token.
 const tokenBytes = 32
 
@@ -102,6 +106,10 @@ type RunConfig struct {
 	// ListenAddress is the host:port the agent listens on for the hub, with
 	// a numeric port.
 	ListenAddress string
+	// HostRoot is the folder the machine's file system is seen under: "/",
+	// or where a container mounts its host's root. Always absolute. Only the
+	// metrics of Linux are read through it.
+	HostRoot string
 }
 
 // LoadEnrollConfig reads the enroll command's settings from command-line
@@ -180,6 +188,9 @@ func LoadRunConfig(arguments []string, lookupEnvironment func(string) string, us
 		"folder holding the agent's key and certificate, written by enroll (env ELOHIM_AGENT_STATE_DIR, required)")
 	listenFlag := flags.String("listen", "",
 		fmt.Sprintf("host:port to listen on for the hub (env ELOHIM_AGENT_LISTEN, default %s)", defaultListenAddress))
+	hostRootFlag := flags.String("host-root", "",
+		fmt.Sprintf("folder the host's file system is seen under, for metrics on Linux: in a container, where the host's / is mounted (env ELOHIM_AGENT_HOST_ROOT, default %s)",
+			defaultHostRoot))
 	// As in LoadEnrollConfig: the flag package quotes what it couldn't
 	// parse, and a command line meant for enroll could put the token there.
 	flags.SetOutput(io.Discard)
@@ -205,7 +216,13 @@ func LoadRunConfig(arguments []string, lookupEnvironment func(string) string, us
 	if listenError := checkListenAddress(listenAddress); listenError != nil {
 		return RunConfig{}, fmt.Errorf("ELOHIM_AGENT_LISTEN (--listen): %w", listenError)
 	}
-	return RunConfig{StateDirectory: absoluteStateDirectory, ListenAddress: listenAddress}, nil
+	hostRoot := valueOr(*hostRootFlag, valueOr(lookupEnvironment("ELOHIM_AGENT_HOST_ROOT"), defaultHostRoot))
+	absoluteHostRoot, hostRootError := filepath.Abs(hostRoot)
+	if hostRootError != nil {
+		// Not quoted, as in stateDirectorySetting.
+		return RunConfig{}, fmt.Errorf("ELOHIM_AGENT_HOST_ROOT (--host-root): %w", hostRootError)
+	}
+	return RunConfig{StateDirectory: absoluteStateDirectory, ListenAddress: listenAddress, HostRoot: absoluteHostRoot}, nil
 }
 
 // stateDirectorySetting checks the state folder setting, which has no
