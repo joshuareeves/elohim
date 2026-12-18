@@ -132,7 +132,7 @@ func startServerIn(
 	additionalOptions ...grpc.ServerOption,
 ) runningServer {
 	test.Helper()
-	server, serverError := newServer(state, stateDirectory, limiter, logger, handshakeDeadline, additionalOptions...)
+	server, serverError := newServer(state, stateDirectory, testMachineDetails(), limiter, logger, handshakeDeadline, additionalOptions...)
 	if serverError != nil {
 		test.Fatal(serverError)
 	}
@@ -211,17 +211,13 @@ func beginEnrollment(client agentprotocol.AgentClient) error {
 }
 
 // servedCall makes a call that an agent in this state serves, and returns
-// an error unless the call reached the agent's service: a pending agent
-// answers BeginEnrollment, and an enrolled one has no Heartbeat handler yet
-// and answers Unimplemented.
+// an error unless the agent's service answered it: a pending agent answers
+// BeginEnrollment, and an enrolled one Heartbeat.
 func servedCall(client agentprotocol.AgentClient, enrolled bool) error {
 	if !enrolled {
 		return beginEnrollment(client)
 	}
-	if callError := heartbeat(client); status.Code(callError) != codes.Unimplemented {
-		return fmt.Errorf("call error = %w, want Unimplemented from the agent's service", callError)
-	}
-	return nil
+	return heartbeat(client)
 }
 
 // AC-10: the agent completes a handshake only with a peer whose key matches
@@ -599,7 +595,7 @@ func TestRunServesThePinnedHubWhenPendingOrEnrolled(test *testing.T) {
 // AC-9 (settled: run stops when told to): a stop that arrives before Serve
 // has begun is a clean stop, not an error.
 func TestServeReturnsNilWhenAlreadyCancelled(test *testing.T) {
-	server, serverError := NewServer(pendingState(test, validPin), test.TempDir(), neverLimited(), discardLogger())
+	server, serverError := NewServer(pendingState(test, validPin), test.TempDir(), testMachineDetails(), neverLimited(), discardLogger())
 	if serverError != nil {
 		test.Fatal(serverError)
 	}

@@ -162,7 +162,7 @@ func TestRejectionsAreAuditedOncePerCertificateAndReason(test *testing.T) {
 	listener, _ := listenOn(test, enrolled.port)
 	accepted := serveAgent(test, enrolled.agent.stateDirectory, listener)
 	hub.eventually(test, "the machine's own agent is connected", func() bool {
-		return hub.dialer.Connection(enrolled.machineID) == machines.ConnectionEstablished
+		return hub.dialer.Connection(enrolled.machineID) == machines.ConnectionUp
 	})
 	accepted.stop()
 	serveRejected(first, 5)
@@ -185,7 +185,7 @@ func TestExpiredCurrentCertificateIsNotARejection(test *testing.T) {
 	hub.clock.advance(agentCertificateLifetime)
 	restartAgent()
 	hub.eventually(test, "the certificate is accepted at its last second", func() bool {
-		return hub.dialer.Connection(enrolled.machineID) == machines.ConnectionEstablished &&
+		return hub.dialer.Connection(enrolled.machineID) == machines.ConnectionUp &&
 			hub.loggedTimes(enrolled.machineID, "connected to the agent") == 2
 	})
 
@@ -312,7 +312,7 @@ func TestHubFindsAnAgentWhoseAddressChanged(test *testing.T) {
 	hub.start(test)
 
 	hub.eventually(test, "the hub is connected to the agent at its new address", func() bool {
-		return hub.dialer.Connection(issued.MachineID) == machines.ConnectionEstablished
+		return hub.dialer.Connection(issued.MachineID) == machines.ConnectionUp
 	})
 	// Three attempts at the old address, the enrollment, and the connection.
 	if lookups := hub.resolver.lookupCount("agent.example"); lookups != 5 {
@@ -348,7 +348,7 @@ func TestDialerStopsCleanly(test *testing.T) {
 	enrollAgent(test, stateDirectory, hub.identity.Pin, connected.Token)
 	serveAgent(test, stateDirectory, agentListener)
 	hub.eventually(test, "the hub is connected to the enrolled agent", func() bool {
-		return hub.dialer.Connection(connected.MachineID) == machines.ConnectionEstablished
+		return hub.dialer.Connection(connected.MachineID) == machines.ConnectionUp
 	})
 	unreachable := hub.register(test, "127.0.0.1", closedPort(test))
 	// A listener nobody accepts from: the hub's handshake gets no answer.
@@ -408,7 +408,7 @@ func TestWakeAllDialsTheMachinesRegisteredBefore(test *testing.T) {
 	hub.start(test)
 
 	hub.eventually(test, "the machine registered before is enrolled and connected", func() bool {
-		return restarted.Connection(issued.MachineID) == machines.ConnectionEstablished
+		return restarted.Connection(issued.MachineID) == machines.ConnectionUp
 	})
 	hub.eventually(test, "the machine with the expired token isn't dialed", func() bool {
 		return hub.loggedFor(expired.MachineID, "not dialing: the machine has no certificate and no usable token, or isn't registered")

@@ -219,10 +219,16 @@ func TestTimings(test *testing.T) {
 		"initial backoff":               {initialBackoff, time.Second},
 		"maximum backoff":               {maximumBackoff, 60 * time.Second},
 		"agent certificate lifetime":    {agentCertificateLifetime, 30 * 24 * time.Hour},
+		"heartbeat interval":            {heartbeatInterval, 15 * time.Second},
+		"heartbeat timeout":             {heartbeatTimeout, 10 * time.Second},
+		"connection report timeout":     {reportCallTimeout, 10 * time.Second},
 	}
 	for name, duration := range durations {
 		if duration[0] != duration[1] {
 			test.Errorf("%s = %v, want %v", name, duration[0], duration[1])
 		}
+	}
+	if maximumMissedHeartbeats != 3 {
+		test.Errorf("a machine is down after %d missed heartbeats, want 3", maximumMissedHeartbeats)
 	}
 }

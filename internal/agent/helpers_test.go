@@ -105,6 +105,20 @@ func newTestAgentCA(test *testing.T) testAgentCA {
 	return testAgentCA{privateKey: privateKey, certificate: signCertificate(test, "agent CA", privateKey, nil, privateKey, true)}
 }
 
+// fixedHostname stands in for os.Hostname.
+func fixedHostname(hostname string) func() (string, error) {
+	return func() (string, error) { return hostname, nil }
+}
+
+// testMachineDetails is what the agents of these tests report about their
+// machine: a fixture, never read from the machine the tests run on.
+func testMachineDetails() MachineDetails {
+	return MachineDetails{
+		OSVersion: "13", OSID: "debian", Hostname: "test-machine", HardwareModel: "Raspberry Pi 5 Model B Rev 1.0",
+		CPUModel: "Cortex-A76", CPUCoreCount: 4,
+	}
+}
+
 // pendingState returns a pending enrollment against hubPin with a new key
 // and token.
 func pendingState(test *testing.T, hubPin string) State {

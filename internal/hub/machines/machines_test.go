@@ -751,9 +751,19 @@ func TestStateOf(test *testing.T) {
 		"enrolled, not connected, new token out": {
 			facts{hasCertificate: true, certificatePresented: true, tokenExpiresAt: live}, StateDown,
 		},
-		// Settled: up needs heartbeats, which the connection task adds.
-		"enrolled, connected": {
+		// AC-17 (settled: up is a third connection status): a connection
+		// alone is still down; an answered heartbeat makes the machine up.
+		"enrolled, connected, no heartbeat answered": {
 			facts{hasCertificate: true, certificatePresented: true, tokenExpiresAt: expired, connection: ConnectionEstablished}, StateDown,
+		},
+		"enrolled, heartbeats answered": {
+			facts{hasCertificate: true, certificatePresented: true, tokenExpiresAt: expired, connection: ConnectionUp}, StateUp,
+		},
+		"enrolled, heartbeats answered, new token out": {
+			facts{hasCertificate: true, certificatePresented: true, tokenExpiresAt: live, connection: ConnectionUp}, StateUp,
+		},
+		"enrolled, heartbeats answered, a rejection stored": {
+			facts{hasCertificate: true, certificatePresented: true, tokenExpiresAt: expired, tokenRejected: true, connection: ConnectionUp}, StateUp,
 		},
 		"enrolled, certificate rejected": {
 			facts{hasCertificate: true, certificatePresented: true, tokenExpiresAt: expired, connection: ConnectionCertificateRejected},
@@ -813,6 +823,9 @@ func TestListComputesTheStateFromTheCertificateRejectionAndConnection(test *test
 	checkState("when the dialer saw the certificate expired", StateCertificateExpired)
 	registry.dialer.connections[registered.MachineID] = ConnectionEstablished
 	checkState("when the dialer is connected", StateDown)
+	// AC-17: up once the agent answers heartbeats.
+	registry.dialer.connections[registered.MachineID] = ConnectionUp
+	checkState("when the agent answers heartbeats", StateUp)
 }
 
 // AC-12, AC-13 (settled: the dialer's wake-up): the registry wakes the

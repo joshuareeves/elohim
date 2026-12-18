@@ -31,8 +31,9 @@ type attemptResult int
 
 const (
 	// attemptFailed: the agent wasn't reached, its certificate wasn't
-	// accepted, or an enrollment didn't complete. The next attempt waits
-	// longer.
+	// accepted, an enrollment didn't complete, or its connection ended
+	// before it had stayed up for a heartbeat interval. The next attempt
+	// waits longer.
 	attemptFailed attemptResult = iota
 	// attemptEnrolled: the agent took its new certificate. The hub redials
 	// at once.
@@ -40,8 +41,9 @@ const (
 	// attemptUndelivered: a certificate was issued and its delivery failed.
 	// The hub redials at once, to find out whether the agent holds it.
 	attemptUndelivered
-	// attemptDisconnected: an established connection ended. The backoff
-	// starts over.
+	// attemptDisconnected: a connection ended that had stayed up for at
+	// least a heartbeat interval after its first answered heartbeat. The
+	// backoff starts over.
 	attemptDisconnected
 )
 
@@ -195,7 +197,8 @@ func (attempt *connectionAttempt) newConnection() (*grpc.ClientConn, error) {
 
 // attempt makes one connection to a machine's agent and uses it for what
 // the agent's certificate allows: an enrollment, or a normal connection
-// that is held until it ends. It returns when the connection is closed.
+// that is kept, with heartbeats, until it ends. It returns when the
+// connection is closed.
 //
 // memory is what the machine's goroutine remembers between attempts, which
 // attempt updates.
@@ -240,9 +243,9 @@ func (dialer *Dialer) attempt(ctx context.Context, machine machineFacts, memory 
 		}
 		dialer.setConnection(machine.id, machines.ConnectionEstablished)
 		logger.Info("connected to the agent")
-		holdConnection(ctx, connection)
-		dialer.setConnection(machine.id, machines.ConnectionNone)
-		logger.Info("the connection to the agent ended")
+		if stayedUp := dialer.keepConnection(ctx, connection, machine.id, logger); !stayedUp {
+			return attemptFailed
+		}
 		return attemptDisconnected
 	case kindUnverified:
 	}
@@ -280,8 +283,8 @@ func waitUntilReady(ctx context.Context, connection *grpc.ClientConn) bool {
 }
 
 // holdConnection returns when an established connection is no longer ready,
-// or ctx is cancelled. The caller then closes it: a connection that left
-// ready is never used again.
+// or ctx is cancelled. keepConnection watches with it for a connection that
+// dropped between two heartbeats.
 func holdConnection(ctx context.Context, connection *grpc.ClientConn) {
 	for connection.GetState() == connectivity.Ready {
 		if !connection.WaitForStateChange(ctx, connectivity.Ready) {

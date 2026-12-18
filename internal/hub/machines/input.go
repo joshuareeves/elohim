@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"elohim/internal/shared/agentprotocol"
 )
 
 const (
@@ -145,7 +147,7 @@ func checkDisplayName(displayName string) (detail string) {
 		return displayNameLengthDetail
 	}
 	for _, character := range displayName {
-		if unicode.In(character, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) || character == utf8.RuneError {
+		if agentprotocol.IsForbiddenTextCharacter(character) {
 			return displayNameContentDetail
 		}
 	}

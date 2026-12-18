@@ -64,7 +64,8 @@ func startAgent(test *testing.T, listener net.Listener, issued enrollmentCredent
 	if loadError != nil {
 		test.Fatal(loadError)
 	}
-	server, serverError := agent.NewServer(state, stateDirectory, agent.NewRateLimiter(time.Now), slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	server, serverError := agent.NewServer(state, stateDirectory, agent.MachineDetails{Hostname: "test-machine", CPUCoreCount: 4},
+		agent.NewRateLimiter(time.Now), slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	if serverError != nil {
 		test.Fatal(serverError)
 	}
@@ -109,8 +110,10 @@ func listenLoopback(test *testing.T) (net.Listener, int) {
 
 // AC-12, AC-21: the running hub dials a machine as soon as it is
 // registered and enrolls its agent, and after a restart it dials the
-// machines registered before. Each certificate it issues is audited, and
-// the enrolled machine is listed as down, not as awaiting enrollment.
+// machines registered before. Each certificate it issues is audited.
+// AC-15, AC-17: with the real ticker, the enrolled machine is listed as up
+// once its agent has answered the first heartbeat, with its last seen and
+// the agent's report.
 func TestRunDialsAndEnrollsRegisteredMachines(test *testing.T) {
 	dataDirectory := ownerOnlyDirectory(test)
 	hub := startHub(test, dataDirectory, "127.0.0.1:0")
@@ -123,17 +126,21 @@ func TestRunDialsAndEnrollsRegisteredMachines(test *testing.T) {
 	secondListener, secondPort := listenLoopback(test)
 	second := registerMachine(test, hub.address, secondPort)
 
-	// The machine is enrolled once the hub has connected again and seen the
-	// agent present its certificate, which follows at once.
+	// The machine is up once the hub has connected again, seen the agent
+	// present its certificate and had a heartbeat answered, which follows at
+	// once.
 	status, body := 0, ""
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		status, body = get(test, "http://"+hub.address+"/api/v1/machines")
-		if strings.Count(body, `"state":"down"`) == 1 {
+		if strings.Count(body, `"state":"up"`) == 1 {
 			break
 		}
 	}
-	if status != http.StatusOK || strings.Count(body, `"state":"down"`) != 1 || strings.Count(body, `"state":"awaitingEnrollment"`) != 1 {
-		test.Errorf("list is %d %s, want the enrolled machine down and the other awaiting enrollment", status, body)
+	if status != http.StatusOK || strings.Count(body, `"state":"up"`) != 1 || strings.Count(body, `"state":"awaitingEnrollment"`) != 1 {
+		test.Errorf("list is %d %s, want the enrolled machine up and the other awaiting enrollment", status, body)
+	}
+	if strings.Count(body, `"lastSeenAt":`) != 1 || strings.Count(body, `"hostname":"test-machine"`) != 1 || strings.Count(body, `"cpuCoreCount":4`) != 1 {
+		test.Errorf("list is %s, want the enrolled machine's last seen and its agent's report", body)
 	}
 	if stopError := hub.stop(); stopError != nil {
 		test.Fatalf("Run returned %v, want nil", stopError)

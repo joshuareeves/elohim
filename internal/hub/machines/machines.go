@@ -53,9 +53,13 @@ const (
 	// StateTokenRejected is a machine with no certificate whose enrollment
 	// was refused. The hub doesn't dial it until it gets a new token.
 	StateTokenRejected State = "tokenRejected"
-	// StateDown is an enrolled machine whose agent hasn't answered a
-	// heartbeat: not connected, or connected and not yet heard from.
+	// StateDown is an enrolled machine whose agent isn't answering
+	// heartbeats: not connected, connected and not yet heard from, or
+	// dropped after three heartbeats in a row went unanswered.
 	StateDown State = "down"
+	// StateUp is an enrolled machine whose agent answered a heartbeat on the
+	// connection the hub holds now, and hasn't missed three in a row since.
+	StateUp State = "up"
 	// StateCertificateRejected is a machine whose agent presented, at the
 	// last attempt, a certificate the hub doesn't accept for it.
 	StateCertificateRejected State = "certificateRejected"
@@ -73,8 +77,13 @@ const (
 	// reached, or dropped.
 	ConnectionNone ConnectionStatus = ""
 	// ConnectionEstablished is a live connection to the machine's agent,
-	// which presented the machine's current certificate.
+	// which presented the machine's current certificate and hasn't answered
+	// a heartbeat on it yet.
 	ConnectionEstablished ConnectionStatus = "established"
+	// ConnectionUp is such a connection on which the agent has answered a
+	// heartbeat. It ends when three heartbeats in a row are missed or the
+	// connection drops.
+	ConnectionUp ConnectionStatus = "up"
 	// ConnectionCertificateRejected means the agent presented a certificate
 	// the hub doesn't accept for this machine.
 	ConnectionCertificateRejected ConnectionStatus = "certificateRejected"
@@ -139,7 +148,8 @@ type Machine struct {
 	Port           int
 	State          State
 	TokenExpiresAt time.Time
-	// LastSeen is nil until the agent has answered the hub.
+	// LastSeen is when the agent last answered a heartbeat, by the hub's
+	// clock; nil until it has answered one.
 	LastSeen *time.Time
 	// Agent is nil until the agent has reported its details.
 	Agent *AgentReport
@@ -404,9 +414,9 @@ type facts struct {
 //
 // An enrolled machine's token doesn't count: used, expired or rejected, the
 // machine keeps its certificate and is down unless the dialer saw its agent
-// present a certificate it refused. A live connection is still down: a
-// machine is up once heartbeats are answered, which the connection task
-// adds here.
+// present a certificate it refused, or holds a connection on which the agent
+// answers heartbeats, which makes it up. A live connection with no answered
+// heartbeat is still down.
 func stateOf(stored facts, now time.Time) State {
 	if stored.certificatePresented {
 		switch stored.connection {
@@ -414,6 +424,8 @@ func stateOf(stored facts, now time.Time) State {
 			return StateCertificateRejected
 		case ConnectionCertificateExpired:
 			return StateCertificateExpired
+		case ConnectionUp:
+			return StateUp
 		case ConnectionNone, ConnectionEstablished:
 		}
 		return StateDown

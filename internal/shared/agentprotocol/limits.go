@@ -22,6 +22,10 @@ const (
 	// MaximumReportHostnameBytes is the longest ConnectionReport.hostname
 	// may be: the longest DNS name.
 	MaximumReportHostnameBytes = 253
+	// MaximumReportTokenBytes is the longest ConnectionReport.os and
+	// ConnectionReport.architecture may be. Go's longest GOOS and GOARCH
+	// values are well under it.
+	MaximumReportTokenBytes = 32
 	// MinimumReportCPUCoreCount is the smallest ConnectionReport.cpu_core_count
 	// other than 0, which means unknown.
 	MinimumReportCPUCoreCount = 1

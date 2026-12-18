@@ -38,8 +38,8 @@ type Config struct {
 	AgentCA *hubkeys.AgentCA
 	// Identity is the key the hub proves itself with to agents.
 	Identity *hubkeys.Identity
-	// Now is the clock that tokens and certificates are judged by: time.Now
-	// outside tests.
+	// Now is the clock that tokens and certificates are judged by, and that
+	// last seen is taken from: time.Now outside tests.
 	Now func() time.Time
 	// LookupIP resolves a machine's registered hostname, at every attempt:
 	// net.DefaultResolver.LookupNetIP for "ip" outside tests.
@@ -50,8 +50,10 @@ type Config struct {
 // Dialer keeps the hub connected to the agents of registered machines. It
 // dials every machine that should be dialed, enrolls an agent that presents
 // its machine's token, and accepts from an enrolled agent only its machine's
-// current certificate. Make one with NewDialer, queue the registered
-// machines with WakeAll, and call Run once.
+// current certificate. On such a connection it stores the agent's report of
+// itself and sends heartbeats, which decide whether the machine is up. Make
+// one with NewDialer, queue the registered machines with WakeAll, and call
+// Run once.
 //
 // It is the machines.Dialer the registry is given: Wake and Connection are
 // safe to call from any goroutine at any time, and never block.
@@ -67,6 +69,13 @@ type Dialer struct {
 	// startWait starts the wait between two attempts: time.NewTimer, which
 	// tests replace to see each wait and to end it at once.
 	startWait func(delay time.Duration) *time.Timer
+	// startHeartbeats starts the ticks at which a connection's heartbeats
+	// after the first are sent, and returns them with what stops them:
+	// startTicker, which tests replace to send each heartbeat themselves.
+	startHeartbeats func(interval time.Duration) (ticks <-chan time.Time, stop func())
+	// heartbeatTimeout is how long each heartbeat may take: the constant of
+	// that name, which tests shorten.
+	heartbeatTimeout time.Duration
 
 	// wakeSignal tells Run that pendingWakes isn't empty. It holds one
 	// signal at most, so sending never blocks.
@@ -93,7 +102,8 @@ func NewDialer(config Config) (*Dialer, error) {
 	return &Dialer{
 		mainDatabase: config.MainDatabase, auditLog: config.AuditLog, agentCA: config.AgentCA, agentCARoots: agentCARoots,
 		hubCertificate: hubCertificate, now: config.Now, lookupIP: config.LookupIP, logger: config.Logger,
-		startWait:    time.NewTimer,
+		startWait:       time.NewTimer,
+		startHeartbeats: startTicker, heartbeatTimeout: heartbeatTimeout,
 		wakeSignal:   make(chan struct{}, 1),
 		pendingWakes: map[string]struct{}{},
 		connections:  map[string]machines.ConnectionStatus{},
@@ -222,8 +232,10 @@ func (dialer *Dialer) Run(ctx context.Context) {
 // After a failed attempt it waits, from one second doubling to a minute,
 // with jitter; a wake-up ends the wait and starts the backoff over. After
 // an enrollment, delivered or not, it redials at once and leaves the backoff
-// as it was, and after a connection that had been established ends, the
-// backoff starts over.
+// as it was. The backoff starts over only after a connection that stayed up
+// for at least a heartbeat interval after its first answered heartbeat: one
+// that completed its handshake and answered none, or answered and dropped
+// sooner, is a failed attempt like any other.
 func (dialer *Dialer) dialMachine(ctx context.Context, machineID string, wake <-chan struct{}) {
 	logger := dialer.logger.With("machine", machineID)
 	// Whatever this goroutine saw is forgotten when it stops dialing.

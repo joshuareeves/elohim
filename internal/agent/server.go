@@ -47,7 +47,8 @@ var (
 // service that completes a TLS handshake only with a peer holding the
 // pinned hub key. Make one with NewServer and call Serve once.
 type Server struct {
-	// The RPCs without a handler yet answer codes.Unimplemented.
+	// The RPCs without a handler yet, the renewal pair, answer
+	// codes.Unimplemented.
 	agentprotocol.UnimplementedAgentServer
 
 	grpcServer *grpc.Server
@@ -55,6 +56,9 @@ type Server struct {
 	logger     *slog.Logger
 	// stateDirectory is where a delivered certificate is stored.
 	stateDirectory string
+	// report is what GetConnectionReport answers, composed once at start
+	// and never changed.
+	report *agentprotocol.ConnectionReport
 	// state is the agent's state now: what LoadState returned, until an
 	// enrollment completes and replaces it. It is never nil.
 	state atomic.Pointer[State]
@@ -78,23 +82,27 @@ type Server struct {
 // its certificate, the server stores it in stateDirectory and is an
 // enrolled agent from then on, without a restart.
 //
+// details is what the agent reports about its machine for as long as it
+// runs: pass CollectMachineDetails' result outside tests. Its strings are
+// cleaned to what the hub accepts before they are sent.
+//
 // limiter decides which connection attempts are admitted before the TLS
 // handshake; pass NewRateLimiter(time.Now) outside tests.
-func NewServer(state State, stateDirectory string, limiter *RateLimiter, logger *slog.Logger) (*Server, error) {
-	return newServer(state, stateDirectory, limiter, logger, handshakeTimeout)
+func NewServer(state State, stateDirectory string, details MachineDetails, limiter *RateLimiter, logger *slog.Logger) (*Server, error) {
+	return newServer(state, stateDirectory, details, limiter, logger, handshakeTimeout)
 }
 
 // newServer is NewServer with the handshake deadline and further gRPC
 // server options chosen by the caller, for tests.
 func newServer(
-	state State, stateDirectory string, limiter *RateLimiter, logger *slog.Logger, handshakeDeadline time.Duration,
+	state State, stateDirectory string, details MachineDetails, limiter *RateLimiter, logger *slog.Logger, handshakeDeadline time.Duration,
 	additionalOptions ...grpc.ServerOption,
 ) (*Server, error) {
 	certificate, certificateError := presentedCertificate(state, time.Now())
 	if certificateError != nil {
 		return nil, certificateError
 	}
-	server := &Server{limiter: limiter, logger: logger, stateDirectory: stateDirectory}
+	server := &Server{limiter: limiter, logger: logger, stateDirectory: stateDirectory, report: newReport(details)}
 	server.state.Store(&state)
 	server.presented.Store(certificate)
 
@@ -207,8 +215,8 @@ func (server *Server) Serve(ctx context.Context, listener net.Listener) error {
 }
 
 // Run is the run command: it loads the agent's state from the state
-// folder, listens on config.ListenAddress and serves the hub until ctx is
-// cancelled.
+// folder, reads the machine's details for the connection report, listens on
+// config.ListenAddress and serves the hub until ctx is cancelled.
 //
 // It returns an error wrapping ErrNoState when the folder holds no
 // enrollment, and one wrapping ErrInvalidState when what it holds is
@@ -218,7 +226,7 @@ func Run(ctx context.Context, config RunConfig, logger *slog.Logger) error {
 	if loadError != nil {
 		return loadError
 	}
-	server, serverError := NewServer(state, config.StateDirectory, NewRateLimiter(time.Now), logger)
+	server, serverError := NewServer(state, config.StateDirectory, CollectMachineDetails(logger), NewRateLimiter(time.Now), logger)
 	if serverError != nil {
 		return serverError
 	}

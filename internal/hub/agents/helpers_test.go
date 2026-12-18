@@ -52,6 +52,13 @@ const testRedialDelay = 2 * time.Millisecond
 
 const testSourceIP = "192.0.2.7"
 
+// testMachineDetails is what the real agents of these tests report about
+// their machine: a fixture, never read from the machine the tests run on.
+var testMachineDetails = agent.MachineDetails{
+	OSVersion: "13", OSID: "debian", Hostname: "test-machine", HardwareModel: "Raspberry Pi 5 Model B Rev 1.0",
+	CPUModel: "Cortex-A76", CPUCoreCount: 4,
+}
+
 // testClock is a clock the test moves by hand, read by the dialer's
 // goroutines.
 type testClock struct {
@@ -110,6 +117,42 @@ func (waits *recordedWaits) all() []time.Duration {
 	return append([]time.Duration(nil), waits.delays...)
 }
 
+// manualHeartbeats stands in for the dialer's ticker: a connection's
+// heartbeats after its first are sent when the test says so. Every
+// connection gets the same ticks, so a test that sends them dials one
+// machine.
+type manualHeartbeats struct {
+	ticks chan time.Time
+
+	mutex sync.Mutex // guards intervals
+	// intervals are the intervals the dialer asked for, one per connection.
+	intervals []time.Duration
+}
+
+func (heartbeats *manualHeartbeats) start(interval time.Duration) (ticks <-chan time.Time, stop func()) {
+	heartbeats.mutex.Lock()
+	heartbeats.intervals = append(heartbeats.intervals, interval)
+	heartbeats.mutex.Unlock()
+	return heartbeats.ticks, func() {}
+}
+
+func (heartbeats *manualHeartbeats) startedIntervals() []time.Duration {
+	heartbeats.mutex.Lock()
+	defer heartbeats.mutex.Unlock()
+	return append([]time.Duration(nil), heartbeats.intervals...)
+}
+
+// tick has the connection that is waiting for its next heartbeat send it,
+// and returns once the dialer has taken the tick.
+func (heartbeats *manualHeartbeats) tick(test *testing.T) {
+	test.Helper()
+	select {
+	case heartbeats.ticks <- time.Now():
+	case <-time.After(testTimeout):
+		test.Fatal("no connection took the heartbeat tick")
+	}
+}
+
 // fakeResolver stands in for DNS: it answers a lookup with what resolve
 // returns for the hostname and the number of that lookup, from 1.
 type fakeResolver struct {
@@ -136,7 +179,7 @@ func (resolver *fakeResolver) lookupCount(hostname string) int {
 
 // testHub is the hub's side: the real dialer and registry over a migrated
 // elohim.db and audit.db, with real keys from a vault, a clock the test
-// moves, and the dialer's waits and lookups replaced.
+// moves, and the dialer's waits, heartbeat ticks and lookups replaced.
 type testHub struct {
 	dialer       *Dialer
 	registry     *machines.Registry
@@ -147,6 +190,7 @@ type testHub struct {
 	identity     *hubkeys.Identity
 	logs         *lockedBuffer
 	waits        *recordedWaits
+	heartbeats   *manualHeartbeats
 	resolver     *fakeResolver
 }
 
@@ -184,6 +228,7 @@ func newTestHub(test *testing.T) *testHub {
 		clock:        &testClock{current: time.Now().Truncate(time.Second).Add(time.Minute)},
 		mainDatabase: mainDatabase, auditLog: auditLog, agentCA: agentCA, identity: identity,
 		logs: &lockedBuffer{}, waits: &recordedWaits{}, resolver: &fakeResolver{lookups: map[string]int{}},
+		heartbeats: &manualHeartbeats{ticks: make(chan time.Time)},
 	}
 	dialer, dialerError := NewDialer(Config{
 		MainDatabase: mainDatabase, AuditLog: auditLog, AgentCA: agentCA, Identity: identity, Now: hub.clock.now,
@@ -194,6 +239,7 @@ func newTestHub(test *testing.T) *testHub {
 		test.Fatal(dialerError)
 	}
 	dialer.startWait = hub.waits.start
+	dialer.startHeartbeats = hub.heartbeats.start
 	hub.dialer = dialer
 	hub.registry = machines.NewRegistry(mainDatabase, auditLog, hub.clock.now, dialer)
 	return hub
@@ -281,6 +327,22 @@ func (hub *testHub) state(test *testing.T, machineID string) machines.State {
 	}
 	test.Fatalf("machine %s isn't listed", machineID)
 	return ""
+}
+
+// listed returns the machine as the API lists it.
+func (hub *testHub) listed(test *testing.T, machineID string) machines.Machine {
+	test.Helper()
+	listed, listError := hub.registry.List(context.Background())
+	if listError != nil {
+		test.Fatal(listError)
+	}
+	for _, machine := range listed {
+		if machine.ID == machineID {
+			return machine
+		}
+	}
+	test.Fatalf("machine %s isn't listed", machineID)
+	return machines.Machine{}
 }
 
 // auditRecords returns the audit entries of action, oldest first.
@@ -485,14 +547,22 @@ func enrollAgent(test *testing.T, stateDirectory, hubPin, tokenText string) {
 
 // serveAgent runs the real agent server on listener from the state in
 // stateDirectory, as the run command does, until stop or the test's end.
+// The agent reports testMachineDetails.
 func serveAgent(test *testing.T, stateDirectory string, listener net.Listener) *realAgent {
+	test.Helper()
+	return serveAgentReporting(test, stateDirectory, listener, testMachineDetails)
+}
+
+// serveAgentReporting is serveAgent with what the agent reports about its
+// machine chosen by the test.
+func serveAgentReporting(test *testing.T, stateDirectory string, listener net.Listener, details agent.MachineDetails) *realAgent {
 	test.Helper()
 	state, loadError := agent.LoadState(stateDirectory)
 	if loadError != nil {
 		test.Fatal(loadError)
 	}
 	logs := &lockedBuffer{}
-	server, serverError := agent.NewServer(state, stateDirectory, neverLimited(), slog.New(slog.NewJSONHandler(logs, nil)))
+	server, serverError := agent.NewServer(state, stateDirectory, details, neverLimited(), slog.New(slog.NewJSONHandler(logs, nil)))
 	if serverError != nil {
 		test.Fatal(serverError)
 	}
@@ -533,7 +603,7 @@ type enrolledAgent struct {
 
 // enrollRealAgent registers a machine on a free loopback port, starts a
 // real agent enrolled with its pin and token, and waits until the hub has
-// enrolled it and connected with its certificate.
+// enrolled it, connected with its certificate and had a heartbeat answered.
 func (hub *testHub) enrollRealAgent(test *testing.T) enrolledAgent {
 	test.Helper()
 	listener, port := listenLoopback(test)
@@ -542,7 +612,7 @@ func (hub *testHub) enrollRealAgent(test *testing.T) enrolledAgent {
 	enrollAgent(test, stateDirectory, hub.identity.Pin, issued.Token)
 	running := serveAgent(test, stateDirectory, listener)
 	hub.eventually(test, "the hub is connected to the enrolled agent", func() bool {
-		return hub.dialer.Connection(issued.MachineID) == machines.ConnectionEstablished
+		return hub.dialer.Connection(issued.MachineID) == machines.ConnectionUp
 	})
 	return enrolledAgent{machineID: issued.MachineID, port: port, token: issued, agent: running}
 }
@@ -557,7 +627,7 @@ func (hub *testHub) serveNewAgent(test *testing.T, machineID string, port int, t
 	enrollAgent(test, stateDirectory, hub.identity.Pin, tokenText)
 	running := serveAgent(test, stateDirectory, listener)
 	hub.eventually(test, "the hub is connected to the agent enrolled with the new token", func() bool {
-		return hub.dialer.Connection(machineID) == machines.ConnectionEstablished
+		return hub.dialer.Connection(machineID) == machines.ConnectionUp
 	})
 	return running
 }
@@ -576,7 +646,8 @@ func (hub *testHub) firstPresentedAt(test *testing.T, machineID string) sql.Null
 }
 
 // fakeAgent is an agent that does what the test tells it to: it presents
-// any certificate and answers BeginEnrollment with anything. It accepts
+// any certificate and answers BeginEnrollment, GetConnectionReport and
+// Heartbeat with anything. It accepts
 // every peer, and records what the hub did.
 type fakeAgent struct {
 	agentprotocol.UnimplementedAgentServer
@@ -589,6 +660,11 @@ type fakeAgent struct {
 	// onComplete, when it isn't nil, runs inside CompleteEnrollment, before
 	// the hub gets its answer.
 	onComplete func()
+	// report answers GetConnectionReport; nil answers Unimplemented.
+	report func() (*agentprotocol.GetConnectionReportResponse, error)
+	// heartbeat answers Heartbeat with what it returns, once it returns;
+	// nil answers Unimplemented.
+	heartbeat func(ctx context.Context) error
 	// refusing fails every handshake from when it is set: the agent is as
 	// good as gone, without its port being free for another.
 	refusing atomic.Bool
@@ -625,6 +701,25 @@ func (fake *fakeAgent) CompleteEnrollment(
 	}
 	fake.delivered = append(fake.delivered, request.GetCertificate())
 	return &agentprotocol.CompleteEnrollmentResponse{}, nil
+}
+
+func (fake *fakeAgent) GetConnectionReport(
+	ctx context.Context, request *agentprotocol.GetConnectionReportRequest,
+) (*agentprotocol.GetConnectionReportResponse, error) {
+	if fake.report == nil {
+		return fake.UnimplementedAgentServer.GetConnectionReport(ctx, request)
+	}
+	return fake.report()
+}
+
+func (fake *fakeAgent) Heartbeat(ctx context.Context, request *agentprotocol.HeartbeatRequest) (*agentprotocol.HeartbeatResponse, error) {
+	if fake.heartbeat == nil {
+		return fake.UnimplementedAgentServer.Heartbeat(ctx, request)
+	}
+	if heartbeatError := fake.heartbeat(ctx); heartbeatError != nil {
+		return nil, heartbeatError
+	}
+	return &agentprotocol.HeartbeatResponse{}, nil
 }
 
 func (fake *fakeAgent) handshakeCount() int {

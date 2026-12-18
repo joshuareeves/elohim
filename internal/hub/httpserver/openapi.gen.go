@@ -143,16 +143,20 @@ func (e ReleaseStatusStatus) Valid() bool {
 	}
 }
 
-// AgentReport What the machine's agent reported about itself when it last connected; absent until it has. Agent data, so untrusted: render it as text only.
+// AgentReport What the machine's agent reported about itself when it last connected with a report the hub accepted; absent until it has. Agent data, so untrusted: render it as text only. The hub has checked every string: valid UTF-8 within its length (stored limits are in bytes, so no string has more characters than its maxLength), with no control or format characters, no line or paragraph separators, no U+FFFD and no whitespace at either end. A field the agent left empty is absent.
 type AgentReport struct {
-	// Architecture A GOARCH value.
-	Architecture  string  `json:"architecture"`
+	// Architecture A GOARCH value, or another token of the same form.
+	Architecture string `json:"architecture"`
+
+	// CpuCoreCount The number of logical processor cores; absent when unknown.
 	CpuCoreCount  *int    `json:"cpuCoreCount,omitempty"`
 	CpuModel      *string `json:"cpuModel,omitempty"`
 	HardwareModel *string `json:"hardwareModel,omitempty"`
-	Hostname      string  `json:"hostname"`
 
-	// Os A GOOS value.
+	// Hostname The machine's own name for itself, for display only: not necessarily a DNS name, and never the address the hub dials.
+	Hostname string `json:"hostname"`
+
+	// Os A GOOS value, or another token of the same form.
 	Os string `json:"os"`
 
 	// OsId E.g. the ID from /etc/os-release.
@@ -193,7 +197,7 @@ type FieldError struct {
 type Machine struct {
 	Address string `json:"address"`
 
-	// Agent What the machine's agent reported about itself when it last connected; absent until it has. Agent data, so untrusted: render it as text only.
+	// Agent What the machine's agent reported about itself when it last connected with a report the hub accepted; absent until it has. Agent data, so untrusted: render it as text only. The hub has checked every string: valid UTF-8 within its length (stored limits are in bytes, so no string has more characters than its maxLength), with no control or format characters, no line or paragraph separators, no U+FFFD and no whitespace at either end. A field the agent left empty is absent.
 	Agent       *AgentReport `json:"agent,omitempty"`
 	DisplayName string       `json:"displayName"`
 	Id          string       `json:"id"`
@@ -202,7 +206,7 @@ type Machine struct {
 	LastSeenAt *int64 `json:"lastSeenAt,omitempty"`
 	Port       int    `json:"port"`
 
-	// State The state of the hub's connection to the machine's agent. awaitingEnrollment: registered, with a token that can still be used. tokenExpired: never enrolled, and its token ran out. tokenRejected: an enrollment attempt failed; a new token is needed. down and up: enrolled, and not connected or connected. certificateRejected: the agent presented a certificate that isn't the machine's current one. certificateExpired: connected only to renew.
+	// State The state of the hub's connection to the machine's agent. awaitingEnrollment: registered, with a token that can still be used. tokenExpired: never enrolled, and its token ran out. tokenRejected: an enrollment attempt failed; a new token is needed. up: enrolled, and its agent answers the hub's heartbeats, sent every 15 seconds on the connection the hub holds. down: enrolled, and either not connected, connected with no heartbeat answered yet, or dropped after 3 heartbeats in a row went unanswered; the hub keeps redialing. certificateRejected: the agent presented a certificate that isn't the machine's current one. certificateExpired: connected only to renew.
 	State MachineState `json:"state"`
 
 	// TokenExpiresAt When the machine's newest token expires or expired, in Unix milliseconds.
@@ -217,7 +221,7 @@ type MachineList struct {
 // MachineRegistration defines model for MachineRegistration.
 type MachineRegistration = json.RawMessage
 
-// MachineState The state of the hub's connection to the machine's agent. awaitingEnrollment: registered, with a token that can still be used. tokenExpired: never enrolled, and its token ran out. tokenRejected: an enrollment attempt failed; a new token is needed. down and up: enrolled, and not connected or connected. certificateRejected: the agent presented a certificate that isn't the machine's current one. certificateExpired: connected only to renew.
+// MachineState The state of the hub's connection to the machine's agent. awaitingEnrollment: registered, with a token that can still be used. tokenExpired: never enrolled, and its token ran out. tokenRejected: an enrollment attempt failed; a new token is needed. up: enrolled, and its agent answers the hub's heartbeats, sent every 15 seconds on the connection the hub holds. down: enrolled, and either not connected, connected with no heartbeat answered yet, or dropped after 3 heartbeats in a row went unanswered; the hub keeps redialing. certificateRejected: the agent presented a certificate that isn't the machine's current one. certificateExpired: connected only to renew.
 type MachineState string
 
 // Problem RFC 9457 problem details. With type "about:blank", title is the HTTP status text. Detail never contains internal error text.

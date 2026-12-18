@@ -118,10 +118,9 @@ func TestHubEnrollsAnAgentAwaitingEnrollment(test *testing.T) {
 		}
 	}
 
-	// Settled: after a verified handshake the API state stays down until
-	// heartbeats exist.
-	if state := hub.state(test, enrolled.machineID); state != machines.StateDown {
-		test.Errorf("state = %s, want down", state)
+	// AC-17: the enrolled agent answers heartbeats, so the machine is up.
+	if state := hub.state(test, enrolled.machineID); state != machines.StateUp {
+		test.Errorf("state = %s, want up", state)
 	}
 	if failures := hub.auditRecords(test, "machine.enrollment_failed"); len(failures) != 0 {
 		test.Errorf("enrollment failures were audited: %+v", failures)
@@ -317,8 +316,8 @@ func TestRefusedEnrollmentStopsTheDialingUntilANewToken(test *testing.T) {
 			stopFake()
 			reissued := hub.issueToken(test, issued.MachineID)
 			hub.serveNewAgent(test, issued.MachineID, port, reissued.Token)
-			if state := hub.state(test, issued.MachineID); state != machines.StateDown {
-				test.Errorf("state after enrolling with the new token = %s, want down", state)
+			if state := hub.state(test, issued.MachineID); state != machines.StateUp {
+				test.Errorf("state after enrolling with the new token = %s, want up", state)
 			}
 			if _, rejectedAt := hub.tokenTimes(test, issued.MachineID); rejectedAt.Valid {
 				test.Error("the machine still has a rejected token")
@@ -365,7 +364,7 @@ func TestHubStopsDialingWhenTheTokenExpiresUnpresented(test *testing.T) {
 	enrollAgent(test, stateDirectory, hub.identity.Pin, reissued.Token)
 	serveAgent(test, stateDirectory, listener)
 	hub.eventually(test, "the hub is connected to the agent enrolled with the new token", func() bool {
-		return hub.dialer.Connection(issued.MachineID) == machines.ConnectionEstablished
+		return hub.dialer.Connection(issued.MachineID) == machines.ConnectionUp
 	})
 }
 
@@ -416,10 +415,10 @@ func TestRejectedTokenNeverTakesAnEnrolledMachineOffline(test *testing.T) {
 	relistener, _ := listenOn(test, enrolled.port)
 	serveAgent(test, enrolled.agent.stateDirectory, relistener)
 	hub.eventually(test, "the hub is connected to the machine's own agent again", func() bool {
-		return hub.dialer.Connection(enrolled.machineID) == machines.ConnectionEstablished
+		return hub.dialer.Connection(enrolled.machineID) == machines.ConnectionUp
 	})
-	if state := hub.state(test, enrolled.machineID); state != machines.StateDown {
-		test.Errorf("state = %s, want down", state)
+	if state := hub.state(test, enrolled.machineID); state != machines.StateUp {
+		test.Errorf("state = %s, want up", state)
 	}
 }
 
@@ -443,9 +442,9 @@ func TestEnrollingWithAReissuedTokenReplacesTheCertificate(test *testing.T) {
 			},
 			wantState: machines.StateDown,
 		},
-		"connected": {
+		"up": {
 			arrange:   func(*testing.T, *testHub, enrolledAgent) {},
-			wantState: machines.StateDown,
+			wantState: machines.StateUp,
 		},
 		"certificate rejected": {
 			arrange: func(test *testing.T, hub *testHub, enrolled enrolledAgent) {
@@ -500,7 +499,7 @@ func TestEnrollingWithAReissuedTokenReplacesTheCertificate(test *testing.T) {
 			hub.eventually(test, "the hub is connected with the replaced certificate", func() bool {
 				row, _ := hub.currentCertificate(test, enrolled.machineID)
 				return !bytes.Equal(row.certificate, oldRow.certificate) &&
-					hub.dialer.Connection(enrolled.machineID) == machines.ConnectionEstablished
+					hub.dialer.Connection(enrolled.machineID) == machines.ConnectionUp
 			})
 			newState := reenrolled.loadState(test)
 			newRow, _ := hub.currentCertificate(test, enrolled.machineID)
@@ -644,8 +643,8 @@ func TestInterruptedEnrollmentShowsTokenRejectedAndStopsTheDialing(test *testing
 			if row, _ := hub.currentCertificate(test, machineID); !bytes.Equal(row.certificate, recovered.loadState(test).Certificate.Raw) {
 				test.Error("the machine's current certificate isn't the one the recovered agent holds")
 			}
-			if state := hub.state(test, machineID); state != machines.StateDown {
-				test.Errorf("state after the new token = %s, want down", state)
+			if state := hub.state(test, machineID); state != machines.StateUp {
+				test.Errorf("state after the new token = %s, want up", state)
 			}
 		})
 	}
@@ -689,6 +688,8 @@ func TestUnconfirmedCertificateIsConfirmedWhenTheAgentPresentsIt(test *testing.T
 	holder := &fakeAgent{presented: &tls.Certificate{Certificate: [][]byte{row.certificate}, PrivateKey: key}}
 	relistener, _ := listenOn(test, port)
 	serveFakeAgent(test, holder, relistener)
+	// This agent answers no heartbeat, so the connection is established and
+	// the machine stays down.
 	hub.eventually(test, "the hub is connected to the agent holding the certificate", func() bool {
 		return hub.dialer.Connection(issued.MachineID) == machines.ConnectionEstablished
 	})
@@ -797,7 +798,7 @@ func TestSupersededTokenDoesNotBurnTheNewOne(test *testing.T) {
 	relistener, _ := listenOn(test, port)
 	serveAgent(test, stateDirectory, relistener)
 	hub.eventually(test, "the hub is connected to the agent enrolled with the new token", func() bool {
-		return hub.dialer.Connection(first.MachineID) == machines.ConnectionEstablished
+		return hub.dialer.Connection(first.MachineID) == machines.ConnectionUp
 	})
 
 	// The token before the previous one is simply wrong.
@@ -858,10 +859,10 @@ func TestConnectionIsNotKeptUnlessTheFirstPresentationIsRecorded(test *testing.T
 
 	hub.execute(test, "DROP TRIGGER refuse_presentation")
 	hub.eventually(test, "the hub is connected once it can record the presentation", func() bool {
-		return hub.dialer.Connection(issued.MachineID) == machines.ConnectionEstablished
+		return hub.dialer.Connection(issued.MachineID) == machines.ConnectionUp
 	})
-	if state := hub.state(test, issued.MachineID); state != machines.StateDown {
-		test.Errorf("state = %s, want down", state)
+	if state := hub.state(test, issued.MachineID); state != machines.StateUp {
+		test.Errorf("state = %s, want up", state)
 	}
 }
 

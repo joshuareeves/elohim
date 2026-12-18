@@ -199,23 +199,25 @@ export interface components {
             agent?: components["schemas"]["AgentReport"];
         };
         /**
-         * @description The state of the hub's connection to the machine's agent. awaitingEnrollment: registered, with a token that can still be used. tokenExpired: never enrolled, and its token ran out. tokenRejected: an enrollment attempt failed; a new token is needed. down and up: enrolled, and not connected or connected. certificateRejected: the agent presented a certificate that isn't the machine's current one. certificateExpired: connected only to renew.
+         * @description The state of the hub's connection to the machine's agent. awaitingEnrollment: registered, with a token that can still be used. tokenExpired: never enrolled, and its token ran out. tokenRejected: an enrollment attempt failed; a new token is needed. up: enrolled, and its agent answers the hub's heartbeats, sent every 15 seconds on the connection the hub holds. down: enrolled, and either not connected, connected with no heartbeat answered yet, or dropped after 3 heartbeats in a row went unanswered; the hub keeps redialing. certificateRejected: the agent presented a certificate that isn't the machine's current one. certificateExpired: connected only to renew.
          * @enum {string}
          */
         MachineState: "awaitingEnrollment" | "tokenExpired" | "tokenRejected" | "down" | "up" | "certificateRejected" | "certificateExpired";
-        /** @description What the machine's agent reported about itself when it last connected; absent until it has. Agent data, so untrusted: render it as text only. */
+        /** @description What the machine's agent reported about itself when it last connected with a report the hub accepted; absent until it has. Agent data, so untrusted: render it as text only. The hub has checked every string: valid UTF-8 within its length (stored limits are in bytes, so no string has more characters than its maxLength), with no control or format characters, no line or paragraph separators, no U+FFFD and no whitespace at either end. A field the agent left empty is absent. */
         AgentReport: {
             version: string;
-            /** @description A GOOS value. */
+            /** @description A GOOS value, or another token of the same form. */
             os: string;
             osVersion?: string;
             /** @description E.g. the ID from /etc/os-release. */
             osId?: string;
-            /** @description A GOARCH value. */
+            /** @description A GOARCH value, or another token of the same form. */
             architecture: string;
+            /** @description The machine's own name for itself, for display only: not necessarily a DNS name, and never the address the hub dials. */
             hostname: string;
             hardwareModel?: string;
             cpuModel?: string;
+            /** @description The number of logical processor cores; absent when unknown. */
             cpuCoreCount?: number;
         };
         Settings: {

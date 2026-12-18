@@ -99,7 +99,7 @@ func TestCheckMethodAllowedMatchesExactly(test *testing.T) {
 		strings.Replace(served, "Agent/", "Agent//", 1), "/other.Service" + served, "",
 	}
 	for name, state := range map[string]State{"pending": pendingState(test, validPin), "enrolled": enrolledState(test, validPin)} {
-		server, serverError := NewServer(state, test.TempDir(), neverLimited(), discardLogger())
+		server, serverError := NewServer(state, test.TempDir(), testMachineDetails(), neverLimited(), discardLogger())
 		if serverError != nil {
 			test.Fatal(serverError)
 		}
