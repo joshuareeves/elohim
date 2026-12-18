@@ -27,6 +27,7 @@ Core host metrics on the hub side: strict ingest limits, `MetricsStore` on SQLit
   - **Ending the stream is how the hub says "not stored":** a batch it can't store is left unacknowledged, never rejected.
   - **Some drops are normal on a healthy machine:** repeats after each certificate renewal (batches in flight are sent again), and samples just over 24 hours old after a long outage. AC 7's reasons keep them apart, so `m1/host-screens` can leave them out of its "metrics dropped" warning.
   - **Text that isn't valid UTF-8 can't be rejected batch by batch:** protobuf refuses to decode it, which ends the stream. An honest agent never sends any.
+  - **The hub waits before it reopens a stream on the same connection** (1 s to 60 s with jitter, as for dialing): a store that keeps failing would otherwise reopen it in a tight loop, and the agent logs every opening.
   - **A batch's sample count is known only after decoding:** 1 MiB of empty samples decodes to tens of megabytes (review of `m1/metrics-collection` task a). The question pass decides whether such a batch is only rejected or also ends the stream.
   - **AC 11's label filters** need a prefix, since a label may be called `from` or `name`.
 
