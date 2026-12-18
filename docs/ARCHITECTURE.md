@@ -251,7 +251,7 @@ CPU, RAM, disk, network, **temperatures**, uptime, and OS and version info. Pend
 
 **Temperatures:**
 - **Every sensor the OS exposes** is collected as its own series, e.g. `core.temperature_celsius{sensor="coretemp_core_5"}`. Sensors are discovered dynamically, so new hardware needs no schema change.
-- **Linux:** hwmon / thermal zones (via `gopsutil`). That covers CPU package and cores, NVMe, NICs, chipset/ACPI, and the Pi SoC (`cpu_thermal`). Where the kernel exposes the sensor's own **high/critical thresholds**, those are collected too, for alerting.
+- **Linux:** hwmon / thermal zones, read from `/sys` directly. That covers CPU package and cores, NVMe, NICs, chipset/ACPI, and the Pi SoC (`cpu_thermal`). Where the kernel exposes the sensor's own **high/critical thresholds**, those are collected too, for alerting.
 - **Windows: best-effort.** ACPI thermal zones via WMI, where present. Per-core CPU temperatures on Windows need a kernel driver, and the common one (WinRing0) has known vulnerabilities and is blocked by Defender. **Elohim won't ship or require such a driver.**
 - **Later:** HDD/SSD temperatures via SMART (needs `smartctl`/privileges), and NAS drive temperatures via the TrueNAS module.
 - **Later: an optional LibreHardwareMonitor integration on Windows.** If the user installs LHM themselves, the agent reads its sensor output (WMI/HTTP). Full CPU temperatures, with no driver shipped by Elohim.
@@ -836,7 +836,7 @@ See §9.4.
 | WebAuthn | `go-webauthn/webauthn` | Decided |
 | Password hashing | argon2id (`x/crypto/argon2`) | Decided |
 | TOTP | `pquerna/otp` | Proposed |
-| Host stats | `gopsutil` | Decided |
+| Host stats | Linux: read from `/proc` and `/sys` directly, because `gopsutil` covers too little of what the core collector needs (trip points, unique sensor names, filtering; `m1/metrics-collection`). Windows: system calls, with `gopsutil` where it fits | Decided |
 | Docker | Official Docker Go SDK | Decided |
 | Proxy engine | Caddy (stock build) | Decided (with v1 scope) |
 | Hub ↔ agent connection | The hub dials every agent (listen-only agents) | Decided |

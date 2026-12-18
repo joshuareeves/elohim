@@ -10,7 +10,7 @@ Core host metrics on the agent side: the core collector on Linux and Windows (in
 - **Prometheus-style model** ([ARCHITECTURE §10.2](../../ARCHITECTURE.md#102-metrics)): a series is a namespace, a name and labels, written `namespace.name{labels}`; a sample is (series, timestamp, value). The namespace is `core` for the core collector and the module ID for a module, stamped by the agent from whichever produced the sample. A new metric is a new series, with no schema change.
 - **Sizing:** ~10–20 hosts × ~50 series every 15 s, about 40–70 samples/s; tens of MB on disk.
 - **All agent data is untrusted** (§5): strict parsing and size limits on everything an agent sends.
-- **Temperatures** ([ARCHITECTURE §7](../../ARCHITECTURE.md#core-every-machine)): every sensor the OS exposes is its own series, discovered dynamically, with the kernel's high/critical thresholds where it has them. Linux via hwmon and thermal zones (`gopsutil`); Windows best-effort via ACPI thermal zones in WMI, with no kernel driver.
+- **Temperatures** ([ARCHITECTURE §7](../../ARCHITECTURE.md#core-every-machine)): every sensor the OS exposes is its own series, discovered dynamically, with the kernel's high/critical thresholds where it has them. Linux via hwmon and thermal zones; Windows best-effort via ACPI thermal zones in WMI, with no kernel driver.
 - **The core collector covers CPU, memory, disk, network, temperatures and uptime.** OS details stay in the agent's connection report ([m1/agent-enrollment](agent-enrollment.md) AC 15). Pending updates and service status belong to the Updates and Services modules (M7), not the core.
 - **Core series,** all in the `core` namespace (e.g. `core.cpu_usage_ratio`):
 
@@ -74,6 +74,26 @@ Core host metrics on the agent side: the core collector on Linux and Windows (in
   - **Stopping the agent ends an open stream at once,** so a stop doesn't wait out the shutdown grace. What the hub hasn't acknowledged by then is lost, also while a backlog is draining: accepted, as the buffer is in memory.
   - **The seam with the collectors:** they hand the buffer one collection's samples as the generated message type, already checked, with their namespace and one timestamp. The buffer exists and fills before enrollment too.
   - **AC 12's hub is a test client** with the real shared TLS configuration and dial options, against the real agent server. The hub that opens streams for real comes with [m1/metrics-store](metrics-store.md), which gets its own test of both (its AC 14). The cut leaves a received, unacknowledged batch, the case at-least-once delivery is for.
+- **Settled before building task c (AC 4–7, 9)** *(pre-build question pass, 2026-12-18)*:
+  - **On Linux the collector reads `/proc` and `/sys` directly, not through `gopsutil`** (ruled by the owner). `gopsutil` reads thermal zones only on machines without any hwmon sensor, never reads trip points, gives two NVMe drives the same sensor name, filters no interfaces or disks, and takes swap totals from a system call that fixtures can't replace. Everything goes through one file system root, as the machine details do, so fixtures, the host and the container's host root mount share one code path.
+  - **Host root:** `ELOHIM_AGENT_HOST_ROOT` / `--host-root`, default `/`; the compose bundle sets it ([m1/install-bundles](install-bundles.md)). Only the metrics use it here; what the connection report reads in a container stays with that spec.
+  - **Wiring:** this task owns the 15 s ticker. It collects at start and every 15 s from then, also before enrollment, and hands each collection to task b's buffer with one timestamp. A tick that comes while a collection is still running is skipped.
+  - **Rates** divide by the measured time between two collections, never a nominal 15 s, and need the device present in the collection just before. A disk or network counter that went backwards drops only its own rate.
+  - **CPU:** a state that went backwards counts as 0 for that interval, because the kernel lets iowait decrease; only a total that didn't grow drops the CPU ratios. Busy is everything but idle and iowait, and guest time is already in user and nice.
+  - **A source that can't be read** costs only its own series, and is logged once until it recovers. "Logged once" in AC 9 is once per series per run, with a bounded memory of what was logged.
+  - **The series cap's order within `core`:** series without labels, then the others in table order, with per-core CPU last, so a machine with hundreds of cores loses core detail and not its disks. The stage that applies it knows only namespaces, so modules can join it later.
+  - **Disk usage:**
+    - **Mounts** come from the host's `/proc/1/mountinfo`, the label is the host's own path, and only a list of real disk filesystems counts (ext, xfs, btrfs, zfs, f2fs, bcachefs, jfs, vfat, exfat, ntfs). Always-full read-only images (iso9660, squashfs, erofs) don't. `/boot/firmware` and `/boot/efi` do.
+    - **A filesystem mounted at several paths is one series pair,** under its shortest path. That covers bind mounts and btrfs subvolumes.
+    - **Used and total follow `df`:** total is used plus what is available to users, so the percentage matches what `df` prints.
+  - **Disks** are the entries in `/sys/block` backed by a device, without optical drives and eMMC boot partitions. Arrays (`md`) and ZFS volumes are left out, since their member disks are already counted. The label is the kernel's name, which can change between boots.
+  - **Interfaces** are the kinds in the table and nothing else: no tunnels (WireGuard, tun), macvlan or dummy interfaces. The kind is read from `/sys`, never guessed from the name apart from the spec's `veth*`. A bond's or VLAN's traffic also shows on the interface under it, so `m1/host-screens` can't simply sum them.
+  - **Memory:** cached is buffers, page cache and reclaimable kernel memory, less shared memory. On a ZFS host it includes the ARC, or the machine would always look nearly full. Used, cached and free add up to the total. A machine without swap sends 0 for both swap series.
+  - **Temperatures:**
+    - **hwmon comes first.** A thermal zone adds a series only if no hwmon sensor mirrors it; for a mirrored one its trip points fill in thresholds hwmon lacks.
+    - **Duplicate names** get a number from the second on, in the order of their device addresses (`nvme_composite`, `nvme_composite_2`). A sensor without its own name is `<chip>_temp<n>`. Labels use only `a-z`, `0-9` and `_`.
+    - **Implausible values aren't sent:** readings outside −40 to 150 °C (unconnected inputs report −128 or 127.5), and thresholds that aren't above 0 and at most 120 °C (chips report 0, 127 or 255 for "not set").
+  - **Open, with the owner:** how ZFS datasets and network filesystems are charted.
 
 ## Acceptance criteria
 
@@ -89,7 +109,7 @@ Core host metrics on the agent side: the core collector on Linux and Windows (in
 
 ### Collector
 
-4. Every 15 s the agent collects the core series in the decisions table, with those names, labels, units and exclusions. Rates and ratios are computed over the interval on the agent. The first interval after start sends no rates, and a counter that went backwards drops that interval's rate instead of sending a negative one.
+4. Every 15 s the agent collects the core series in the decisions table, with those names, labels, units and exclusions. Rates and ratios are computed over the interval on the agent. The first interval after start sends no rates, and a disk or network counter that went backwards drops that interval's rate instead of sending a negative one (CPU states: see Decisions).
 5. On Linux, tests run the collector against fixture `/proc` and `/sys` trees and check the exact series produced: a Docker host (with `veth*` interfaces, bridges and overlay mounts, all left out), a Raspberry Pi (`cpu_thermal`), and a many-core x86 host.
 6. The container agent reads the host's `/proc` and `/sys` through its read-only host root mount, tested with the same fixtures under a prefix.
 7. Temperatures: every hwmon sensor and thermal zone becomes a series with a stable `sensor` label built from chip and sensor name (e.g. `coretemp_core_5`), plus its high and critical thresholds where the kernel exposes them (hwmon `max`/`crit`, thermal trip points of type `hot`/`critical`). Sensors that appear or disappear are picked up without a restart.
