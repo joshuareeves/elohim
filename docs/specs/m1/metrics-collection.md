@@ -61,7 +61,7 @@ Core host metrics on the agent side: the core collector on Linux and Windows (in
     - **An agent time of 0, below 0 or past the year 9999 means not reported:** the offset is cleared and the heartbeat still counts as answered. Any other time is accepted, however wrong: a Pi without a battery clock starting in 1970 is what the flag is for.
     - **It's stored with last seen,** in the same update, so a down machine keeps its last measured offset and flag, dated by its last seen.
     - **API:** `clockOffsetMilliseconds`, absent until measured, and `clockSkewed`, computed by the hub: more than 30,000 ms either way, so exactly 30 s isn't flagged. `clockSkewed` is always present, false until an offset is measured. Both fields, because a machine more than 60 s ahead has every sample dropped, which the flag alone can't show. Changes aren't logged or audited.
-  - **One agent clock,** injected: the one that answers heartbeats also stamps samples.
+  - **One agent clock,** injected: the one that answers heartbeats also stamps samples, and the certificate code uses it too.
 - **Settled before building task b (AC 10–12)** *(pre-build question pass, 2026-12-18)*:
   - **One collection is one batch,** split only if it would pass the message cap. The same samples stay together for dropping, resending and acknowledging, so a rejection costs one collection, not many.
   - **One buffer:** every batch enters it, is sent if a stream is open, and leaves when acknowledged (accepted or rejected) or when a limit drops it. The 24-hour and 16 MiB limits always apply, also while a stream is open and to batches already sent. Collecting never waits for the stream.
