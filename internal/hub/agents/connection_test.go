@@ -168,48 +168,6 @@ func TestRejectionsAreAuditedOncePerCertificateAndReason(test *testing.T) {
 	serveRejected(first, 5)
 }
 
-// AC-14 (settled: an expired current certificate): the machine's current
-// certificate is accepted up to its last second. Presented after that, it
-// fails the handshake as its own outcome: the machine shows certificate
-// expired, nothing is audited, and the hub keeps dialing.
-func TestExpiredCurrentCertificateIsNotARejection(test *testing.T) {
-	hub := startTestHub(test)
-	enrolled := hub.enrollRealAgent(test)
-	restartAgent := func() {
-		test.Helper()
-		enrolled.agent.stop()
-		listener, _ := listenOn(test, enrolled.port)
-		enrolled.agent = serveAgent(test, enrolled.agent.stateDirectory, listener)
-	}
-
-	hub.clock.advance(agentCertificateLifetime)
-	restartAgent()
-	hub.eventually(test, "the certificate is accepted at its last second", func() bool {
-		return hub.dialer.Connection(enrolled.machineID) == machines.ConnectionUp &&
-			hub.loggedTimes(enrolled.machineID, "connected to the agent") == 2
-	})
-
-	hub.clock.advance(time.Second)
-	restartAgent()
-	hub.eventually(test, "the certificate is found expired", func() bool {
-		return hub.dialer.Connection(enrolled.machineID) == machines.ConnectionCertificateExpired
-	})
-	waitsWhenExpired := len(hub.waits.all())
-	hub.eventually(test, "the hub keeps dialing", func() bool { return len(hub.waits.all()) >= waitsWhenExpired+3 })
-	if connection := hub.dialer.Connection(enrolled.machineID); connection != machines.ConnectionCertificateExpired {
-		test.Errorf("connection = %q after redials, want certificateExpired still", connection)
-	}
-	if state := hub.state(test, enrolled.machineID); state != machines.StateCertificateExpired {
-		test.Errorf("state = %s, want certificateExpired", state)
-	}
-	if rejections := hub.auditRecords(test, "machine.certificate_rejected"); len(rejections) != 0 {
-		test.Errorf("the expired certificate was audited as rejected: %+v", rejections)
-	}
-	if connected := hub.loggedTimes(enrolled.machineID, "connected to the agent"); connected != 2 {
-		test.Errorf("the hub connected %d times in all, want 2: never with the expired certificate", connected)
-	}
-}
-
 // AC-12, AC-14 (settled: a certificate from the agent CA on a machine
 // awaiting enrollment): an agent that presents a certificate from the agent
 // CA is held to the certificate checks, also on a machine with no
@@ -472,10 +430,12 @@ func (hub *testHub) connectTo(test *testing.T, machineID string) (agentprotocol.
 	return agentprotocol.NewAgentClient(connection), connection
 }
 
-// AC-12, AC-14 (settled: RPC allowlists): the connections the dialer makes
-// refuse, before anything is sent, every RPC their kind doesn't allow. On an
-// enrollment connection only the enrollment pair can be called; on a normal
-// one, everything but that pair.
+// AC-12, AC-14, AC-20 (settled: RPC allowlists): the connections the dialer
+// makes refuse, before anything is sent, every RPC their kind doesn't allow.
+// On an enrollment connection only the enrollment pair can be called; on a
+// normal one, everything but that pair; on a renewal-only one, to an agent
+// that presented the machine's current certificate after its expiry, only
+// the renewal pair.
 func TestDialerConnectionsAllowOnlyTheirKindsCalls(test *testing.T) {
 	// The dialer isn't running: the test makes its connections itself.
 	hub := newTestHub(test)
@@ -494,19 +454,26 @@ func TestDialerConnectionsAllowOnlyTheirKindsCalls(test *testing.T) {
 	enrollmentPair := map[string]struct{}{
 		agentprotocol.Agent_BeginEnrollment_FullMethodName: {}, agentprotocol.Agent_CompleteEnrollment_FullMethodName: {},
 	}
-	check := func(test *testing.T, fake *fakeAgent, callErrors map[string]error, pairAllowed bool) {
+	renewalPair := map[string]struct{}{
+		agentprotocol.Agent_BeginRenewal_FullMethodName: {}, agentprotocol.Agent_CompleteRenewal_FullMethodName: {},
+	}
+	normalCalls := map[string]struct{}{
+		agentprotocol.Agent_BeginRenewal_FullMethodName: {}, agentprotocol.Agent_CompleteRenewal_FullMethodName: {},
+		agentprotocol.Agent_GetConnectionReport_FullMethodName: {}, agentprotocol.Agent_Heartbeat_FullMethodName: {},
+	}
+	check := func(test *testing.T, fake *fakeAgent, callErrors map[string]error, allowedCalls map[string]struct{}) {
 		test.Helper()
 		if len(callErrors) != len(agentprotocol.Agent_ServiceDesc.Methods) {
 			test.Fatalf("%d RPCs called, but the service has %d: add the new one to this test", len(callErrors), len(agentprotocol.Agent_ServiceDesc.Methods))
 		}
 		for method, callError := range callErrors {
-			_, inPair := enrollmentPair[method]
+			_, wantAllowed := allowedCalls[method]
 			denied := status.Code(callError) == codes.PermissionDenied
 			reached := fake.callCount(method)
-			if inPair == pairAllowed && (denied || reached != 1) {
+			if wantAllowed && (denied || reached != 1) {
 				test.Errorf("%s: error %v, reached the agent %d times; want it allowed", method, callError, reached)
 			}
-			if inPair != pairAllowed && (!denied || reached != 0) {
+			if !wantAllowed && (!denied || reached != 0) {
 				test.Errorf("%s: error %v, reached the agent %d times; want it refused before it was sent", method, callError, reached)
 			}
 		}
@@ -518,7 +485,7 @@ func TestDialerConnectionsAllowOnlyTheirKindsCalls(test *testing.T) {
 		fake, _ := pendingFake(test, tokenBytes(test, issued.Token))
 		serveFakeAgent(test, fake, listener)
 		client, _ := hub.connectTo(test, issued.MachineID)
-		check(test, fake, callAll(client), true)
+		check(test, fake, callAll(client), enrollmentPair)
 	})
 
 	test.Run("normal", func(test *testing.T) {
@@ -532,7 +499,21 @@ func TestDialerConnectionsAllowOnlyTheirKindsCalls(test *testing.T) {
 		fake := &fakeAgent{presented: current}
 		serveFakeAgent(test, fake, listener)
 		client, _ := hub.connectTo(test, issued.MachineID)
-		check(test, fake, callAll(client), false)
+		check(test, fake, callAll(client), normalCalls)
+	})
+
+	test.Run("renewal only", func(test *testing.T) {
+		listener, port := listenLoopback(test)
+		issued := hub.register(test, "127.0.0.1", port)
+		expiredCertificate := hub.issueFromCA(test, issued.MachineID, newKey(test), nil)
+		hub.execute(test, `
+			INSERT INTO agent_certificates (machine_id, role, certificate, fingerprint, serial, not_before, not_after, agent_ca_id)
+			VALUES (?, 'current', ?, '', '', 0, 0, ?)`, issued.MachineID, expiredCertificate.Certificate[0], hub.agentCA.ID)
+		hub.clock.advance(agentCertificateLifetime + time.Second)
+		fake := &fakeAgent{presented: expiredCertificate}
+		serveFakeAgent(test, fake, listener)
+		client, _ := hub.connectTo(test, issued.MachineID)
+		check(test, fake, callAll(client), renewalPair)
 	})
 
 	// A method name that only resembles an allowed one is refused too, and a

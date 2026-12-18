@@ -153,6 +153,61 @@ func (heartbeats *manualHeartbeats) tick(test *testing.T) {
 	}
 }
 
+// manualCertificateWaits stands in for the dialer's certificate timer. A
+// wait of no time ends at once, as the timer would; every other ends when
+// the test ends it, whatever its delay, and the hub's clock then decides
+// what is due. Every connection's waits are counted together, so a test
+// that ends them dials one machine.
+type manualCertificateWaits struct {
+	mutex sync.Mutex // guards delays and timers
+	// delays are the delays the dialer asked for, in order.
+	delays []time.Duration
+	timers []*time.Timer
+}
+
+func (waits *manualCertificateWaits) start(delay time.Duration) *time.Timer {
+	// Longer than any test: it never ends by itself.
+	timer := time.NewTimer(time.Hour)
+	if delay <= 0 {
+		timer.Reset(0)
+	}
+	waits.mutex.Lock()
+	defer waits.mutex.Unlock()
+	waits.delays = append(waits.delays, delay)
+	waits.timers = append(waits.timers, timer)
+	return timer
+}
+
+// startedCount returns how many waits the dialer has started.
+func (waits *manualCertificateWaits) startedCount() int {
+	waits.mutex.Lock()
+	defer waits.mutex.Unlock()
+	return len(waits.delays)
+}
+
+// lastDelay returns the delay the dialer asked for most recently.
+func (waits *manualCertificateWaits) lastDelay() time.Duration {
+	waits.mutex.Lock()
+	defer waits.mutex.Unlock()
+	return waits.delays[len(waits.delays)-1]
+}
+
+// delayAt returns the delay of the wait the dialer started after it had
+// started startedBefore others.
+func (waits *manualCertificateWaits) delayAt(startedBefore int) time.Duration {
+	waits.mutex.Lock()
+	defer waits.mutex.Unlock()
+	return waits.delays[startedBefore]
+}
+
+// endLast ends the wait the dialer started most recently.
+func (waits *manualCertificateWaits) endLast() {
+	waits.mutex.Lock()
+	lastTimer := waits.timers[len(waits.timers)-1]
+	waits.mutex.Unlock()
+	lastTimer.Reset(0)
+}
+
 // fakeResolver stands in for DNS: it answers a lookup with what resolve
 // returns for the hostname and the number of that lookup, from 1.
 type fakeResolver struct {
@@ -179,19 +234,26 @@ func (resolver *fakeResolver) lookupCount(hostname string) int {
 
 // testHub is the hub's side: the real dialer and registry over a migrated
 // elohim.db and audit.db, with real keys from a vault, a clock the test
-// moves, and the dialer's waits, heartbeat ticks and lookups replaced.
+// moves, and the dialer's waits, heartbeat ticks, certificate waits and
+// lookups replaced.
 type testHub struct {
 	dialer       *Dialer
 	registry     *machines.Registry
 	clock        *testClock
 	mainDatabase *sql.DB
-	auditLog     *audit.Log
-	agentCA      *hubkeys.AgentCA
-	identity     *hubkeys.Identity
-	logs         *lockedBuffer
-	waits        *recordedWaits
-	heartbeats   *manualHeartbeats
-	resolver     *fakeResolver
+	// auditDatabase is audit.db, which auditLog writes to.
+	auditDatabase *sql.DB
+	auditLog      *audit.Log
+	agentCA       *hubkeys.AgentCA
+	identity      *hubkeys.Identity
+	logs          *lockedBuffer
+	waits         *recordedWaits
+	heartbeats    *manualHeartbeats
+	// certificateWaits are the waits for renewals and expiries.
+	certificateWaits *manualCertificateWaits
+	resolver         *fakeResolver
+	// stopDialer stops the running dialer; nil until start.
+	stopDialer func()
 }
 
 // newTestHub returns a hub whose dialer isn't running yet.
@@ -226,12 +288,22 @@ func newTestHub(test *testing.T) *testHub {
 	hub := &testHub{
 		// After the agent CA was created: its certificate isn't valid before.
 		clock:        &testClock{current: time.Now().Truncate(time.Second).Add(time.Minute)},
-		mainDatabase: mainDatabase, auditLog: auditLog, agentCA: agentCA, identity: identity,
+		mainDatabase: mainDatabase, auditDatabase: auditDatabase, auditLog: auditLog, agentCA: agentCA, identity: identity,
 		logs: &lockedBuffer{}, waits: &recordedWaits{}, resolver: &fakeResolver{lookups: map[string]int{}},
-		heartbeats: &manualHeartbeats{ticks: make(chan time.Time)},
+		heartbeats:       &manualHeartbeats{ticks: make(chan time.Time)},
+		certificateWaits: &manualCertificateWaits{},
 	}
+	hub.replaceDialer(test)
+	return hub
+}
+
+// replaceDialer gives the hub a new dialer and registry over its databases
+// and keys, as a hub that starts has: it remembers nothing a dialer before
+// it saw.
+func (hub *testHub) replaceDialer(test *testing.T) {
+	test.Helper()
 	dialer, dialerError := NewDialer(Config{
-		MainDatabase: mainDatabase, AuditLog: auditLog, AgentCA: agentCA, Identity: identity, Now: hub.clock.now,
+		MainDatabase: hub.mainDatabase, AuditLog: hub.auditLog, AgentCA: hub.agentCA, Identity: hub.identity, Now: hub.clock.now,
 		LookupIP: hub.resolver.lookupIP,
 		Logger:   slog.New(slog.NewJSONHandler(hub.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	})
@@ -240,9 +312,21 @@ func newTestHub(test *testing.T) *testHub {
 	}
 	dialer.startWait = hub.waits.start
 	dialer.startHeartbeats = hub.heartbeats.start
+	dialer.startCertificateWait = hub.certificateWaits.start
 	hub.dialer = dialer
-	hub.registry = machines.NewRegistry(mainDatabase, auditLog, hub.clock.now, dialer)
-	return hub
+	hub.registry = machines.NewRegistry(hub.mainDatabase, hub.auditLog, hub.clock.now, dialer)
+}
+
+// restart stops the running dialer and starts a new one, which dials every
+// registered machine, as the hub does when it starts.
+func (hub *testHub) restart(test *testing.T) {
+	test.Helper()
+	hub.stopDialer()
+	hub.replaceDialer(test)
+	if wakeError := hub.dialer.WakeAll(context.Background()); wakeError != nil {
+		test.Fatal(wakeError)
+	}
+	hub.start(test)
 }
 
 // start runs the dialer until the returned function is called or the test
@@ -251,9 +335,10 @@ func (hub *testHub) start(test *testing.T) (stop func()) {
 	test.Helper()
 	runContext, cancelRun := context.WithCancel(context.Background())
 	finished := make(chan struct{})
+	dialer := hub.dialer
 	go func() {
 		defer close(finished)
-		hub.dialer.Run(runContext)
+		dialer.Run(runContext)
 	}()
 	var stopOnce sync.Once
 	stop = func() {
@@ -267,6 +352,7 @@ func (hub *testHub) start(test *testing.T) (stop func()) {
 		})
 	}
 	test.Cleanup(stop)
+	hub.stopDialer = stop
 	return stop
 }
 
@@ -414,6 +500,14 @@ func (hub *testHub) currentCertificate(test *testing.T, machineID string) (row s
 func (hub *testHub) execute(test *testing.T, statement string, arguments ...any) {
 	test.Helper()
 	if _, executeError := hub.mainDatabase.ExecContext(context.Background(), statement, arguments...); executeError != nil {
+		test.Fatal(executeError)
+	}
+}
+
+// executeOnAudit runs a statement on audit.db.
+func (hub *testHub) executeOnAudit(test *testing.T, statement string) {
+	test.Helper()
+	if _, executeError := hub.auditDatabase.ExecContext(context.Background(), statement); executeError != nil {
 		test.Fatal(executeError)
 	}
 }
@@ -646,8 +740,8 @@ func (hub *testHub) firstPresentedAt(test *testing.T, machineID string) sql.Null
 }
 
 // fakeAgent is an agent that does what the test tells it to: it presents
-// any certificate and answers BeginEnrollment, GetConnectionReport and
-// Heartbeat with anything. It accepts
+// any certificate and answers BeginEnrollment, the renewal pair,
+// GetConnectionReport and Heartbeat with anything. It accepts
 // every peer, and records what the hub did.
 type fakeAgent struct {
 	agentprotocol.UnimplementedAgentServer
@@ -665,6 +759,12 @@ type fakeAgent struct {
 	// heartbeat answers Heartbeat with what it returns, once it returns;
 	// nil answers Unimplemented.
 	heartbeat func(ctx context.Context) error
+	// beginRenewal answers BeginRenewal; nil answers Unimplemented.
+	beginRenewal func() (*agentprotocol.BeginRenewalResponse, error)
+	// completeRenewal answers CompleteRenewal, given the call's context and
+	// the delivered certificate, with what it returns; nil answers
+	// Unimplemented.
+	completeRenewal func(ctx context.Context, encodedCertificate []byte) error
 	// refusing fails every handshake from when it is set: the agent is as
 	// good as gone, without its port being free for another.
 	refusing atomic.Bool
@@ -720,6 +820,32 @@ func (fake *fakeAgent) Heartbeat(ctx context.Context, request *agentprotocol.Hea
 		return nil, heartbeatError
 	}
 	return &agentprotocol.HeartbeatResponse{}, nil
+}
+
+func (fake *fakeAgent) BeginRenewal(ctx context.Context, request *agentprotocol.BeginRenewalRequest) (*agentprotocol.BeginRenewalResponse, error) {
+	if fake.beginRenewal == nil {
+		return fake.UnimplementedAgentServer.BeginRenewal(ctx, request)
+	}
+	return fake.beginRenewal()
+}
+
+func (fake *fakeAgent) CompleteRenewal(
+	ctx context.Context, request *agentprotocol.CompleteRenewalRequest,
+) (*agentprotocol.CompleteRenewalResponse, error) {
+	if fake.completeRenewal == nil {
+		return fake.UnimplementedAgentServer.CompleteRenewal(ctx, request)
+	}
+	if completeError := fake.completeRenewal(ctx, request.GetCertificate()); completeError != nil {
+		return nil, completeError
+	}
+	return &agentprotocol.CompleteRenewalResponse{}, nil
+}
+
+// present has the agent present certificate from its next handshake.
+func (fake *fakeAgent) present(certificate *tls.Certificate) {
+	fake.mutex.Lock()
+	defer fake.mutex.Unlock()
+	fake.presented = certificate
 }
 
 func (fake *fakeAgent) handshakeCount() int {

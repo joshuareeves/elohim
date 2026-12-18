@@ -39,11 +39,19 @@ const tokenSize = 32
 var allowedAgentKeyAlgorithms = [...]x509.PublicKeyAlgorithm{x509.Ed25519}
 
 // issueReason is why a certificate was issued, as its audit entry records
-// it. Renewal adds its reasons.
+// it.
 type issueReason string
 
-// issueReasonEnrollment is a certificate issued for a token.
-const issueReasonEnrollment issueReason = "enrollment"
+const (
+	// issueReasonEnrollment is a certificate issued for a token.
+	issueReasonEnrollment issueReason = "enrollment"
+	// issueReasonRenewal is a certificate issued to replace the one the
+	// agent presented, within its validity, on a normal connection.
+	issueReasonRenewal issueReason = "renewal"
+	// issueReasonRenewalAfterExpiry is one issued on a renewal-only
+	// connection, to replace a certificate that had expired.
+	issueReasonRenewalAfterExpiry issueReason = "renewalAfterExpiry"
+)
 
 // refusalReason is the fixed code, in an audit entry, of why an enrollment
 // was refused.
@@ -143,7 +151,7 @@ func (dialer *Dialer) enroll(
 // Everything happens in one transaction, with its audit entry appended
 // before the commit. Issuing consumes the token and stores the certificate
 // as the machine's current one, not yet presented, replacing any earlier
-// one. A refusal ends the token: on a machine that isn't enrolled it is
+// one and deleting a pending one a renewal left. A refusal ends the token: on a machine that isn't enrolled it is
 // stored as rejected, which stops the dialing until a new token is issued;
 // on an enrolled machine only the token is spent, and the machine stays as
 // it was. An expired token needs neither, except on a machine whose
@@ -182,6 +190,13 @@ func (dialer *Dialer) decideEnrollment(
 			Scan(&replacedSerial, &replacedFirstPresentedAt)
 		if replacedError != nil && !errors.Is(replacedError, sql.ErrNoRows) {
 			return fmt.Errorf("reading the machine's current certificate: %w", replacedError)
+		}
+		var replacedPendingSerial sql.NullString
+		pendingError := transaction.QueryRowContext(ctx,
+			"SELECT serial FROM agent_certificates WHERE machine_id = ? AND role = ?", machine.id, string(rolePending)).
+			Scan(&replacedPendingSerial)
+		if pendingError != nil && !errors.Is(pendingError, sql.ErrNoRows) {
+			return fmt.Errorf("reading the machine's pending certificate: %w", pendingError)
 		}
 
 		now := dialer.now()
@@ -229,6 +244,9 @@ func (dialer *Dialer) decideEnrollment(
 		}
 		if replacedSerial.Valid {
 			details["replacedSerial"] = replacedSerial.String
+		}
+		if replacedPendingSerial.Valid {
+			details["replacedPendingSerial"] = replacedPendingSerial.String
 		}
 		encodedCertificate = certificate.Raw
 		return dialer.auditLog.Append(ctx, audit.Entry{
@@ -285,12 +303,27 @@ func checkToken(presentedToken, storedHash, previousHash []byte, used bool, expi
 	return ""
 }
 
-// checkSigningRequest judges an agent's certificate signing request and
-// returns the public key to certify. The request must parse, be for an
-// allowed key algorithm, carry a valid signature by its own key, and that
-// key must be the one the agent proved it holds in this connection's
-// handshake (peerCertificate's). Nothing else in the request is used.
+// checkSigningRequest judges an enrolling agent's certificate signing
+// request and returns the public key to certify. The request must be well
+// formed (parseSigningRequest), and its key must be the one the agent proved
+// it holds in this connection's handshake (peerCertificate's). Nothing else
+// in the request is used.
 func checkSigningRequest(encodedSigningRequest []byte, peerCertificate *x509.Certificate) (crypto.PublicKey, refusalReason) {
+	signingRequest, refusal := parseSigningRequest(encodedSigningRequest)
+	if refusal != "" {
+		return nil, refusal
+	}
+	if !bytes.Equal(signingRequest.RawSubjectPublicKeyInfo, peerCertificate.RawSubjectPublicKeyInfo) {
+		return nil, refusalRequestOtherKey
+	}
+	return signingRequest.PublicKey, ""
+}
+
+// parseSigningRequest returns an agent's certificate signing request if it
+// parses, is for an allowed key algorithm and carries a valid signature by
+// its own key, and otherwise which of those it failed. Which key it may be
+// for is the caller's to decide: enrollment and renewal differ.
+func parseSigningRequest(encodedSigningRequest []byte) (*x509.CertificateRequest, refusalReason) {
 	signingRequest, parseError := x509.ParseCertificateRequest(encodedSigningRequest)
 	if parseError != nil {
 		return nil, refusalRequestMalformed
@@ -307,10 +340,7 @@ func checkSigningRequest(encodedSigningRequest []byte, peerCertificate *x509.Cer
 	if signatureError := signingRequest.CheckSignature(); signatureError != nil {
 		return nil, refusalRequestSignature
 	}
-	if !bytes.Equal(signingRequest.RawSubjectPublicKeyInfo, peerCertificate.RawSubjectPublicKeyInfo) {
-		return nil, refusalRequestOtherKey
-	}
-	return signingRequest.PublicKey, ""
+	return signingRequest, ""
 }
 
 // machineStanding is what the machine's current certificate says about it
@@ -376,7 +406,8 @@ func (dialer *Dialer) issueCertificate(machineID string, publicKey crypto.Public
 
 // storeIssued consumes the machine's token and makes certificate its current
 // one, not yet presented, in transaction. The token is consumed only if it is still unused, and
-// the enrollment fails otherwise.
+// the enrollment fails otherwise. A pending certificate is deleted: it was
+// issued to replace the certificate this enrollment replaces.
 func (dialer *Dialer) storeIssued(ctx context.Context, transaction *sql.Tx, machineID string, certificate *x509.Certificate, now time.Time) error {
 	consumed, consumeError := transaction.ExecContext(ctx,
 		"UPDATE machines SET token_used_at = ? WHERE id = ? AND token_used_at IS NULL", now.UnixMilli(), machineID)
@@ -390,6 +421,19 @@ func (dialer *Dialer) storeIssued(ctx context.Context, transaction *sql.Tx, mach
 	if consumedRows != 1 {
 		return errors.New("consuming the token: it was already used")
 	}
+	_, deleteError := transaction.ExecContext(ctx,
+		"DELETE FROM agent_certificates WHERE machine_id = ? AND role = ?", machineID, string(rolePending))
+	if deleteError != nil {
+		return fmt.Errorf("deleting the pending certificate: %w", deleteError)
+	}
+	return dialer.storeCertificate(ctx, transaction, machineID, roleCurrent, certificate)
+}
+
+// storeCertificate stores certificate as the machine's certificate of role,
+// not yet presented, in transaction, replacing the one that had the role.
+func (dialer *Dialer) storeCertificate(
+	ctx context.Context, transaction *sql.Tx, machineID string, role certificateRole, certificate *x509.Certificate,
+) error {
 	_, storeError := transaction.ExecContext(ctx, `
 		INSERT INTO agent_certificates (machine_id, role, certificate, fingerprint, serial, not_before, not_after, agent_ca_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -397,7 +441,7 @@ func (dialer *Dialer) storeIssued(ctx context.Context, transaction *sql.Tx, mach
 			certificate = excluded.certificate, fingerprint = excluded.fingerprint, serial = excluded.serial,
 			not_before = excluded.not_before, not_after = excluded.not_after, agent_ca_id = excluded.agent_ca_id,
 			first_presented_at = NULL`,
-		machineID, string(roleCurrent), certificate.Raw, fingerprint(certificate.Raw), serialText(certificate),
+		machineID, string(role), certificate.Raw, fingerprint(certificate.Raw), serialText(certificate),
 		certificate.NotBefore.UnixMilli(), certificate.NotAfter.UnixMilli(), dialer.agentCA.ID)
 	if storeError != nil {
 		return fmt.Errorf("storing the certificate: %w", storeError)

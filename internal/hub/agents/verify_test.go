@@ -34,6 +34,11 @@ func TestClassifyPeer(test *testing.T) {
 	awaiting := machineFacts{id: machineID, tokenExpiresAt: now.Add(time.Minute)}
 	reissued := enrolled
 	reissued.tokenExpiresAt, reissued.tokenSpent = now.Add(time.Minute), false
+	renewedCertificate := leaf(test, hub.issueFromCA(test, machineID, newKey(test), nil))
+	renewingMachine := enrolled
+	renewingMachine.certificates = []storedCertificate{
+		{role: roleCurrent, certificate: current, presented: true}, {role: rolePending, certificate: renewedCertificate},
+	}
 	pending := leaf(test, selfSigned(test, newKey(test)))
 	issue := func(change func(template *x509.Certificate)) *x509.Certificate {
 		return leaf(test, hub.issueFromCA(test, machineID, newKey(test), change))
@@ -51,12 +56,38 @@ func TestClassifyPeer(test *testing.T) {
 		"the current certificate at its last moment": {
 			machine: enrolled, presented: current, at: current.NotAfter, want: peerVerdict{kind: kindNormal, matchedRole: roleCurrent},
 		},
+		// AC-20: expired, it allows a connection for renewal only, with no
+		// limit on how long ago it expired.
 		"the current certificate, expired": {
 			machine: enrolled, presented: current, at: current.NotAfter.Add(time.Nanosecond),
-			want: peerVerdict{expired: true, matchedRole: roleCurrent},
+			want: peerVerdict{kind: kindRenewalOnly, matchedRole: roleCurrent},
 		},
 		"the current certificate, expired years ago": {
-			machine: enrolled, presented: current, at: now.AddDate(20, 0, 0), want: peerVerdict{expired: true, matchedRole: roleCurrent},
+			machine: enrolled, presented: current, at: now.AddDate(20, 0, 0),
+			want: peerVerdict{kind: kindRenewalOnly, matchedRole: roleCurrent},
+		},
+		// Settled: a current certificate first reached after it expired.
+		"the current certificate, presented for the first time after it expired": {
+			machine: unconfirmed, presented: current, at: now.AddDate(1, 0, 0),
+			want: peerVerdict{kind: kindRenewalOnly, matchedRole: roleCurrent, isFirstPresentation: true},
+		},
+		// AC-19: until the agent presents the renewed certificate, the hub
+		// accepts both it and the current one.
+		"the current certificate while a renewed one is pending": {
+			machine: renewingMachine, presented: current, at: now, want: peerVerdict{kind: kindNormal, matchedRole: roleCurrent},
+		},
+		"the pending certificate": {
+			machine: renewingMachine, presented: renewedCertificate, at: now,
+			want: peerVerdict{kind: kindNormal, matchedRole: rolePending, isFirstPresentation: true},
+		},
+		// Ruled by the owner: an expired pending certificate recovers by
+		// itself.
+		"the pending certificate, expired": {
+			machine: renewingMachine, presented: renewedCertificate, at: now.AddDate(1, 0, 0),
+			want: peerVerdict{kind: kindRenewalOnly, matchedRole: rolePending, isFirstPresentation: true},
+		},
+		"another certificate for this machine while a renewed one is pending": {
+			machine: renewingMachine, presented: issue(nil), at: now, want: peerVerdict{rejection: rejectionNotCurrent},
 		},
 		// Still a normal connection: a new token doesn't end the old
 		// certificate before an agent enrolls with it.
@@ -146,33 +177,35 @@ func TestClassifyPeer(test *testing.T) {
 	}
 }
 
-// AC-12, AC-14 (settled: RPC allowlists): every RPC of the service is
-// allowed on exactly one kind of connection, the enrollment pair on an
-// enrollment connection and the rest on a normal one. Nothing is allowed
-// on an unverified connection, and a name must match exactly.
+// AC-12, AC-14, AC-20 (settled: RPC allowlists): every RPC of the service
+// is allowed only on the kinds of connection listed here: the enrollment
+// pair on an enrollment connection, the rest on a normal one, and on a
+// renewal-only connection the renewal pair and nothing else. Nothing is
+// allowed on an unverified connection, and a name must match exactly.
 func TestCheckMethodAllowed(test *testing.T) {
-	wantKind := map[string]connectionKind{
-		agentprotocol.Agent_BeginEnrollment_FullMethodName:     kindEnrollment,
-		agentprotocol.Agent_CompleteEnrollment_FullMethodName:  kindEnrollment,
-		agentprotocol.Agent_BeginRenewal_FullMethodName:        kindNormal,
-		agentprotocol.Agent_CompleteRenewal_FullMethodName:     kindNormal,
-		agentprotocol.Agent_GetConnectionReport_FullMethodName: kindNormal,
-		agentprotocol.Agent_Heartbeat_FullMethodName:           kindNormal,
+	wantKinds := map[string]map[connectionKind]struct{}{
+		agentprotocol.Agent_BeginEnrollment_FullMethodName:     {kindEnrollment: {}},
+		agentprotocol.Agent_CompleteEnrollment_FullMethodName:  {kindEnrollment: {}},
+		agentprotocol.Agent_BeginRenewal_FullMethodName:        {kindNormal: {}, kindRenewalOnly: {}},
+		agentprotocol.Agent_CompleteRenewal_FullMethodName:     {kindNormal: {}, kindRenewalOnly: {}},
+		agentprotocol.Agent_GetConnectionReport_FullMethodName: {kindNormal: {}},
+		agentprotocol.Agent_Heartbeat_FullMethodName:           {kindNormal: {}},
 	}
-	kinds := []connectionKind{kindUnverified, kindEnrollment, kindNormal, connectionKind(99)}
+	kinds := []connectionKind{kindUnverified, kindEnrollment, kindNormal, kindRenewalOnly, connectionKind(99)}
 	for _, method := range agentprotocol.Agent_ServiceDesc.Methods {
 		fullName := "/" + agentprotocol.Agent_ServiceDesc.ServiceName + "/" + method.MethodName
-		allowedKind, listed := wantKind[fullName]
+		allowedKinds, listed := wantKinds[fullName]
 		if !listed {
-			test.Errorf("%s isn't in this test: decide which kind of connection may call it", fullName)
+			test.Errorf("%s isn't in this test: decide which kinds of connection may call it", fullName)
 			continue
 		}
 		for _, kind := range kinds {
 			allowError := checkMethodAllowed(kind, fullName)
-			if kind == allowedKind && allowError != nil {
+			_, wantAllowed := allowedKinds[kind]
+			if wantAllowed && allowError != nil {
 				test.Errorf("%s on connection kind %d: %v, want allowed", fullName, kind, allowError)
 			}
-			if kind != allowedKind && status.Code(allowError) != codes.PermissionDenied {
+			if !wantAllowed && status.Code(allowError) != codes.PermissionDenied {
 				test.Errorf("%s on connection kind %d: %v, want PermissionDenied", fullName, kind, allowError)
 			}
 		}
@@ -216,6 +249,7 @@ func TestTimings(test *testing.T) {
 	durations := map[string][2]time.Duration{
 		"connect and handshake timeout": {connectTimeout, 10 * time.Second},
 		"enrollment call timeout":       {enrollmentCallTimeout, 10 * time.Second},
+		"renewal call timeout":          {renewalCallTimeout, 10 * time.Second},
 		"initial backoff":               {initialBackoff, time.Second},
 		"maximum backoff":               {maximumBackoff, 60 * time.Second},
 		"agent certificate lifetime":    {agentCertificateLifetime, 30 * 24 * time.Hour},
@@ -227,6 +261,9 @@ func TestTimings(test *testing.T) {
 		if duration[0] != duration[1] {
 			test.Errorf("%s = %v, want %v", name, duration[0], duration[1])
 		}
+	}
+	if dialerTimeout := newTestHub(test).dialer.renewalCallTimeout; dialerTimeout != renewalCallTimeout {
+		test.Errorf("the dialer's renewal call timeout is %v, want %v", dialerTimeout, renewalCallTimeout)
 	}
 	if maximumMissedHeartbeats != 3 {
 		test.Errorf("a machine is down after %d missed heartbeats, want 3", maximumMissedHeartbeats)

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/subtle"
 	"crypto/tls"
@@ -47,8 +48,8 @@ var (
 // service that completes a TLS handshake only with a peer holding the
 // pinned hub key. Make one with NewServer and call Serve once.
 type Server struct {
-	// The RPCs without a handler yet, the renewal pair, answer
-	// codes.Unimplemented.
+	// Embedded because the generated service requires it: every RPC of
+	// this protocol version has a handler.
 	agentprotocol.UnimplementedAgentServer
 
 	grpcServer *grpc.Server
@@ -60,12 +61,18 @@ type Server struct {
 	// and never changed.
 	report *agentprotocol.ConnectionReport
 	// state is the agent's state now: what LoadState returned, until an
-	// enrollment completes and replaces it. It is never nil.
+	// enrollment or a renewal completes and replaces it. It is never nil.
 	state atomic.Pointer[State]
-	// completing is true while a CompleteEnrollment is storing its
-	// certificate, so two can't store at once and leave the state file and
-	// the state in memory apart.
+	// completing is true while a CompleteEnrollment or a CompleteRenewal is
+	// storing its certificate, so two can't store at once and leave the
+	// state file and the state in memory apart, and while a BeginRenewal
+	// replaces the renewal key, so the key a completion is storing isn't
+	// replaced under it.
 	completing atomic.Bool
+	// renewalKey is the key of the last BeginRenewal whose certificate
+	// hasn't arrived; nil when there is none. It is never stored: a restart
+	// loses it, and the hub's next renewal generates another.
+	renewalKey atomic.Pointer[ed25519.PrivateKey]
 	// presented is the certificate the agent presents, read at every
 	// handshake, so a renewal takes effect on the next connection without a
 	// restart.
@@ -80,7 +87,8 @@ type Server struct {
 //
 // A pending agent serves only the enrollment RPCs. When the hub delivers
 // its certificate, the server stores it in stateDirectory and is an
-// enrolled agent from then on, without a restart.
+// enrolled agent from then on, without a restart. A renewal's new key and
+// certificate are stored there too.
 //
 // details is what the agent reports about its machine for as long as it
 // runs: pass CollectMachineDetails' result outside tests. Its strings are

@@ -36,15 +36,19 @@ const (
 	// enrollment, or may have had one interrupted. Only the enrollment pair
 	// may be called.
 	kindEnrollment
-	// kindNormal is a connection to an agent that presented its machine's
-	// current certificate. Everything but the enrollment pair may be called.
+	// kindNormal is a connection to an agent that presented, within its
+	// validity, its machine's current certificate or the one a renewal issued
+	// to replace it. Everything but the enrollment pair may be called.
 	kindNormal
+	// kindRenewalOnly is a connection to an agent that presented such a
+	// certificate after it expired. Only the renewal pair may be called: an
+	// expired certificate allows nothing else.
+	kindRenewalOnly
 )
 
 // allowedMethods lists, by full method name, the RPCs the hub may call on a
 // connection of each kind. A kind or a method that isn't listed is refused:
-// adding an RPC, or a kind such as the renewal-only connection, means
-// listing it here.
+// adding an RPC or a kind means listing it here.
 var allowedMethods = map[connectionKind]map[string]struct{}{
 	kindEnrollment: {
 		agentprotocol.Agent_BeginEnrollment_FullMethodName:    {},
@@ -55,6 +59,10 @@ var allowedMethods = map[connectionKind]map[string]struct{}{
 		agentprotocol.Agent_CompleteRenewal_FullMethodName:     {},
 		agentprotocol.Agent_GetConnectionReport_FullMethodName: {},
 		agentprotocol.Agent_Heartbeat_FullMethodName:           {},
+	},
+	kindRenewalOnly: {
+		agentprotocol.Agent_BeginRenewal_FullMethodName:    {},
+		agentprotocol.Agent_CompleteRenewal_FullMethodName: {},
 	},
 }
 
@@ -84,19 +92,14 @@ const (
 	rejectionNotCurrent rejectionReason = "notCurrent"
 )
 
-var (
-	errCertificateRejected = errors.New("the agent's certificate isn't accepted for this machine")
-	errCertificateExpired  = errors.New("the agent's certificate has expired")
-)
+var errCertificateRejected = errors.New("the agent's certificate isn't accepted for this machine")
 
 // peerVerdict is what the hub made of the certificate an agent presented.
-// Exactly one of three things holds: it was accepted (kind says for what),
-// refused (rejection says why), or it is the machine's own certificate past
-// its expiry (expired).
+// Exactly one of two things holds: it was accepted (kind says for what), or
+// refused (rejection says why).
 type peerVerdict struct {
 	kind      connectionKind
 	rejection rejectionReason
-	expired   bool
 	// matchedRole is the role of the stored certificate that was presented,
 	// when one was.
 	matchedRole certificateRole
@@ -110,11 +113,8 @@ type peerVerdict struct {
 // failure returns the error that fails the handshake, or nil for an
 // accepted peer.
 func (verdict peerVerdict) failure() error {
-	switch {
-	case verdict.rejection != "":
+	if verdict.rejection != "" {
 		return errCertificateRejected
-	case verdict.expired:
-		return errCertificateExpired
 	}
 	return nil
 }
@@ -124,11 +124,13 @@ func (verdict peerVerdict) failure() error {
 // parameters, so it can run inside the handshake.
 //
 // A leaf that chains to the agent CA must name the machine as its only URI
-// and be, byte for byte, a certificate the hub still accepts from it. It is
-// then a normal connection, unless it has expired by now, the hub's clock:
-// that is reported as its own outcome, not a rejection. The chain is checked
-// at a time inside the leaf's own validity, so an expired certificate still
-// counts as the agent CA's.
+// and be, byte for byte, a certificate the hub still accepts from it: its
+// current one, or the pending one a renewal issued. It is then a normal
+// connection, unless it has expired by now, the hub's clock: then the
+// connection is for renewal only, however long ago that was. The chain is
+// checked at a time inside the leaf's own validity, so an expired
+// certificate still counts as the agent CA's. An expired certificate that
+// isn't one of the two stored ones is refused like any other.
 //
 // Any other leaf is a pending agent's self-signed certificate, accepted for
 // enrollment only while the machine expects one or may have had one
@@ -159,15 +161,20 @@ func classifyPeer(machine machineFacts, agentCARoots *x509.CertPool, now time.Ti
 		}
 		verdict.matchedRole = stored.role
 		verdict.isFirstPresentation = !stored.presented
-		if now.After(leaf.NotAfter) {
-			verdict.expired = true
-		} else {
-			verdict.kind = kindNormal
+		verdict.kind = kindNormal
+		if hasExpired(leaf, now) {
+			verdict.kind = kindRenewalOnly
 		}
 		return verdict
 	}
 	verdict.rejection = rejectionNotCurrent
 	return verdict
+}
+
+// hasExpired reports whether certificate is past its validity at now. It is
+// valid up to and including its last moment.
+func hasExpired(certificate *x509.Certificate, now time.Time) bool {
+	return now.After(certificate.NotAfter)
 }
 
 // machineName returns the URI that names a machine in its agent's

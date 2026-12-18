@@ -7,15 +7,24 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"elohim/internal/hub/database"
 )
 
 // certificateRole says what a stored agent certificate is to its machine.
 type certificateRole string
 
-// roleCurrent is the machine's current certificate: the only one the hub
-// accepts from its agent. Renewal adds the role of a certificate that was
-// issued and not yet presented.
-const roleCurrent certificateRole = "current"
+const (
+	// roleCurrent is the machine's current certificate: the one its agent is
+	// known, or was last told, to hold.
+	roleCurrent certificateRole = "current"
+	// rolePending is a certificate a renewal issued that the agent hasn't
+	// presented yet. Until it does the hub accepts both: the certificate may
+	// not have arrived. The first handshake that presents it promotes it to
+	// current (promotePending), and the one it replaces is no longer
+	// accepted.
+	rolePending certificateRole = "pending"
+)
 
 // storedCertificate is a certificate the hub issued to a machine and still
 // accepts from it.
@@ -36,8 +45,9 @@ type machineFacts struct {
 	// address is the registered hostname or IP, in stored form.
 	address string
 	port    int
-	// certificates are the certificates accepted from the agent; empty
-	// until the machine is enrolled.
+	// certificates are the certificates accepted from the agent: its current
+	// one and, after a renewal, the pending one. Empty until the machine is
+	// enrolled.
 	certificates   []storedCertificate
 	tokenExpiresAt time.Time
 	// tokenSpent says the token was used, or ended by a refused enrollment
@@ -155,10 +165,16 @@ func loadMachine(ctx context.Context, mainDatabase *sql.DB, machineID string) (m
 	return machine, true, nil
 }
 
+// rowSource is what loadCertificates reads from: elohim.db, or a
+// transaction on it.
+type rowSource interface {
+	QueryContext(ctx context.Context, query string, arguments ...any) (*sql.Rows, error)
+}
+
 // loadCertificates reads the certificates the hub accepts from a machine's
 // agent.
-func loadCertificates(ctx context.Context, mainDatabase *sql.DB, machineID string) (_ []storedCertificate, loadError error) {
-	rows, queryError := mainDatabase.QueryContext(ctx,
+func loadCertificates(ctx context.Context, source rowSource, machineID string) (_ []storedCertificate, loadError error) {
+	rows, queryError := source.QueryContext(ctx,
 		"SELECT role, certificate, first_presented_at FROM agent_certificates WHERE machine_id = ?", machineID)
 	if queryError != nil {
 		return nil, fmt.Errorf("reading the certificates of machine %s: %w", machineID, queryError)
@@ -198,6 +214,41 @@ func markPresented(ctx context.Context, mainDatabase *sql.DB, machineID string, 
 		now.UnixMilli(), machineID, string(presented.role), presented.certificate.Raw)
 	if updateError != nil {
 		return fmt.Errorf("recording that machine %s presented its certificate: %w", machineID, updateError)
+	}
+	return nil
+}
+
+// promotePending makes the machine's pending certificate, this exact one,
+// its current certificate, first presented at now, and deletes the one it
+// replaces, in one transaction: nothing ever sees the machine without a
+// current certificate. Call it when the agent has completed a handshake with
+// the pending certificate. From then on the replaced certificate is refused
+// like any other that isn't current.
+func promotePending(ctx context.Context, mainDatabase *sql.DB, machineID string, pendingCertificate *x509.Certificate, now time.Time) error {
+	promoteError := database.InTransaction(ctx, mainDatabase, func(transaction *sql.Tx) error {
+		_, deleteError := transaction.ExecContext(ctx,
+			"DELETE FROM agent_certificates WHERE machine_id = ? AND role = ?", machineID, string(roleCurrent))
+		if deleteError != nil {
+			return fmt.Errorf("deleting the replaced certificate: %w", deleteError)
+		}
+		promotion, updateError := transaction.ExecContext(ctx, `
+			UPDATE agent_certificates SET role = ?, first_presented_at = ?
+			WHERE machine_id = ? AND role = ? AND certificate = ?`,
+			string(roleCurrent), now.UnixMilli(), machineID, string(rolePending), pendingCertificate.Raw)
+		if updateError != nil {
+			return fmt.Errorf("making the pending certificate current: %w", updateError)
+		}
+		promotedRows, countError := promotion.RowsAffected()
+		if countError != nil {
+			return fmt.Errorf("making the pending certificate current: %w", countError)
+		}
+		if promotedRows != 1 {
+			return errors.New("making the pending certificate current: it is no longer the machine's pending certificate")
+		}
+		return nil
+	})
+	if promoteError != nil {
+		return fmt.Errorf("promoting the pending certificate of machine %s: %w", machineID, promoteError)
 	}
 	return nil
 }

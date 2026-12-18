@@ -460,14 +460,16 @@ func TestEnrollingWithAReissuedTokenReplacesTheCertificate(test *testing.T) {
 		},
 		"certificate expired": {
 			arrange: func(test *testing.T, hub *testHub, enrolled enrolledAgent) {
-				enrolled.agent.stop()
+				// An agent that holds the certificate and can't renew it: its
+				// BeginRenewal answers Unimplemented.
+				fake := hub.takeOver(test, enrolled)
 				hub.clock.advance(31 * 24 * time.Hour)
 				listener, _ := listenOn(test, enrolled.port)
-				expired := serveAgent(test, enrolled.agent.stateDirectory, listener)
+				stopFake := serveFakeAgent(test, fake, listener)
 				hub.eventually(test, "the agent's certificate is found expired", func() bool {
 					return hub.dialer.Connection(enrolled.machineID) == machines.ConnectionCertificateExpired
 				})
-				enrolled.agent.stop = expired.stop
+				enrolled.agent.stop = stopFake
 			},
 			wantState: machines.StateCertificateExpired,
 		},
@@ -523,11 +525,14 @@ func TestEnrollingWithAReissuedTokenReplacesTheCertificate(test *testing.T) {
 			}
 			relistener, _ := listenOn(test, enrolled.port)
 			serveAgent(test, oldDirectory, relistener)
-			hub.eventually(test, "the replaced certificate is rejected", func() bool {
-				return hub.dialer.Connection(enrolled.machineID) == machines.ConnectionCertificateRejected
+			// The audit entry is written after the connection status is set.
+			hub.eventually(test, "the replaced certificate is rejected, and that is audited", func() bool {
+				rejections := hub.auditRecords(test, "machine.certificate_rejected")
+				return hub.dialer.Connection(enrolled.machineID) == machines.ConnectionCertificateRejected &&
+					len(rejections) > 0 && rejections[len(rejections)-1].Details["fingerprint"] == oldRow.fingerprint
 			})
 			rejections := hub.auditRecords(test, "machine.certificate_rejected")
-			if last := rejections[len(rejections)-1]; last.Details["reason"] != "notCurrent" || last.Details["fingerprint"] != oldRow.fingerprint {
+			if last := rejections[len(rejections)-1]; last.Details["reason"] != "notCurrent" {
 				test.Errorf("last rejection %+v, want the replaced certificate refused as not current", last.Details)
 			}
 		})

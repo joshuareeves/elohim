@@ -51,7 +51,9 @@ type Config struct {
 // dials every machine that should be dialed, enrolls an agent that presents
 // its machine's token, and accepts from an enrolled agent only its machine's
 // current certificate. On such a connection it stores the agent's report of
-// itself and sends heartbeats, which decide whether the machine is up. Make
+// itself and sends heartbeats, which decide whether the machine is up, and
+// has the agent renew its certificate at two-thirds of its lifetime; once
+// the certificate has expired, a connection is used only to renew it. Make
 // one with NewDialer, queue the registered machines with WakeAll, and call
 // Run once.
 //
@@ -76,6 +78,14 @@ type Dialer struct {
 	// heartbeatTimeout is how long each heartbeat may take: the constant of
 	// that name, which tests shorten.
 	heartbeatTimeout time.Duration
+	// renewalCallTimeout is how long each of the two renewal RPCs may take:
+	// the constant of that name, which tests shorten.
+	renewalCallTimeout time.Duration
+	// startCertificateWait starts the wait until a held connection next has
+	// to act on its agent's certificate, to renew it or to close at its
+	// expiry: time.NewTimer, which tests replace to end each wait
+	// themselves. When a wait ends the hub's clock decides what is due.
+	startCertificateWait func(delay time.Duration) *time.Timer
 
 	// wakeSignal tells Run that pendingWakes isn't empty. It holds one
 	// signal at most, so sending never blocks.
@@ -104,9 +114,11 @@ func NewDialer(config Config) (*Dialer, error) {
 		hubCertificate: hubCertificate, now: config.Now, lookupIP: config.LookupIP, logger: config.Logger,
 		startWait:       time.NewTimer,
 		startHeartbeats: startTicker, heartbeatTimeout: heartbeatTimeout,
-		wakeSignal:   make(chan struct{}, 1),
-		pendingWakes: map[string]struct{}{},
-		connections:  map[string]machines.ConnectionStatus{},
+		renewalCallTimeout:   renewalCallTimeout,
+		startCertificateWait: time.NewTimer,
+		wakeSignal:           make(chan struct{}, 1),
+		pendingWakes:         map[string]struct{}{},
+		connections:          map[string]machines.ConnectionStatus{},
 	}, nil
 }
 
@@ -231,8 +243,10 @@ func (dialer *Dialer) Run(ctx context.Context) {
 //
 // After a failed attempt it waits, from one second doubling to a minute,
 // with jitter; a wake-up ends the wait and starts the backoff over. After
-// an enrollment, delivered or not, it redials at once and leaves the backoff
-// as it was. The backoff starts over only after a connection that stayed up
+// an enrollment or a renewal, delivered or not, and after closing a
+// connection whose certificate expired, it redials at once; the backoff is
+// then left as it was, unless the connection it closed had stayed up. The
+// backoff starts over only after a connection that stayed up
 // for at least a heartbeat interval after its first answered heartbeat: one
 // that completed its handshake and answered none, or answered and dropped
 // sooner, is a failed attempt like any other.
@@ -257,7 +271,10 @@ func (dialer *Dialer) dialMachine(ctx context.Context, machineID string, wake <-
 			result = dialer.attempt(ctx, machine, &memory)
 		}
 		switch result {
-		case attemptEnrolled, attemptUndelivered:
+		case attemptEnrolled, attemptUndelivered, attemptRenewed, attemptCertificateExpired:
+			continue
+		case attemptRenewedAfterStayingUp, attemptCertificateExpiredAfterStayingUp:
+			backoff = initialBackoff
 			continue
 		case attemptDisconnected:
 			backoff = initialBackoff

@@ -31,7 +31,9 @@ type attemptResult int
 
 const (
 	// attemptFailed: the agent wasn't reached, its certificate wasn't
-	// accepted, an enrollment didn't complete, or its connection ended
+	// accepted, an enrollment didn't complete, a renewed certificate
+	// couldn't be made the current one, a renewal-only connection sent no
+	// certificate or dropped while waiting to renew, or its connection ended
 	// before it had stayed up for a heartbeat interval. The next attempt
 	// waits longer.
 	attemptFailed attemptResult = iota
@@ -45,6 +47,21 @@ const (
 	// least a heartbeat interval after its first answered heartbeat. The
 	// backoff starts over.
 	attemptDisconnected
+	// attemptRenewed: a renewed certificate was sent to the agent, whether
+	// or not it arrived. The hub redials at once, so the agent presents the
+	// certificate it now holds.
+	attemptRenewed
+	// attemptCertificateExpired: the certificate of a held connection
+	// reached its expiry and the hub closed the connection. It redials at
+	// once, and that connection is for renewal only.
+	attemptCertificateExpired
+	// attemptRenewedAfterStayingUp and
+	// attemptCertificateExpiredAfterStayingUp are the two above for a
+	// connection that had stayed up for at least a heartbeat interval after
+	// its first answered heartbeat: the hub redials at once all the same,
+	// and the backoff starts over, as after attemptDisconnected.
+	attemptRenewedAfterStayingUp
+	attemptCertificateExpiredAfterStayingUp
 )
 
 var errConnectionSpent = errors.New("this attempt's one connection was already made")
@@ -60,6 +77,9 @@ type machineMemory struct {
 	// supersededLogged says the log already has that the agent still holds
 	// the token before the newest.
 	supersededLogged bool
+	// renewal is what is remembered about renewing the machine's
+	// certificate.
+	renewal renewalMemory
 }
 
 // auditedRejection identifies a rejected certificate for deduplication: one
@@ -196,9 +216,9 @@ func (attempt *connectionAttempt) newConnection() (*grpc.ClientConn, error) {
 }
 
 // attempt makes one connection to a machine's agent and uses it for what
-// the agent's certificate allows: an enrollment, or a normal connection
-// that is kept, with heartbeats, until it ends. It returns when the
-// connection is closed.
+// the agent's certificate allows: an enrollment, a normal connection that is
+// kept, with heartbeats, until it ends, or, after the certificate's expiry,
+// a renewal and nothing else. It returns when the connection is closed.
 //
 // memory is what the machine's goroutine remembers between attempts, which
 // attempt updates.
@@ -228,9 +248,21 @@ func (dialer *Dialer) attempt(ctx context.Context, machine machineFacts, memory 
 	case kindEnrollment:
 		dialer.setConnection(machine.id, machines.ConnectionNone)
 		return dialer.enroll(ctx, agentprotocol.NewAgentClient(connection), machine, verdict.certificate, memory)
-	case kindNormal:
+	case kindNormal, kindRenewalOnly:
 		memory.supersededLogged = false
-		if verdict.isFirstPresentation {
+		switch {
+		case verdict.matchedRole == rolePending:
+			// The renewed certificate arrived. Unless it becomes the current
+			// one the connection isn't used: the next attempt promotes it.
+			if promoteError := promotePending(ctx, dialer.mainDatabase, machine.id, verdict.certificate, dialer.now()); promoteError != nil {
+				logger.Error("making the renewed certificate the machine's current one failed", "error", promoteError)
+				dialer.setConnection(machine.id, machines.ConnectionNone)
+				return attemptFailed
+			}
+			memory.renewal = renewalMemory{}
+			logger.Info("the agent presented its renewed certificate: it is now the machine's current one",
+				"serial", serialText(verdict.certificate))
+		case verdict.isFirstPresentation:
 			// The agent holds the certificate: the machine is enrolled from
 			// here on. Unless that is recorded the machine isn't listed as
 			// enrolled, so the connection isn't kept as if it were.
@@ -241,12 +273,14 @@ func (dialer *Dialer) attempt(ctx context.Context, machine machineFacts, memory 
 				return attemptFailed
 			}
 		}
+		if verdict.kind == kindRenewalOnly {
+			dialer.setConnection(machine.id, machines.ConnectionCertificateExpired)
+			logger.Info("connected to the agent only to renew: its certificate has expired")
+			return dialer.renewExpired(ctx, connection, machine, verdict.certificate, &memory.renewal, logger)
+		}
 		dialer.setConnection(machine.id, machines.ConnectionEstablished)
 		logger.Info("connected to the agent")
-		if stayedUp := dialer.keepConnection(ctx, connection, machine.id, logger); !stayedUp {
-			return attemptFailed
-		}
-		return attemptDisconnected
+		return dialer.keepConnection(ctx, connection, machine, verdict.certificate, &memory.renewal, logger)
 	case kindUnverified:
 	}
 	return attemptFailed
@@ -283,8 +317,7 @@ func waitUntilReady(ctx context.Context, connection *grpc.ClientConn) bool {
 }
 
 // holdConnection returns when an established connection is no longer ready,
-// or ctx is cancelled. keepConnection watches with it for a connection that
-// dropped between two heartbeats.
+// or ctx is cancelled.
 func holdConnection(ctx context.Context, connection *grpc.ClientConn) {
 	for connection.GetState() == connectivity.Ready {
 		if !connection.WaitForStateChange(ctx, connectivity.Ready) {
@@ -293,11 +326,29 @@ func holdConnection(ctx context.Context, connection *grpc.ClientConn) {
 	}
 }
 
+// watchConnection watches an established connection for whoever uses it
+// between two calls: connectionEndSignal is closed when the connection
+// leaves ready, ctx is cancelled or stopWatching is called. Call
+// stopWatching when done with the connection: it ends the watching
+// goroutine and waits for it.
+func watchConnection(ctx context.Context, connection *grpc.ClientConn) (connectionEndSignal <-chan struct{}, stopWatching func()) {
+	watchContext, cancelWatch := context.WithCancel(ctx)
+	endSignal := make(chan struct{})
+	var watcher sync.WaitGroup
+	watcher.Go(func() {
+		holdConnection(watchContext, connection)
+		close(endSignal)
+	})
+	return endSignal, func() {
+		cancelWatch()
+		watcher.Wait()
+	}
+}
+
 // recordFailure records why an attempt made no usable connection. A refused
 // certificate shows the machine as certificate rejected and is audited,
-// once per certificate and reason; the machine's own expired certificate
-// shows it as certificate expired, unaudited; anything else is an agent that
-// wasn't reached.
+// once per certificate and reason; anything else is an agent that wasn't
+// reached.
 func (dialer *Dialer) recordFailure(ctx context.Context, machine machineFacts, verdict peerVerdict, lastRejection *auditedRejection) {
 	logger := dialer.logger.With("machine", machine.id)
 	switch {
@@ -326,9 +377,6 @@ func (dialer *Dialer) recordFailure(ctx context.Context, machine machineFacts, v
 		}
 		*lastRejection = rejection
 		logger.Warn("the agent's certificate was rejected", "reason", string(rejection.reason), "fingerprint", rejection.fingerprint)
-	case verdict.expired:
-		dialer.setConnection(machine.id, machines.ConnectionCertificateExpired)
-		logger.Debug("the agent presented its certificate after it expired")
 	default:
 		dialer.setConnection(machine.id, machines.ConnectionNone)
 		logger.Debug("the agent wasn't reached")

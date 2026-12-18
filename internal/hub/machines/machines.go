@@ -88,7 +88,8 @@ const (
 	// the hub doesn't accept for this machine.
 	ConnectionCertificateRejected ConnectionStatus = "certificateRejected"
 	// ConnectionCertificateExpired means the agent presented the machine's
-	// current certificate after it had expired.
+	// current certificate after it had expired: the hub connected only to
+	// renew it.
 	ConnectionCertificateExpired ConnectionStatus = "certificateExpired"
 )
 
