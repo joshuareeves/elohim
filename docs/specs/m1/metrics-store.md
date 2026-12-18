@@ -81,6 +81,9 @@ Core host metrics on the hub side: strict ingest limits, `MetricsStore` on SQLit
   - **Retention goes before whole buckets:** nothing older than the tier's retention is returned, so the first bucket can be partial.
   - **"Short enough" (nothing merged)** means that the range touches at most `points` of the 15-second buckets.
   - **A request the browser gave up on isn't an error:** charts cancel requests whenever the range changes, so the hub doesn't log those as failed operations.
+  - **A query gets 10 seconds,** waiting included, and at most 8 run at once. An agent that sends a sample a second in 500 series of one metric could otherwise make each view of it read for many seconds or minutes. Past the deadline the hub answers 503 with a reason and logs a warning. 500 honest series at 7 days took 3.9 s from the disk.
+  - **The latest query refuses** unknown and repeated parameters too, like the history query.
+  - **The UI refuses a label name outside the shared pattern** before sending: openapi-fetch encodes a filter's value but not its name.
   - **What the benchmark showed** ([benchmark](../../research/metrics-store-benchmark/README.md)): every view of one metric with 16 series takes at most 313 ms, also from the disk. A single query passes 500 ms from about 26 series at 7 days, and so do all 80 series of a machine asked one after the other. Nothing was built against that: a chart asks for one or a few metrics, at once.
   - **After a hub outage of a day the whole fleet takes about 37 minutes to catch up**, since the store has one writer, at about 4,100 samples/s. AC 6's "few minutes" is for one machine. Checkpointing less often would save about a third; not built, since a live batch waits only for the other machines' turns, some 0.4 s (20 batches of 19.5 ms; calculated, not measured).
 
