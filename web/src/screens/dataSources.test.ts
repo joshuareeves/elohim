@@ -73,14 +73,21 @@ describe("hub data sources", () => {
   it("turns a problem answer into a reason a person can read", async () => {
     const sources = sourcesAnswering(() =>
       json(
-        { type: "about:blank", title: "Not Found", status: 404, detail: "No screen nope." },
+        { type: "about:blank", title: "Not Found", status: 404, detail: "No screen has this ID." },
         404,
         "application/problem+json",
       ),
     );
     const failure = sources.fetchScreen("nope", signal);
-    await expect(failure).rejects.toBeInstanceOf(PanelLoadError);
-    await expect(failure).rejects.toThrow("The hub answered 404 Not Found: No screen nope.");
+    await expect(failure).rejects.toThrow(
+      new PanelLoadError("The hub answered 404 Not Found: No screen has this ID."),
+    );
+    expect(failureReason(404, { title: "Not Found", status: 404, detail: "No period" })).toBe(
+      "The hub answered 404 Not Found: No period.",
+    );
+    expect(failureReason(404, { title: "Not Found", status: 404 })).toBe(
+      "The hub answered 404 Not Found.",
+    );
     expect(failureReason(502, "Bad gateway")).toBe("The hub answered with status 502.");
   });
 
@@ -91,22 +98,8 @@ describe("hub data sources", () => {
     );
   });
 
-  it("says metrics and capabilities aren't served yet, without calling the hub", async () => {
+  it("says capabilities aren't served yet, without calling the hub", async () => {
     const sources = sourcesAnswering(() => json({}));
-    await expect(
-      sources.fetchMetrics(
-        {
-          panelId: "p",
-          machineId: "m",
-          series: ["core.cpu_usage_ratio"],
-          labels: {},
-          from: 0,
-          to: 1,
-          points: 300,
-        },
-        signal,
-      ),
-    ).rejects.toThrow("The hub doesn't serve metrics history yet.");
     await expect(
       sources.runCapability({
         panelId: "p",
@@ -117,6 +110,103 @@ describe("hub data sources", () => {
       }),
     ).rejects.toThrow("The hub can't run module capabilities yet.");
     expect(Requests).toHaveLength(0);
+  });
+});
+
+// m1/metrics-store AC-11: the UI's client for the metrics history.
+describe("hub metrics history", () => {
+  const query = {
+    panelId: "network",
+    machineId: "m2",
+    series: ["core.network_receive_bytes_per_second", "core.network_transmit_bytes_per_second"],
+    labels: { interface: "enp3s0" },
+    from: 1_000,
+    to: 2_000,
+    points: 300,
+  };
+
+  function answerFor(name: string) {
+    const labels = { interface: "enp3s0" };
+    return {
+      pointIntervalMilliseconds: 15_000,
+      series: [{ name, labels, points: [[1_500, 2, 1, 3]] }],
+    };
+  }
+
+  it("asks for each name and gives their series in the order asked for", async () => {
+    const sources = sourcesAnswering(async (request) => {
+      const name = new URL(request.url).searchParams.get("name") ?? "";
+      // The first is answered last.
+      if (name === query.series[0]) await new Promise((resolve) => setTimeout(resolve, 10));
+      return json(answerFor(name));
+    });
+    const answer = await sources.fetchMetrics(query, signal);
+
+    expect(checkedMetricsSeries(answer)).toEqual([
+      ...answerFor("core.network_receive_bytes_per_second").series,
+      ...answerFor("core.network_transmit_bytes_per_second").series,
+    ]);
+    const sentQueries: Record<string, string>[] = [];
+    for (const request of Requests) {
+      const url = new URL(request.url);
+      expect(url.pathname).toBe("/api/v1/machines/m2/metrics");
+      sentQueries.push(Object.fromEntries(url.searchParams));
+    }
+    const range = { from: "1000", to: "2000", points: "300", "label[interface]": "enp3s0" };
+    expect(sentQueries).toEqual([
+      { name: "core.network_receive_bytes_per_second", ...range },
+      { name: "core.network_transmit_bytes_per_second", ...range },
+    ]);
+  });
+
+  // A binding's labels are parsed JSON, so __proto__ is a property of its own.
+  it.each([
+    ["{}", []],
+    ['{"from": "a=b&c", "__proto__": "ü + [x] 100%"}', ["a=b&c", "ü + [x] 100%"]],
+  ])("sends the label filters %s", async (labels, wantValues) => {
+    const sources = sourcesAnswering(() => json(answerFor("x")));
+    const filteredQuery = { ...query, labels: JSON.parse(labels) as Record<string, string> };
+    await sources.fetchMetrics({ ...filteredQuery, series: ["core.load_average"] }, signal);
+
+    const values: string[] = [];
+    for (const [name, value] of new URL(Requests[0]?.url ?? "").searchParams)
+      if (name.startsWith("label[")) values.push(value);
+
+    expect(values).toEqual(wantValues);
+  });
+
+  it.each(["a]=1&points=1&label[b", "a&b", "a=b", "a]", "", "Mount", "a".repeat(65)])(
+    "refuses the label name %j without calling the hub",
+    async (name) => {
+      const sources = sourcesAnswering(() => json(answerFor("x")));
+      await expect(
+        sources.fetchMetrics({ ...query, labels: { mount: "/var", [name]: "1" } }, signal),
+      ).rejects.toThrow(new PanelLoadError("This panel asks for a label name the hub can't have."));
+      expect(Requests).toHaveLength(0);
+    },
+  );
+
+  it("gives no series when the hub has none", async () => {
+    const sources = sourcesAnswering(() => json({ pointIntervalMilliseconds: 15_000, series: [] }));
+    await expect(sources.fetchMetrics(query, signal)).resolves.toEqual([]);
+  });
+
+  it("gives the reason when one of the requests fails", async () => {
+    const sources = sourcesAnswering((request) =>
+      request.url.includes("transmit")
+        ? json({ title: "Not Found", status: 404, detail: "No machine has this ID." }, 404)
+        : json(answerFor("x")),
+    );
+    await expect(sources.fetchMetrics(query, signal)).rejects.toThrow(
+      new PanelLoadError("The hub answered 404 Not Found: No machine has this ID."),
+    );
+  });
+
+  it.each([[{}], [{ series: "x" }], [[]]])("can't read an answer of %j", async (body) => {
+    const sources = sourcesAnswering(() => json(body));
+    await expect(sources.fetchMetrics(query, signal)).rejects.toThrow(
+      new PanelLoadError("The hub sent metrics in a shape the UI can't read."),
+    );
   });
 });
 
@@ -141,7 +231,7 @@ describe("checkedMetricsSeries", () => {
     ["a point holding text", [{ ...good, points: [[0, "1", 2, 3]] }]],
     ["labels that aren't text", [{ ...good, labels: { cpu: 1 } }]],
     ["labels that are a list", [{ ...good, labels: ["cpu"] }]],
-    ["too many series", Array.from({ length: 257 }, () => good)],
+    ["too many series", Array.from({ length: 501 }, () => good)],
     ["too many points", [{ ...good, points: Array.from({ length: 10_001 }, () => [0, 1, 1, 1]) }]],
   ])("rejects %s with a reason", (_, answer) => {
     expect(() => checkedMetricsSeries(answer)).toThrow(

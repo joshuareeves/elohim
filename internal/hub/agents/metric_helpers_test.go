@@ -43,8 +43,9 @@ type metricsWrite struct {
 }
 
 // fakeMetricsStore is a MetricsStore that remembers what it was given. Set
-// its fields before it is used.
+// its fields before it is used. Only Write works: the dialer reads nothing.
 type fakeMetricsStore struct {
+	history.MetricsStore
 	// beforeWrite, when it isn't nil, runs first in every Write, which fails
 	// with its error and then stores nothing.
 	beforeWrite func(ctx context.Context) error

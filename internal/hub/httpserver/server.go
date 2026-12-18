@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"elohim/internal/hub/demo"
+	"elohim/internal/hub/history"
 	"elohim/internal/hub/hubrelease"
 	"elohim/internal/hub/live"
 	"elohim/internal/hub/machines"
@@ -32,8 +33,8 @@ const (
 // is the demo's fake live source, which GET /api/v1/demo serves (only with
 // ELOHIM_DEMO). machineRegistry backs the machine operations, which hand out
 // hubPin, the hub identity's pin, with each enrollment token. settingsStore
-// backs the settings operations, and releaseFetcher reports the release
-// status. boundAddress is the
+// backs the settings operations, metricsStore the metric operations, and
+// releaseFetcher reports the release status. boundAddress is the
 // listener's address: on loopback, requests must name it (or localhost) as
 // their Host, which blocks DNS rebinding.
 //
@@ -46,10 +47,11 @@ const (
 // deadline readTimeout leaves on it.
 func New(
 	logger *slog.Logger, uiFiles fs.FS, boundAddress net.Addr, liveChannel *live.Channel, demoSource *demo.Source,
-	machineRegistry *machines.Registry, hubPin string, settingsStore *settings.Store, releaseFetcher *hubrelease.Fetcher,
+	machineRegistry *machines.Registry, hubPin string, settingsStore *settings.Store, metricsStore history.MetricsStore,
+	releaseFetcher *hubrelease.Fetcher,
 ) *http.Server {
 	api := operations{
-		demo: demoSource, machines: machineRegistry, hubPin: hubPin, settings: settingsStore, release: releaseFetcher,
+		demo: demoSource, machines: machineRegistry, hubPin: hubPin, settings: settingsStore, metrics: metricsStore, release: releaseFetcher,
 	}
 	return &http.Server{
 		Handler:           newHandler(logger, api, uiFiles, boundAddress, liveChannel),
@@ -66,7 +68,7 @@ func newHandler(logger *slog.Logger, api StrictServerInterface, uiFiles fs.FS, b
 	errorHandlers := problemErrorHandlers{logger: logger}
 	apiRoutes := http.NewServeMux()
 	HandlerWithOptions(
-		NewStrictHandlerWithOptions(api, nil, StrictHTTPServerOptions{
+		NewStrictHandlerWithOptions(api, []StrictMiddlewareFunc{refuseUnclearQueries}, StrictHTTPServerOptions{
 			RequestErrorHandlerFunc:  errorHandlers.respondToRequestError,
 			ResponseErrorHandlerFunc: errorHandlers.respondToServerError,
 		}),

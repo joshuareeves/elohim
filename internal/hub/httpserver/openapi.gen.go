@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -282,6 +283,22 @@ type FieldError struct {
 	Pointer string `json:"pointer"`
 }
 
+// LatestMetricSample defines model for LatestMetricSample.
+type LatestMetricSample struct {
+	// Labels A series' labels. Agent data, so untrusted: render it as text only.
+	Labels    MetricLabels `json:"labels"`
+	MachineId string       `json:"machineId"`
+
+	// Time When the agent took the sample, in Unix milliseconds, by its own clock.
+	Time  int64   `json:"time"`
+	Value float64 `json:"value"`
+}
+
+// LatestMetrics defines model for LatestMetrics.
+type LatestMetrics struct {
+	Samples []LatestMetricSample `json:"samples"`
+}
+
 // Machine defines model for Machine.
 type Machine struct {
 	Address string `json:"address"`
@@ -328,8 +345,32 @@ type MachineState string
 // MetricDropReason Why a single metric sample was dropped. tooOld: more than 24 hours older than the hub's clock, as some are after a long outage. tooFarAhead: more than 60 seconds ahead of it. overSeriesLimit: of a new series on a machine that already has 500. repeated: stored before, which is normal after a reconnect or a certificate renewal. tooFrequent: a second one of its series in the same second.
 type MetricDropReason string
 
+// MetricHistory defines model for MetricHistory.
+type MetricHistory struct {
+	// PointIntervalMilliseconds How far apart the points of a series normally are: the length of the buckets samples were merged into, or 15,000 for samples that weren't. A bucket without samples has no point, so a longer distance means that data is missing.
+	PointIntervalMilliseconds int64 `json:"pointIntervalMilliseconds"`
+
+	// Series The matching series that have a point in the range, ordered by their labels.
+	Series []MetricSeries `json:"series"`
+}
+
+// MetricLabels A series' labels. Agent data, so untrusted: render it as text only.
+type MetricLabels map[string]string
+
 // MetricRejectionReason Why a batch of metric samples was rejected whole. An agent that works never sends such a batch. emptyBatch: it held no samples. tooManySamples: it held more than 2,000. The others name the limit that the first sample at fault broke.
 type MetricRejectionReason string
+
+// MetricSeries defines model for MetricSeries.
+type MetricSeries struct {
+	// Labels A series' labels. Agent data, so untrusted: render it as text only.
+	Labels MetricLabels `json:"labels"`
+
+	// Name The metric's name, as asked for.
+	Name string `json:"name"`
+
+	// Points [time (Unix milliseconds), average, minimum, maximum], oldest first. The time is the start of the point's bucket, so the first can lie before from; the buckets at either end count whole. A sample that wasn't merged has its own time, and its value as all three.
+	Points [][]float64 `json:"points"`
+}
 
 // Problem RFC 9457 problem details. With type "about:blank", title is the HTTP status text. Detail never contains internal error text.
 type Problem struct {
@@ -427,6 +468,33 @@ type Version struct {
 	Version string `json:"version"`
 }
 
+// MetricName defines model for MetricName.
+type MetricName = string
+
+// GetMachineMetricsParams defines parameters for GetMachineMetrics.
+type GetMachineMetricsParams struct {
+	// Name The metric, as namespace.name, such as core.cpu_usage_ratio.
+	Name MetricName `form:"name" json:"name"`
+
+	// Label Exact label filters, each written as label[<name>]=<value>, such as label[mount]=/var. Only series with all of these labels are returned.
+	Label *map[string]string `json:"label,omitempty"`
+
+	// From The start of the range, in Unix milliseconds. Must be before to.
+	From int64 `form:"from" json:"from"`
+
+	// To The end of the range, in Unix milliseconds, excluded. It may lie in the future.
+	To int64 `form:"to" json:"to"`
+
+	// Points The most points a series may have in the answer.
+	Points *int `form:"points,omitempty" json:"points,omitempty"`
+}
+
+// GetLatestMetricsParams defines parameters for GetLatestMetrics.
+type GetLatestMetricsParams struct {
+	// Name The metric, as namespace.name, such as core.cpu_usage_ratio.
+	Name MetricName `form:"name" json:"name"`
+}
+
 // RegisterMachineJSONRequestBody defines body for RegisterMachine for application/json ContentType.
 type RegisterMachineJSONRequestBody = MachineRegistration
 
@@ -444,9 +512,15 @@ type ServerInterface interface {
 	// RegisterMachine Register a machine and create its one-time enrollment token.
 	// (POST /api/v1/machines)
 	RegisterMachine(w http.ResponseWriter, r *http.Request)
+	// GetMachineMetrics One metric's history on a machine, downsampled for a chart.
+	// (GET /api/v1/machines/{id}/metrics)
+	GetMachineMetrics(w http.ResponseWriter, r *http.Request, id string, params GetMachineMetricsParams)
 	// IssueMachineToken Issue a new enrollment token for a machine, replacing its old one.
 	// (POST /api/v1/machines/{id}/token)
 	IssueMachineToken(w http.ResponseWriter, r *http.Request, id string)
+	// GetLatestMetrics The newest sample of a metric, for every machine and series.
+	// (GET /api/v1/metrics/latest)
+	GetLatestMetrics(w http.ResponseWriter, r *http.Request, params GetLatestMetricsParams)
 	// GetRelease The hub's release, and whether it has a verified manifest for it.
 	// (GET /api/v1/release)
 	GetRelease(w http.ResponseWriter, r *http.Request)
@@ -515,6 +589,100 @@ func (siw *ServerInterfaceWrapper) RegisterMachine(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// GetMachineMetrics operation middleware
+func (siw *ServerInterfaceWrapper) GetMachineMetrics(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetMachineMetricsParams
+
+	// ------------- Required query parameter "name" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "name", r.URL.Query(), &params.Name, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "name"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "label" -------------
+
+	err = runtime.BindQueryParameterWithOptions("deepObject", true, false, "label", r.URL.Query(), &params.Label, runtime.BindQueryParameterOptions{Type: "object", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "label"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "label", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "points" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "points", r.URL.Query(), &params.Points, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "points"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "points", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMachineMetrics(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // IssueMachineToken operation middleware
 func (siw *ServerInterfaceWrapper) IssueMachineToken(w http.ResponseWriter, r *http.Request) {
 
@@ -532,6 +700,39 @@ func (siw *ServerInterfaceWrapper) IssueMachineToken(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.IssueMachineToken(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetLatestMetrics operation middleware
+func (siw *ServerInterfaceWrapper) GetLatestMetrics(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetLatestMetricsParams
+
+	// ------------- Required query parameter "name" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "name", r.URL.Query(), &params.Name, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "name"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetLatestMetrics(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -748,6 +949,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/machines", wrapper.ListMachines)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/machines", wrapper.RegisterMachine)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/machines/{id}/token", wrapper.IssueMachineToken)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/machines/{id}/metrics", wrapper.GetMachineMetrics)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/metrics/latest", wrapper.GetLatestMetrics)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/settings", wrapper.GetSettings)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/settings", wrapper.UpdateSettings)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/release", wrapper.GetRelease)
@@ -937,6 +1140,90 @@ func (response RegisterMachinedefaultApplicationProblemPlusJSONResponse) VisitRe
 	return err
 }
 
+type GetMachineMetricsRequestObject struct {
+	Id     string `json:"id"`
+	Params GetMachineMetricsParams
+}
+
+type GetMachineMetricsResponseObject interface {
+	VisitGetMachineMetricsResponse(w http.ResponseWriter) error
+}
+
+type GetMachineMetrics200JSONResponse MetricHistory
+
+func (response GetMachineMetrics200JSONResponse) VisitGetMachineMetricsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMachineMetrics400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response GetMachineMetrics400ApplicationProblemPlusJSONResponse) VisitGetMachineMetricsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMachineMetrics404ApplicationProblemPlusJSONResponse Problem
+
+func (response GetMachineMetrics404ApplicationProblemPlusJSONResponse) VisitGetMachineMetricsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMachineMetrics503ApplicationProblemPlusJSONResponse Problem
+
+func (response GetMachineMetrics503ApplicationProblemPlusJSONResponse) VisitGetMachineMetricsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMachineMetricsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetMachineMetricsdefaultApplicationProblemPlusJSONResponse) VisitGetMachineMetricsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type IssueMachineTokenRequestObject struct {
 	Id string `json:"id"`
 }
@@ -990,6 +1277,75 @@ type IssueMachineTokendefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response IssueMachineTokendefaultApplicationProblemPlusJSONResponse) VisitIssueMachineTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetLatestMetricsRequestObject struct {
+	Params GetLatestMetricsParams
+}
+
+type GetLatestMetricsResponseObject interface {
+	VisitGetLatestMetricsResponse(w http.ResponseWriter) error
+}
+
+type GetLatestMetrics200JSONResponse LatestMetrics
+
+func (response GetLatestMetrics200JSONResponse) VisitGetLatestMetricsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetLatestMetrics400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response GetLatestMetrics400ApplicationProblemPlusJSONResponse) VisitGetLatestMetricsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetLatestMetrics503ApplicationProblemPlusJSONResponse Problem
+
+func (response GetLatestMetrics503ApplicationProblemPlusJSONResponse) VisitGetLatestMetricsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetLatestMetricsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetLatestMetricsdefaultApplicationProblemPlusJSONResponse) VisitGetLatestMetricsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -1238,9 +1594,15 @@ type StrictServerInterface interface {
 	// RegisterMachine Register a machine and create its one-time enrollment token.
 	// (POST /api/v1/machines)
 	RegisterMachine(ctx context.Context, request RegisterMachineRequestObject) (RegisterMachineResponseObject, error)
+	// GetMachineMetrics One metric's history on a machine, downsampled for a chart.
+	// (GET /api/v1/machines/{id}/metrics)
+	GetMachineMetrics(ctx context.Context, request GetMachineMetricsRequestObject) (GetMachineMetricsResponseObject, error)
 	// IssueMachineToken Issue a new enrollment token for a machine, replacing its old one.
 	// (POST /api/v1/machines/{id}/token)
 	IssueMachineToken(ctx context.Context, request IssueMachineTokenRequestObject) (IssueMachineTokenResponseObject, error)
+	// GetLatestMetrics The newest sample of a metric, for every machine and series.
+	// (GET /api/v1/metrics/latest)
+	GetLatestMetrics(ctx context.Context, request GetLatestMetricsRequestObject) (GetLatestMetricsResponseObject, error)
 	// GetRelease The hub's release, and whether it has a verified manifest for it.
 	// (GET /api/v1/release)
 	GetRelease(ctx context.Context, request GetReleaseRequestObject) (GetReleaseResponseObject, error)
@@ -1379,6 +1741,33 @@ func (sh *strictHandler) RegisterMachine(w http.ResponseWriter, r *http.Request)
 	}
 }
 
+// GetMachineMetrics operation middleware
+func (sh *strictHandler) GetMachineMetrics(w http.ResponseWriter, r *http.Request, id string, params GetMachineMetricsParams) {
+	var request GetMachineMetricsRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetMachineMetrics(ctx, request.(GetMachineMetricsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMachineMetrics")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMachineMetricsResponseObject); ok {
+		if err := validResponse.VisitGetMachineMetricsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // IssueMachineToken operation middleware
 func (sh *strictHandler) IssueMachineToken(w http.ResponseWriter, r *http.Request, id string) {
 	var request IssueMachineTokenRequestObject
@@ -1398,6 +1787,32 @@ func (sh *strictHandler) IssueMachineToken(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(IssueMachineTokenResponseObject); ok {
 		if err := validResponse.VisitIssueMachineTokenResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetLatestMetrics operation middleware
+func (sh *strictHandler) GetLatestMetrics(w http.ResponseWriter, r *http.Request, params GetLatestMetricsParams) {
+	var request GetLatestMetricsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetLatestMetrics(ctx, request.(GetLatestMetricsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetLatestMetrics")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetLatestMetricsResponseObject); ok {
+		if err := validResponse.VisitGetLatestMetricsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

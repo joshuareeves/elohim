@@ -95,6 +95,65 @@ func TestMetricStreamOpensWhenTheMachineComesUp(test *testing.T) {
 	hub.eventually(test, "the next connection has a metric stream", func() bool { return streamCount() == 2 && openStreamCount.Load() == 1 })
 }
 
+// AC-6 (settled: the rate is kept per machine), AC-3: a new connection gives
+// an agent neither a fresh allowance nor a fresh log of its rejected batches.
+// The hub's clock stands still, so what the first connection used up stays
+// used up.
+func TestNewConnectionKeepsTheRateAndTheRejectionLog(test *testing.T) {
+	hub := startTestHub(test)
+	enrolled := hub.enrollRealAgent(test)
+	outcomes := make(chan error, 1)
+	var streamCount atomic.Int32
+	fake := hub.takeOver(test, enrolled)
+	fake.heartbeat = func(context.Context) error { return nil }
+	fake.streamMetrics = func(stream agentMetricStream) error {
+		outcome := func() error {
+			if streamCount.Add(1) == 1 {
+				// A whole second's worth, and a batch to reject.
+				if exchangeError := exchange(stream, 1, collectionAt(maximumSamplesPerSecond, hub.clock.now()), acceptedResult); exchangeError != nil {
+					return exchangeError
+				}
+				return exchange(stream, 2, nil, rejectedResult)
+			}
+			sentAt := time.Now()
+			if exchangeError := exchange(stream, 1, collectionAt(maximumSamplesPerSecond/4, hub.clock.now()), acceptedResult); exchangeError != nil {
+				return exchangeError
+			}
+			if answeredAfter := time.Since(sentAt); answeredAfter < time.Second/4 {
+				return fmt.Errorf("a quarter of a second's worth of samples was answered after %v", answeredAfter)
+			}
+			// The hub logs a batch before it handles the next one.
+			if exchangeError := exchange(stream, 2, nil, rejectedResult); exchangeError != nil {
+				return exchangeError
+			}
+			return exchange(stream, 3, nil, rejectedResult)
+		}()
+		select {
+		case outcomes <- outcome:
+		case <-stream.Context().Done():
+		}
+		return untilHubEnds(stream)
+	}
+	plainListener, _ := listenOn(test, enrolled.port)
+	listener := &droppingListener{Listener: plainListener}
+	serveFakeAgent(test, fake, listener)
+
+	for range 2 {
+		select {
+		case outcome := <-outcomes:
+			if outcome != nil {
+				test.Fatal(outcome)
+			}
+		case <-time.After(testTimeout):
+			test.Fatalf("the hub didn't answer every batch:\n%s", hub.logTail())
+		}
+		listener.dropConnections()
+	}
+	if lineCount := hub.loggedTimes(enrolled.machineID, "rejecting metric batches"); lineCount != 1 {
+		test.Errorf("%d lines say that the rejections started, want 1:\n%s", lineCount, hub.logTail())
+	}
+}
+
 // AC-2: samples belong to the machine whose certificate the connection
 // presented. Two enrolled agents send the same series, each with a label
 // naming the other's machine, and each is stored as its own.

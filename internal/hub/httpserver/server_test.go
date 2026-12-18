@@ -48,6 +48,14 @@ func (failingOperations) ListMachines(context.Context, ListMachinesRequestObject
 	return nil, errors.New(internalErrorText)
 }
 
+func (failingOperations) GetMachineMetrics(context.Context, GetMachineMetricsRequestObject) (GetMachineMetricsResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) GetLatestMetrics(context.Context, GetLatestMetricsRequestObject) (GetLatestMetricsResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
 func (failingOperations) RegisterMachine(context.Context, RegisterMachineRequestObject) (RegisterMachineResponseObject, error) {
 	return nil, errors.New(internalErrorText)
 }
@@ -85,6 +93,14 @@ func (panickingOperations) GetDemo(context.Context, GetDemoRequestObject) (GetDe
 }
 
 func (panickingOperations) ListMachines(context.Context, ListMachinesRequestObject) (ListMachinesResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) GetMachineMetrics(context.Context, GetMachineMetricsRequestObject) (GetMachineMetricsResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) GetLatestMetrics(context.Context, GetLatestMetricsRequestObject) (GetLatestMetricsResponseObject, error) {
 	panic(internalErrorText)
 }
 
@@ -355,7 +371,7 @@ func TestUndeclaredOversizedBodiesFailWhenRead(test *testing.T) {
 
 // AC-12: the server sets read-header, read and idle timeouts.
 func TestNewSetsReadAndIdleTimeouts(test *testing.T) {
-	server := New(slog.New(slog.DiscardHandler), fixtureUI, fixtureBoundAddress, nil, nil, nil, "", nil, nil)
+	server := New(slog.New(slog.DiscardHandler), fixtureUI, fixtureBoundAddress, nil, nil, nil, "", nil, nil, nil)
 	if server.ReadHeaderTimeout <= 0 || server.ReadTimeout <= 0 || server.IdleTimeout <= 0 {
 		test.Errorf("ReadHeaderTimeout %v, ReadTimeout %v, IdleTimeout %v, want all set",
 			server.ReadHeaderTimeout, server.ReadTimeout, server.IdleTimeout)

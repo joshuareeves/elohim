@@ -19,6 +19,15 @@ import (
 // aside.
 const setAsideTimeLayout = "20060102T150405Z"
 
+// Bounds on ReadHistory and ReadLatest. An agent within its limits can store
+// 43 million samples under one name, which would take minutes to read.
+const (
+	// readTimeout is how long one may take, waiting for its turn included.
+	readTimeout = 10 * time.Second
+	// maximumConcurrentReads is how many run at once; others wait.
+	maximumConcurrentReads = 8
+)
+
 // Config is what Open needs.
 type Config struct {
 	// Path is where metrics.db is, or is to be created.
@@ -41,12 +50,15 @@ type SQLiteStore struct {
 	// writer has one connection, which everything that writes shares: a
 	// transaction waits for its turn there, and never fails on another's
 	// lock. Reads go through reader, so that they don't wait for writes nor
-	// hold them up.
-	writer   *sql.DB
-	reader   *sql.DB
-	settings *settings.Store
-	now      func() time.Time
-	logger   *slog.Logger
+	// hold them up. Each read holds one of reader's connections until it's
+	// done and never waits for a second, or reads could wait for each other.
+	writer *sql.DB
+	reader *sql.DB
+	// readTimeout is the constant, but for tests of it.
+	readTimeout time.Duration
+	settings    *settings.Store
+	now         func() time.Time
+	logger      *slog.Logger
 }
 
 var _ MetricsStore = (*SQLiteStore)(nil)
@@ -112,8 +124,10 @@ func openFile(ctx context.Context, config Config) (_ *SQLiteStore, wasEmpty bool
 	if openReaderError != nil {
 		return nil, false, errors.Join(openReaderError, writer.Close())
 	}
+	reader.SetMaxOpenConns(maximumConcurrentReads)
 	return &SQLiteStore{
-		path: config.Path, writer: writer, reader: reader, settings: config.Settings, now: config.Now, logger: config.Logger,
+		path: config.Path, writer: writer, reader: reader, readTimeout: readTimeout,
+		settings: config.Settings, now: config.Now, logger: config.Logger,
 	}, wasEmpty, nil
 }
 

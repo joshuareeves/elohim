@@ -111,6 +111,93 @@ paths:
           $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /api/v1/machines/{id}/metrics:
+    get:
+      operationId: getMachineMetrics
+      summary: One metric's history on a machine, downsampled for a chart.
+      description: >-
+        Read from the finest resolution still kept for the whole range: raw
+        samples, then one-minute and ten-minute rollups. Samples are merged
+        into buckets of one length, the shortest that gives a series at most
+        the points asked for. Their edges depend only on from, to and points,
+        so answers for several metrics have points at the same times. A range
+        short enough for a point per collection gets its samples as they are.
+        An unknown parameter, or one given twice, is refused. A read that takes
+        the hub longer than 10 seconds is given up with 503.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[a-z2-7]{26}$"
+        - $ref: "#/components/parameters/MetricName"
+        - name: label
+          in: query
+          description: >-
+            Exact label filters, each written as label[<name>]=<value>, such
+            as label[mount]=/var. Only series with all of these labels are
+            returned.
+          style: deepObject
+          explode: true
+          schema:
+            type: object
+            maxProperties: 8
+            additionalProperties: { type: string, minLength: 1, maxLength: 256 }
+        - name: from
+          in: query
+          required: true
+          description: The start of the range, in Unix milliseconds. Must be before to.
+          schema: { type: integer, format: int64, minimum: 0, maximum: 253402300799999 }
+        - name: to
+          in: query
+          required: true
+          description: The end of the range, in Unix milliseconds, excluded. It may lie in the future.
+          schema: { type: integer, format: int64, minimum: 0, maximum: 253402300799999 }
+        - name: points
+          in: query
+          description: The most points a series may have in the answer.
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 300 }
+      responses:
+        "200":
+          description: The history. A metric, or a filter, that matches nothing gives an empty list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MetricHistory"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/metrics/latest:
+    get:
+      operationId: getLatestMetrics
+      summary: The newest sample of a metric, for every machine and series.
+      description: >-
+        The newest by timestamp, whatever its age: a machine that is down, or
+        a disk that was unplugged, keeps its last sample for as long as raw
+        samples are kept. An unknown parameter, or one given twice, is
+        refused. A read that takes the hub longer than 10 seconds is
+        given up with 503.
+      parameters:
+        - $ref: "#/components/parameters/MetricName"
+      responses:
+        "200":
+          description: The samples, ordered by machine ID and then labels. A metric nothing is stored of gives an empty list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LatestMetrics"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /api/v1/settings:
     get:
       operationId: getSettings
@@ -191,6 +278,15 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 components:
+  parameters:
+    MetricName:
+      name: name
+      in: query
+      required: true
+      description: The metric, as namespace.name, such as core.cpu_usage_ratio.
+      schema:
+        type: string
+        pattern: "^[a-z][a-z0-9_]{0,31}\\.[a-z_][a-z0-9_]{0,127}$"
   responses:
     Problem:
       description: An error, as RFC 9457 problem details.
@@ -331,6 +427,68 @@ components:
           $ref: "#/components/schemas/MetricDropReason"
         count: { type: integer, format: int64, minimum: 1 }
         lastAt: { type: integer, format: int64, description: When it last happened, in Unix milliseconds. }
+    MetricLabels:
+      description: >-
+        A series' labels. Agent data, so untrusted: render it as text only.
+      type: object
+      additionalProperties: { type: string }
+    MetricHistory:
+      type: object
+      required: [pointIntervalMilliseconds, series]
+      properties:
+        pointIntervalMilliseconds:
+          description: >-
+            How far apart the points of a series normally are: the length of
+            the buckets samples were merged into, or 15,000 for samples that
+            weren't. A bucket without samples has no point, so a longer
+            distance means that data is missing.
+          type: integer
+          format: int64
+        series:
+          description: >-
+            The matching series that have a point in the range, ordered by
+            their labels.
+          type: array
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/MetricSeries"
+    MetricSeries:
+      type: object
+      required: [name, labels, points]
+      properties:
+        name: { type: string, description: "The metric's name, as asked for." }
+        labels:
+          $ref: "#/components/schemas/MetricLabels"
+        points:
+          description: >-
+            [time (Unix milliseconds), average, minimum, maximum], oldest
+            first. The time is the start of the point's bucket, so the first
+            can lie before from; the buckets at either end count whole. A
+            sample that wasn't merged has its own time, and its value as all
+            three.
+          type: array
+          items:
+            type: array
+            minItems: 4
+            maxItems: 4
+            items: { type: number, format: double }
+    LatestMetrics:
+      type: object
+      required: [samples]
+      properties:
+        samples:
+          type: array
+          items:
+            $ref: "#/components/schemas/LatestMetricSample"
+    LatestMetricSample:
+      type: object
+      required: [machineId, labels, time, value]
+      properties:
+        machineId: { type: string }
+        labels:
+          $ref: "#/components/schemas/MetricLabels"
+        time: { type: integer, format: int64, description: "When the agent took the sample, in Unix milliseconds, by its own clock." }
+        value: { type: number, format: double }
     MetricRejectionReason:
       description: >-
         Why a batch of metric samples was rejected whole. An agent that

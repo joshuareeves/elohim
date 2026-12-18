@@ -54,3 +54,6 @@ desktop.ini
 web/test-results/
 web/playwright-report/
 web/.e2e/
+
+# --- Benchmark data (task benchmark-metrics-store) ---
+/.benchmark-*/

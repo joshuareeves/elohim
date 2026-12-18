@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -78,8 +79,9 @@ func TestRunStopsWhenMetricsDatabaseCannotBeOpened(test *testing.T) {
 	}
 }
 
-// AC-2, AC-7: the running hub stores what an enrolled agent streams to it in
-// metrics.db, as that agent's machine's, and lists what it dropped. It closes
+// AC-2, AC-7, AC-11, AC-12: the running hub stores what an enrolled agent
+// streams to it in metrics.db, as that agent's machine's, lists what it
+// dropped, and serves the sample as history and as the latest one. It closes
 // the file after the agents' connections.
 func TestRunStoresTheMetricsAgentsStream(test *testing.T) {
 	dataDirectory := ownerOnlyDirectory(test)
@@ -103,6 +105,17 @@ func TestRunStoresTheMetricsAgentsStream(test *testing.T) {
 	for deadline := time.Now().Add(20 * time.Second); !isRepeatListed(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			test.Fatalf("the list is %s, want one repeated sample dropped; logs:\n%s", body, hub.logs.String())
+		}
+	}
+	sampledAt := sample.GetTimestampUnixMilliseconds()
+	for path, want := range map[string]string{
+		fmt.Sprintf("/api/v1/machines/%s/metrics?name=core.uptime_seconds&from=%d&to=%d", issued.MachineID, sampledAt, sampledAt+1): fmt.Sprintf(
+			`{"pointIntervalMilliseconds":15000,"series":[{"labels":{},"name":"core.uptime_seconds","points":[[%d,1,1,1]]}]}`, sampledAt),
+		"/api/v1/metrics/latest?name=core.uptime_seconds": fmt.Sprintf(
+			`{"samples":[{"labels":{},"machineId":"%s","time":%d,"value":1}]}`, issued.MachineID, sampledAt),
+	} {
+		if status, answer := get(test, fmt.Sprintf("http://%s%s", hub.address, path)); status != http.StatusOK || strings.TrimSpace(answer) != want {
+			test.Errorf("GET %s = %d %s, want 200 %s", path, status, answer, want)
 		}
 	}
 	stopAndCheckMetricsClosed(test, hub, metricsPath)

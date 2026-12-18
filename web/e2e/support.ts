@@ -1,11 +1,17 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 
+/** An error on a page's console; url is the script or the resource it's about. */
+export interface ConsoleError {
+  text: string;
+  url: string;
+}
+
 /** What a page did so far: its requests, and any Content Security Policy violation or console error. */
 export interface PageWatch {
   requestedUrls: string[];
   contentSecurityPolicyViolations: string[];
-  consoleErrors: string[];
+  consoleErrors: ConsoleError[];
 }
 
 /**
@@ -20,7 +26,8 @@ export async function watchPage(page: Page): Promise<PageWatch> {
   };
   page.on("request", (request) => watch.requestedUrls.push(request.url()));
   page.on("console", (message) => {
-    if (message.type() === "error") watch.consoleErrors.push(message.text());
+    if (message.type() === "error")
+      watch.consoleErrors.push({ text: message.text(), url: message.location().url });
   });
   await page.exposeFunction("reportContentSecurityPolicyViolation", (detail: string) =>
     watch.contentSecurityPolicyViolations.push(detail),

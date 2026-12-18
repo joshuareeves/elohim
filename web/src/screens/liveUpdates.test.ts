@@ -156,9 +156,9 @@ describe("appendSamples", () => {
 
   // Event data is hostile: a stream of new label sets can't grow a panel
   // past what a metrics answer may hold (MaximumSeries).
-  it("starts no series past the 256 a metrics answer may hold", () => {
+  it("starts no series past the 500 a metrics answer may hold", () => {
     const current: MetricsSeries[] = [];
-    for (let sensor = 0; sensor < 256; sensor += 1) {
+    for (let sensor = 0; sensor < 500; sensor += 1) {
       current.push({
         name: "core.temperature_celsius",
         labels: { sensor: `sensor${String(sensor)}` },
@@ -176,7 +176,7 @@ describe("appendSamples", () => {
       60 * Minute,
       2 * Minute,
     ).series;
-    expect(next).toHaveLength(256);
+    expect(next).toHaveLength(500);
     expect(next[0]?.points.map((point) => point[0])).toEqual([Minute, 2 * Minute]);
     expect(next.some((series) => series.labels.sensor === "sensor999")).toBe(false);
   });
@@ -220,7 +220,7 @@ describe("appendSamples", () => {
 
   it("frees the place of a series that left the range for a new one", () => {
     const current: MetricsSeries[] = [];
-    for (let sensor = 0; sensor < 256; sensor += 1) {
+    for (let sensor = 0; sensor < 500; sensor += 1) {
       current.push({
         name: "core.temperature_celsius",
         labels: { sensor: `sensor${String(sensor)}` },
@@ -235,8 +235,8 @@ describe("appendSamples", () => {
       60 * Minute,
       61 * Minute,
     ).series;
-    expect(next).toHaveLength(256);
-    expect(next[255]?.labels).toEqual({ sensor: "new" });
+    expect(next).toHaveLength(500);
+    expect(next[499]?.labels).toEqual({ sensor: "new" });
   });
 
   // Fix round 2, W1: the panel can say why it stopped moving.

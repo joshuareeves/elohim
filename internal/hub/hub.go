@@ -217,7 +217,7 @@ func run(ctx context.Context, config Config, logger *slog.Logger, source release
 	logger.Info("hub started", "version", version.String(), "address", listener.Addr().String())
 
 	return serveUntilDone(ctx, httpserver.New(logger, web.BuiltUI(), listener.Addr(), liveChannel, demoSource, machineRegistry, identity.Pin,
-		settingsStore, releaseFetcher),
+		settingsStore, metricsStore, releaseFetcher),
 		listener, drainTimeout, logger)
 }
 

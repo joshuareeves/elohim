@@ -85,6 +85,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/machines/{id}/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One metric's history on a machine, downsampled for a chart.
+         * @description Read from the finest resolution still kept for the whole range: raw samples, then one-minute and ten-minute rollups. Samples are merged into buckets of one length, the shortest that gives a series at most the points asked for. Their edges depend only on from, to and points, so answers for several metrics have points at the same times. A range short enough for a point per collection gets its samples as they are. An unknown parameter, or one given twice, is refused. A read that takes the hub longer than 10 seconds is given up with 503.
+         */
+        get: operations["getMachineMetrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/metrics/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The newest sample of a metric, for every machine and series.
+         * @description The newest by timestamp, whatever its age: a machine that is down, or a disk that was unplugged, keeps its last sample for as long as raw samples are kept. An unknown parameter, or one given twice, is refused. A read that takes the hub longer than 10 seconds is given up with 503.
+         */
+        get: operations["getLatestMetrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings": {
         parameters: {
             query?: never;
@@ -228,6 +268,40 @@ export interface components {
              * @description When it last happened
              */
             lastAt: number;
+        };
+        /** @description A series' labels. Agent data, so untrusted: render it as text only. */
+        MetricLabels: {
+            [key: string]: string;
+        };
+        MetricHistory: {
+            /**
+             * Format: int64
+             * @description How far apart the points of a series normally are: the length of the buckets samples were merged into, or 15,000 for samples that weren't. A bucket without samples has no point, so a longer distance means that data is missing.
+             */
+            pointIntervalMilliseconds: number;
+            /** @description The matching series that have a point in the range, ordered by their labels. */
+            series: components["schemas"]["MetricSeries"][];
+        };
+        MetricSeries: {
+            /** @description The metric's name, as asked for. */
+            name: string;
+            labels: components["schemas"]["MetricLabels"];
+            /** @description [time (Unix milliseconds), average, minimum, maximum], oldest first. The time is the start of the point's bucket, so the first can lie before from; the buckets at either end count whole. A sample that wasn't merged has its own time, and its value as all three. */
+            points: number[][];
+        };
+        LatestMetrics: {
+            samples: components["schemas"]["LatestMetricSample"][];
+        };
+        LatestMetricSample: {
+            machineId: string;
+            labels: components["schemas"]["MetricLabels"];
+            /**
+             * Format: int64
+             * @description When the agent took the sample, in Unix milliseconds, by its own clock.
+             */
+            time: number;
+            /** Format: double */
+            value: number;
         };
         /**
          * @description Why a batch of metric samples was rejected whole. An agent that works never sends such a batch. emptyBatch: it held no samples. tooManySamples: it held more than 2,000. The others name the limit that the first sample at fault broke.
@@ -441,7 +515,10 @@ export interface components {
             };
         };
     };
-    parameters: never;
+    parameters: {
+        /** @description The metric, as namespace.name, such as core.cpu_usage_ratio. */
+        MetricName: string;
+    };
     requestBodies: never;
     headers: never;
     pathItems: never;
@@ -546,6 +623,71 @@ export interface operations {
         responses: {
             200: components["responses"]["EnrollmentCredentials"];
             404: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getMachineMetrics: {
+        parameters: {
+            query: {
+                /** @description The metric, as namespace.name, such as core.cpu_usage_ratio. */
+                name: components["parameters"]["MetricName"];
+                /** @description Exact label filters, each written as label[<name>]=<value>, such as label[mount]=/var. Only series with all of these labels are returned. */
+                label?: {
+                    [key: string]: string;
+                };
+                /** @description The start of the range, in Unix milliseconds. Must be before to. */
+                from: number;
+                /** @description The end of the range, in Unix milliseconds, excluded. It may lie in the future. */
+                to: number;
+                /** @description The most points a series may have in the answer. */
+                points?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The history. A metric, or a filter, that matches nothing gives an empty list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricHistory"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getLatestMetrics: {
+        parameters: {
+            query: {
+                /** @description The metric, as namespace.name, such as core.cpu_usage_ratio. */
+                name: components["parameters"]["MetricName"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The samples, ordered by machine ID and then labels. A metric nothing is stored of gives an empty list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LatestMetrics"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
     };

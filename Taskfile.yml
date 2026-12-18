@@ -149,6 +149,16 @@ tasks:
     cmds:
       - go test -race ./...
 
+  benchmark-metrics-store:
+    desc: Measure a full metrics.db (size, ingest and query times). Takes over an hour and 2 GB of disk; not part of check.
+    # The results are in docs/research/metrics-store-benchmark/README.md.
+    vars:
+      # On the disk of the checkout: the system's directory for temporary files is often in memory.
+      SCRATCH: { sh: 'mktemp -d "{{.ROOT_DIR}}/.benchmark-XXXXXX"' }
+    cmds:
+      - defer: rm -rf "{{.SCRATCH}}"
+      - TMPDIR="{{.SCRATCH}}" go test -run '^$' -bench '^BenchmarkMetricsStore$' -benchtime 1x -timeout 6h ./internal/hub/history
+
   go-build:
     desc: Cross-compile every binary for every release target.
     deps: [web-build]

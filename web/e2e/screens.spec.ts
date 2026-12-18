@@ -25,16 +25,24 @@ test.describe("screen renderer", () => {
   }) => {
     const watch = await watchPage(page);
     await page.goto("/fixtures/screen/fixture?section=machine");
-    // The hub doesn't serve metrics yet: those panels fail on their own.
-    const failing = page.getByRole("alert").first();
+    // The hub has no machine with the screen's ID: the panels with its metrics
+    // fail on their own.
+    const failing = page.getByRole("alert").and(page.locator('[data-panel="cpu"]'));
     await expect(failing).toContainText(
-      "Couldn't load. The hub doesn't serve metrics history yet.",
+      "Couldn't load. The hub answered 404 Not Found: No machine has this ID.",
     );
+    await expect(failing).not.toContainText("..");
     await expect(failing.getByRole("button", { name: "Retry" })).toBeVisible();
     // The stat beside them still shows the hub's version.
     const version = await (await page.request.get("/api/v1/version")).json();
     await expect(page.locator('[data-panel="state"]')).toContainText(version.version);
     await expectNoAccessibilityViolations(page);
+    // Chromium reports each 404 on the console itself, which no page can
+    // prevent. Only those of the metrics are expected.
+    watch.consoleErrors = watch.consoleErrors.filter(
+      ({ text, url }) =>
+        !text.includes("status of 404") || !/\/api\/v1\/machines\/[^/?]+\/metrics\?/.test(url),
+    );
     expectPageStayedWithinTheHub(watch, new URL(baseURL ?? "").origin);
   });
 });

@@ -326,6 +326,18 @@ func (registry *Registry) IssueToken(ctx context.Context, machineID string, sour
 	return issued, nil
 }
 
+// Exists reports whether a machine is registered under machineID, which may
+// be any text. Use it before an operation that only needs the ID; List gives
+// the machines themselves.
+func (registry *Registry) Exists(ctx context.Context, machineID string) (bool, error) {
+	var exists bool
+	scanError := registry.mainDatabase.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM machines WHERE id = ?)", machineID).Scan(&exists)
+	if scanError != nil {
+		return false, fmt.Errorf("looking for a machine: %w", scanError)
+	}
+	return exists, nil
+}
+
 // List returns every registered machine with its state now, ordered by
 // display name without regard to case, then by ID. The result is never nil.
 func (registry *Registry) List(ctx context.Context) (_ []Machine, listError error) {

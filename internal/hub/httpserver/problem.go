@@ -1,11 +1,14 @@
 package httpserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+
+	"elohim/internal/hub/history"
 )
 
 // problemContentType is the RFC 9457 media type every error response uses.
@@ -14,6 +17,11 @@ const problemContentType = "application/problem+json"
 // internalErrorDetail is the whole of what a client learns about a server
 // error; the error itself goes to the log.
 const internalErrorDetail = "The hub hit an internal error. Details are in its log."
+
+// statusClientClosedRequest is what the request log shows for a request whose
+// client gave up on it, as nginx does: no standard status says that. Nobody
+// receives it.
+const statusClientClosedRequest = 499
 
 // newProblem returns RFC 9457 problem details for status, for an operation
 // to return as its error response. detail is shown to API clients, so it
@@ -69,11 +77,25 @@ func (handlers problemErrorHandlers) respondToRequestError(writer http.ResponseW
 }
 
 // respondToServerError logs an operation's error and sends a generic 500:
-// internal error text stays in the log, never in the response.
+// internal error text stays in the log, never in the response. Two errors
+// aren't failures of the hub: a client that gave up on its request, as charts
+// do whenever their range changes, and a metric that took too long to read,
+// which is a 503.
 func (handlers problemErrorHandlers) respondToServerError(writer http.ResponseWriter, request *http.Request, serverError error) {
-	handlers.logger.Error("API operation failed",
-		"method", request.Method, "path", request.URL.Path, "error", serverError)
-	writeProblem(writer, http.StatusInternalServerError, internalErrorDetail)
+	logger := handlers.logger.With("method", request.Method, "path", request.URL.Path, "error", serverError)
+	switch {
+	// The request's own context decides, not the error: an operation can
+	// also fail because something else was canceled.
+	case errors.Is(request.Context().Err(), context.Canceled):
+		logger.Info("the client gave up on an API request")
+		writer.WriteHeader(statusClientClosedRequest)
+	case errors.Is(serverError, history.ErrReadTimeout):
+		logger.Warn("reading a metric took too long")
+		writeProblem(writer, http.StatusServiceUnavailable, "Reading this metric took too long.")
+	default:
+		logger.Error("API operation failed")
+		writeProblem(writer, http.StatusInternalServerError, internalErrorDetail)
+	}
 }
 
 // problemsForUnmatchedRoutes serves routes, replacing the plain-text 404 and

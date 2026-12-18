@@ -4,6 +4,7 @@ import { inject, type InjectionKey } from "vue";
 import { api } from "../api/client";
 import type { components, operations, paths } from "../api/openapi.gen";
 import type { Screen } from "../api/screen.gen";
+import { LabelNamePattern } from "../live/liveMessages";
 import type { MetricsPoint, MetricsQuery, MetricsSeries } from "./metrics";
 
 /**
@@ -49,9 +50,11 @@ export interface ScreenDataSources {
   runCapability(request: CapabilityRequest): Promise<unknown>;
 }
 
-// Bounds on a metrics answer: far more than any chart draws (300 points a
-// series), so only a broken or hostile answer reaches them.
-export const MaximumSeries = 256;
+// Bounds on a metrics answer. A machine has at most 500 series (the shared
+// limit, MaximumSeriesPerAgent in internal/shared/agentprotocol), so a panel
+// can ask for that many. Points are far more than any chart draws (300 a
+// series), so only a broken or hostile answer reaches that bound.
+export const MaximumSeries = 500;
 const MaximumPoints = 10_000;
 const MaximumLabels = 64;
 
@@ -91,7 +94,7 @@ function checkedLabels(value: unknown): Record<string, string> {
 
 /**
  * Reads a metrics answer (from the hub, or any source) as series, checking
- * its whole shape: an array of at most 256 series, each a name, string
+ * its whole shape: an array of at most 500 series, each a name, string
  * labels and at most 10,000 points of four numbers. Anything else rejects
  * with a `PanelLoadError`, so a panel shows the reason instead of drawing
  * part of it. Every series and point is copied, so nothing of the answer
@@ -133,6 +136,8 @@ const ReadOperationPaths: { [Operation in ReadOperation]: ReadPath<Operation> } 
   getVersion: "/api/v1/version",
   getScreen: "/api/v1/screens/{id}",
   listMachines: "/api/v1/machines",
+  getMachineMetrics: "/api/v1/machines/{id}/metrics",
+  getLatestMetrics: "/api/v1/metrics/latest",
   getSettings: "/api/v1/settings",
   getRelease: "/api/v1/release",
   getDemo: "/api/v1/demo",
@@ -160,7 +165,9 @@ function isProblem(body: unknown): body is Problem {
 export function failureReason(status: number, body: unknown): string {
   if (!isProblem(body)) return `The hub answered with status ${String(status)}.`;
   const detail = typeof body.detail === "string" && body.detail !== "" ? `: ${body.detail}` : "";
-  return `The hub answered ${String(status)} ${body.title}${detail}.`;
+  const reason = `The hub answered ${String(status)} ${body.title}${detail}`;
+  // The hub's details are sentences, with their period.
+  return reason.endsWith(".") ? reason : `${reason}.`;
 }
 
 // A binding's operation and parameters are only known at run time, from the
@@ -192,10 +199,9 @@ async function call<Result>(
 }
 
 /**
- * The real data sources: screens and API operations through the generated
- * client. Metrics history and capabilities aren't in the contract yet (they
- * arrive with m1/metrics-store and m1/module-sdk), so those reject with a
- * reason until then.
+ * The real data sources: screens, API operations and metrics history through
+ * the generated client. Capabilities aren't in the contract yet (they arrive
+ * with m1/module-sdk), so those reject with a reason until then.
  */
 export function createHubDataSources(client: Client<paths>): ScreenDataSources {
   return {
@@ -227,8 +233,42 @@ export function createHubDataSources(client: Client<paths>): ScreenDataSources {
         }),
       );
     },
-    fetchMetrics() {
-      return Promise.reject(new PanelLoadError("The hub doesn't serve metrics history yet."));
+    async fetchMetrics(query, signal) {
+      // openapi-fetch doesn't encode the name of a filter, so one such as
+      // "a]=1&points=1&label[b" would change the rest of the request.
+      for (const name of Object.keys(query.labels)) {
+        if (!LabelNamePattern.test(name))
+          throw new PanelLoadError("This panel asks for a label name the hub can't have.");
+      }
+
+      // The hub answers one metric at a time. Points of different metrics
+      // are at the same times, since the range and points are the same.
+      const requests: Promise<components["schemas"]["MetricHistory"] | undefined>[] = [];
+      for (const name of query.series) {
+        requests.push(
+          call(signal, () =>
+            client.GET("/api/v1/machines/{id}/metrics", {
+              params: {
+                path: { id: query.machineId },
+                query: {
+                  name,
+                  from: query.from,
+                  to: query.to,
+                  points: query.points,
+                  label: query.labels,
+                },
+              },
+              signal,
+            }),
+          ),
+        );
+      }
+      const series: unknown[] = [];
+      for (const history of await Promise.all(requests)) {
+        if (!Array.isArray(history?.series)) throw new PanelLoadError(UnreadableMetrics);
+        for (const item of history.series) series.push(item);
+      }
+      return series;
     },
     runCapability() {
       return Promise.reject(new PanelLoadError("The hub can't run module capabilities yet."));

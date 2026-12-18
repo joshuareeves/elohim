@@ -203,7 +203,7 @@ func TestExpireDeletesInPieces(test *testing.T) {
 	}
 }
 
-// AC-10: no statement that runs all the time reads a whole table of samples
+// AC-10, AC-11, AC-12: no statement that runs all the time reads a whole table of samples
 // or buckets, which hold millions of rows. Only the series table, with a few
 // hundred rows per machine, is read whole.
 func TestStatementsDoNotScanTheDataTables(test *testing.T) {
@@ -211,6 +211,7 @@ func TestStatementsDoNotScanTheDataTables(test *testing.T) {
 	for _, statement := range []string{
 		findSeriesStatement, createSeriesStatement, findSampleStatement, addToOneMinuteStatement, addToTenMinuteStatement,
 		expireSamplesStatement, expireOneMinuteBucketsStatement, expireTenMinuteBucketsStatement, deleteEmptySeriesStatement,
+		readSamplesStatement, readOneMinuteBucketsStatement, readTenMinuteBucketsStatement, listSeriesStatement, readLatestStatement,
 	} {
 		// EXPLAIN runs nothing, so any value will do for the parameters.
 		arguments := make([]any, parameterCount(statement))

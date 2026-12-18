@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"elohim/internal/hub/demo"
+	"elohim/internal/hub/history"
 	"elohim/internal/hub/hubrelease"
 	"elohim/internal/hub/machines"
 	"elohim/internal/hub/screens"
@@ -26,6 +27,8 @@ type operations struct {
 	hubPin string
 	// settings is the store behind the settings operations.
 	settings *settings.Store
+	// metrics is the store behind the metric operations.
+	metrics history.MetricsStore
 	// release is the fetcher that reports the hub's release status.
 	release *hubrelease.Fetcher
 }

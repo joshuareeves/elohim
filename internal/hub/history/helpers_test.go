@@ -73,7 +73,7 @@ func newTestStore(test *testing.T) testStore {
 }
 
 // newTestSettings returns the settings of a new hub.
-func newTestSettings(test *testing.T) *settings.Store {
+func newTestSettings(test testing.TB) *settings.Store {
 	test.Helper()
 	testContext := context.Background()
 	directory := test.TempDir()
@@ -90,7 +90,7 @@ func newTestSettings(test *testing.T) *settings.Store {
 	return settings.NewStore(mainDatabase, audit.New(auditDatabase), make(chan struct{}, 1))
 }
 
-func openTestDatabase(test *testing.T, path string) *sql.DB {
+func openTestDatabase(test testing.TB, path string) *sql.DB {
 	test.Helper()
 	pool, openError := database.Open(context.Background(), path)
 	if openError != nil {
