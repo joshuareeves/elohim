@@ -49,6 +49,365 @@ func examples(ctx context.Context, values map[string]int) {
 	_ = timeoutContext
 }
 
+// Error-name rules: one case per declaration kind, for the exact names
+// (elohim-descriptive-error-and-boolean-names: err, ok, error, context,
+// everywhere) and for names starting with err (elohim-error-prefixed-local-names:
+// inside functions only).
+//
+// Known gap, not marked here (Semgrep reports a "todoruleid" as a miss in CI):
+// named results (func f() (err error)) and parameters in interface and
+// function types are not checked. Review catches them.
+
+// Package level: the exact names stay banned, sentinel errors are allowed.
+
+// ruleid: elohim-descriptive-error-and-boolean-names
+var err = errors.New("x")
+
+// ruleid: elohim-descriptive-error-and-boolean-names
+var ok = true
+
+// ok: elohim-error-prefixed-local-names
+var errConnectionSpent = errors.New("x")
+
+// ok: elohim-error-prefixed-local-names
+var errConnectionSpentTyped error = errors.New("x")
+
+var (
+	// ok: elohim-error-prefixed-local-names
+	errFirstSentinel = errors.New("x")
+	// ok: elohim-error-prefixed-local-names
+	errSecondSentinel error = errors.New("x")
+)
+
+// ok: elohim-error-prefixed-local-names
+const errSentinelText = "x"
+
+// ok: elohim-error-prefixed-local-names
+var errHandler = func() { _ = 1 }
+
+// Function parameters.
+
+// ruleid: elohim-descriptive-error-and-boolean-names
+func exactParameter(err error) {}
+
+// ruleid: elohim-error-prefixed-local-names
+func prefixedParameter(count int, errRefused error) {}
+
+// ruleid: elohim-error-prefixed-local-names
+func prefixedGrouped(count, errRefused error) {}
+
+// ruleid: elohim-error-prefixed-local-names
+func prefixedVariadic(errList ...error) {}
+
+// ruleid: elohim-error-prefixed-local-names
+func prefixedWithResult(errRefused error) int { return 0 }
+
+// ruleid: elohim-descriptive-error-and-boolean-names
+func (holder) exactMethodParameter(ok bool) {}
+
+// ruleid: elohim-error-prefixed-local-names
+func (holder) prefixedMethodParameter(errRefused error) {}
+
+// ruleid: elohim-error-prefixed-local-names
+func (holder) prefixedMethodResult(errRefused error) int { return 0 }
+
+// ruleid: elohim-error-prefixed-local-names
+func (holder) prefixedMethodVariadic(errList ...error) {}
+
+// ruleid: elohim-descriptive-error-and-boolean-names
+var exactLiteral = func(error error) {}
+
+// ruleid: elohim-error-prefixed-local-names
+var prefixedLiteral = func(errRefused error) {}
+
+// ok: elohim-error-prefixed-local-names
+func nearMissParameters(errorCount int, errand string, errors []error, openErr error) {}
+
+// ok: elohim-descriptive-error-and-boolean-names
+func nearMissExactParameters(errors []error, errorCount int, okay bool, contexts int) {}
+
+func errorNames(channel chan error, value any, items []error) {
+	// := with one, two and three names, the prefixed name in each position.
+
+	// ruleid: elohim-error-prefixed-local-names
+	errRefused := 1
+
+	// ruleid: elohim-error-prefixed-local-names
+	err2 := 1
+
+	// ruleid: elohim-error-prefixed-local-names
+	errRefusedFirst, secondValue := 1, 2
+
+	// ruleid: elohim-error-prefixed-local-names
+	firstValue, errRefusedSecond := 1, 2
+
+	// ruleid: elohim-error-prefixed-local-names
+	errThreeFirst, secondOfThree, thirdOfThree := 1, 2, 3
+
+	// ruleid: elohim-error-prefixed-local-names
+	firstOfThree, errThreeSecond, thirdOfThree := 1, 2, 3
+
+	// ruleid: elohim-error-prefixed-local-names
+	firstOfThree, secondOfThree, errThreeThird := 1, 2, 3
+
+	// ruleid: elohim-descriptive-error-and-boolean-names
+	secondValue, ok := 1, 2
+
+	// ruleid: elohim-descriptive-error-and-boolean-names
+	context, secondValue, thirdOfThree := 1, 2, 3
+
+	// ruleid: elohim-descriptive-error-and-boolean-names
+	firstOfThree, error, thirdOfThree := 1, 2, 3
+
+	// ruleid: elohim-descriptive-error-and-boolean-names
+	firstValue, secondValue, ok := 1, 2, 3
+
+	// Headers.
+
+	// ruleid: elohim-error-prefixed-local-names
+	if errRefused := os.Remove("x"); errRefused != nil {
+		return
+	}
+
+	// ruleid: elohim-error-prefixed-local-names
+	if found, errRefused := os.Open("x"); found != nil {
+		return
+	}
+
+	// ruleid: elohim-error-prefixed-local-names
+	for errCounter := 0; errCounter < 3; errCounter++ {
+	}
+
+	// ruleid: elohim-error-prefixed-local-names
+	switch errKind := os.Remove("x"); errKind {
+	}
+
+	// ruleid: elohim-error-prefixed-local-names
+	switch errValue := value.(type) {
+	case int:
+		_ = errValue
+	}
+
+	// var and const, single names and in groups.
+
+	// ruleid: elohim-error-prefixed-local-names
+	var errTyped int
+
+	// ruleid: elohim-error-prefixed-local-names
+	var errAssigned = 1
+
+	// ruleid: elohim-error-prefixed-local-names
+	var errBoth int = 1
+
+	// ruleid: elohim-error-prefixed-local-names
+	const errConstant = 1
+
+	// ruleid: elohim-error-prefixed-local-names
+	const errTypedConstant int = 1
+
+	// ruleid: elohim-error-prefixed-local-names
+	var firstListed, errListed int
+
+	// ruleid: elohim-error-prefixed-local-names
+	const firstConstant, errConstantListed = 1, 2
+
+	// ruleid: elohim-descriptive-error-and-boolean-names
+	var error int
+
+	// ruleid: elohim-descriptive-error-and-boolean-names
+	var context = 1
+
+	// ruleid: elohim-descriptive-error-and-boolean-names
+	const err = 1
+
+	// ruleid: elohim-descriptive-error-and-boolean-names
+	const ok int = 1
+
+	var (
+		// ruleid: elohim-error-prefixed-local-names
+		errGroupFirst int
+		// ruleid: elohim-error-prefixed-local-names
+		errGroupSecond = 2
+	)
+
+	// Range variables.
+
+	// ruleid: elohim-error-prefixed-local-names
+	for errItem := range items {
+		_ = errItem
+	}
+
+	// ruleid: elohim-error-prefixed-local-names
+	for position, errItem := range items {
+		_, _ = position, errItem
+	}
+
+	// ruleid: elohim-error-prefixed-local-names
+	for errPosition, item := range items {
+		_, _ = errPosition, item
+	}
+
+	// ruleid: elohim-descriptive-error-and-boolean-names
+	for _, err := range items {
+		_ = err
+	}
+
+	// ruleid: elohim-descriptive-error-and-boolean-names
+	for ok := range items {
+		_ = ok
+	}
+
+	// select cases.
+
+	// ruleid: elohim-error-prefixed-local-names
+	select {
+	case errReceived := <-channel:
+		_ = errReceived
+	}
+
+	// ruleid: elohim-error-prefixed-local-names
+	select {
+	case errReceived, closed := <-channel:
+		_, _ = errReceived, closed
+	}
+
+	// ruleid: elohim-error-prefixed-local-names
+	select {
+	case received, errClosed := <-channel:
+		_, _ = received, errClosed
+	}
+
+	// Function literals and nested functions.
+
+	// ruleid: elohim-error-prefixed-local-names
+	_ = func(errRefused error) {}
+
+	_ = func() {
+		// ruleid: elohim-error-prefixed-local-names
+		errInsideLiteral := 1
+		_ = errInsideLiteral
+	}
+
+	// ruleid: elohim-error-prefixed-local-names
+	_ = func(errList ...error) {}
+
+	// ok: elohim-error-prefixed-local-names
+	var errorCount, errand, errors, openErr, errorFor, closeErr = 1, 2, 3, 4, 5, 6
+
+	// ok: elohim-error-prefixed-local-names
+	errorCount2, errandBoy := 1, 2
+
+	// ok: elohim-descriptive-error-and-boolean-names
+	okay, contexts, errors2, errorCount3 := 1, 2, 3, 4
+
+	// Assignments to existing names are not declarations.
+
+	// ok: elohim-error-prefixed-local-names
+	errRefused = 2
+
+	// ok: elohim-descriptive-error-and-boolean-names
+	err, ok = 1, 2
+}
+
+// Function literals with a result, generics and named results.
+
+// ruleid: elohim-descriptive-error-and-boolean-names
+var exactLiteralWithResult = func(err error) int { return 0 }
+
+// ruleid: elohim-error-prefixed-local-names
+var prefixedLiteralWithResult = func(errRefused error) int { return 0 }
+
+// ruleid: elohim-error-prefixed-local-names
+func genericParameter[Value any](errValue Value) {}
+
+func genericLocal[Value any](value Value) {
+	// ruleid: elohim-error-prefixed-local-names
+	errLocal := value
+	_ = errLocal
+	// ruleid: elohim-descriptive-error-and-boolean-names
+	ok := value
+	_ = ok
+}
+
+func namedResults() (count int, openError error) {
+	// ruleid: elohim-error-prefixed-local-names
+	errLocal := 1
+	// ruleid: elohim-descriptive-error-and-boolean-names
+	err := 1
+	return errLocal + err, nil
+}
+
+func (holder) methodWithNamedResults() (count int, openError error) {
+	// ruleid: elohim-error-prefixed-local-names
+	errLocal := 1
+	// ruleid: elohim-descriptive-error-and-boolean-names
+	err := 1
+	return errLocal + err, nil
+}
+
+type genericHolder[Value any] struct{}
+
+func (genericHolder[Value]) genericMethod(value Value) {
+	// ruleid: elohim-error-prefixed-local-names
+	errLocal := value
+	_ = errLocal
+}
+
+// ruleid: elohim-error-prefixed-local-names
+func (genericHolder[Value]) genericMethodParameter(errValue Value) {}
+
+// select and type switches where the declaring clause isn't the first one,
+// and in the exact-name rule.
+func laterClauses(first, second chan error, value any) {
+	// ruleid: elohim-error-prefixed-local-names
+	select {
+	case <-first:
+	case errReceived := <-second:
+		_ = errReceived
+	}
+
+	// ruleid: elohim-error-prefixed-local-names
+	select {
+	case <-first:
+	case errReceived, closed := <-second:
+		_, _ = errReceived, closed
+	}
+
+	// ruleid: elohim-error-prefixed-local-names
+	select {
+	case <-first:
+	case received, errClosed := <-second:
+		_, _ = received, errClosed
+	}
+
+	// ruleid: elohim-descriptive-error-and-boolean-names
+	select {
+	case <-first:
+	case err := <-second:
+		_ = err
+	}
+
+	// ruleid: elohim-descriptive-error-and-boolean-names
+	select {
+	case <-first:
+	case err, closed := <-second:
+		_, _ = err, closed
+	}
+
+	// ruleid: elohim-descriptive-error-and-boolean-names
+	select {
+	case <-first:
+	case received, ok := <-second:
+		_, _ = received, ok
+	}
+
+	// ruleid: elohim-descriptive-error-and-boolean-names
+	switch ok := value.(type) {
+	case int:
+		_ = ok
+	}
+}
+
 // Abbreviation rule: declaration kinds.
 
 // ruleid: elohim-no-abbreviations

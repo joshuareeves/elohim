@@ -21,6 +21,7 @@ tasks:
       - task: web-build
       - task: go-format
       - task: go-lint
+      - task: go-lint-windows
       - task: go-test
       - task: go-build
       - task: web-install
@@ -126,6 +127,19 @@ tasks:
 
   go-lint:
     deps: [web-build]
+    cmds:
+      - golangci-lint run ./...
+
+  go-lint-windows:
+    desc: golangci-lint on the Windows build, which sees the *_windows.go files the Linux run skips.
+    # After go-lint in check, never alongside it: golangci-lint refuses parallel runs.
+    # Same settings as the Windows release build in go-build. No darwin run: there
+    # are no darwin-only files, and the agent isn't built for it.
+    deps: [web-build]
+    env:
+      GOOS: windows
+      GOARCH: amd64
+      CGO_ENABLED: "0"
     cmds:
       - golangci-lint run ./...
 

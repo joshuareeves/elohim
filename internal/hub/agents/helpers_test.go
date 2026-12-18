@@ -791,14 +791,15 @@ func (fake *fakeAgent) BeginEnrollment(
 func (fake *fakeAgent) CompleteEnrollment(
 	_ context.Context, request *agentprotocol.CompleteEnrollmentRequest,
 ) (*agentprotocol.CompleteEnrollmentResponse, error) {
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
+	// onComplete runs unlocked: it may call fake methods that take the mutex.
 	if fake.onComplete != nil {
 		fake.onComplete()
 	}
 	if fake.completeError != nil {
 		return nil, fake.completeError
 	}
+	fake.mutex.Lock()
+	defer fake.mutex.Unlock()
 	fake.delivered = append(fake.delivered, request.GetCertificate())
 	return &agentprotocol.CompleteEnrollmentResponse{}, nil
 }

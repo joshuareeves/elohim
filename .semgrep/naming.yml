@@ -9,32 +9,109 @@ rules:
         - "*.gen.go" # generated code follows its generator's naming
         - "*.pb.go" # generated from api/proto; Protobuf's naming (quality.md)
     message: >-
-      '$NAME' is not allowed as a variable name (quality.md §1). Name errors after
+      '$NAME' is not allowed as a name (quality.md §1). Name errors after
       what failed (openError), booleans as the answer to their question (found,
       isCertificate), and never shadow the built-in 'error' or the 'context' package.
+    # Declaration kinds checked, here and in elohim-error-prefixed-local-names
+    # below: := with one to three names in any position (also in if, for and
+    # switch headers), var, const (single names, or any one name of a list),
+    # range variables, type-switch and select-case variables, and parameters of
+    # functions, methods and function literals (variadic too).
+    # Semgrep matches const through the var patterns, and methods and
+    # functions with results through the plain function patterns, so there is
+    # no pattern of their own for them (the test cases in naming.go cover each).
+    # Known gaps, which review checks: named results, and parameters of
+    # interface and function types. Semgrep can't bind those names.
     patterns:
-      - pattern-either:
+      - pattern-either: &declarations
           - pattern: $NAME := $VALUE
-          - pattern: $NAME, $OTHER := $VALUE
-          - pattern: $OTHER, $NAME := $VALUE
+          - pattern: $NAME, $B := $VALUE
+          - pattern: $A, $NAME := $VALUE
+          - pattern: $NAME, $B, $C := $VALUE
+          - pattern: $A, $NAME, $C := $VALUE
+          - pattern: $A, $B, $NAME := $VALUE
           - pattern: var $NAME $TYPE
           - pattern: var $NAME = $VALUE
-          - pattern: var $NAME $TYPE = $VALUE
           - pattern: |
-              if $NAME := $VALUE; $COND {
+              for $NAME := range $X {
                 ...
               }
           - pattern: |
-              if $OTHER, $NAME := $VALUE; $COND {
+              for $K, $NAME := range $X {
                 ...
               }
           - pattern: |
-              if $NAME, $OTHER := $VALUE; $COND {
+              for $NAME, $V := range $X {
+                ...
+              }
+          - pattern: |
+              switch $NAME := $X.(type) {}
+          - pattern: |
+              select {
+                case $NAME := <-$CHANNEL:
+                  ...
+              }
+          - pattern: |
+              select {
+                case $NAME, $B := <-$CHANNEL:
+                  ...
+              }
+          - pattern: |
+              select {
+                case $A, $NAME := <-$CHANNEL:
+                  ...
+              }
+          - pattern: |
+              func $F(..., $NAME $TYPE, ...) {
+                ...
+              }
+          - pattern: |
+              func $F(..., $NAME ...$TYPE) {
+                ...
+              }
+          - pattern: |
+              func(..., $NAME $TYPE, ...) {
+                ...
+              }
+          - pattern: |
+              func(..., $NAME ...$TYPE) {
                 ...
               }
       - metavariable-regex:
           metavariable: $NAME
           regex: ^(err|ok|error|context)$
+
+  # Sentinel errors (var errConnectionSpent = errors.New(...)) are the
+  # unexported form of Go's ErrX, so the package level is out of this rule:
+  # only names declared inside a function are checked. Exact 'err' stays
+  # banned everywhere by the rule above.
+  - id: elohim-error-prefixed-local-names
+    languages: [go]
+    severity: ERROR
+    paths:
+      exclude:
+        - "*.gen.go" # generated code follows its generator's naming
+        - "*.pb.go" # generated from api/proto; Protobuf's naming (quality.md)
+    message: >-
+      '$NAME' starts with 'err' (quality.md §1). Name an error after what
+      failed, e.g. refusalError, not errRefused. Names that only contain the
+      letters (errorCount, errand, errors) and names ending in Err are fine.
+    patterns:
+      - pattern-either: *declarations
+      - pattern-either:
+          - pattern-inside: |
+              func $G(...) {
+                ...
+              }
+          - pattern-inside: |
+              func(...) {
+                ...
+              }
+      - metavariable-regex:
+          metavariable: $NAME
+          # 'err' followed by an upper-case letter or digit, then the rest of
+          # one identifier (so $NAME can't bind a whole "a, b" list).
+          regex: ^err[A-Z0-9][A-Za-z0-9_]*$
 
   - id: elohim-ctx-only-as-parameter
     languages: [go]

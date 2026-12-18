@@ -4,6 +4,12 @@ import { fileURLToPath } from "node:url";
 import { ESLint } from "eslint";
 import { describe, expect, it } from "vitest";
 
+// Longer than Vitest's 5 s default: the first test to run pays for loading
+// ESLint and the project config, and under load (parallel worktrees, `task
+// check`) that took up to 7.5 s. 30 s is about four times the slowest run seen.
+// It applies to every test in this file, not project-wide: the others should
+// still fail fast.
+const TimeoutMilliseconds = 30_000;
 const webDirectory = fileURLToPath(new URL("..", import.meta.url));
 const NamingRule = "@typescript-eslint/naming-convention";
 // The fixtures' "naming" covers every rule that enforces quality.md §1 names.
@@ -46,7 +52,7 @@ async function namingSettings(relativePath: string): Promise<unknown[]> {
   return settings;
 }
 
-describe("naming rule (quality.md §1)", () => {
+describe("naming rule (quality.md §1)", { timeout: TimeoutMilliseconds }, () => {
   it.each(["src/testing/namingRule.fixture.ts", "src/testing/namingRule.fixture.vue"])(
     "reports exactly the marked names in %s",
     async (fixture) => {

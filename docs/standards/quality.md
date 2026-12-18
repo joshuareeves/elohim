@@ -200,7 +200,7 @@ The reviewer still checks these rules; tooling catches the mechanical cases.
 | Linter | What it catches |
 |---|---|
 | `varnamelen` | Short names (allowlist: `id`, `ctx`) |
-| Semgrep (project rules) | Variables named `err`, `ok`, `error` or `context`; `ctx` used for anything but a context parameter; abbreviations (a word list in `.semgrep/naming.yml`) in declared Go identifiers, except named results and interface or function-type parameters, which review still checks |
+| Semgrep (project rules) | `err`, `ok`, `error` or `context` as a declared name (`:=`, `var`, `const`, range, type-switch and `select` variables, parameters), and names that start with `err` as a word (`errRefused`, `err2`) declared inside a function; package-level names that only start with `err` are exempt, which keeps sentinel errors (`var errConnectionSpent = errors.New(...)`); `ctx` used for anything but a context parameter; abbreviations (a word list in `.semgrep/naming.yml`) in declared Go identifiers. Named results and parameters of interface and function types aren't checked by any of these; review does |
 | `errcheck`, `errorlint` | Swallowed and mis-compared errors |
 | `bodyclose`, `sqlclosecheck`, `rowserrcheck` | Unclosed HTTP bodies and database rows |
 | `contextcheck`, `noctx` | Broken context propagation |
@@ -208,6 +208,7 @@ The reviewer still checks these rules; tooling catches the mechanical cases.
 | `revive` (`exported`) | Missing doc comments |
 | `depguard` | Banned packages (e.g. `samber/lo`); `extensions/` must not import `internal/` |
 | `gocritic`, `staticcheck`, `gosec` | General correctness and security |
+| `golangci-lint` on the Windows build | The same linters with `GOOS=windows`, so `*_windows.go` files are linted (the Linux run can't see them) |
 | `go vet` | Includes `lostcancel` |
 | `go test -race` | Data races |
 
