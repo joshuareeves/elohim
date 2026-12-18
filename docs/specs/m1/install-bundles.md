@@ -20,19 +20,85 @@ What the Add host flow gives you to paste on a machine, and what that sets up th
   - **Docker:** state in a named volume.
 - **Amended after agreement (2026-12-16):** the single distribution point URL became two settings, owned by `m1/release-manifest`, because Forgejo serves files and images at different addresses. AC 1 changed to match. AC 8's systemd unit now restarts the agent on failure, which agent updates rely on (`m1/agent-update`).
 - **Known gap: no real Windows install is tested.** CI is Linux, so the PowerShell installer is tested by static analysis and with Windows cmdlets mocked. Its first real run is on a real Windows host. Windows Sandbox (built into Windows 11 Pro) is a possible later check that needs no VM. Raise this before the first Windows deployment.
+- **Build order** *(2026-12-18)*: task a (ACs 5–6), b (ACs 1–4, with the compose text), c (AC 7), d (ACs 8–9) and e (ACs 10–12). a and b run in parallel; c and e follow both; d follows c, whose container harness it reuses. Task b's API knows only the platform `docker`; d adds `linux` and e adds `windows`, each with its part of ACs 1, 3 and 4, so no unfinished installer is ever on `main`.
+- **Settled before building, for every task** *(pre-build question passes, 2026-12-18)*:
+  - **Writing values into a bundle** is the one place where values go into executable text, against `security.md`'s general rule, on these terms: the generator checks every value itself against an allowlist without characters that mean something to a shell, PowerShell or YAML, and never trusts what's stored; each value is a quoted literal, in the scripts assigned once in a block at the top; the rest is fixed text. A hostile value for each is tested to be refused.
+  - **Values:** pin, token, hashes, image digest, image repository, download URLs (release files URL, `v<version>`, the manifest's file name), the machine's registered agent port (always written, 7475 included) and, for Windows, the hub address. Never the machine's ID, address or name, or a time.
+  - **The release files URL's rule is narrowed** (amends `m1/release-manifest`): after the host and optional port, a path may hold only letters, digits and `.`, `_`, `~`, `-`, `/`. As validated before, it could carry a quote or `$(…)` into a script that runs as root. A stored value outside the rule counts as a missing setting.
+  - **The pasted text:** shell, a quoted heredoc into a child `sh`, with the body in a function called on its last line; PowerShell, one `& { … }` block. So a failure never closes the user's shell or lets the remaining lines run, and half a paste runs nothing. Compose is only file content, so it also works as a TrueNAS custom app. All are ASCII with LF and end in one newline; the PowerShell text has no blank lines and no tabs.
+  - **The token is never an argument of a command,** which other users could list: the installers pass it to `enroll` as `ELOHIM_AGENT_TOKEN`. It does stay in the shell's history and in `compose.yaml`; accepted, since it works once and for 15 minutes.
+  - **Enrolling is the last step before starting the service,** after binary, service and firewall rule. `enroll` ends the old identity, so a failure in any earlier step leaves a working agent's identity whole.
+  - **No rollback:** every step can be repeated, and a failure says which step failed and to run the bundle again. A rerun stops the service before it changes anything; if a later step fails, it tries to start the service again.
+  - **Templates** are files embedded by `internal/hub/bundles`, with the expected files beside them. `deploy/` holds only the agent's Dockerfile.
+  - **Container tests** have the build tag `integration` and a task of their own that `task check` runs. They fail, not skip, without Docker; drive the `docker` command without a new library; pin images by digest; and remove what they created by ID, with no fixed host ports, so worktrees can run side by side. The hub runs in the test process, through the seam `m1/release-manifest` built for this, and dials the container's own address.
+- **Settled before building task a (ACs 5–6)** *(2026-12-18)*:
+  - **When `run` enrolls by itself:**
+
+    | State folder | Variables | What happens |
+    |---|---|---|
+    | no state file | both | enrolls |
+    | pending | same pin and token | kept as it is, nothing written |
+    | pending | another pin or token | enrolls again with a new key |
+    | enrolled | the token it used | kept; a pin that differs gets a warning |
+    | enrolled | another token | enrolls again, logged as a warning |
+    | enrolled, no recorded token hash | both | kept, with a warning |
+    | invalid or unreadable | any | exits with today's error, never overwritten |
+    | any | one missing, or one malformed | configuration error that quotes no value |
+
+  - **Never overwriting an invalid state** matters after an old compose file puts an older agent back: it would read a newer state file as invalid and wipe a good identity.
+  - **Known limit:** starting an *older* bundle's compose file after a later re-enrollment re-enrolls with its spent token and takes the machine offline until a new token is issued. One stored hash can't tell older from newer.
+  - **Variables only:** `run` gets no `--hub-pin` or `--token` flag.
+  - **The state folder stays without a default in the binary;** the image, the unit and the Windows service each pass it.
+  - **Exit codes:** 0 only after a requested stop, 1 for an error, 2 for wrong usage, as today. `m1/agent-update` picks its own from 3 up.
+  - **Windows service:** recognised by `svc.IsWindowsService()`, for `run` only, with no flag. Start pending at once; running once the listener is bound. Stop and system shutdown are both a requested stop, reported as stop pending while the agent finishes. Any other end, also before it was running, exits the process with a non-zero code **without reporting "stopped"**: that is what Windows counts as a failure and restarts. `m1/agent-update` AC 7 has to end the same way.
+  - **Tested on Linux,** as the Windows collector is: the logic is a function without a build tag, taking the service manager's requests and returning its statuses; only a thin adapter to `golang.org/x/sys/windows/svc` (already a dependency) is untested, part of the known gap.
+- **Settled before building task b (ACs 1–4)** *(2026-12-18)*:
+  - **A bundle that can't be made never blocks the machine or the token:** `m1/host-screens` already decided that a missing setting doesn't block Save. Both endpoints always return pin, token and expiry, plus either `bundle` or `bundleProblem`, a problem-details object with status 409. That also keeps a hub built from source usable for development: it has no release, so never a bundle.
+  - **`bundleProblem`** has a `code` (`settingMissing`, `noVerifiedRelease`, `artifactMissing`) and, for the first, every missing setting by its API name. Checked in that order. A release status of `notConfigured` counts as the release files URL missing, also for compose. `noVerifiedRelease` carries the release status' reason code.
+  - **`platform` is required** on both endpoints. The machine keeps the last one, in a nullable column, and the machine list returns it: `m1/host-screens` filters by it and needs it to issue a new token. It joins both audit entries' details.
+  - **Not returned again:** no endpoint repeats a bundle, and neither bundle nor token reaches a log or an audit entry.
+  - **The hub address** (`hubAddress`) is one IP address, v4 or v6, in canonical form; loopback is allowed; unspecified, multicast and zoned addresses are refused, and names too: Windows Firewall rules take only addresses. Changing it later doesn't change the rules on installed Windows machines; the docs say to paste a new bundle there.
+  - **No artifact for the platform** can't happen with a manifest that parses, so it's tested on the generator with a release built by hand. A Linux bundle needs both architectures.
+- **Settled before building task c (AC 7)** *(2026-12-18)*:
+  - **Hosts with systemd only in M1** (Debian, Ubuntu, Raspberry Pi OS, TrueNAS): Docker refuses `rslave` when `/` isn't a shared mount, which systemd makes it. The file's header comment says so.
+  - **The file:** Compose v2, long mount syntax, `create_host_path: false` so a missing socket fails instead of leaving a folder on the host; sockets at their usual paths; the host root at `/host`; `restart: unless-stopped`; a volume with the fixed name `elohim-agent-state`, so moving the file doesn't lose the identity; no project or container name; every value double-quoted.
+  - **No `security_opt` or capabilities:** M1 needs none. For M7's Services module: AppArmor on Ubuntu may refuse D-Bus calls from the container.
+  - **Known limits:** before kernel 5.12 Docker can't make the filesystems below `/` read-only too; rootless Docker, Podman and hosts enforcing SELinux are unsupported.
+  - **This task creates `deploy/agent.Dockerfile`:** `scratch` plus the release's own binary, copied rather than compiled in the image, so the image holds the bytes the manifest hashes. `docs/process/release.md` changes to match. The image sets the command and the state folder, mode `0700`.
+  - **The connection report reads through the host root too,** or every Docker host would report the image's OS and a Raspberry Pi no model. The device-tree model is read below `sys/firmware/devicetree`, since the usual link leads out of the host root. The hostname stays the container's, which with host networking is the host's.
+  - **The test's host is a Docker-in-Docker container,** never the developer's machine: the compose file runs inside it, with a registry on the same network. Besides enrolling, the test checks the running container's mounts, propagation, namespaces and restart policy, and that the report names that host's OS.
+  - **Not tested: a real TrueNAS,** whose docs don't say whether host namespaces work in custom apps.
+- **Settled before building task d (ACs 8–9)** *(2026-12-18)*:
+  - **Root:** no `sudo` in the bundle (Debian may not have it); without root it stops and says to open a root shell. Pasting is supported in bash, zsh, dash and ksh.
+  - **Download:** `curl`, or `wget` where there is none (a standard Debian has only `wget`), else it stops; nothing is installed. `curl` follows redirects over HTTPS only; `wget` can't promise that, and the hash is what protects the install. No switch turns certificate checks off.
+  - **Order:** checks, download to a temporary file beside the binary, hash, unit, stop, binary moved into place by rename, state folder, enable, enroll, restart, then a check that the service stays active. The temporary file is removed on every exit and doesn't count as a change.
+  - **Unit:** `/etc/systemd/system/elohim-agent.service`; `Restart=on-failure` with `RestartSec=5`, which never reaches systemd's start limit, so a failing agent keeps being retried; no token, no pin, and no sandboxing, which would block agent updates and later modules.
+  - **Modes are set on every run:** binary `0755`, unit `0644`, state folder `0700`, all owned by root, under `umask 077`.
+  - **`uname -m`:** `x86_64` is amd64, `aarch64` and `arm64` are arm64, anything else stops.
+  - **Tests** generate the bundle through the real API. The rerun uses a second build and a new token and checks hash, process, certificate and that there's one unit. The mismatch runs on a clean host and over a working agent. Only Debian is tested; the docs say so.
+  - **`shellcheck`** checks the script's body, since it doesn't look inside a quoted heredoc.
+- **Settled before building task e (ACs 10–12)** *(2026-12-18)*:
+  - **The data folder is locked before any secret is written:** ordinary users may create folders under `C:\ProgramData`, so one could own `C:\ProgramData\Elohim` beforehand and plant a state file with their own hub's pin for an agent running as SYSTEM. The installer takes ownership of `C:\ProgramData\Elohim` and everything below it, removes inheritance and lets only SYSTEM and Administrators in, by SID, since the names are translated. A test checks this comes before `enroll`.
+  - **Checked first:** Administrator, 64-bit, and not Constrained Language Mode. Windows 10 and Server 2016 or later.
+  - **Download** to the administrator's temporary folder, with TLS 1.2 added to what the session allows and `-UseBasicParsing`, without which an updated Windows PowerShell stops to ask. It can't limit redirects to HTTPS; the hash protects the install.
+  - **Order:** checks, download, hash, stop, folder and permissions, binary, service, firewall rule, enroll, start, then a check that it runs. The exit code of every native command is checked.
+  - **Service** `elohim-agent`: created, or brought in line if it exists, never deleted; state folder and port are in its command line; on failure it restarts after 5 s, 5 s, then every 60 s.
+  - **Firewall rule** with the fixed name `elohim-agent`, on all profiles, replaced as a whole so a rerun resets it. The installer doesn't look at other rules: a block rule, or a policy that ignores local rules, wins over ours; the docs say so.
+  - **An unsigned binary** may be stopped by Defender or Smart App Control. The installer adds no exclusions and names security software when it can't read or run the file.
+  - **Tests** run on the expected bundle, so on what's pasted. PSScriptAnalyzer fails on any finding, with its rules for compatibility with 5.1 on; Pester replaces Windows' commands with stand-ins, so a wrong parameter name can still pass. That belongs to the known gap. Versions are pinned, and a missing tool fails `task check`.
 
 ## Acceptance criteria
 
 ### Hub
 
-1. A hub setting, set through the API and audited: the hub address agents see. Generating a bundle fails with a problem-details error naming the missing setting when one it needs is unset: the release files URL for shell and PowerShell bundles, the agent image repository for compose bundles (both from `m1/release-manifest`), and the hub address for Windows bundles.
+1. A hub setting, set through the API and audited: the hub address agents see. Generating a bundle fails with a problem-details error naming the missing setting when one it needs is unset: the release files URL for shell and PowerShell bundles, the agent image repository for compose bundles (both from `m1/release-manifest`), and the hub address for Windows bundles. The machine is still registered and the token still issued; the error comes beside them (see Decisions).
 2. Registering a machine and issuing a new token (`m1/agent-enrollment` ACs 4–5) take a platform (`docker`, `linux`, `windows`) and return the bundle text for it, alongside the token and only then.
-3. Bundles pin the agent from the hub's current verified release (`m1/release-manifest`): the compose file references the image by digest, and the scripts carry each binary's SHA-256 (both Linux architectures in the shell script, which picks one by `uname -m`). If that release has no artifact for the platform, generation fails with 409.
+3. Bundles pin the agent from the hub's current verified release (`m1/release-manifest`): the compose file references the image by digest, and the scripts carry each binary's SHA-256 (both Linux architectures in the shell script, which picks one by `uname -m`). If that release has no artifact for the platform, or there is no verified release, generation fails with 409, in the same place.
 4. Every value written into a bundle is validated for its format first. Generated bundles are tested against expected files, and a test shows that a machine's display name never appears in any bundle.
 
 ### Agent
 
-5. When `elohim-agent run` starts with an empty state folder and `ELOHIM_AGENT_HUB_PIN` and `ELOHIM_AGENT_TOKEN` set, it enrolls first, exactly as `elohim-agent enroll` does. On later starts it ignores a token it has already used; a different token re-enrolls it.
+5. When `elohim-agent run` starts with an empty state folder and `ELOHIM_AGENT_HUB_PIN` and `ELOHIM_AGENT_TOKEN` set, it enrolls first, exactly as `elohim-agent enroll` does. On later starts it ignores a token it has already used; a different token re-enrolls it. Decisions has the full table.
 6. The agent stops cleanly on SIGTERM and on a Windows service stop request, and runs as a Windows service when started by the service manager.
 
 ### Docker
