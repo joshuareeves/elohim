@@ -225,3 +225,10 @@ Review entries:
 - **Didn't:** task d hit the cap where owner rulings combined (interrupted enrollment × enrolled-machine rule × reissued token), needing two owner rulings mid-review. Naming cost a round in tasks c, d and e: boolean-shaped names holding non-booleans, `errXxx` locals, renames that garbled comments. Tooling gaps: two flaky tests on main (one fixed), the naming-rule test timeout, Windows-tagged files never linted.
 - **Improvement for next spec:** the question pass walks each pair of the user's rulings through the task's states. Agreed with the user; `orchestration.md` step 3.3. The naming and lint gaps go to a tooling task.
 - **CLAUDE.md:** one lesson added: rename identifiers, not comment prose.
+
+### 2026-12-17: machine-list race merged (after the spec 3 review)
+- **Spec:** m1/agent-enrollment
+- **What happened:** `task check` on main failed two runs out of two on `TestRunDialsAndEnrollsRegisteredMachines`, a race the task f developer had reported as a rare flake: `Registry.List` read the rows before the dialer's statuses, so a machine could be listed up without its last seen. Ruled after a question pass (12 questions): one status snapshot, then the time, then the rows. Full review: security and spec clean; quality 2 blocking (test names) / 2 warnings (comments promising more than the ruling; `Dialer.Connection` orphaned, removed). Verification 1: the ruling's own list of exceptions missed a failed report call; widened in the spec. Verification 2: clean.
+- **Impact:** main was red for one docs commit; two fix rounds.
+- **Triage:** review later
+- **Action:** a flake reported by a developer is a bug report: triage it at once instead of logging it for later.
