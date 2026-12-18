@@ -212,3 +212,10 @@ Review entries:
 - **Impact:** two fix rounds.
 - **Triage:** tooling
 - **Action:** two candidates for the spec review: Semgrep can't see boolean-shaped names holding non-booleans (`stayedUp time.Duration`), which cost a round in tasks c, d and e; and lint runs only for Linux, so Windows-tagged files are compiled but never linted.
+
+### 2026-12-17: m1/agent-enrollment task f merged
+- **Spec:** m1/agent-enrollment
+- **What happened:** the question pass walked each pair of owner rulings through the state table, and both owner questions came before dispatch; none came up in build or review. The developer raised two readings while building (retry in place after a failed renewal; the renewal backoff advances on delivery too), ruled and recorded. Full review: security 0 blocking / 2 warnings (a slow `CompleteRenewal` landing after the hub gave up; expiry checked by one long timer only); spec 0 blocking / 2 warnings / 2 questions; quality 1 blocking (a test fake held its lock across I/O and a callback) / 4 warnings. Verification 1: one test timeout that covered the wrong call. Verification 2: clean. One two-fault residual accepted and recorded in the spec.
+- **Impact:** two fix rounds; no owner ruling needed after dispatch.
+- **Triage:** review later
+- **Action:** two flaky tests on main surfaced: `TestEnrollingWithAReissuedTokenReplacesTheCertificate` (fixed in this task) and `TestRunDialsAndEnrollsRegisteredMachines` (sees `up` before last seen is read; not fixed). Task d's `fakeAgent.CompleteEnrollment` holds its mutex across a callback (same §8 pattern; not fixed).

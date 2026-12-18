@@ -1,6 +1,6 @@
 # Spec m1/agent-enrollment
 
-**Status:** In build · **Milestone:** M1 · **Depends on:** [m1/vault-pki](vault-pki.md) · [M1 index](README.md)
+**Status:** Done · **Milestone:** M1 · **Depends on:** [m1/vault-pki](vault-pki.md) · [M1 index](README.md)
 
 The hub ↔ agent connection: registering a machine, enrolling its agent, and keeping a live mTLS connection to it. Security-critical (agent-facing, PKI). It ends in a hub that, given a registered machine and an agent started with that machine's pin and token, enrolls the agent, connects to it, renews its certificate, and shows it up or down.
 
