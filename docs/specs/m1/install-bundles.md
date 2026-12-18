@@ -37,7 +37,7 @@ What the Add host flow gives you to paste on a machine, and what that sets up th
 
 ### Docker
 
-7. The compose file runs the agent with the host's network and process namespaces, the host root mounted read-only, the Docker socket and the D-Bus system socket, its state in a named volume, and automatic restart. An integration test brings it up in containers against a test hub and a test registry, and the agent enrolls.
+7. The compose file runs the agent with the host's network and process namespaces, the host root mounted read-only (with `rslave`, so filesystems the host mounts later are seen, and `ELOHIM_AGENT_HOST_ROOT` set to it), the Docker socket and the D-Bus system socket, its state in a named volume, and automatic restart. An integration test brings it up in containers against a test hub and a test registry, and the agent enrolls.
 
 ### Linux
 
