@@ -276,3 +276,10 @@ Review entries:
 - **Impact:** one fix round, plus one round of rulings before the review.
 - **Triage:** tooling candidate for the spec review: receiver names came up for the second time.
 - **Action:** raise a lint rule for receiver names (named after the type, in full) at the spec review.
+
+### 2026-12-18: m1/metrics-collection task d merged
+- **Spec:** m1/metrics-collection
+- **What happened:** the spec promised temperatures from WMI. Two read-only queries on two real Windows machines, before the build, showed neither has any, so the owner dropped them. Full review: security 0 blocking / 1 warning; spec 0 blocking / 1 warning / 2 questions; quality 2 blocking (an uncommented discarded error, a vague name) / 2 warnings / 2 questions. Verification clean. The collector ran on a real Windows desktop before the review and after the fixes, beside Windows' own counters, with the owner's OK each time.
+- **Impact:** one fix round. The second trial was needed because a fix had changed a call that no test makes.
+- **Triage:** review later
+- **Action:** raise at the spec review: code that only calls the operating system gets a trial on a real machine before it merges.
