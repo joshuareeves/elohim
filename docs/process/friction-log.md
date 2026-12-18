@@ -310,3 +310,10 @@ Review entries:
 - **Impact:** one fix round.
 - **Triage:** review later
 - **Action:** the developer first reported the end-to-end test as stable after 240 runs, and it still failed once in 150 to 300; they found and corrected that themselves. For a test with real concurrency, a few hundred runs don't prove much: finding out what makes it fail does.
+
+### 2026-12-18: m1/metrics-store task c merged
+- **Spec:** m1/metrics-store
+- **What happened:** full review: security 0 blocking / 2 warnings (no bound on a read's work; openapi-fetch doesn't encode a label filter's name); spec 1 blocking (a request the browser cancelled is logged as an error, a ruling added while the review ran) / 2 warnings / 1 question; quality 1 blocking (a string built with `+=` in a loop) / 1 warning. First verification: quality 2 blocking, both in tests the fixes added (`defer` in a loop, a struct field named `ctx`). Second verification clean. The benchmark put `metrics.db` at 1.1 GB for 20 machines with 80 series, where the documents said tens of MB, and the whole fleet's catch-up after a day's outage at 37 minutes.
+- **Impact:** two fix rounds; the second was for style in test code alone.
+- **Triage:** tooling
+- **Action:** raise at the spec review: the three blocking quality findings were all patterns a linter can find.
