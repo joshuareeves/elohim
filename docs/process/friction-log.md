@@ -260,3 +260,10 @@ Review entries:
 - **Impact:** none yet; a flaky gate.
 - **Triage:** tooling (a test fix, at once, per the machine-list race's lesson)
 - **Action:** fixed in a task of its own.
+
+### 2026-12-18: m1/metrics-collection task b merged
+- **Spec:** m1/metrics-collection
+- **What happened:** full review: security 0 blocking / 2 questions (connections aren't capped, only calls; a hub reopening streams in a loop floods the log: both ruled, the second by a wait on the hub's side in `m1/metrics-store`); spec 0 blocking / 1 warning / 1 question; quality 0 blocking / 3 warnings. Verification clean.
+- **Impact:** one fix round.
+- **Triage:** log only
+- **Action:** none. The question pass had settled the stream's corner cases, and the developer tried 22 breaking edits before the review.
