@@ -49,6 +49,111 @@ func examples(ctx context.Context, values map[string]int) {
 	_ = timeoutContext
 }
 
+// ctx as a struct field, in every kind of struct.
+
+type contextFields struct {
+	name string
+	// ruleid: elohim-ctx-only-as-parameter
+	ctx context.Context
+}
+
+type alignedContextField struct {
+	// ruleid: elohim-ctx-only-as-parameter
+	ctx            context.Context // the caller's
+	longerThanThat string
+}
+
+type taggedContextField struct {
+	// ruleid: elohim-ctx-only-as-parameter
+	ctx context.Context `json:"-"`
+}
+
+type severalContextFields struct {
+	// ruleid: elohim-ctx-only-as-parameter
+	ctx, parentContext context.Context
+	// ruleid: elohim-ctx-only-as-parameter
+	firstContext, ctx, lastContext context.Context
+	// ruleid: elohim-ctx-only-as-parameter
+	otherContext, ctx context.Context
+}
+
+// ruleid: elohim-ctx-only-as-parameter
+type oneLineContextField struct{ ctx context.Context }
+
+// ruleid: elohim-ctx-only-as-parameter
+type oneLineSecondContextField struct{ name string; ctx context.Context }
+
+type nestedContextField struct {
+	inner struct {
+		// ruleid: elohim-ctx-only-as-parameter
+		ctx context.Context
+	}
+}
+
+// ruleid: elohim-ctx-only-as-parameter
+func anonymousStructParameter(holder struct{ ctx context.Context }) {}
+
+func contextFieldsInTables() {
+	cases := []struct {
+		name string
+		// ruleid: elohim-ctx-only-as-parameter
+		ctx context.Context
+	}{{"background", context.Background()}}
+
+	casesByName := map[string]struct {
+		// ruleid: elohim-ctx-only-as-parameter
+		ctx, parentContext context.Context
+	}{}
+
+	var single struct {
+		// ruleid: elohim-ctx-only-as-parameter
+		ctx context.Context
+	}
+	_, _, _ = cases, casesByName, single
+}
+
+type contextsWithOtherNames struct {
+	// ok: elohim-ctx-only-as-parameter
+	requestContext context.Context
+	// ok: elohim-ctx-only-as-parameter
+	firstContext, secondContext context.Context
+	// ok: elohim-ctx-only-as-parameter
+	ctxKey string
+	// ok: elohim-ctx-only-as-parameter
+	run func(ctx context.Context) error
+}
+
+// ok: elohim-ctx-only-as-parameter
+type contextFunction func(ctx context.Context, name string) error
+
+type multilineContextFunction func(
+	// ok: elohim-ctx-only-as-parameter
+	ctx context.Context,
+	name string,
+) error
+
+type contextInterface interface {
+	// ok: elohim-ctx-only-as-parameter
+	Run(ctx context.Context) error
+	RunMultiline(
+		// ok: elohim-ctx-only-as-parameter
+		ctx context.Context,
+		name string,
+	) error
+}
+
+func multilineContextParameters(name string,
+	// ok: elohim-ctx-only-as-parameter
+	ctx context.Context) error {
+	// ok: elohim-ctx-only-as-parameter
+	_ = func(ctx context.Context) error { return nil }
+	// ok: elohim-ctx-only-as-parameter
+	return run(
+		// ok: elohim-ctx-only-as-parameter
+		ctx,
+		name)
+}
+
 // Error-name rules: one case per declaration kind, for the exact names
 // (elohim-descriptive-error-and-boolean-names: err, ok, error, context,
 // everywhere) and for names starting with err (elohim-error-prefixed-local-names:

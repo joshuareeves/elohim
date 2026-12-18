@@ -122,12 +122,18 @@ rules:
         - "*.pb.go" # generated from api/proto; Protobuf's naming (quality.md)
     message: >-
       'ctx' is reserved for the passed-through context parameter (quality.md §1).
-      Name a context you create after what it scopes, e.g. timeoutContext.
+      Name a context you create or keep in a struct after what it scopes, e.g.
+      timeoutContext.
+    # The regex matches struct fields, which Semgrep's Go patterns can't bind in
+    # every anonymous struct. A parameter on a line of its own ends with ',' or
+    # ')', so it doesn't match.
+    # Known gap, which review checks: a ctx field of another type.
     pattern-either:
       - pattern: ctx := $VALUE
       - pattern: ctx, $CANCEL := $VALUE
       - pattern: var ctx $TYPE
       - pattern: var ctx = $VALUE
+      - pattern-regex: '(?m)(?:^|[{;])[ \t]*(?:\w+, )*ctx(?:, \w+)*[ \t]+context\.Context\b(?![,)])'
 
   - id: elohim-no-abbreviations
     languages: [go]

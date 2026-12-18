@@ -12,6 +12,7 @@ linters:
     - gocritic
     - gosec
     - noctx
+    - perfsprint
     - prealloc
     - revive
     - rowserrcheck
@@ -32,6 +33,25 @@ linters:
       rules:
         - name: exported # quality.md §2: doc comments on exported names
         - name: package-comments
+        - name: defer # quality.md §7: no defer in a loop
+          arguments: [["loop"]]
+    gocritic:
+      enabled-checks:
+        # quality.md §7 too: revive doesn't look into closures passed as
+        # arguments (test.Run) or started with go; this doesn't look into
+        # closures held by package-level variables.
+        - deferInLoop
+    perfsprint:
+      # quality.md §9: no += in loops. Every other check is off: they trade
+      # fmt.Sprintf, which §9 asks for, for speed.
+      concat-loop: true
+      loop-other-ops: true # also when the loop reads the string; §9 has no exception
+      integer-format: false
+      error-format: false
+      string-format: false
+      bool-format: false
+      hex-format: false
+      strconcat: false
     depguard:
       rules:
         banned-packages:

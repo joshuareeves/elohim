@@ -200,12 +200,14 @@ The reviewer still checks these rules; tooling catches the mechanical cases.
 | Linter | What it catches |
 |---|---|
 | `varnamelen` | Short names (allowlist: `id`, `ctx`) |
-| Semgrep (project rules) | `err`, `ok`, `error` or `context` as a declared name (`:=`, `var`, `const`, range, type-switch and `select` variables, parameters), and names that start with `err` as a word (`errRefused`, `err2`) declared inside a function; package-level names that only start with `err` are exempt, which keeps sentinel errors (`var errConnectionSpent = errors.New(...)`); `ctx` used for anything but a context parameter; abbreviations (a word list in `.semgrep/naming.yml`) in declared Go identifiers. Named results and parameters of interface and function types aren't checked by any of these; review does |
+| Semgrep (project rules) | `err`, `ok`, `error` or `context` as a declared name (`:=`, `var`, `const`, range, type-switch and `select` variables, parameters), and names that start with `err` as a word (`errRefused`, `err2`) declared inside a function; package-level names that only start with `err` are exempt, which keeps sentinel errors (`var errConnectionSpent = errors.New(...)`); `ctx` declared with `var` or `:=`, or as a struct field, also in anonymous structs (left to review: `ctx` as a range, type-switch or `select` variable, after the first name of a `:=` or among three or more, as a parameter that isn't a context, and as a field of a type other than `context.Context`); abbreviations (a word list in `.semgrep/naming.yml`) in declared Go identifiers. Named results and parameters of interface and function types aren't checked by any of these; review does |
 | Semgrep (project rule) | A method receiver whose name isn't the end of its type's name, ignoring case and starting at a word of it (`reader *coreReader` and `schedule *schedule` pass; `cr *coreReader`, `fake *fakeAgent` and `eader *coreReader` fail); unnamed and `_` receivers are exempt |
 | `errcheck`, `errorlint` | Swallowed and mis-compared errors |
 | `bodyclose`, `sqlclosecheck`, `rowserrcheck` | Unclosed HTTP bodies and database rows |
 | `contextcheck`, `noctx` | Broken context propagation |
 | `prealloc` | Missed preallocation |
+| `perfsprint` (`concat-loop` only) | A `string` variable built in a loop with `+=` or `text = text + ...`, directly in the loop's body or in an `if`/`else` in it. Left to review: other sums (`text = item + text`, `text = text + item + ","`), struct fields, map and slice elements, named string types, and concatenation in an `else if`, a `switch`, a `select`, a bare block or a closure |
+| `revive` (`defer`, `loop` only), `gocritic` (`deferInLoop`) | `defer` in a loop, also when the loop is in a closure (a `test.Run` body). Left to review: a loop in a closure passed as an argument or started with `go`, inside a function literal held by a package-level variable |
 | `revive` (`exported`) | Missing doc comments |
 | `depguard` | Banned packages (e.g. `samber/lo`); `extensions/` must not import `internal/` |
 | `gocritic`, `staticcheck`, `gosec` | General correctness and security |
