@@ -33,6 +33,7 @@ import (
 	"elohim/internal/agent"
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
+	"elohim/internal/hub/history"
 	"elohim/internal/hub/hubkeys"
 	"elohim/internal/hub/machines"
 	"elohim/internal/hub/vault"
@@ -252,6 +253,10 @@ type testHub struct {
 	// certificateWaits are the waits for renewals and expiries.
 	certificateWaits *manualCertificateWaits
 	resolver         *fakeResolver
+	// metricsStore is what a dialer made from now on stores metrics in.
+	metricsStore history.MetricsStore
+	// streamWaits are the waits before another metric stream.
+	streamWaits *recordedWaits
 	// stopDialer stops the running dialer; nil until start.
 	stopDialer func()
 }
@@ -292,6 +297,7 @@ func newTestHub(test *testing.T) *testHub {
 		logs: &lockedBuffer{}, waits: &recordedWaits{}, resolver: &fakeResolver{lookups: map[string]int{}},
 		heartbeats:       &manualHeartbeats{ticks: make(chan time.Time)},
 		certificateWaits: &manualCertificateWaits{},
+		metricsStore:     &fakeMetricsStore{}, streamWaits: &recordedWaits{},
 	}
 	hub.replaceDialer(test)
 	return hub
@@ -304,8 +310,8 @@ func (hub *testHub) replaceDialer(test *testing.T) {
 	test.Helper()
 	dialer, dialerError := NewDialer(Config{
 		MainDatabase: hub.mainDatabase, AuditLog: hub.auditLog, AgentCA: hub.agentCA, Identity: hub.identity, Now: hub.clock.now,
-		LookupIP: hub.resolver.lookupIP,
-		Logger:   slog.New(slog.NewJSONHandler(hub.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		LookupIP: hub.resolver.lookupIP, MetricsStore: hub.metricsStore,
+		Logger: slog.New(slog.NewJSONHandler(hub.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	})
 	if dialerError != nil {
 		test.Fatal(dialerError)
@@ -313,6 +319,7 @@ func (hub *testHub) replaceDialer(test *testing.T) {
 	dialer.startWait = hub.waits.start
 	dialer.startHeartbeats = hub.heartbeats.start
 	dialer.startCertificateWait = hub.certificateWaits.start
+	dialer.startStreamWait = hub.streamWaits.start
 	hub.dialer = dialer
 	hub.registry = machines.NewRegistry(hub.mainDatabase, hub.auditLog, hub.clock.now, dialer)
 }
@@ -641,6 +648,8 @@ func neverLimited() *agent.RateLimiter {
 type realAgent struct {
 	stateDirectory string
 	logs           *lockedBuffer
+	// metrics is the buffer its metric streams are sent from.
+	metrics *agent.MetricBuffer
 	// stop ends the server and waits for it; the port is then free again.
 	stop func()
 }
@@ -684,7 +693,8 @@ func serveAgentWith(
 	}
 	logs := &lockedBuffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, nil))
-	server, serverError := agent.NewServer(state, stateDirectory, details, neverLimited(), agent.NewMetricBuffer(now, logger), now, logger)
+	metrics := agent.NewMetricBuffer(now, logger)
+	server, serverError := agent.NewServer(state, stateDirectory, details, neverLimited(), metrics, now, logger)
 	if serverError != nil {
 		test.Fatal(serverError)
 	}
@@ -701,7 +711,7 @@ func serveAgentWith(
 		})
 	}
 	test.Cleanup(stop)
-	return &realAgent{stateDirectory: stateDirectory, logs: logs, stop: stop}
+	return &realAgent{stateDirectory: stateDirectory, logs: logs, metrics: metrics, stop: stop}
 }
 
 // loadState reads the agent's state folder.
@@ -769,7 +779,7 @@ func (hub *testHub) firstPresentedAt(test *testing.T, machineID string) sql.Null
 
 // fakeAgent is an agent that does what the test tells it to: it presents
 // any certificate and answers BeginEnrollment, the renewal pair,
-// GetConnectionReport and Heartbeat with anything. It accepts
+// GetConnectionReport, Heartbeat and StreamMetrics with anything. It accepts
 // every peer, and records what the hub did.
 type fakeAgent struct {
 	agentprotocol.UnimplementedAgentServer
@@ -796,6 +806,9 @@ type fakeAgent struct {
 	// the delivered certificate, with what it returns; nil answers
 	// Unimplemented.
 	completeRenewal func(ctx context.Context, encodedCertificate []byte) error
+	// streamMetrics serves each StreamMetrics call until it returns; nil
+	// answers Unimplemented.
+	streamMetrics func(stream agentMetricStream) error
 	// refusing fails every handshake from when it is set: the agent is as
 	// good as gone, without its port being free for another.
 	refusing atomic.Bool
@@ -852,6 +865,13 @@ func (fakeAgent *fakeAgent) Heartbeat(ctx context.Context, request *agentprotoco
 		return nil, heartbeatError
 	}
 	return &agentprotocol.HeartbeatResponse{AgentTimeUnixMilliseconds: fakeAgent.timeMilliseconds.Load()}, nil
+}
+
+func (fakeAgent *fakeAgent) StreamMetrics(stream agentMetricStream) error {
+	if fakeAgent.streamMetrics == nil {
+		return fakeAgent.UnimplementedAgentServer.StreamMetrics(stream)
+	}
+	return fakeAgent.streamMetrics(stream)
 }
 
 func (fakeAgent *fakeAgent) BeginRenewal(ctx context.Context, request *agentprotocol.BeginRenewalRequest) (*agentprotocol.BeginRenewalResponse, error) {

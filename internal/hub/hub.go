@@ -68,11 +68,12 @@ func snapshotDirectory(dataDirectory string) string {
 // whichever doesn't exist yet (first start). It verifies the stored manifest
 // of its release, if any, and then fetches it in the background until it has
 // a verified one (hubrelease), stopping that before it returns. It dials
-// the agents of the registered machines in the background too (agents), and
-// closes those connections before it returns. It opens metrics.db before
-// dialing and deletes expired metric history in the background (history);
-// when it stops, that ends after the agents' connections have closed, and
-// metrics.db is closed last of the three.
+// the agents of the registered machines in the background too (agents),
+// storing the metrics they stream, and closes those connections before it
+// returns. It opens metrics.db before dialing and deletes expired metric
+// history in the background (history); when it stops, that ends after the
+// agents' connections have closed, and metrics.db is closed last of the
+// three.
 //
 // It returns nil after a clean shutdown, including when ctx is cancelled
 // during startup (logged as interrupted), and an error if the hub couldn't
@@ -160,6 +161,7 @@ func run(ctx context.Context, config Config, logger *slog.Logger, source release
 		LookupIP: func(ctx context.Context, hostname string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", hostname)
 		},
+		MetricsStore: metricsStore,
 	})
 	if dialerError != nil {
 		return dialerError

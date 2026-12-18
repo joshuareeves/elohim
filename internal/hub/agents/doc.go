@@ -3,9 +3,11 @@
 // to every registered machine's agent, the check of what the agent presents,
 // enrollment, which turns a one-time token into the machine's certificate,
 // and renewal, which replaces that certificate, with a new key, before or
-// after it expires.
+// after it expires. It also takes in the metrics that agents stream
+// (spec m1/metrics-store) and hands them to the store.
 //
 // Everything an agent sends is untrusted. A token, a certificate signing
-// request and a certificate are checked here and nowhere else, and no text
-// from an agent reaches a log message or an audit entry.
+// request, a certificate and a batch of metric samples are checked here and
+// nowhere else, and no text from an agent reaches a log message or an audit
+// entry.
 package agents

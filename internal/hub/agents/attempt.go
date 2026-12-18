@@ -80,6 +80,8 @@ type machineMemory struct {
 	// renewal is what is remembered about renewing the machine's
 	// certificate.
 	renewal renewalMemory
+	// metrics is what is remembered about the machine's metric streams.
+	metrics metricMemory
 }
 
 // auditedRejection identifies a rejected certificate for deduplication: one
@@ -280,7 +282,7 @@ func (dialer *Dialer) attempt(ctx context.Context, machine machineFacts, memory 
 		}
 		dialer.setConnection(machine.id, machines.ConnectionEstablished)
 		logger.Info("connected to the agent")
-		return dialer.keepConnection(ctx, connection, machine, verdict.certificate, &memory.renewal, logger)
+		return dialer.keepConnection(ctx, connection, machine, verdict.certificate, memory, logger)
 	case kindUnverified:
 	}
 	return attemptFailed

@@ -204,7 +204,41 @@ export interface components {
             /** @description Whether clockOffsetMilliseconds is more than 30,000 either way; false when it is absent. */
             clockSkewed: boolean;
             agent?: components["schemas"]["AgentReport"];
+            /** @description The batches of metric samples the hub has rejected since it started, by reason, ordered by it. Only reasons that happened are listed. */
+            rejectedBatches: components["schemas"]["RejectedBatchCount"][];
+            /** @description The single metric samples the hub has dropped since it started, from batches it accepted, by reason, ordered by it. Only reasons that happened are listed. */
+            droppedSamples: components["schemas"]["DroppedSampleCount"][];
         };
+        RejectedBatchCount: {
+            reason: components["schemas"]["MetricRejectionReason"];
+            /** Format: int64 */
+            count: number;
+            /**
+             * Format: int64
+             * @description When it last happened
+             */
+            lastAt: number;
+        };
+        DroppedSampleCount: {
+            reason: components["schemas"]["MetricDropReason"];
+            /** Format: int64 */
+            count: number;
+            /**
+             * Format: int64
+             * @description When it last happened
+             */
+            lastAt: number;
+        };
+        /**
+         * @description Why a batch of metric samples was rejected whole. An agent that works never sends such a batch. emptyBatch: it held no samples. tooManySamples: it held more than 2,000. The others name the limit that the first sample at fault broke.
+         * @enum {string}
+         */
+        MetricRejectionReason: "emptyBatch" | "tooManySamples" | "namespaceTooLong" | "namespaceInvalid" | "nameTooLong" | "nameInvalid" | "tooManyLabels" | "labelNameTooLong" | "labelNameInvalid" | "labelValueEmpty" | "labelValueTooLong" | "labelValueForbiddenCharacter" | "valueNotFinite";
+        /**
+         * @description Why a single metric sample was dropped. tooOld: more than 24 hours older than the hub's clock, as some are after a long outage. tooFarAhead: more than 60 seconds ahead of it. overSeriesLimit: of a new series on a machine that already has 500. repeated: stored before, which is normal after a reconnect or a certificate renewal. tooFrequent: a second one of its series in the same second.
+         * @enum {string}
+         */
+        MetricDropReason: "tooOld" | "tooFarAhead" | "overSeriesLimit" | "repeated" | "tooFrequent";
         /**
          * @description The state of the hub's connection to the machine's agent. awaitingEnrollment: registered, with a token that can still be used. tokenExpired: never enrolled, and its token ran out. tokenRejected: an enrollment attempt failed; a new token is needed. up: enrolled, and its agent answers the hub's heartbeats, sent every 15 seconds on the connection the hub holds. down: enrolled, and either not connected, connected with no heartbeat answered yet, or dropped after 3 heartbeats in a row went unanswered; the hub keeps redialing. certificateRejected: the agent presented a certificate that isn't the machine's current one. certificateExpired: connected only to renew.
          * @enum {string}

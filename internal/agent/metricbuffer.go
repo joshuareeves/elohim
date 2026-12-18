@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"elohim/internal/shared/agentprotocol"
+	"elohim/internal/shared/repeatedevent"
 )
 
 // The limits on what the buffer holds (spec m1/metrics-collection, AC 10).
@@ -130,7 +131,7 @@ type MetricBuffer struct {
 	stream *metricStream
 	// ageDrops, sizeDrops and rejections are what is logged of the batches
 	// that left the buffer without being accepted.
-	ageDrops, sizeDrops, rejections repeatedEvent
+	ageDrops, sizeDrops, rejections repeatedevent.Event
 	// unknownResultLogged is true once an acknowledgement's unknown result
 	// has been logged. Once per run, so a hub that sends nothing else can't
 	// flood the log.
@@ -143,20 +144,20 @@ type MetricBuffer struct {
 func NewMetricBuffer(now func() time.Time, logger *slog.Logger) *MetricBuffer {
 	return &MetricBuffer{
 		now: now, logger: logger, batches: list.New(), series: make(map[string]*storedSeries),
-		ageDrops: repeatedEvent{
-			startMessage:    "dropping metric batches that are older than 24 hours",
-			continueMessage: "still dropping metric batches that are older than 24 hours",
-			endMessage:      "no longer dropping metric batches that are older than 24 hours",
+		ageDrops: repeatedevent.Event{
+			StartMessage:    "dropping metric batches that are older than 24 hours",
+			ContinueMessage: "still dropping metric batches that are older than 24 hours",
+			EndMessage:      "no longer dropping metric batches that are older than 24 hours",
 		},
-		sizeDrops: repeatedEvent{
-			startMessage:    "dropping the oldest metric batches: the buffer is full",
-			continueMessage: "still dropping the oldest metric batches: the buffer is full",
-			endMessage:      "no longer dropping the oldest metric batches: the buffer has room",
+		sizeDrops: repeatedevent.Event{
+			StartMessage:    "dropping the oldest metric batches: the buffer is full",
+			ContinueMessage: "still dropping the oldest metric batches: the buffer is full",
+			EndMessage:      "no longer dropping the oldest metric batches: the buffer has room",
 		},
-		rejections: repeatedEvent{
-			startMessage:    "the hub is rejecting metric batches",
-			continueMessage: "the hub is still rejecting metric batches",
-			endMessage:      "the hub is no longer rejecting metric batches",
+		rejections: repeatedevent.Event{
+			StartMessage:    "the hub is rejecting metric batches",
+			ContinueMessage: "the hub is still rejecting metric batches",
+			EndMessage:      "the hub is no longer rejecting metric batches",
 		},
 	}
 }
@@ -183,11 +184,11 @@ func (buffer *MetricBuffer) Add(samples []*agentprotocol.MetricSample) {
 	lines := buffer.applyLimits(now)
 	// Here too, since a hub that has gone sends nothing that would show that
 	// its rejections have ended.
-	lines = append(lines, buffer.rejections.record(0, now)...)
+	lines = append(lines, buffer.rejections.Record(0, now)...)
 	stream := buffer.stream
 	buffer.mutex.Unlock()
 
-	writeLines(buffer.logger, lines)
+	repeatedevent.WriteLines(buffer.logger, lines)
 	if stream != nil {
 		stream.wake()
 	}
@@ -292,7 +293,7 @@ func newStoredSeries(key string, sample *agentprotocol.MetricSample) *storedSeri
 // oldest batch on, up to the first that is recent enough: after the clock
 // was set back, a batch can be older than the one added before it, and it
 // waits its turn. The caller holds the mutex.
-func (buffer *MetricBuffer) applyLimits(now time.Time) []logLine {
+func (buffer *MetricBuffer) applyLimits(now time.Time) []repeatedevent.Line {
 	oldestAllowed := now.Add(-maximumMetricAge).UnixMilli()
 	agedCount := 0
 	for element := buffer.batches.Front(); element != nil && batchIn(element).timestampUnixMilliseconds < oldestAllowed; element = buffer.batches.Front() {
@@ -304,7 +305,7 @@ func (buffer *MetricBuffer) applyLimits(now time.Time) []logLine {
 		buffer.remove(buffer.batches.Front())
 		excessCount++
 	}
-	return append(buffer.ageDrops.record(agedCount, now), buffer.sizeDrops.record(excessCount, now)...)
+	return append(buffer.ageDrops.Record(agedCount, now), buffer.sizeDrops.Record(excessCount, now)...)
 }
 
 // remove takes a batch out of the buffer, and with it each series it held

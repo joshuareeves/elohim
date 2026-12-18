@@ -52,6 +52,13 @@ func registerMachine(test *testing.T, hubAddress string, port int) enrollmentCre
 // the agent's state folder.
 func startAgent(test *testing.T, listener net.Listener, issued enrollmentCredentials) string {
 	test.Helper()
+	return startAgentWithMetrics(test, listener, issued, agent.NewMetricBuffer(time.Now, slog.New(slog.DiscardHandler)))
+}
+
+// startAgentWithMetrics is startAgent for a test that fills the agent's
+// metric buffer itself.
+func startAgentWithMetrics(test *testing.T, listener net.Listener, issued enrollmentCredentials, metrics *agent.MetricBuffer) string {
+	test.Helper()
 	stateDirectory := test.TempDir()
 	token, parseError := agent.ParseToken(issued.Token)
 	if parseError != nil {
@@ -66,7 +73,7 @@ func startAgent(test *testing.T, listener net.Listener, issued enrollmentCredent
 	}
 	discardLogger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	server, serverError := agent.NewServer(state, stateDirectory, agent.MachineDetails{Hostname: "test-machine", CPUCoreCount: 4},
-		agent.NewRateLimiter(time.Now), agent.NewMetricBuffer(time.Now, discardLogger), time.Now, discardLogger)
+		agent.NewRateLimiter(time.Now), metrics, time.Now, discardLogger)
 	if serverError != nil {
 		test.Fatal(serverError)
 	}

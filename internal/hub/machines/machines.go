@@ -100,7 +100,7 @@ const (
 )
 
 // Dialer is what the registry needs from the hub's dialer of agents
-// (agents.Dialer). Both methods are called from request goroutines and must
+// (agents.Dialer). Its methods are called from request goroutines and must
 // not block.
 type Dialer interface {
 	// Wake tells the dialer that the machine's record changed in a way that
@@ -111,6 +111,10 @@ type Dialer interface {
 	// one moment. A machine missing from it has no connection
 	// (ConnectionNone). The map is the caller's: the dialer never changes it.
 	Connections() map[string]ConnectionStatus
+	// MetricCounts returns what the hub hasn't stored of every machine's
+	// metrics since it started. A machine missing from it has had nothing
+	// rejected or dropped. The map and those in it are the caller's.
+	MetricCounts() map[string]MetricCounts
 }
 
 // Registration is what a caller supplies to register a machine.
@@ -169,6 +173,9 @@ type Machine struct {
 	ClockSkewed bool
 	// Agent is nil until the agent has reported its details.
 	Agent *AgentReport
+	// MetricCounts is what the hub hasn't stored of the machine's metrics
+	// since it started. Its maps are empty, never nil, if that is nothing.
+	MetricCounts MetricCounts
 }
 
 // Registry registers and lists machines in elohim.db. It's safe for
@@ -333,6 +340,7 @@ func (registry *Registry) List(ctx context.Context) (_ []Machine, listError erro
 	// went down, are only a moment's lag. A machine registered after the
 	// snapshot isn't in it, and has no connection yet.
 	connections := registry.dialer.Connections()
+	metricCounts := registry.dialer.MetricCounts()
 	now := registry.now()
 	rows, queryError := registry.mainDatabase.QueryContext(ctx, `
 		SELECT id, display_name, address, port, token_expires_at, token_rejected_at, last_seen_at, clock_offset_milliseconds,
@@ -361,6 +369,11 @@ func (registry *Registry) List(ctx context.Context) (_ []Machine, listError erro
 		}
 		stored.connection = connections[machine.ID]
 		machine.State = stateOf(stored, now)
+		counts, hasCounts := metricCounts[machine.ID]
+		if !hasCounts {
+			counts = MetricCounts{RejectedBatches: map[MetricRejectionReason]MetricCount{}, DroppedSamples: map[MetricDropReason]MetricCount{}}
+		}
+		machine.MetricCounts = counts
 		listed = append(listed, machine)
 	}
 	if rowsError := rows.Err(); rowsError != nil {

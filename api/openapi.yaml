@@ -267,7 +267,7 @@ components:
             $ref: "#/components/schemas/Machine"
     Machine:
       type: object
-      required: [id, displayName, address, port, state, tokenExpiresAt, clockSkewed]
+      required: [id, displayName, address, port, state, tokenExpiresAt, clockSkewed, rejectedBatches, droppedSamples]
       properties:
         id: { type: string }
         displayName: { type: string }
@@ -299,6 +299,69 @@ components:
           type: boolean
         agent:
           $ref: "#/components/schemas/AgentReport"
+        rejectedBatches:
+          description: >-
+            The batches of metric samples the hub has rejected since it
+            started, by reason, ordered by it. Only reasons that happened are
+            listed.
+          type: array
+          items:
+            $ref: "#/components/schemas/RejectedBatchCount"
+        droppedSamples:
+          description: >-
+            The single metric samples the hub has dropped since it started,
+            from batches it accepted, by reason, ordered by it. Only reasons
+            that happened are listed.
+          type: array
+          items:
+            $ref: "#/components/schemas/DroppedSampleCount"
+    RejectedBatchCount:
+      type: object
+      required: [reason, count, lastAt]
+      properties:
+        reason:
+          $ref: "#/components/schemas/MetricRejectionReason"
+        count: { type: integer, format: int64, minimum: 1 }
+        lastAt: { type: integer, format: int64, description: When it last happened, in Unix milliseconds. }
+    DroppedSampleCount:
+      type: object
+      required: [reason, count, lastAt]
+      properties:
+        reason:
+          $ref: "#/components/schemas/MetricDropReason"
+        count: { type: integer, format: int64, minimum: 1 }
+        lastAt: { type: integer, format: int64, description: When it last happened, in Unix milliseconds. }
+    MetricRejectionReason:
+      description: >-
+        Why a batch of metric samples was rejected whole. An agent that
+        works never sends such a batch. emptyBatch: it held no samples.
+        tooManySamples: it held more than 2,000. The others name the limit
+        that the first sample at fault broke.
+      type: string
+      enum:
+        - emptyBatch
+        - tooManySamples
+        - namespaceTooLong
+        - namespaceInvalid
+        - nameTooLong
+        - nameInvalid
+        - tooManyLabels
+        - labelNameTooLong
+        - labelNameInvalid
+        - labelValueEmpty
+        - labelValueTooLong
+        - labelValueForbiddenCharacter
+        - valueNotFinite
+    MetricDropReason:
+      description: >-
+        Why a single metric sample was dropped. tooOld: more than 24 hours
+        older than the hub's clock, as some are after a long outage.
+        tooFarAhead: more than 60 seconds ahead of it. overSeriesLimit: of a
+        new series on a machine that already has 500. repeated: stored
+        before, which is normal after a reconnect or a certificate renewal.
+        tooFrequent: a second one of its series in the same second.
+      type: string
+      enum: [tooOld, tooFarAhead, overSeriesLimit, repeated, tooFrequent]
     MachineState:
       description: >-
         The state of the hub's connection to the machine's agent.

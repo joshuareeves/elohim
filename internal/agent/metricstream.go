@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"elohim/internal/shared/agentprotocol"
+	"elohim/internal/shared/repeatedevent"
 )
 
 // metricStream is the buffer's side of one StreamMetrics call: which batches
@@ -132,7 +133,7 @@ func (stream *metricStream) next() *agentprotocol.MetricBatch {
 	batchNumber := stream.lastBatchNumber
 	buffer.mutex.Unlock()
 
-	writeLines(buffer.logger, lines)
+	repeatedevent.WriteLines(buffer.logger, lines)
 	if batch == nil {
 		return nil
 	}
@@ -211,15 +212,15 @@ func (stream *metricStream) acknowledge(acknowledgement *agentprotocol.BatchAckn
 		buffer.mutex.Unlock()
 		return
 	}
-	var lines []logLine
+	var lines []repeatedevent.Line
 	isFirstUnknownResult := false
 	switch acknowledgement.GetResult() {
 	case agentprotocol.BatchResult_BATCH_RESULT_ACCEPTED:
 		buffer.remove(element)
-		lines = buffer.rejections.record(0, buffer.now())
+		lines = buffer.rejections.Record(0, buffer.now())
 	case agentprotocol.BatchResult_BATCH_RESULT_REJECTED:
 		buffer.remove(element)
-		lines = buffer.rejections.record(1, buffer.now())
+		lines = buffer.rejections.Record(1, buffer.now())
 	default:
 		stream.stopAwaiting(batchIn(element))
 		isFirstUnknownResult = !buffer.unknownResultLogged
@@ -227,7 +228,7 @@ func (stream *metricStream) acknowledge(acknowledgement *agentprotocol.BatchAckn
 	}
 	buffer.mutex.Unlock()
 
-	writeLines(buffer.logger, lines)
+	repeatedevent.WriteLines(buffer.logger, lines)
 	if isFirstUnknownResult {
 		buffer.logger.Warn("the hub acknowledged a metric batch with a result this agent doesn't know; keeping such batches for the next stream",
 			"result", int32(acknowledgement.GetResult()))

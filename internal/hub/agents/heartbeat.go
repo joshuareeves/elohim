@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"log/slog"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc"
@@ -93,6 +94,11 @@ type heartbeatCount struct {
 // sent a certificate ends the connection; one that failed before that is
 // tried again on this connection after the renewal backoff.
 //
+// From the first answered heartbeat the agent's metric stream runs beside
+// the heartbeats (keepStreamingMetrics), also during a renewal. It has ended
+// when keepConnection returns. A batch it was storing then is stored or not;
+// either way the agent sends it again on its next connection.
+//
 // The result says when to dial again. attemptDisconnected means the
 // connection was worth having: by the hub's clock, it lasted at least one
 // heartbeat interval after its first answered heartbeat. A connection that
@@ -103,7 +109,7 @@ type heartbeatCount struct {
 // AfterStayingUp forms if it lasted as long.
 func (dialer *Dialer) keepConnection(
 	ctx context.Context, connection *grpc.ClientConn, machine machineFacts, presentedCertificate *x509.Certificate,
-	memory *renewalMemory, logger *slog.Logger,
+	memory *machineMemory, logger *slog.Logger,
 ) attemptResult {
 	client := agentprotocol.NewAgentClient(connection)
 	connectionEndSignal, stopWatching := watchConnection(ctx, connection)
@@ -114,13 +120,30 @@ func (dialer *Dialer) keepConnection(
 	ticks, stopTicker := dialer.startHeartbeats(heartbeatInterval)
 	defer stopTicker()
 	var count heartbeatCount
+	streamContext, cancelStream := context.WithCancel(ctx)
+	var streamer sync.WaitGroup
+	// The metric stream ends with the heartbeats, before the caller closes
+	// the connection under it.
+	defer func() {
+		cancelStream()
+		streamer.Wait()
+	}()
+	// exchangeHeartbeat sends a heartbeat, and starts streaming metrics after
+	// the first that is answered.
+	exchangeHeartbeat := func() {
+		wasUp := count.wasUp
+		dialer.countHeartbeat(ctx, client, machine.id, &count, logger)
+		if count.wasUp && !wasUp {
+			streamer.Go(func() { dialer.keepStreamingMetrics(streamContext, client, machine.id, &memory.metrics, logger) })
+		}
+	}
 	// The first heartbeat can't be the third missed.
-	dialer.countHeartbeat(ctx, client, machine.id, &count, logger)
+	exchangeHeartbeat()
 	if ctx.Err() != nil {
 		// The hub is stopping: that isn't the machine going down.
 		return attemptFailed
 	}
-	certificateWait := dialer.startCertificateWait(dialer.certificateDelay(presentedCertificate, memory))
+	certificateWait := dialer.startCertificateWait(dialer.certificateDelay(presentedCertificate, &memory.renewal))
 	// The wait is replaced each time it ends: the last one is stopped.
 	defer func() { certificateWait.Stop() }()
 
@@ -139,11 +162,11 @@ useConnection:
 			// Before the heartbeat: the wait below isn't the only check, so
 			// a wall clock that was stepped can't keep the connection
 			// running on an expired certificate.
-			if certificateCause := dialer.actOnCertificate(ctx, client, machine, presentedCertificate, memory, logger); certificateCause != "" {
+			if certificateCause := dialer.actOnCertificate(ctx, client, machine, presentedCertificate, &memory.renewal, logger); certificateCause != "" {
 				cause = certificateCause
 				break useConnection
 			}
-			dialer.countHeartbeat(ctx, client, machine.id, &count, logger)
+			exchangeHeartbeat()
 			if ctx.Err() != nil {
 				return attemptFailed
 			}
@@ -154,11 +177,11 @@ useConnection:
 				break useConnection
 			}
 		case <-certificateWait.C:
-			if certificateCause := dialer.actOnCertificate(ctx, client, machine, presentedCertificate, memory, logger); certificateCause != "" {
+			if certificateCause := dialer.actOnCertificate(ctx, client, machine, presentedCertificate, &memory.renewal, logger); certificateCause != "" {
 				cause = certificateCause
 				break useConnection
 			}
-			certificateWait = dialer.startCertificateWait(dialer.certificateDelay(presentedCertificate, memory))
+			certificateWait = dialer.startCertificateWait(dialer.certificateDelay(presentedCertificate, &memory.renewal))
 		}
 	}
 	if ctx.Err() != nil {

@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -84,6 +85,8 @@ func (operations operations) ListMachines(ctx context.Context, _ ListMachinesReq
 			TokenExpiresAt:          machine.TokenExpiresAt.UnixMilli(),
 			ClockOffsetMilliseconds: machine.ClockOffsetMilliseconds,
 			ClockSkewed:             machine.ClockSkewed,
+			RejectedBatches:         rejectedBatchCounts(machine.MetricCounts.RejectedBatches),
+			DroppedSamples:          droppedSampleCounts(machine.MetricCounts.DroppedSamples),
 		}
 		if machine.LastSeen != nil {
 			lastSeenAt := machine.LastSeen.UnixMilli()
@@ -107,6 +110,31 @@ func (operations operations) ListMachines(ctx context.Context, _ ListMachinesReq
 		listed = append(listed, entry)
 	}
 	return ListMachines200JSONResponse{Machines: listed}, nil
+}
+
+// rejectedBatchCounts returns counts as the API lists them, ordered by
+// reason: map order is random, the response shouldn't be.
+func rejectedBatchCounts(counts map[machines.MetricRejectionReason]machines.MetricCount) []RejectedBatchCount {
+	entries := make([]RejectedBatchCount, 0, len(counts))
+	for reason, metricCount := range counts {
+		entries = append(entries, RejectedBatchCount{
+			Reason: MetricRejectionReason(reason), Count: metricCount.Count, LastAt: metricCount.LastAt.UnixMilli(),
+		})
+	}
+	slices.SortFunc(entries, func(first, second RejectedBatchCount) int { return cmp.Compare(first.Reason, second.Reason) })
+	return entries
+}
+
+// droppedSampleCounts is rejectedBatchCounts for the dropped samples.
+func droppedSampleCounts(counts map[machines.MetricDropReason]machines.MetricCount) []DroppedSampleCount {
+	entries := make([]DroppedSampleCount, 0, len(counts))
+	for reason, metricCount := range counts {
+		entries = append(entries, DroppedSampleCount{
+			Reason: MetricDropReason(reason), Count: metricCount.Count, LastAt: metricCount.LastAt.UnixMilli(),
+		})
+	}
+	slices.SortFunc(entries, func(first, second DroppedSampleCount) int { return cmp.Compare(first.Reason, second.Reason) })
+	return entries
 }
 
 // enrollmentCredentials is the response that carries a new token. It's

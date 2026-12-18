@@ -286,50 +286,6 @@ func TestBufferJudgesAgeFromTheOldestBatchOn(test *testing.T) {
 	}
 }
 
-// AC-10 (settled: logging): dropping logs one warning when it starts, a
-// count at most once a minute while it goes on, and one line when it has
-// stopped, all by the injected clock.
-func TestRepeatedEventIsLoggedAtMostOnceAMinute(test *testing.T) {
-	clock := newTestClock()
-	output := &synchronizedBuffer{}
-	logger := slog.New(slog.NewJSONHandler(output, nil))
-	event := repeatedEvent{startMessage: "start", continueMessage: "continue", endMessage: "end"}
-	record := func(batchCount int) { writeLines(logger, event.record(batchCount, clock.now())) }
-	start := loggedLine{Level: "WARN", Message: "start", Batches: 2}
-	firstCount := loggedLine{Level: "WARN", Message: "continue", Batches: 4}
-	end := loggedLine{Level: "INFO", Message: "end", Batches: 7}
-
-	record(0)
-	wantLogged(test, output)
-	record(2)
-	wantLogged(test, output, start)
-	for range 3 { // 45 seconds
-		clock.advance(collectionInterval)
-		record(1)
-	}
-	wantLogged(test, output, start)
-	clock.advance(collectionInterval)
-	record(1)
-	wantLogged(test, output, start, firstCount)
-
-	// One collection without it isn't its end, so it doesn't start again.
-	clock.advance(collectionInterval)
-	record(0)
-	clock.advance(collectionInterval)
-	record(1)
-	clock.advance(repeatedEventInterval - time.Second)
-	record(0)
-	wantLogged(test, output, start, firstCount)
-	clock.advance(time.Second)
-	record(0)
-	record(0)
-	wantLogged(test, output, start, firstCount, end)
-
-	clock.advance(time.Second)
-	record(2)
-	wantLogged(test, output, start, firstCount, end, start)
-}
-
 // AC-11 (settled: one collection is one batch): a collection is split only
 // if it would be larger than a message may be, here one of as many series as
 // allowed, each as long as allowed. Every part fits, also with the largest

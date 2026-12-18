@@ -18,6 +18,7 @@ import (
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
 	"elohim/internal/hub/machines"
+	"elohim/internal/shared/agentprotocol"
 )
 
 // Tests for spec m1/agent-enrollment; AC numbers refer to it.
@@ -33,16 +34,22 @@ type machineAPI struct {
 	current      time.Time
 	mainDatabase *sql.DB
 	auditLog     *audit.Log
+	// metricCounts is what the dialer says it hasn't stored.
+	metricCounts map[string]machines.MetricCounts
 }
 
 // notDialing is a dialer that dials nothing: these tests are about the API
-// over the registry.
-type notDialing struct{}
+// over the registry. It has the metric counts the test gives the API.
+type notDialing struct{ api *machineAPI }
 
 func (notDialing) Wake(string) {}
 
 func (notDialing) Connections() map[string]machines.ConnectionStatus {
 	return map[string]machines.ConnectionStatus{}
+}
+
+func (dialing notDialing) MetricCounts() map[string]machines.MetricCounts {
+	return dialing.api.metricCounts
 }
 
 func newMachineAPI(test *testing.T) *machineAPI {
@@ -60,7 +67,7 @@ func newMachineAPI(test *testing.T) *machineAPI {
 		test.Fatal(migrateAuditError)
 	}
 	api := &machineAPI{current: time.Date(2026, 12, 17, 9, 30, 0, 0, time.UTC), mainDatabase: mainDatabase, auditLog: audit.New(auditDatabase)}
-	registry := machines.NewRegistry(mainDatabase, api.auditLog, func() time.Time { return api.current }, notDialing{})
+	registry := machines.NewRegistry(mainDatabase, api.auditLog, func() time.Time { return api.current }, notDialing{api: api})
 	api.operations = operations{machines: registry, hubPin: fixturePin}
 	return api
 }
@@ -440,6 +447,82 @@ func TestListMachinesShowsTheClockOffset(test *testing.T) {
 	_, machines = api.list(test)
 	if machines[0].ClockOffset == nil || *machines[0].ClockOffset != -90_000 || !machines[0].ClockSkewed {
 		test.Errorf("listed %+v, want an offset of -90000 and clockSkewed true", machines[0])
+	}
+}
+
+// AC-7 of m1/metrics-store: the list shows, per machine and by reason, how
+// many batches were rejected and samples dropped, and when last. A machine
+// without any has empty lists, never null.
+func TestListMachinesShowsTheMetricCounts(test *testing.T) {
+	api := newMachineAPI(test)
+	flawedMachine := api.register(test, `{"address": "flawed.example.com", "displayName": "flawed"}`)
+	api.register(test, `{"address": "sound.example.com", "displayName": "sound"}`)
+	api.metricCounts = map[string]machines.MetricCounts{flawedMachine.MachineID: {
+		RejectedBatches: map[machines.MetricRejectionReason]machines.MetricCount{
+			machines.RejectionTooManySamples:                                {Count: 1, LastAt: time.UnixMilli(1_797_552_001_000)},
+			machines.RejectionEmptyBatch:                                    {Count: 12, LastAt: time.UnixMilli(1_797_552_002_000)},
+			machines.MetricRejectionReason(agentprotocol.SampleNameInvalid): {Count: 3, LastAt: time.UnixMilli(1_797_552_003_000)},
+		},
+		DroppedSamples: map[machines.MetricDropReason]machines.MetricCount{
+			machines.DropTooOld:   {Count: 80, LastAt: time.UnixMilli(1_797_552_004_000)},
+			machines.DropRepeated: {Count: 5_000_000_000, LastAt: time.UnixMilli(1_797_552_005_000)},
+		},
+	}}
+
+	body, _ := api.list(test)
+	var response struct {
+		Machines []struct {
+			DisplayName     string          `json:"displayName"`
+			RejectedBatches json.RawMessage `json:"rejectedBatches"`
+			DroppedSamples  json.RawMessage `json:"droppedSamples"`
+		} `json:"machines"`
+	}
+	if decodeError := json.Unmarshal([]byte(body), &response); decodeError != nil {
+		test.Fatal(decodeError)
+	}
+	wantedMachines := []struct{ name, rejectedBatches, droppedSamples string }{
+		{
+			"flawed",
+			`[{"count":12,"lastAt":1797552002000,"reason":"emptyBatch"},{"count":3,"lastAt":1797552003000,"reason":"nameInvalid"},` +
+				`{"count":1,"lastAt":1797552001000,"reason":"tooManySamples"}]`,
+			`[{"count":5000000000,"lastAt":1797552005000,"reason":"repeated"},{"count":80,"lastAt":1797552004000,"reason":"tooOld"}]`,
+		},
+		{"sound", `[]`, `[]`},
+	}
+	if len(response.Machines) != len(wantedMachines) {
+		test.Fatalf("%d machines listed, want %d", len(response.Machines), len(wantedMachines))
+	}
+	for machineIndex, want := range wantedMachines {
+		machine := response.Machines[machineIndex]
+		if machine.DisplayName != want.name || string(machine.RejectedBatches) != want.rejectedBatches || string(machine.DroppedSamples) != want.droppedSamples {
+			test.Errorf("machine %s lists rejected batches %s and dropped samples %s, want %s with %s and %s",
+				machine.DisplayName, machine.RejectedBatches, machine.DroppedSamples, want.name, want.rejectedBatches, want.droppedSamples)
+		}
+	}
+}
+
+// AC-7 of m1/metrics-store: every reason the hub can count is one the API
+// declares.
+func TestEveryMetricReasonIsDeclared(test *testing.T) {
+	for _, reason := range []MetricRejectionReason{
+		MetricRejectionReason(machines.RejectionEmptyBatch), MetricRejectionReason(machines.RejectionTooManySamples),
+		MetricRejectionReason(agentprotocol.SampleNamespaceTooLong), MetricRejectionReason(agentprotocol.SampleNamespaceInvalid),
+		MetricRejectionReason(agentprotocol.SampleNameTooLong), MetricRejectionReason(agentprotocol.SampleNameInvalid),
+		MetricRejectionReason(agentprotocol.SampleTooManyLabels), MetricRejectionReason(agentprotocol.SampleLabelNameTooLong),
+		MetricRejectionReason(agentprotocol.SampleLabelNameInvalid), MetricRejectionReason(agentprotocol.SampleLabelValueEmpty),
+		MetricRejectionReason(agentprotocol.SampleLabelValueTooLong),
+		MetricRejectionReason(agentprotocol.SampleLabelValueForbiddenCharacter), MetricRejectionReason(agentprotocol.SampleValueNotFinite),
+	} {
+		if !reason.Valid() {
+			test.Errorf("the API doesn't declare the rejection reason %q", reason)
+		}
+	}
+	for _, reason := range []machines.MetricDropReason{
+		machines.DropTooOld, machines.DropTooFarAhead, machines.DropOverSeriesLimit, machines.DropRepeated, machines.DropTooFrequent,
+	} {
+		if !MetricDropReason(reason).Valid() {
+			test.Errorf("the API doesn't declare the drop reason %q", reason)
+		}
 	}
 }
 

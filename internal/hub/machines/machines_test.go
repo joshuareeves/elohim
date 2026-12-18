@@ -48,6 +48,8 @@ type fakeDialer struct {
 
 func (dialer *fakeDialer) Wake(machineID string) { dialer.woken = append(dialer.woken, machineID) }
 
+func (*fakeDialer) MetricCounts() map[string]MetricCounts { return nil }
+
 func (dialer *fakeDialer) Connections() map[string]ConnectionStatus {
 	if dialer.beforeSnapshot != nil {
 		dialer.beforeSnapshot()
@@ -909,6 +911,17 @@ func TestListCountsAMachineMissingFromTheStatusesAsNotConnected(test *testing.T)
 
 	if listed := registry.mustList(test); len(listed) != 1 || listed[0].State != StateDown {
 		test.Errorf("listed %+v, want the machine registered after the snapshot, down", listed)
+	}
+}
+
+// AC-7 of m1/metrics-store: a machine of whose metrics everything was stored
+// is listed with empty counts, not with none.
+func TestListHasEmptyMetricCountsForAMachineWithoutAny(test *testing.T) {
+	registry := newTestRegistry(test)
+	registry.mustRegister(test, "nas.example.com", 7475, "NAS")
+	counts := registry.mustList(test)[0].MetricCounts
+	if counts.RejectedBatches == nil || counts.DroppedSamples == nil || len(counts.RejectedBatches)+len(counts.DroppedSamples) != 0 {
+		test.Errorf("metric counts %#v, want two empty maps", counts)
 	}
 }
 

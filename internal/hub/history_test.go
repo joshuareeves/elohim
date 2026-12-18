@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"elohim/internal/agent"
 	"elohim/internal/hub/database"
 	"elohim/internal/hub/history"
 	"elohim/internal/shared/agentprotocol"
@@ -74,6 +75,50 @@ func TestRunStopsWhenMetricsDatabaseCannotBeOpened(test *testing.T) {
 
 	if runError == nil || !strings.Contains(runError.Error(), metricsPath) {
 		test.Errorf("Run returned %v, want an error naming %s", runError, metricsPath)
+	}
+}
+
+// AC-2, AC-7: the running hub stores what an enrolled agent streams to it in
+// metrics.db, as that agent's machine's, and lists what it dropped. It closes
+// the file after the agents' connections.
+func TestRunStoresTheMetricsAgentsStream(test *testing.T) {
+	dataDirectory := ownerOnlyDirectory(test)
+	metricsPath := metricsDatabasePath(dataDirectory)
+	hub := startHub(test, dataDirectory, "127.0.0.1:0")
+	listener, port := listenLoopback(test)
+	issued := registerMachine(test, hub.address, port)
+	metrics := agent.NewMetricBuffer(time.Now, slog.New(slog.DiscardHandler))
+	sample := &agentprotocol.MetricSample{Namespace: "core", Name: "uptime_seconds", TimestampUnixMilliseconds: time.Now().UnixMilli(), Value: 1}
+	for range 2 {
+		metrics.Add([]*agentprotocol.MetricSample{sample})
+	}
+	startAgentWithMetrics(test, listener, issued, metrics)
+
+	// The second batch repeats the first.
+	body := ""
+	isRepeatListed := func() bool {
+		_, body = get(test, "http://"+hub.address+"/api/v1/machines")
+		return strings.Contains(body, `"droppedSamples":[{"count":1,`) && strings.Contains(body, `"reason":"repeated"}]`)
+	}
+	for deadline := time.Now().Add(20 * time.Second); !isRepeatListed(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			test.Fatalf("the list is %s, want one repeated sample dropped; logs:\n%s", body, hub.logs.String())
+		}
+	}
+	stopAndCheckMetricsClosed(test, hub, metricsPath)
+
+	pool, openError := database.Open(context.Background(), metricsPath)
+	if openError != nil {
+		test.Fatal(openError)
+	}
+	var machineID string
+	var value float64
+	scanError := pool.QueryRowContext(context.Background(), "SELECT machine_id, value FROM samples JOIN series ON series.id = series_id").Scan(&machineID, &value)
+	if readError := errors.Join(scanError, pool.Close()); readError != nil {
+		test.Fatal(readError)
+	}
+	if machineID != issued.MachineID || value != 1 {
+		test.Errorf("metrics.db holds %v of machine %s, want 1 of %s", value, machineID, issued.MachineID)
 	}
 }
 

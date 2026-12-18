@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"elohim/internal/hub/audit"
+	"elohim/internal/hub/history"
 	"elohim/internal/hub/hubkeys"
 	"elohim/internal/hub/machines"
 )
@@ -46,21 +47,25 @@ type Config struct {
 	// LookupIP resolves a machine's registered hostname, at every attempt:
 	// net.DefaultResolver.LookupNetIP for "ip" outside tests.
 	LookupIP func(ctx context.Context, hostname string) ([]netip.Addr, error)
-	Logger   *slog.Logger
+	// MetricsStore is where the agents' metric samples go. It must stay open
+	// until Run has returned.
+	MetricsStore history.MetricsStore
+	Logger       *slog.Logger
 }
 
 // Dialer keeps the hub connected to the agents of registered machines. It
 // dials every machine that should be dialed, enrolls an agent that presents
 // its machine's token, and accepts from an enrolled agent only its machine's
 // current certificate. On such a connection it stores the agent's report of
-// itself and sends heartbeats, which decide whether the machine is up, and
-// has the agent renew its certificate at two-thirds of its lifetime; once
-// the certificate has expired, a connection is used only to renew it. Make
-// one with NewDialer, queue the registered machines with WakeAll, and call
-// Run once.
+// itself and sends heartbeats, which decide whether the machine is up,
+// stores the metrics the agent streams to it while it is, and has the agent
+// renew its certificate at two-thirds of its lifetime; once the certificate
+// has expired, a connection is used only to renew it. Make one with
+// NewDialer, queue the registered machines with WakeAll, and call Run once.
 //
-// It is the machines.Dialer the registry is given: Wake and Connections are
-// safe to call from any goroutine at any time, and never block.
+// It is the machines.Dialer the registry is given: Wake, Connections and
+// MetricCounts are safe to call from any goroutine at any time, and never
+// block.
 type Dialer struct {
 	mainDatabase   *sql.DB
 	auditLog       *audit.Log
@@ -69,6 +74,7 @@ type Dialer struct {
 	hubCertificate *tls.Certificate
 	now            func() time.Time
 	lookupIP       func(ctx context.Context, hostname string) ([]netip.Addr, error)
+	metricsStore   history.MetricsStore
 	logger         *slog.Logger
 	// startWait starts the wait between two attempts: time.NewTimer, which
 	// tests replace to see each wait and to end it at once.
@@ -88,6 +94,13 @@ type Dialer struct {
 	// expiry: time.NewTimer, which tests replace to end each wait
 	// themselves. When a wait ends the hub's clock decides what is due.
 	startCertificateWait func(delay time.Duration) *time.Timer
+	// startStreamWait starts the wait before a connection's next metric
+	// stream: time.NewTimer, which tests replace.
+	startStreamWait func(delay time.Duration) *time.Timer
+
+	// metricCounters counts the metrics that weren't stored. It has a lock
+	// of its own.
+	metricCounters *metricCounters
 
 	// wakeSignal tells Run that pendingWakes isn't empty. It holds one
 	// signal at most, so sending never blocks.
@@ -113,11 +126,13 @@ func NewDialer(config Config) (*Dialer, error) {
 	agentCARoots.AddCert(config.AgentCA.Certificate)
 	return &Dialer{
 		mainDatabase: config.MainDatabase, auditLog: config.AuditLog, agentCA: config.AgentCA, agentCARoots: agentCARoots,
-		hubCertificate: hubCertificate, now: config.Now, lookupIP: config.LookupIP, logger: config.Logger,
+		hubCertificate: hubCertificate, now: config.Now, lookupIP: config.LookupIP, metricsStore: config.MetricsStore, logger: config.Logger,
 		startWait:       time.NewTimer,
 		startHeartbeats: startTicker, heartbeatTimeout: heartbeatTimeout,
 		renewalCallTimeout:   renewalCallTimeout,
 		startCertificateWait: time.NewTimer,
+		startStreamWait:      time.NewTimer,
+		metricCounters:       newMetricCounters(),
 		wakeSignal:           make(chan struct{}, 1),
 		pendingWakes:         map[string]struct{}{},
 		connections:          map[string]machines.ConnectionStatus{},
@@ -165,6 +180,13 @@ func (dialer *Dialer) Connections() map[string]machines.ConnectionStatus {
 	dialer.mutex.Lock()
 	defer dialer.mutex.Unlock()
 	return maps.Clone(dialer.connections)
+}
+
+// MetricCounts returns what the dialer hasn't stored of every machine's
+// metrics since it was made, as one snapshot. A machine whose samples were
+// all stored isn't in it. The maps are copies, the caller's to keep.
+func (dialer *Dialer) MetricCounts() map[string]machines.MetricCounts {
+	return dialer.metricCounters.snapshot()
 }
 
 // setConnection records what the dialer saw of a machine. Call it only
@@ -266,7 +288,7 @@ func (dialer *Dialer) dialMachine(ctx context.Context, machineID string, wake <-
 	// Whatever this goroutine saw is forgotten when it stops dialing.
 	defer dialer.setConnection(machineID, machines.ConnectionNone)
 	backoff := initialBackoff
-	var memory machineMemory
+	memory := machineMemory{metrics: newMetricMemory()}
 	for ctx.Err() == nil {
 		result := attemptFailed
 		machine, found, loadError := loadMachine(ctx, dialer.mainDatabase, machineID)

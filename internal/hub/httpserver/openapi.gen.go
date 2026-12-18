@@ -50,6 +50,84 @@ func (e MachineState) Valid() bool {
 	}
 }
 
+// Defines values for MetricDropReason.
+const (
+	OverSeriesLimit MetricDropReason = "overSeriesLimit"
+	Repeated        MetricDropReason = "repeated"
+	TooFarAhead     MetricDropReason = "tooFarAhead"
+	TooFrequent     MetricDropReason = "tooFrequent"
+	TooOld          MetricDropReason = "tooOld"
+)
+
+// Valid indicates whether the value is a known member of the MetricDropReason enum.
+func (e MetricDropReason) Valid() bool {
+	switch e {
+	case OverSeriesLimit:
+		return true
+	case Repeated:
+		return true
+	case TooFarAhead:
+		return true
+	case TooFrequent:
+		return true
+	case TooOld:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MetricRejectionReason.
+const (
+	EmptyBatch                   MetricRejectionReason = "emptyBatch"
+	LabelNameInvalid             MetricRejectionReason = "labelNameInvalid"
+	LabelNameTooLong             MetricRejectionReason = "labelNameTooLong"
+	LabelValueEmpty              MetricRejectionReason = "labelValueEmpty"
+	LabelValueForbiddenCharacter MetricRejectionReason = "labelValueForbiddenCharacter"
+	LabelValueTooLong            MetricRejectionReason = "labelValueTooLong"
+	NameInvalid                  MetricRejectionReason = "nameInvalid"
+	NameTooLong                  MetricRejectionReason = "nameTooLong"
+	NamespaceInvalid             MetricRejectionReason = "namespaceInvalid"
+	NamespaceTooLong             MetricRejectionReason = "namespaceTooLong"
+	TooManyLabels                MetricRejectionReason = "tooManyLabels"
+	TooManySamples               MetricRejectionReason = "tooManySamples"
+	ValueNotFinite               MetricRejectionReason = "valueNotFinite"
+)
+
+// Valid indicates whether the value is a known member of the MetricRejectionReason enum.
+func (e MetricRejectionReason) Valid() bool {
+	switch e {
+	case EmptyBatch:
+		return true
+	case LabelNameInvalid:
+		return true
+	case LabelNameTooLong:
+		return true
+	case LabelValueEmpty:
+		return true
+	case LabelValueForbiddenCharacter:
+		return true
+	case LabelValueTooLong:
+		return true
+	case NameInvalid:
+		return true
+	case NameTooLong:
+		return true
+	case NamespaceInvalid:
+		return true
+	case NamespaceTooLong:
+		return true
+	case TooManyLabels:
+		return true
+	case TooManySamples:
+		return true
+	case ValueNotFinite:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ReleaseArtifactComponent.
 const (
 	Agent ReleaseArtifactComponent = "agent"
@@ -171,6 +249,17 @@ type DemoHotSpot = demo.HotSpot
 // DemoState Everything the demo screen shows: each panel's binding picks its part with a JSON pointer. Made up by internal/hub/demo.
 type DemoState = demo.State
 
+// DroppedSampleCount defines model for DroppedSampleCount.
+type DroppedSampleCount struct {
+	Count int64 `json:"count"`
+
+	// LastAt When it last happened
+	LastAt int64 `json:"lastAt"`
+
+	// Reason Why a single metric sample was dropped. tooOld: more than 24 hours older than the hub's clock, as some are after a long outage. tooFarAhead: more than 60 seconds ahead of it. overSeriesLimit: of a new series on a machine that already has 500. repeated: stored before, which is normal after a reconnect or a certificate renewal. tooFrequent: a second one of its series in the same second.
+	Reason MetricDropReason `json:"reason"`
+}
+
 // EnrollmentCredentials What the agent on a machine is started with to enroll. The token is returned here and never again.
 type EnrollmentCredentials struct {
 	MachineId string `json:"machineId"`
@@ -206,11 +295,17 @@ type Machine struct {
 	// ClockSkewed Whether clockOffsetMilliseconds is more than 30,000 either way; false when it is absent.
 	ClockSkewed bool   `json:"clockSkewed"`
 	DisplayName string `json:"displayName"`
-	Id          string `json:"id"`
+
+	// DroppedSamples The single metric samples the hub has dropped since it started, from batches it accepted, by reason, ordered by it. Only reasons that happened are listed.
+	DroppedSamples []DroppedSampleCount `json:"droppedSamples"`
+	Id             string               `json:"id"`
 
 	// LastSeenAt When the agent last answered, in Unix milliseconds; absent until it has.
 	LastSeenAt *int64 `json:"lastSeenAt,omitempty"`
 	Port       int    `json:"port"`
+
+	// RejectedBatches The batches of metric samples the hub has rejected since it started, by reason, ordered by it. Only reasons that happened are listed.
+	RejectedBatches []RejectedBatchCount `json:"rejectedBatches"`
 
 	// State The state of the hub's connection to the machine's agent. awaitingEnrollment: registered, with a token that can still be used. tokenExpired: never enrolled, and its token ran out. tokenRejected: an enrollment attempt failed; a new token is needed. up: enrolled, and its agent answers the hub's heartbeats, sent every 15 seconds on the connection the hub holds. down: enrolled, and either not connected, connected with no heartbeat answered yet, or dropped after 3 heartbeats in a row went unanswered; the hub keeps redialing. certificateRejected: the agent presented a certificate that isn't the machine's current one. certificateExpired: connected only to renew.
 	State MachineState `json:"state"`
@@ -230,6 +325,12 @@ type MachineRegistration = json.RawMessage
 // MachineState The state of the hub's connection to the machine's agent. awaitingEnrollment: registered, with a token that can still be used. tokenExpired: never enrolled, and its token ran out. tokenRejected: an enrollment attempt failed; a new token is needed. up: enrolled, and its agent answers the hub's heartbeats, sent every 15 seconds on the connection the hub holds. down: enrolled, and either not connected, connected with no heartbeat answered yet, or dropped after 3 heartbeats in a row went unanswered; the hub keeps redialing. certificateRejected: the agent presented a certificate that isn't the machine's current one. certificateExpired: connected only to renew.
 type MachineState string
 
+// MetricDropReason Why a single metric sample was dropped. tooOld: more than 24 hours older than the hub's clock, as some are after a long outage. tooFarAhead: more than 60 seconds ahead of it. overSeriesLimit: of a new series on a machine that already has 500. repeated: stored before, which is normal after a reconnect or a certificate renewal. tooFrequent: a second one of its series in the same second.
+type MetricDropReason string
+
+// MetricRejectionReason Why a batch of metric samples was rejected whole. An agent that works never sends such a batch. emptyBatch: it held no samples. tooManySamples: it held more than 2,000. The others name the limit that the first sample at fault broke.
+type MetricRejectionReason string
+
 // Problem RFC 9457 problem details. With type "about:blank", title is the HTTP status text. Detail never contains internal error text.
 type Problem struct {
 	Detail *string `json:"detail,omitempty"`
@@ -239,6 +340,17 @@ type Problem struct {
 	Status int           `json:"status"`
 	Title  string        `json:"title"`
 	Type   string        `json:"type"`
+}
+
+// RejectedBatchCount defines model for RejectedBatchCount.
+type RejectedBatchCount struct {
+	Count int64 `json:"count"`
+
+	// LastAt When it last happened
+	LastAt int64 `json:"lastAt"`
+
+	// Reason Why a batch of metric samples was rejected whole. An agent that works never sends such a batch. emptyBatch: it held no samples. tooManySamples: it held more than 2,000. The others name the limit that the first sample at fault broke.
+	Reason MetricRejectionReason `json:"reason"`
 }
 
 // ReleaseArtifact One artifact of the release. A binary has os, architecture and sha256; an image has digest.

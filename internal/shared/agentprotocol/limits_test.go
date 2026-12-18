@@ -7,11 +7,14 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"elohim/internal/shared/agentprotocol"
@@ -265,4 +268,69 @@ func TestHubRefusesMethodWithoutLimit(test *testing.T) {
 	if stream != nil {
 		test.Fatal("a stream was opened for a method without a limit")
 	}
+}
+
+// floodingAgent sends batches on a metric stream for as long as the hub's
+// windows let it.
+type floodingAgent struct {
+	agentprotocol.UnimplementedAgentServer
+	batch     *agentprotocol.MetricBatch
+	sentCount atomic.Int64
+}
+
+func (agent *floodingAgent) StreamMetrics(stream grpc.BidiStreamingServer[agentprotocol.BatchAcknowledgement, agentprotocol.MetricBatch]) error {
+	for {
+		if sendError := stream.Send(agent.batch); sendError != nil {
+			return sendError
+		}
+		agent.sentCount.Add(1)
+	}
+}
+
+// m1/metrics-store AC-6: what an agent can leave waiting on the hub's side of
+// a stream stays small, also after it has sent fast for a while, which is
+// what makes gRPC enlarge a window that isn't fixed. Run in a synctest
+// bubble, whose Wait returns once the agent can send no more.
+func TestUnreadStreamDataStaysBounded(test *testing.T) {
+	synctest.Test(test, func(test *testing.T) {
+		const batchBytes = 8 * 1024
+		agent := &floodingAgent{batch: batchOfBytes(test, batchBytes)}
+		listener := bufconn.Listen(1024 * 1024)
+		server := grpc.NewServer(agentprotocol.AgentServerOptions()...)
+		agentprotocol.RegisterAgentServer(server, agent)
+		serveOutcome := make(chan error, 1)
+		go func() { serveOutcome <- server.Serve(listener) }()
+		connection, dialError := grpc.NewClient("passthrough:///agent", append(agentprotocol.HubDialOptions(),
+			grpc.WithTransportCredentials(insecure.NewCredentials()),
+			grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }))...)
+		if dialError != nil {
+			test.Fatal(dialError)
+		}
+		stream, openError := agentprotocol.NewAgentClient(connection).StreamMetrics(test.Context())
+		if openError != nil {
+			test.Fatal(openError)
+		}
+
+		const readCount = 10_000
+		for range readCount {
+			if _, receiveError := stream.Recv(); receiveError != nil {
+				test.Fatal(receiveError)
+			}
+		}
+		synctest.Wait()
+		// The hub's window, and as much again that gRPC holds on the agent's
+		// side before a send waits.
+		const wantAtMostBytes = 3 * 64 * 1024
+		if unreadBytes := (agent.sentCount.Load() - readCount) * batchBytes; unreadBytes > wantAtMostBytes {
+			test.Errorf("%d bytes wait unread, want at most %d", unreadBytes, wantAtMostBytes)
+		}
+
+		if closeError := connection.Close(); closeError != nil {
+			test.Error(closeError)
+		}
+		server.Stop()
+		if serveError := <-serveOutcome; serveError != nil {
+			test.Error(serveError)
+		}
+	})
 }

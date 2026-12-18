@@ -29,6 +29,11 @@ const MaximumMessageBytes = 64 * 1024
 // more than MaximumSamplesPerBatch.
 const MaximumMetricBatchBytes = 1024 * 1024
 
+// flowControlWindowBytes is how much of a stream, and of a connection, an
+// agent may send before the hub has read it: gRPC's smallest window. It
+// doesn't limit a message, for which gRPC makes room once the hub reads it.
+const flowControlWindowBytes = 64 * 1024
+
 // Limits on a ConnectionReport's fields, which the hub enforces on every
 // report and the agent keeps to when composing one.
 const (
@@ -75,13 +80,17 @@ var hubReceiveLimitBytes = map[string]int{
 //   - per response, the headers and the trailers, at MaximumMessageBytes
 //     each. A failed RPC's status text and details arrive in the trailers,
 //     outside the per-RPC limit; one over the limit fails the call and its
-//     text is dropped.
+//     text is dropped;
+//   - per stream, what waits unread, at 64 KiB. Without a fixed window gRPC
+//     lets it grow to 16 MiB for a peer that has been sending fast.
 //
 // Calling a method that has no limit fails with codes.Internal and sends
 // nothing.
 func HubDialOptions() []grpc.DialOption {
 	return []grpc.DialOption{
 		grpc.WithMaxHeaderListSize(MaximumMessageBytes),
+		grpc.WithStaticStreamWindowSize(flowControlWindowBytes),
+		grpc.WithStaticConnWindowSize(flowControlWindowBytes),
 		grpc.WithChainUnaryInterceptor(limitUnaryCall),
 		grpc.WithChainStreamInterceptor(limitStream),
 	}
