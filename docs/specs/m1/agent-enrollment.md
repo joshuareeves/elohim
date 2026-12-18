@@ -82,6 +82,10 @@ The hub ↔ agent connection: registering a machine, enrolling its agent, and ke
   - **Last seen** is the hub-clock time of the last answered heartbeat, written on every answered heartbeat (correct after a crash; the write load is small). A failed write is logged and isn't a miss.
   - **No audit entries for up and down;** transitions are logged at info (down with cause: heartbeats missed or connection dropped), single misses at debug.
   - **OpenAPI:** `MachineState`'s description says what up and down now mean; `AgentReport` states its bounds (`maxLength`, the core-count range). No new endpoints or fields.
+- **Settled in review of task e** *(2026-12-17)*:
+  - **The backoff resets only after a connection stayed up for at least one heartbeat interval** (15 s) after its first answered heartbeat. Otherwise it counts as a failed attempt, so a hostile agent that answers once and drops can't force redials every second.
+  - **Report text fields refuse leading or trailing whitespace** (so a whitespace-only required field fails too), like display names; the agent already trims.
+  - **The Windows collector is tested on Linux:** composing the report from registry values is an untagged function taking a value reader and the version numbers, tested with fixtures; only the registry reader itself stays behind the build tag.
 - **Settled before building task f (AC 18–21)** *(pre-build question pass, 2026-12-17)*:
   - **Built after task e merges:** renewal runs inside task e's heartbeat loop on the same dialer. Renewal calls don't block heartbeats (they run alongside, or heartbeats pause without counting misses). A renewal close is logged with its own cause, not as a fault.
   - **Trigger:** no global scheduler. On every normal connection the machine's goroutine checks the current certificate and, while the connection is held, arms one timer (through the dialer's injected timer factory) for `NotBefore + 2/3 × (NotAfter − NotBefore)` of that certificate, judged by the injected clock. On connect: first presentation, report, first heartbeat, then renewal if due. A machine that was down at the due moment renews on its next connection.
