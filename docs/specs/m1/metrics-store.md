@@ -1,6 +1,6 @@
 # Spec m1/metrics-store
 
-**Status:** In build · **Milestone:** M1 · **Depends on:** [m1/agent-enrollment](agent-enrollment.md), [m1/metrics-collection](metrics-collection.md) (the sample batch message) · [M1 index](README.md)
+**Status:** Done · **Milestone:** M1 · **Depends on:** [m1/agent-enrollment](agent-enrollment.md), [m1/metrics-collection](metrics-collection.md) (the sample batch message) · [M1 index](README.md)
 
 Core host metrics on the hub side: strict ingest limits, `MetricsStore` on SQLite, min/avg/max rollups, retention, and downsampled queries. The agent side is [m1/metrics-collection](metrics-collection.md).
 
@@ -86,6 +86,7 @@ Core host metrics on the hub side: strict ingest limits, `MetricsStore` on SQLit
   - **The UI refuses a label name outside the shared pattern** before sending: openapi-fetch encodes a filter's value but not its name.
   - **What the benchmark showed** ([benchmark](../../research/metrics-store-benchmark/README.md)): every view of one metric with 16 series takes at most 313 ms, also from the disk. A single query passes 500 ms from about 26 series at 7 days, and so do all 80 series of a machine asked one after the other. Nothing was built against that: a chart asks for one or a few metrics, at once.
   - **After a hub outage of a day the whole fleet takes about 37 minutes to catch up**, since the store has one writer, at about 4,100 samples/s. AC 6's "few minutes" is for one machine. Checkpointing less often would save about a third; not built, since a live batch waits only for the other machines' turns, some 0.4 s (20 batches of 19.5 ms; calculated, not measured).
+- **For later milestones** (spec review, 2026-12-18): M2 decides whether lowering a retention age, which deletes history, needs a confirmation or step-up, and gives both queries a permission check. M4 decides whether 500 series per machine is enough with containers.
 
 ## Downsampling spike
 

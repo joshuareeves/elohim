@@ -317,3 +317,9 @@ Review entries:
 - **Impact:** two fix rounds; the second was for style in test code alone.
 - **Triage:** tooling
 - **Action:** raise at the spec review: the three blocking quality findings were all patterns a linter can find.
+
+### 2026-12-18: Review: m1/metrics-store
+- **Went well:** all 14 ACs, with the downsampling spike first and then three tasks, nothing disputed and the cap never near. Measuring before ruling paid off twice: row sizes showed that an agent inside its limits could hold 4.9 GB (hence one sample per series a second), and the benchmark replaced "tens of MB" with 1.1 GB. The security review found two ways for a hostile agent to overload the hub that the question passes had missed: a megabyte of labels in one sample, and a chart query without a time limit.
+- **Didn't:** task c's second fix round was for style in test code alone, and boolean-shaped names cost part of a round again. The end-to-end test was reported as stable while it still failed once in 150 to 300 runs under load. A ruling recorded while task c's review was already running came back as a blocking finding.
+- **Improvement for next spec:** three patterns that blocked task c fail `task check` instead of review: a string built with `+=` in a loop, `defer` in a loop, and a struct field named `ctx`. The first two are rules of linters we already have and flag nothing in today's code. Agreed with the user; branch `tooling/loop-and-ctx-rules`.
+- **CLAUDE.md:** no change.

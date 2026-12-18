@@ -39,6 +39,10 @@ The M1 screens, built on [m1/ui-shell](ui-shell.md): the Overview landing page, 
 - **Settings and the modules UI are their own spec,** [m1/settings-screens](settings-screens.md), so this one stays about 11 ACs. **Zones** live there too, whole: the zones list, the zone field on Add host and host Settings, and the zone chip on tiles and the header. This spec comes first, so it has no zones.
 - **Host state is computed on the hub,** so the list, the host page and the Overview can't disagree: each machine carries its worst state and every current condition with its severity and reason.
 - **Amended after agreement (2026-12-18): a chart line breaks where data is missing** (AC 9). A line drawn across an outage claims values nobody measured. The history query returns the normal distance between points (`pointIntervalMilliseconds`, [m1/metrics-store](metrics-store.md)); the line and its band break where two neighbouring points are more than 2.5 times that apart, so a single missed sample or a little jitter doesn't break them. The UI's `fetchMetrics` returns only the series so far, so this spec has to carry the distance through.
+- **For this spec's question pass** (from `m1/metrics-store`, 2026-12-18):
+  - **When a "latest" value stops counting as current:** the latest query returns the newest sample whatever its age, so a machine that is down, or an unplugged disk, keeps its last values for up to a day.
+  - **A machine that is up but sends no metrics:** which condition it gets, and after how long. A stream that keeps failing shows up in no count.
+  - **A chart whose query times out** shows its reason only after about 21 s, since a failed panel is retried once. Not retrying a 503 would halve that.
 - **Later:** fleet graphs and recent events on the Overview (with alerts, M3).
 
 ## Acceptance criteria
