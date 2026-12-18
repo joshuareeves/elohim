@@ -665,7 +665,8 @@ func serveAgentWith(
 		test.Fatal(loadError)
 	}
 	logs := &lockedBuffer{}
-	server, serverError := agent.NewServer(state, stateDirectory, details, neverLimited(), now, slog.New(slog.NewJSONHandler(logs, nil)))
+	logger := slog.New(slog.NewJSONHandler(logs, nil))
+	server, serverError := agent.NewServer(state, stateDirectory, details, neverLimited(), agent.NewMetricBuffer(now, logger), now, logger)
 	if serverError != nil {
 		test.Fatal(serverError)
 	}

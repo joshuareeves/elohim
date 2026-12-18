@@ -112,7 +112,8 @@ func TestEnrolledAgentServesItsReportAndHeartbeats(test *testing.T) {
 // the agent's injected clock, in Unix milliseconds.
 func TestHeartbeatCarriesTheAgentsTime(test *testing.T) {
 	clock := newTestClock()
-	server, serverError := NewServer(enrolledState(test, validPin), test.TempDir(), testMachineDetails(), neverLimited(), clock.now, discardLogger())
+	server, serverError := NewServer(enrolledState(test, validPin), test.TempDir(), testMachineDetails(), neverLimited(),
+		NewMetricBuffer(clock.now, discardLogger()), clock.now, discardLogger())
 	if serverError != nil {
 		test.Fatal(serverError)
 	}

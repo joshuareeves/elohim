@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"math/big"
 	"net"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -32,6 +33,13 @@ const handshakeTimeout = 10 * time.Second
 // to stop, before it closes their connections.
 const shutdownGrace = 5 * time.Second
 
+// maximumConcurrentCalls is how many calls the hub may have open on one
+// connection; connections aren't capped. The hub waits to make more, and it
+// makes a handful. The limit is for a hub that opens metric streams without
+// reading them: what was sent on a stream that has ended stays in memory, up
+// to about 1 MiB, until the hub reads it or drops the connection.
+const maximumConcurrentCalls = 16
+
 // pendingCertificateLifetime is how long the self-signed certificate a
 // pending agent presents is valid, from the agent's start. X.509 requires a
 // validity period, but nothing checks this one: the hub compares
@@ -48,14 +56,15 @@ var (
 // service that completes a TLS handshake only with a peer holding the
 // pinned hub key. Make one with NewServer and call Serve once.
 type Server struct {
-	// Embedded because the generated service requires it. It answers
-	// StreamMetrics, which has no handler yet, with Unimplemented; every
-	// other RPC of this protocol version has one.
+	// Embedded because the generated service requires it. Every RPC of this
+	// protocol version has a handler.
 	agentprotocol.UnimplementedAgentServer
 
 	grpcServer *grpc.Server
 	limiter    *RateLimiter
-	logger     *slog.Logger
+	// metricBuffer is what StreamMetrics sends from.
+	metricBuffer *MetricBuffer
+	logger       *slog.Logger
 	// now is the agent's clock.
 	now func() time.Time
 	// stateDirectory is where a delivered certificate is stored.
@@ -80,6 +89,12 @@ type Server struct {
 	// handshake, so a renewal takes effect on the next connection without a
 	// restart.
 	presented atomic.Pointer[tls.Certificate]
+	// stopSignal is closed when Serve begins to stop, which ends open metric
+	// streams.
+	stopSignal chan struct{}
+	// streamWorkers are the goroutines of the metric streams, which outlive
+	// their handlers by a moment. Serve waits for them.
+	streamWorkers sync.WaitGroup
 }
 
 // NewServer returns the agent's server for state, as loaded at start by
@@ -100,27 +115,34 @@ type Server struct {
 // limiter decides which connection attempts are admitted before the TLS
 // handshake; pass NewRateLimiter(time.Now) outside tests.
 //
+// metricBuffer is what the hub's metric streams are sent from. It may be
+// filled before the server serves, and before the agent is enrolled.
+//
 // now is the agent's clock, whose time every heartbeat's answer carries:
 // time.Now outside tests. Whatever else stamps times the hub sees, such as
 // metric samples, must use the same one, so the offset the hub measures from
 // the heartbeats holds for those times too.
 func NewServer(
-	state State, stateDirectory string, details MachineDetails, limiter *RateLimiter, now func() time.Time, logger *slog.Logger,
+	state State, stateDirectory string, details MachineDetails, limiter *RateLimiter, metricBuffer *MetricBuffer,
+	now func() time.Time, logger *slog.Logger,
 ) (*Server, error) {
-	return newServer(state, stateDirectory, details, limiter, now, logger, handshakeTimeout)
+	return newServer(state, stateDirectory, details, limiter, metricBuffer, now, logger, handshakeTimeout)
 }
 
 // newServer is NewServer with the handshake deadline and further gRPC
 // server options chosen by the caller, for tests.
 func newServer(
-	state State, stateDirectory string, details MachineDetails, limiter *RateLimiter, now func() time.Time, logger *slog.Logger,
-	handshakeDeadline time.Duration, additionalOptions ...grpc.ServerOption,
+	state State, stateDirectory string, details MachineDetails, limiter *RateLimiter, metricBuffer *MetricBuffer,
+	now func() time.Time, logger *slog.Logger, handshakeDeadline time.Duration, additionalOptions ...grpc.ServerOption,
 ) (*Server, error) {
 	certificate, certificateError := presentedCertificate(state, now())
 	if certificateError != nil {
 		return nil, certificateError
 	}
-	server := &Server{limiter: limiter, now: now, logger: logger, stateDirectory: stateDirectory, report: newReport(details)}
+	server := &Server{
+		limiter: limiter, metricBuffer: metricBuffer, now: now, logger: logger, stateDirectory: stateDirectory, report: newReport(details),
+		stopSignal: make(chan struct{}),
+	}
 	server.state.Store(&state)
 	server.presented.Store(certificate)
 
@@ -134,6 +156,7 @@ func newServer(
 	serverOptions := append(agentprotocol.AgentServerOptions(),
 		grpc.Creds(credentials.NewTLS(tlsConfig)),
 		grpc.ConnectionTimeout(handshakeDeadline),
+		grpc.MaxConcurrentStreams(maximumConcurrentCalls),
 		grpc.ChainUnaryInterceptor(server.allowUnaryCall),
 		grpc.ChainStreamInterceptor(server.allowStream),
 	)
@@ -194,9 +217,10 @@ func verifyHubPin(hubPin string) func(tls.ConnectionState) error {
 }
 
 // Serve accepts the hub's connections on listener until ctx is cancelled,
-// then lets RPCs in flight finish for up to 5 seconds and returns nil, also
-// when ctx was cancelled before it was called. It closes listener before
-// returning. Connection attempts over the rate
+// then ends any metric stream, lets the other RPCs in flight finish for up
+// to 5 seconds and returns nil, also when ctx was cancelled before it was
+// called. It closes listener before returning, and nothing it started is
+// still running then. Connection attempts over the rate
 // limits are closed before the TLS handshake, and a connection that hasn't
 // completed its handshake within 10 seconds is closed. Call it once.
 func (server *Server) Serve(ctx context.Context, listener net.Listener) error {
@@ -206,10 +230,27 @@ func (server *Server) Serve(ctx context.Context, listener net.Listener) error {
 	}()
 	select {
 	case serveError := <-served:
+		// No more connections are accepted, but the open ones are still
+		// served.
+		server.stop()
 		return fmt.Errorf("serving the hub's connections: %w", serveError)
 	case <-ctx.Done():
 	}
 
+	server.stop()
+	// grpc.ErrServerStopped is how grpc's Serve answers when ctx was
+	// cancelled before it began: a clean stop like any other.
+	if serveError := <-served; serveError != nil && !errors.Is(serveError, grpc.ErrServerStopped) {
+		return fmt.Errorf("serving the hub's connections: %w", serveError)
+	}
+	return nil
+}
+
+// stop ends the metric streams at once, lets the other RPCs in flight finish
+// for up to shutdownGrace, closes every connection, and returns once the
+// handlers and the goroutines they started have ended. Call it once.
+func (server *Server) stop() {
+	close(server.stopSignal)
 	gracefullyStopped := make(chan struct{})
 	go func() {
 		server.grpcServer.GracefulStop()
@@ -224,12 +265,9 @@ func (server *Server) Serve(ctx context.Context, listener net.Listener) error {
 		server.grpcServer.Stop()
 		<-gracefullyStopped
 	}
-	// grpc.ErrServerStopped is how grpc's Serve answers when ctx was
-	// cancelled before it began: a clean stop like any other.
-	if serveError := <-served; serveError != nil && !errors.Is(serveError, grpc.ErrServerStopped) {
-		return fmt.Errorf("serving the hub's connections: %w", serveError)
-	}
-	return nil
+	// GracefulStop has waited for every handler, so none can add a goroutine
+	// any more, and their streams have ended.
+	server.streamWorkers.Wait()
 }
 
 // Run is the run command: it loads the agent's state from the state
@@ -244,7 +282,8 @@ func Run(ctx context.Context, config RunConfig, logger *slog.Logger) error {
 	if loadError != nil {
 		return loadError
 	}
-	server, serverError := NewServer(state, config.StateDirectory, CollectMachineDetails(logger), NewRateLimiter(time.Now), time.Now, logger)
+	metricBuffer := NewMetricBuffer(time.Now, logger)
+	server, serverError := NewServer(state, config.StateDirectory, CollectMachineDetails(logger), NewRateLimiter(time.Now), metricBuffer, time.Now, logger)
 	if serverError != nil {
 		return serverError
 	}

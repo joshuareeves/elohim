@@ -64,8 +64,9 @@ func startAgent(test *testing.T, listener net.Listener, issued enrollmentCredent
 	if loadError != nil {
 		test.Fatal(loadError)
 	}
+	discardLogger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	server, serverError := agent.NewServer(state, stateDirectory, agent.MachineDetails{Hostname: "test-machine", CPUCoreCount: 4},
-		agent.NewRateLimiter(time.Now), time.Now, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+		agent.NewRateLimiter(time.Now), agent.NewMetricBuffer(time.Now, discardLogger), time.Now, discardLogger)
 	if serverError != nil {
 		test.Fatal(serverError)
 	}

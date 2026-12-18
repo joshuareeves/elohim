@@ -38,7 +38,11 @@ func callEvery(client agentprotocol.AgentClient) map[string]error {
 	_, callErrors[agentprotocol.Agent_Heartbeat_FullMethodName] = client.Heartbeat(timeoutContext, &agentprotocol.HeartbeatRequest{})
 	stream, streamError := client.StreamMetrics(timeoutContext)
 	if streamError == nil {
-		// What the agent answered arrives with the first receive.
+		// Ended by the hub at once, or an agent that serves it would keep it
+		// open. What the agent answered arrives with the first receive.
+		streamError = stream.CloseSend()
+	}
+	if streamError == nil {
 		_, streamError = stream.Recv()
 	}
 	callErrors[agentprotocol.Agent_StreamMetrics_FullMethodName] = streamError
@@ -115,7 +119,8 @@ func TestCheckMethodAllowedMatchesExactly(test *testing.T) {
 		strings.Replace(served, "Agent/", "Agent//", 1), "/other.Service" + served, "",
 	}
 	for name, state := range map[string]State{"pending": pendingState(test, validPin), "enrolled": enrolledState(test, validPin)} {
-		server, serverError := NewServer(state, test.TempDir(), testMachineDetails(), neverLimited(), time.Now, discardLogger())
+		server, serverError := NewServer(state, test.TempDir(), testMachineDetails(), neverLimited(),
+			NewMetricBuffer(time.Now, discardLogger()), time.Now, discardLogger())
 		if serverError != nil {
 			test.Fatal(serverError)
 		}

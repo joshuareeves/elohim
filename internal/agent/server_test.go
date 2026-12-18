@@ -132,10 +132,17 @@ func startServerIn(
 	additionalOptions ...grpc.ServerOption,
 ) runningServer {
 	test.Helper()
-	server, serverError := newServer(state, stateDirectory, testMachineDetails(), limiter, time.Now, logger, handshakeDeadline, additionalOptions...)
+	server, serverError := newServer(state, stateDirectory, testMachineDetails(), limiter, NewMetricBuffer(time.Now, logger), time.Now, logger, handshakeDeadline, additionalOptions...)
 	if serverError != nil {
 		test.Fatal(serverError)
 	}
+	return serveUntilTestEnds(test, server)
+}
+
+// serveUntilTestEnds serves server on a loopback port until the test ends,
+// and fails the test if Serve returns an error.
+func serveUntilTestEnds(test *testing.T, server *Server) runningServer {
+	test.Helper()
 	loopbackListener, listenError := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if listenError != nil {
 		test.Fatal(listenError)
@@ -595,7 +602,8 @@ func TestRunServesThePinnedHubWhenPendingOrEnrolled(test *testing.T) {
 // AC-9 (settled: run stops when told to): a stop that arrives before Serve
 // has begun is a clean stop, not an error.
 func TestServeReturnsNilWhenAlreadyCancelled(test *testing.T) {
-	server, serverError := NewServer(pendingState(test, validPin), test.TempDir(), testMachineDetails(), neverLimited(), time.Now, discardLogger())
+	server, serverError := NewServer(pendingState(test, validPin), test.TempDir(), testMachineDetails(), neverLimited(),
+		NewMetricBuffer(time.Now, discardLogger()), time.Now, discardLogger())
 	if serverError != nil {
 		test.Fatal(serverError)
 	}
