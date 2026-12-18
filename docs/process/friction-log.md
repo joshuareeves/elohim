@@ -205,3 +205,10 @@ Review entries:
 - **Impact:** three fix rounds; two owner rulings during review.
 - **Triage:** review later
 - **Action:** the question pass caught the dialer's design but not the corners where rulings combine (interrupted enrollment × enrolled-machine rule × re-issued token). For state machines with several owner rulings, the pass could walk each ruling pair through the state table.
+
+### 2026-12-17: m1/agent-enrollment task e merged
+- **Spec:** m1/agent-enrollment
+- **What happened:** full review: security 0 blocking / 1 warning (padded report text) / 1 question (answer-once-then-drop forced 1 s redials; ruled: reset only after 15 s up); spec 1 blocking (the Windows collector had no test); quality 2 blocking (receiver name, `dmi`) / 3 warnings / 1 question (`UTF8`: renamed rather than allowlisted). Verification 1: a blind find-and-replace garbled comments, and the new names repeated the boolean-shaped pattern. Verification 2: clean.
+- **Impact:** two fix rounds.
+- **Triage:** tooling
+- **Action:** two candidates for the spec review: Semgrep can't see boolean-shaped names holding non-booleans (`stayedUp time.Duration`), which cost a round in tasks c, d and e; and lint runs only for Linux, so Windows-tagged files are compiled but never linted.
