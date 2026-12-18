@@ -296,3 +296,10 @@ Review entries:
 - **Impact:** one fix round.
 - **Triage:** review later
 - **Action:** none; reading the diff against the report caught it.
+
+### 2026-12-18: m1/metrics-store question passes and task a merged
+- **Spec:** m1/metrics-store
+- **What happened:** three question passes ran in parallel before any build (37, 28 and 37 questions). They found that a repeat would count twice with raw retention under 24 hours, and that a 24-hour chart never reads the raw tier as worded. Measuring row sizes before ruling showed that an agent inside the rate limit could hold 4.9 GB, and that the documents' size estimate is far too low. The owner ruled on the first (one sample per series a second) and on the retention bounds. Task a's full review: security 0 blocking / 1 question (the worst case at the maximum ages: accepted); spec 0 blocking / 1 question (a one-second corner after retention: accepted); quality 1 blocking (names shaped like booleans). Verification clean.
+- **Impact:** one fix round, names only.
+- **Triage:** review later
+- **Action:** boolean-shaped names cost a round again, as in m1/agent-enrollment, where a lint rule was measured and dropped. Having the developer search their own diff for the pattern found some 20 more than the review did: put that search in the brief.
