@@ -75,10 +75,11 @@ func TestMachineIsUpWhileHeartbeatsAreAnswered(test *testing.T) {
 	serveAgent(test, stateDirectory, listener)
 
 	// No tick was sent: the first heartbeat needs none.
+	// The log line comes after the state changes: wait for both.
 	hub.eventually(test, "the machine is up", func() bool { return hub.state(test, issued.MachineID) == machines.StateUp })
-	if !hub.loggedFor(issued.MachineID, "the machine is up: its agent answered a heartbeat") {
-		test.Error("coming up wasn't logged")
-	}
+	hub.eventually(test, "coming up is logged", func() bool {
+		return hub.loggedFor(issued.MachineID, "the machine is up: its agent answered a heartbeat")
+	})
 	connectedAt := hub.clock.now()
 	if lastSeen := hub.lastSeen(test, issued.MachineID); lastSeen == nil || !lastSeen.Equal(connectedAt) {
 		test.Errorf("last seen is %v, want %v, when the first heartbeat was answered", lastSeen, connectedAt)

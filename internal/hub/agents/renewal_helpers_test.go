@@ -223,6 +223,12 @@ func (renewer *renewingAgent) serve(test *testing.T, port int) {
 func (hub *testHub) enrollRenewingAgent(test *testing.T) (enrolledAgent, *renewingAgent) {
 	test.Helper()
 	enrolled := hub.enrollRealAgent(test)
+	// The real agent's connection starts its certificate wait after the
+	// machine is up. Counted here, it can't be taken for the renewing
+	// agent's, which is waited for below.
+	hub.eventually(test, "the real agent's connection started its certificate wait", func() bool {
+		return hub.certificateWaits.startedCount() > 0
+	})
 	renewer := hub.takeOverRenewing(test, enrolled)
 	waitsBefore := hub.certificateWaits.startedCount()
 	renewer.serve(test, enrolled.port)

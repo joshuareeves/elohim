@@ -379,7 +379,7 @@ func TestRejectedTokenNeverTakesAnEnrolledMachineOffline(test *testing.T) {
 	certificateBefore, _ := hub.currentCertificate(test, enrolled.machineID)
 	enrolled.agent.stop()
 
-	reissued := hub.issueToken(test, enrolled.machineID)
+	reissued := hub.issueTokenWhileDialing(test, enrolled.machineID)
 	wrongToken := tokenBytes(test, reissued.Token)
 	wrongToken[0] ^= 1
 	fake, _ := pendingFake(test, wrongToken)
@@ -561,7 +561,7 @@ func TestInterruptedEnrollmentShowsTokenRejectedAndStopsTheDialing(test *testing
 		"an enrollment with a reissued token": func(test *testing.T, hub *testHub) (string, int, string) {
 			enrolled := hub.enrollRealAgent(test)
 			enrolled.agent.stop()
-			return enrolled.machineID, enrolled.port, hub.issueToken(test, enrolled.machineID).Token
+			return enrolled.machineID, enrolled.port, hub.issueTokenWhileDialing(test, enrolled.machineID).Token
 		},
 	}
 	for name, arrange := range cases {
@@ -729,7 +729,7 @@ func TestRefusalOnAnUnconfirmedMachineIsFinalEvenForAnExpiredToken(test *testing
 	stopInterrupted()
 
 	// A new token, which runs out before the agent that holds it answers.
-	reissued := hub.issueToken(test, issued.MachineID)
+	reissued := hub.issueTokenWhileDialing(test, issued.MachineID)
 	hub.clock.advance(15 * time.Minute)
 	late, _ := pendingFake(test, tokenBytes(test, reissued.Token))
 	relistener, _ := listenOn(test, port)

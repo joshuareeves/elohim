@@ -783,6 +783,12 @@ func TestExpiredCurrentCertificateConnectsOnlyToRenew(test *testing.T) {
 	if calls := renewer.completeCalls(); len(calls) != 1 || calls[0] != 2 {
 		test.Errorf("RPCs that had reached the agent at each CompleteRenewal: %v, want one renewal, of 2 calls", calls)
 	}
+	// The log line comes after the connection is up: wait for it. At least
+	// one more, not exactly one: a second line then fails the check below
+	// with its own message, instead of timing out here.
+	hub.eventually(test, "coming up is logged", func() bool {
+		return hub.loggedTimes(enrolled.machineID, "the machine is up: its agent answered a heartbeat") >= upLogsBefore+1
+	})
 	if upLogs := hub.loggedTimes(enrolled.machineID, "the machine is up: its agent answered a heartbeat"); upLogs != upLogsBefore+1 {
 		test.Errorf("the machine came up %d times, want once: on the connection with the new certificate", upLogs-upLogsBefore)
 	}
@@ -1211,7 +1217,11 @@ func TestHeartbeatTickChecksTheCertificateByTheHubsClock(test *testing.T) {
 				test.Errorf("issued entries %+v, want a second one, with the reason %s", issuedEntries, stepped.wantReason)
 			}
 			// The old connection's wait was never ended: only the new
-			// connection started one since.
+			// connection started one since. It starts after the machine is
+			// up: wait for it.
+			hub.eventually(test, "the new connection started its certificate wait", func() bool {
+				return hub.certificateWaits.startedCount() > waitsBefore
+			})
 			if started := hub.certificateWaits.startedCount(); started != waitsBefore+1 {
 				test.Errorf("%d certificate waits started since, want 1: the new connection's", started-waitsBefore)
 			}

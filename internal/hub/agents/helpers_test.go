@@ -399,6 +399,24 @@ func (hub *testHub) issueToken(test *testing.T, machineID string) machines.Issue
 	return issued
 }
 
+// issueTokenWhileDialing issues a new token for a machine whose agent is
+// gone, and waits until no dial begun before the token can still be in
+// flight. The dialer reads the machine once per attempt and judges the agent
+// by that, so an attempt that began before the token and reaches the new
+// agent would reject it for what the old record said, and audit the
+// rejection. That is a known limit ("Certificate rejected isn't stored" in
+// the agent-enrollment spec). A wait started after the token was issued
+// ends an attempt that was in flight, or follows one that read the record
+// again, and every attempt after it reads the new record. The machine must
+// still be dialed: a hub that has stopped never starts the wait.
+func (hub *testHub) issueTokenWhileDialing(test *testing.T, machineID string) machines.IssuedToken {
+	test.Helper()
+	issued := hub.issueToken(test, machineID)
+	waitsBefore := len(hub.waits.all())
+	hub.eventually(test, "a dial wait started after the token was issued", func() bool { return len(hub.waits.all()) > waitsBefore })
+	return issued
+}
+
 // state returns the machine's state as the API lists it.
 func (hub *testHub) state(test *testing.T, machineID string) machines.State {
 	test.Helper()
