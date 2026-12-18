@@ -84,7 +84,9 @@ Core host metrics on the agent side: the core collector on Linux and Windows (in
   - **The series cap's order within `core`:** series without labels, then the others in table order, with per-core CPU last, so a machine with hundreds of cores loses core detail and not its disks. The stage that applies it knows only namespaces, so modules can join it later.
   - **Disk usage:**
     - **Mounts** come from the host's `/proc/1/mountinfo`, the label is the host's own path, and only a list of real disk filesystems counts (ext, xfs, btrfs, zfs, f2fs, bcachefs, jfs, vfat, exfat, ntfs). Always-full read-only images (iso9660, squashfs, erofs) don't. `/boot/firmware` and `/boot/efi` do.
-    - **A filesystem mounted at several paths is one series pair,** under its shortest path. That covers bind mounts and btrfs subvolumes.
+    - **One series pair for each thing that can fill up** (ruled by the owner): an ordinary disk's or RAID array's filesystem, a logical volume, a ZFS pool. A filesystem mounted at several paths is one, under its shortest path; that covers bind mounts and btrfs subvolumes.
+    - **A ZFS pool is the sum of its mounted datasets:** used is what each of them uses, available is the largest any reports (quotas lower the others), and the label is the pool's shortest mount path. Every dataset reports its own data plus the pool's free space as its size, so no single one shows how full the pool is, and the top one looks empty. Known limits: space held by snapshots and unmounted datasets is missing, and clones count more than once. Exact figures are for the TrueNAS module (later).
+    - **Network shares and FUSE mounts aren't collected:** asking a dead share for its free space can hang, and the machine that owns the storage reports it.
     - **Used and total follow `df`:** total is used plus what is available to users, so the percentage matches what `df` prints.
   - **Disks** are the entries in `/sys/block` backed by a device, without optical drives and eMMC boot partitions. Arrays (`md`) and ZFS volumes are left out, since their member disks are already counted. The label is the kernel's name, which can change between boots.
   - **Interfaces** are the kinds in the table and nothing else: no tunnels (WireGuard, tun), macvlan or dummy interfaces. The kind is read from `/sys`, never guessed from the name apart from the spec's `veth*`. A bond's or VLAN's traffic also shows on the interface under it, so `m1/host-screens` can't simply sum them.
@@ -93,7 +95,6 @@ Core host metrics on the agent side: the core collector on Linux and Windows (in
     - **hwmon comes first.** A thermal zone adds a series only if no hwmon sensor mirrors it; for a mirrored one its trip points fill in thresholds hwmon lacks.
     - **Duplicate names** get a number from the second on, in the order of their device addresses (`nvme_composite`, `nvme_composite_2`). A sensor without its own name is `<chip>_temp<n>`. Labels use only `a-z`, `0-9` and `_`.
     - **Implausible values aren't sent:** readings outside −40 to 150 °C (unconnected inputs report −128 or 127.5), and thresholds that aren't above 0 and at most 120 °C (chips report 0, 127 or 255 for "not set").
-  - **Open, with the owner:** how ZFS datasets and network filesystems are charted.
 
 ## Acceptance criteria
 
