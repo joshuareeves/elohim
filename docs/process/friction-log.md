@@ -232,3 +232,10 @@ Review entries:
 - **Impact:** main was red for one docs commit; two fix rounds.
 - **Triage:** review later
 - **Action:** a flake reported by a developer is a bug report: triage it at once instead of logging it for later.
+
+### 2026-12-18: tooling from the agent-enrollment review merged
+- **Spec:** process (tooling)
+- **What happened:** four of the five items built: Windows lint, `err`-prefixed local names, the naming-rule test's timeout, and `fakeAgent.CompleteEnrollment`'s locking. The fifth, boolean-shaped names holding something else, was measured on main and dropped: question prefixes (`is`, `has`, `was`) have 113 uses, all boolean, so there is nothing to catch; state words (`enrolled`, `lastSeen`) have 530 non-boolean uses against 87 boolean ones; and limiting the rule to numbers, durations and times still flags accepted names (`lastSeen`, `elapsed`, `started`). Question pass: 6 questions, none for the owner. Full review: security clean; spec 0 blocking / 3 warnings; quality 0 blocking / 2 warnings (one shared), all about Semgrep test cases: one `ok` case that couldn't fail, and forms claimed but not tested. The rule itself needed no change. Verification 1: clean.
+- **Impact:** one fix round.
+- **Triage:** review later
+- **Action:** done: the tooling items from the task a, c, e and f entries and the naming-rule timeout entry. Boolean-shaped names stay with review. For the owner: quality.md §1 doesn't mention that package-level sentinel errors (`errConnectionSpent`) are allowed; only the tooling section does.
