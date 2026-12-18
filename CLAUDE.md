@@ -60,3 +60,4 @@ A single-pane-of-glass monitoring and management app for home-lab servers. It's 
 *(Corrections for mistakes actually observed. Each one cites its friction-log entry.)*
 
 - **When renaming, change identifiers only, not the prose in comments.** A find-and-replace rename garbled comments twice. Friction log: "m1/hub-skeleton verification rounds 2 and 3, merged" and "m1/agent-enrollment task e merged".
+- **Stop only processes you started, by process ID.** Never `pkill` or `killall` by name: parallel worktrees, and the user, run the same commands on this machine. Friction log: "broad pkill during parallel tasks".

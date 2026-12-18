@@ -246,3 +246,17 @@ Review entries:
 - **Impact:** one fix round, no behaviour changed by it.
 - **Triage:** review later
 - **Action:** rulings in the spec; metrics-store amended (ACs 3 and 14).
+
+### 2026-12-18: broad pkill during parallel tasks
+- **Spec:** m1/metrics-collection
+- **What happened:** task b's developer stopped its own runs with `pkill -f agent.test` and `pkill -f "^task check$"`, which match every worktree's runs and the user's. Task c was being built beside it. The developer reported it unasked.
+- **Impact:** none seen: task c's last `task check` was green, and it reported no aborted run.
+- **Triage:** lesson now (no tool can enforce it)
+- **Action:** lesson added to `CLAUDE.md`.
+
+### 2026-12-18: flaky TestExpiredCurrentCertificateConnectsOnlyToRenew
+- **Spec:** m1/agent-enrollment
+- **What happened:** the test waits for the machine to be up and then reads the log at once, but `countHeartbeat` marks it up before it logs the line. Found by task b's developer: 13 of 1,440 runs fail under load, on main too.
+- **Impact:** none yet; a flaky gate.
+- **Triage:** tooling (a test fix, at once, per the machine-list race's lesson)
+- **Action:** fixed in a task of its own.
