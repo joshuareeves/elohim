@@ -289,3 +289,10 @@ Review entries:
 - **Didn't:** the question pass and the first rulings missed details of the systems themselves (how ZFS reports space, an oversized batch ending the stream, a reading range that contradicted its own example). Two flaky hub tests surfaced, both older than the spec. A developer used a broad `pkill`.
 - **Improvement for next spec:** code whose system calls our tests can't run gets a read-only trial on a real machine before it merges, with the user's OK for each run. Agreed with the user; `orchestration.md` step 4.3. The Linux collector got its trial the same day and turned up one known limit.
 - **CLAUDE.md:** one lesson added: stop only your own processes, by process ID.
+
+### 2026-12-18: receiver-name lint rule from the metrics-collection review merged
+- **Spec:** none (tooling)
+- **What happened:** the rule found the 47 methods of eight types that a separate count had found. Full review: security clean; spec 1 blocking (a receiver starting inside an acronym passed, such as `pi *machineAPI`) / 1 warning / 1 question; quality 2 warnings (the same two). Verification clean. The developer's report said the rule's comment had been brought in line with the fix; the diff showed it hadn't, and the orchestrator corrected it.
+- **Impact:** one fix round.
+- **Triage:** review later
+- **Action:** none; reading the diff against the report caught it.
