@@ -99,11 +99,12 @@ Core host metrics on the agent side: the core collector on Linux and Windows (in
     - **Implausible values aren't sent:** readings outside −40 to 125 °C (unconnected inputs report −128, 127 or 127.5), and thresholds that aren't above 0 and at most 120 °C (chips report 0, 127 or 255 for "not set").
 - **Settled before building task d (AC 8)** *(pre-build question pass, 2026-12-18)*:
   - **System calls directly, through `golang.org/x/sys/windows`, not `gopsutil`:** it drops DPC time, counts disk traffic per drive letter, estimates the page file and filters no adapters, and what is left isn't worth its dependencies.
+  - **Tried once on a real Windows 11 desktop (2026-12-18),** since CI can't make the calls: 56 series without administrator rights. Memory, drives, page file, uptime and the choice of disks and adapters matched Windows' own figures. The WSL and Hyper-V adapters were left out, as they should be.
   - **Structure as for the connection report:** an untagged function turns what the calls returned into samples, tested on Linux, and a thin tagged reader makes the calls. The schedule, the limits and the rules on rates, sources that can't be read and devices that come and go are task c's. The host root doesn't apply.
   - **CPU:** the states don't overlap and add up to 1. Windows counts idle, interrupt and DPC time inside kernel time, so privileged is what is left of it. Every processor group counts, and `core` numbers on across groups.
   - **Memory:** free is what Windows calls available, used is the rest, and `memory_cached_bytes` isn't sent: available already includes the cache, and a 0 would be wrong. Swap is the sum of the page files, 0 without one.
   - **Disk usage:** fixed volumes with a drive letter, labeled `C:`. Volumes mounted only in a folder are missing (known limit).
-  - **Disk traffic:** per physical drive, labeled `PhysicalDrive0`, so `device` means the same as on Linux. Mounted disk images (WSL's, for one) are left out, since the drive they are stored on already counts their traffic.
+  - **Disk traffic:** per physical drive, labeled `PhysicalDrive0`, so `device` means the same as on Linux. Disk images mounted as drives (VHD files) are left out, since the drive they are stored on already counts their traffic.
   - **Network:** adapters Windows marks as hardware, without filter interfaces, labeled with their alias (`Ethernet`). Renaming one starts a new series. Teams are left out, since their members are counted.
 
 ## Acceptance criteria
