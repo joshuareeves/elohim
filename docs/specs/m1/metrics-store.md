@@ -26,6 +26,7 @@ Core host metrics on the hub side: strict ingest limits, `MetricsStore` on SQLit
   - **AC 14 is new:** without it, no AC ran the real hub against the real agent's stream.
   - **Ending the stream is how the hub says "not stored":** a batch it can't store is left unacknowledged, never rejected.
   - **Some drops are normal on a healthy machine:** repeats after each certificate renewal (batches in flight are sent again), and samples just over 24 hours old after a long outage. AC 7's reasons keep them apart, so `m1/host-screens` can leave them out of its "metrics dropped" warning.
+  - **Text that isn't valid UTF-8 can't be rejected batch by batch:** protobuf refuses to decode it, which ends the stream. An honest agent never sends any.
   - **AC 11's label filters** need a prefix, since a label may be called `from` or `name`.
 
 ## Downsampling spike
