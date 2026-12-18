@@ -47,7 +47,7 @@ Core host metrics on the hub side: strict ingest limits, `MetricsStore` on SQLit
     - **Corruption that only shows later** is logged with the advice to remove the file and restart (known limit): checking the whole file at each start would take many seconds.
     - No snapshot before migrations, and no vacuum: the file reaches a steady size.
   - **Retention job:** at start and every 10 minutes, with the settings as they are then, deleting in pieces so ingest isn't held up. A sample's age is its own timestamp's, a bucket's its start's. A failed run is logged and the next one tries again. Lowering an age therefore deletes at the next run, without a confirmation; the audit entry has the old and new values. Raising one brings nothing back.
-  - **Retention settings** are whole hours, as JSON numbers: `metricsRawRetentionHours` (24), `metricsOneMinuteRetentionHours` (168), `metricsTenMinuteRetentionHours` (720). `null` sets the default again, and reading always returns a value. Equal ages are allowed. A change is checked against the three values as they would be after it, and an error points at the fields that were sent. API only in M1.
+  - **Retention settings** are whole hours, as JSON numbers: `metricsRawRetentionHours` (24), `metricsOneMinuteRetentionHours` (168), `metricsTenMinuteRetentionHours` (720). `null` sets the default again, and reading always returns a value. **Bounds** (agreed with the owner): raw 24 hours to 7 days, 1-minute 24 hours to 30 days, 10-minute 24 hours to 2 years (17,520 hours). Raw can't go below 24 hours because a repeat is recognized by its raw row: an agent may resend anything up to 24 hours old, and without the row it would count twice in the rollups. The maximums stop a typo from filling the disk. Equal ages are allowed. A change is checked against the three values as they would be after it, and an error points at the fields that were sent. API only in M1.
   - **The hub's clock is trusted** (known limit): if it jumps a year ahead, the next run deletes everything.
   - **Order in the hub:** the store opens before the dialer starts; at a stop the dialer goes first, then the retention job, then the file.
 - **Settled before building task b (AC 2, 3, 6, 7, 14)** *(pre-build question pass, 2026-12-18)*:
@@ -110,7 +110,7 @@ The first task of this spec, before any query code. Throwaway code, not merged; 
 
 8. `MetricsStore` is an interface in the hub, implemented on SQLite in `metrics.db` (WAL, its own goose migrations). A missing file is recreated empty with a warning; an unreadable one is renamed aside, replaced, and an error logged.
 9. Each stored sample updates its 1-minute and 10-minute buckets (min, max, sum, count) in the same transaction; a duplicate is skipped before it touches a rollup. A property test shows that samples arriving out of order, backfilled or repeated give the same rollups as the same samples arriving once, in order.
-10. A periodic job deletes raw samples older than 24 hours, 1-minute buckets older than 7 days and 10-minute buckets older than 30 days. The three ages are hub settings, set through the API, validated (positive, each tier kept at least as long as the one before) and audited.
+10. A periodic job deletes raw samples older than 24 hours, 1-minute buckets older than 7 days and 10-minute buckets older than 30 days. The three ages are hub settings, set through the API, validated (within the bounds in Decisions, each tier kept at least as long as the one before) and audited.
 
 ### Queries
 
