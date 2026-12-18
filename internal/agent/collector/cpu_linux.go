@@ -63,27 +63,8 @@ func (reader *coreReader) cpuSamples() []*agentprotocol.MetricSample {
 // timeRatios returns each state's share of the time between two readings, and
 // the share of all but idle and iowait. There are none if no time passed.
 func timeRatios(before, after cpuTimes) (ratios [len(cpuStates)]float64, usage float64, hasRatios bool) {
-	var spent cpuTimes
-	var total uint64
-	for stateIndex := range cpuStates {
-		// The kernel lets iowait decrease (Documentation/filesystems/proc.rst),
-		// which says nothing about the other states.
-		if after[stateIndex] > before[stateIndex] {
-			spent[stateIndex] = after[stateIndex] - before[stateIndex]
-		}
-		total += spent[stateIndex]
-	}
-	if total == 0 {
-		return ratios, 0, false
-	}
-	for stateIndex, state := range cpuStates {
-		ratios[stateIndex] = float64(spent[stateIndex]) / float64(total)
-		if state != "idle" && state != "iowait" {
-			usage += ratios[stateIndex]
-		}
-	}
-	// Adding up the ratios can come out a rounding error above 1.
-	return ratios, min(usage, 1), true
+	usage, hasRatios = fillTimeRatios(ratios[:], cpuStates[:], before[:], after[:])
+	return ratios, usage, hasRatios
 }
 
 // readCPUTimes returns the machine's line of /proc/stat and each core's, which

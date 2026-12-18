@@ -8,11 +8,9 @@ import (
 	"io/fs"
 	"log/slog"
 	"maps"
-	"math"
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -247,57 +245,11 @@ func expectedSeries(test *testing.T, name string) map[string]float64 {
 	return expected
 }
 
-// wantValues fails the test for every series that is missing, extra or has
-// another value.
-func wantValues(test *testing.T, got, want map[string]float64) {
-	test.Helper()
-	problems := differences(got, want)
-	for _, problem := range problems {
-		test.Error(problem)
-	}
-}
-
-func differences(got, want map[string]float64) []string {
-	var problems []string
-	for series, wantValue := range want {
-		gotValue, found := got[series]
-		if !found {
-			problems = append(problems, fmt.Sprintf("%s is missing", series))
-		} else if math.Abs(gotValue-wantValue) > 1e-9*math.Max(1, math.Abs(wantValue)) {
-			problems = append(problems, fmt.Sprintf("%s is %v, want %v", series, gotValue, wantValue))
-		}
-	}
-	for series, gotValue := range got {
-		if _, isWanted := want[series]; !isWanted {
-			problems = append(problems, fmt.Sprintf("%s (%v) isn't wanted", series, gotValue))
-		}
-	}
-	slices.Sort(problems)
-	return problems
-}
-
-// without returns the values whose series doesn't start with any of prefixes.
-func without(values map[string]float64, prefixes ...string) map[string]float64 {
-	rest := maps.Clone(values)
-	for series := range values {
-		for _, prefix := range prefixes {
-			if strings.HasPrefix(series, prefix) {
-				delete(rest, series)
-			}
-		}
-	}
-	return rest
-}
-
 // only returns the values whose series start with prefix.
 func only(values map[string]float64, prefix string) map[string]float64 {
 	matching := maps.Clone(values)
 	maps.DeleteFunc(matching, func(series string, _ float64) bool { return !strings.HasPrefix(series, prefix) })
 	return matching
 }
-
-// intervalSeries are the series computed over an interval, which a first
-// collection can't have.
-var intervalSeries = []string{"core.cpu_", "core.disk_read_", "core.disk_write_", "core.network_"}
 
 var errNoAnswer = errors.New("no answer")
