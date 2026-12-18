@@ -7,7 +7,7 @@ Core host metrics on the hub side: strict ingest limits, `MetricsStore` on SQLit
 ## Decisions
 
 - **Prometheus-style model** ([ARCHITECTURE §10.2](../../ARCHITECTURE.md#102-metrics)): a series is a namespace, a name and labels, written `namespace.name{labels}`; a sample is (series, timestamp, value). The namespace is `core` for the core collector and the module ID for a module, stamped by the agent from whichever produced the sample. A new metric is a new series, with no schema change.
-- **Sizing:** ~10–20 hosts × ~50 series every 15 s, about 40–70 samples/s; tens of MB on disk.
+- **Sizing:** ~10–20 hosts × ~50 series every 15 s, about 40–70 samples/s; about 700 MB on disk for 20 hosts, 1.1 GB at 80 series each ([benchmark](../../research/metrics-store-benchmark/README.md)).
 - **Retention defaults (configurable):** raw ~15 s for 24 h; 1-minute rollups for 7 days; 10-minute rollups for 30 days, then deleted. **Rollups keep min, avg and max** per bucket, so short peaks survive downsampling.
 - **Queries are downsampled server-side to the chart's width by merging buckets,** not LTTB: the store picks the finest tier whose retention covers the range (raw up to 24 hours, 1-minute up to 7 days, 10-minute beyond) and merges into at most `points` buckets (min of mins, max of maxes, average weighted by count). Each point is `[time, avg, min, max]`; raw samples count as min = avg = max. The dashboard chooses how to draw the band.
   - **Why not LTTB:** it thins a single line, so it can't recover a spike averaging already flattened. Keeping min and max per bucket does: a 30-second spike to 95% in a 5% hour still shows max 95% at 10-minute resolution.
@@ -17,7 +17,7 @@ Core host metrics on the hub side: strict ingest limits, `MetricsStore` on SQLit
 - **Rollups are updated as each sample is stored**, in the same transaction as the raw insert: its 1-minute and 10-minute buckets get min, max, sum and count (average = sum ÷ count when read). A repeated (series, timestamp) is caught by the raw table's uniqueness and skipped entirely, so it never touches a rollup; a backfilled sample updates its old buckets like a live one updates current ones.
   - **Why:** samples arrive late (backfill up to 24 hours) and twice (at-least-once delivery). A periodic rollup job would have to track and recompute buckets already rolled up. The cost, three writes per sample, is trivial at ~100 samples/s in batched transactions. The current bucket is always partial.
   - **Retention is a periodic job** deleting each tier past its age.
-- **Metrics live in their own file, `metrics.db`** ([ARCHITECTURE §10.1](../../ARCHITECTURE.md#101-database)), with its own migrations. The main database is snapshotted before every migration and backed up on a schedule; a few hundred MB of fast-changing samples would make both slow. Losing `metrics.db` loses only history, so a missing file is recreated empty with a warning. Series reference machines by ID across files; deleting a machine (M2) deletes its series explicitly.
+- **Metrics live in their own file, `metrics.db`** ([ARCHITECTURE §10.1](../../ARCHITECTURE.md#101-database)), with its own migrations. The main database is snapshotted before every migration and backed up on a schedule; about 1 GB of fast-changing samples would make both slow. Losing `metrics.db` loses only history, so a missing file is recreated empty with a warning. Series reference machines by ID across files; deleting a machine (M2) deletes its series explicitly.
 - **`MetricsStore` is an interface** (§8), SQLite in v1, so VictoriaMetrics can replace it later.
 
 - **Amended after agreement (2026-12-16):** series are keyed by namespace, name and labels (`m1/module-sdk`); the queries in ACs 11 and 12 take `namespace.name`.
@@ -76,7 +76,13 @@ Core host metrics on the hub side: strict ingest limits, `MetricsStore` on SQLit
   - **Latest (AC 12)** is the newest raw sample by timestamp, whatever its age, as a flat list by machine and labels. A machine that is down keeps its last values for a day, and so does an unplugged disk: `m1/host-screens` decides from the timestamp what still counts as current. No filters.
   - **The UI's `fetchMetrics`** gets its implementation here, one request per name. Nothing else in the UI changes.
   - **Benchmark:** against the store, with an injected clock, not in `task check`. One full day through the store, with one machine's day arriving as backfill, and the rollup tiers filled to 7 and 30 days, since a one-day database would flatter the long views. Views are the range picker's five at 300 and 1,000 points, and the latest query; anything over 500 ms is pointed out. Results go under `docs/research/`, and every document that states a size is corrected from them.
-  - **Sizes measured beforehand:** about 26 bytes per raw sample and 49 per bucket, so 20 machines × 80 series settle at roughly 1.4 GB, not the tens of MB in [ARCHITECTURE §10.2](../../ARCHITECTURE.md#102-metrics).
+  - **Sizes estimated beforehand,** from about 26 bytes per raw sample and 49 per bucket: roughly 1.4 GB for 20 machines × 80 series. The benchmark measured 23, 40 and 1.1 GB.
+- **Found while building task c** *(2026-12-18)*:
+  - **Retention goes before whole buckets:** nothing older than the tier's retention is returned, so the first bucket can be partial.
+  - **"Short enough" (nothing merged)** means that the range touches at most `points` of the 15-second buckets.
+  - **A request the browser gave up on isn't an error:** charts cancel requests whenever the range changes, so the hub doesn't log those as failed operations.
+  - **What the benchmark showed** ([benchmark](../../research/metrics-store-benchmark/README.md)): every view of one metric with 16 series takes at most 313 ms, also from the disk. A single query passes 500 ms from about 26 series at 7 days, and so do all 80 series of a machine asked one after the other. Nothing was built against that: a chart asks for one or a few metrics, at once.
+  - **After a hub outage of a day the whole fleet takes about 37 minutes to catch up**, since the store has one writer, at about 4,100 samples/s. AC 6's "few minutes" is for one machine. Checkpointing less often would save about a third; not built, since a live batch waits only for the other machines' turns, some 0.4 s (20 batches of 19.5 ms; calculated, not measured).
 
 ## Downsampling spike
 

@@ -8,7 +8,7 @@ Core host metrics on the agent side: the core collector on Linux and Windows (in
 
 - **Split from the store:** the agent side and the hub side are each testable alone (against a fake hub, and with synthetic samples), and together they'd be about 20 ACs.
 - **Prometheus-style model** ([ARCHITECTURE §10.2](../../ARCHITECTURE.md#102-metrics)): a series is a namespace, a name and labels, written `namespace.name{labels}`; a sample is (series, timestamp, value). The namespace is `core` for the core collector and the module ID for a module, stamped by the agent from whichever produced the sample. A new metric is a new series, with no schema change.
-- **Sizing:** ~10–20 hosts × ~50 series every 15 s, about 40–70 samples/s; tens of MB on disk.
+- **Sizing:** ~10–20 hosts × ~50 series every 15 s, about 40–70 samples/s; about 700 MB on the hub's disk for 20 hosts ([benchmark](../../research/metrics-store-benchmark/README.md)).
 - **All agent data is untrusted** (§5): strict parsing and size limits on everything an agent sends.
 - **Temperatures** ([ARCHITECTURE §7](../../ARCHITECTURE.md#core-every-machine)): every sensor the OS exposes is its own series, discovered dynamically, with the kernel's high/critical thresholds where it has them. Linux only, via hwmon and thermal zones (Windows: see the amendment of 2026-12-18).
 - **The core collector covers CPU, memory, disk, network, temperatures and uptime.** OS details stay in the agent's connection report ([m1/agent-enrollment](agent-enrollment.md) AC 15). Pending updates and service status belong to the Updates and Services modules (M7), not the core.

@@ -620,7 +620,7 @@ The hub's DNS record is created manually (Elohim doesn't manage local DNS, §8).
 - **`audit.db`: the audit log and the issued-certificate log.** Its migrations are **additive only** (add columns and indexes; never rename or drop), so any older hub can read a newer audit file.
   - Entries reference users, machines and other objects **by value** (ID plus the name at the time), not by foreign key: an entry must outlive what it mentions, and SQLite can't enforce foreign keys across files anyway.
   - A fixed core of typed columns (time, actor, action, target, result, source IP, session) plus a JSON details column for action-specific data, since plugins add their own actions.
-- **`metrics.db`: metric samples and rollups** (§10.2), behind `MetricsStore`. A few hundred MB of fast-changing data, kept out of `elohim.db` so its migration snapshots and backups stay small. Losing it loses only history: a missing file is recreated empty. Series reference machines by ID; deleting a machine deletes its series explicitly, since foreign keys don't cross files.
+- **`metrics.db`: metric samples and rollups** (§10.2), behind `MetricsStore`. About 1 GB of fast-changing data for 20 machines (§10.2), kept out of `elohim.db` so its migration snapshots and backups stay small. Losing it loses only history: a missing file is recreated empty. Series reference machines by ID; deleting a machine deletes its series explicitly, since foreign keys don't cross files.
 - **Why:** rolling back a hub version means restoring the main snapshot and running the older binary. That loses what the main database recorded since the upgrade, but never the audit trail. The full rollback design (and whether main migrations become backward-compatible) is decided with hub self-update (M7).
 
 **Core entities** (main database): users, credentials, sessions, roles and permissions, machines, agents and agent certificates, modules and capabilities, compose projects (desired state), proxy instances, proxy hosts, certificates, owned public DNS records (ACME, DDNS), DDNS config, secrets (ciphertext), CA metadata, alert rules, alerts, alert occurrences, settings.
@@ -632,7 +632,7 @@ The hub's DNS record is created manually (Elohim doesn't manage local DNS, §8).
 ### 10.2 Metrics
 
 - **Prometheus-style model:** a series is a namespace, a name and labels, written `namespace.name{labels}`; a sample is (series, timestamp, value). The namespace is `core` for the core collector and the module ID for a module, stamped by the agent from whichever produced the sample. A new metric is just a new series, with no schema change.
-- **Sizing:** ~10–20 hosts × ~50 series every 15 s ≈ 40–70 samples/s.
+- **Sizing:** ~10–20 hosts × ~50 series every 15 s ≈ 40–70 samples/s. A host with 16 threads has ~80 series.
 - **Retention (configurable defaults):**
 
 | Tier | Resolution | Kept for |
@@ -643,7 +643,7 @@ The hub's DNS record is created manually (Elohim doesn't manage local DNS, §8).
 
 - **Rollups keep min, avg and max per bucket,** not just averages, so peaks survive downsampling: a 30-second temperature or CPU spike stays visible in the 10-minute tier.
 - **Queries are downsampled server-side to the chart's pixel width** by merging buckets, keeping min, avg and max, so peaks survive (LTTB was considered: it thins one line and can't recover a peak averaging removed). Charts get at most a few hundred points per series.
-- **Expected size:** tens of MB.
+- **Expected size:** about 700 MB for 20 machines × 50 series and 1.1 GB for 20 × 80, with all tiers full ([benchmark](research/metrics-store-benchmark/README.md)). The 1-minute tier is more than half of it.
 
 ### 10.3 Audit log and alert history
 
