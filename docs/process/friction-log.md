@@ -303,3 +303,10 @@ Review entries:
 - **Impact:** one fix round, names only.
 - **Triage:** review later
 - **Action:** boolean-shaped names cost a round again, as in m1/agent-enrollment, where a lint rule was measured and dropped. Having the developer search their own diff for the pattern found some 20 more than the review did: put that search in the brief.
+
+### 2026-12-18: m1/metrics-store task b merged
+- **Spec:** m1/metrics-store
+- **What happened:** full review: security 0 blocking / 1 warning (the rate limit counted samples, not bytes) / 1 question (metrics stored up to 20 s past a certificate's expiry: accepted); spec 0 blocking / 1 warning / 1 question; quality 0 blocking / 4 warnings. Verification clean. The developer improved on the ruling for the warning: the size that counts is the one on the wire, because a label repeated 94,000 times decodes to a single one. While building they found that gRPC lets a fast sender queue up to 16 MiB, which no ruling foresaw.
+- **Impact:** one fix round.
+- **Triage:** review later
+- **Action:** the developer first reported the end-to-end test as stable after 240 runs, and it still failed once in 150 to 300; they found and corrected that themselves. For a test with real concurrency, a few hundred runs don't prove much: finding out what makes it fail does.
