@@ -323,3 +323,10 @@ Review entries:
 - **Didn't:** task c's second fix round was for style in test code alone, and boolean-shaped names cost part of a round again. The end-to-end test was reported as stable while it still failed once in 150 to 300 runs under load. A ruling recorded while task c's review was already running came back as a blocking finding.
 - **Improvement for next spec:** three patterns that blocked task c fail `task check` instead of review: a string built with `+=` in a loop, `defer` in a loop, and a struct field named `ctx`. The first two are rules of linters we already have and flag nothing in today's code. Agreed with the user; branch `tooling/loop-and-ctx-rules`.
 - **CLAUDE.md:** no change.
+
+### 2026-12-18: loop and ctx lint rules from the metrics-store review merged
+- **Spec:** none (tooling)
+- **What happened:** the rules flag nothing in today's code. The orchestrator sent the first version back before review: its regex for `ctx` fields parsed nearly every Go type. Full review: security clean; spec 1 blocking (no test shows that the two linter settings fire: ruled that a recorded trial is enough, as for every other linter) / 1 warning (none needed); quality 1 warning (three kinds of `ctx` declaration missing from the table of gaps). Verification clean.
+- **Impact:** one fix round, one line of documentation.
+- **Triage:** review later
+- **Action:** golangci-lint ignores a misspelled setting in silence; only `golangci-lint config verify` reports it. Try a new setting on code that must fail.
