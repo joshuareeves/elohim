@@ -26,20 +26,20 @@ import (
 // lockedBuffer collects log output written from the hub's goroutines while
 // the test reads it.
 type lockedBuffer struct {
-	mutex  sync.Mutex // guards buffer
-	buffer bytes.Buffer
+	mutex   sync.Mutex // guards written
+	written bytes.Buffer
 }
 
-func (locked *lockedBuffer) Write(data []byte) (int, error) {
-	locked.mutex.Lock()
-	defer locked.mutex.Unlock()
-	return locked.buffer.Write(data)
+func (buffer *lockedBuffer) Write(data []byte) (int, error) {
+	buffer.mutex.Lock()
+	defer buffer.mutex.Unlock()
+	return buffer.written.Write(data)
 }
 
-func (locked *lockedBuffer) String() string {
-	locked.mutex.Lock()
-	defer locked.mutex.Unlock()
-	return locked.buffer.String()
+func (buffer *lockedBuffer) String() string {
+	buffer.mutex.Lock()
+	defer buffer.mutex.Unlock()
+	return buffer.written.String()
 }
 
 // logEntries decodes JSON log lines, failing the test on any line that

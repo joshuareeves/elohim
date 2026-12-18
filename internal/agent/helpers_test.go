@@ -158,20 +158,20 @@ func wantNoSecret(test *testing.T, where, text string, token Token) {
 // synchronizedBuffer is a bytes.Buffer that a logger in another goroutine
 // can write to while the test reads it.
 type synchronizedBuffer struct {
-	mutex  sync.Mutex // guards buffer
-	buffer bytes.Buffer
+	mutex   sync.Mutex // guards written
+	written bytes.Buffer
 }
 
-func (synchronized *synchronizedBuffer) Write(content []byte) (int, error) {
-	synchronized.mutex.Lock()
-	defer synchronized.mutex.Unlock()
-	return synchronized.buffer.Write(content)
+func (buffer *synchronizedBuffer) Write(content []byte) (int, error) {
+	buffer.mutex.Lock()
+	defer buffer.mutex.Unlock()
+	return buffer.written.Write(content)
 }
 
-func (synchronized *synchronizedBuffer) String() string {
-	synchronized.mutex.Lock()
-	defer synchronized.mutex.Unlock()
-	return synchronized.buffer.String()
+func (buffer *synchronizedBuffer) String() string {
+	buffer.mutex.Lock()
+	defer buffer.mutex.Unlock()
+	return buffer.written.String()
 }
 
 var _ io.Writer = (*synchronizedBuffer)(nil)

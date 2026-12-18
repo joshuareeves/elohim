@@ -553,3 +553,81 @@ func boundaries() {
 // Go requires this name; the rule must not flag it.
 // ok: elohim-no-abbreviations
 func init() {}
+
+// Receiver rule: a receiver is the end of its type's name, ignoring case,
+// starting at a word of the type name.
+type coreReader struct{}
+type sampleLimits struct{}
+type schedule struct{}
+type fakeAgent struct{}
+type Machine struct{}
+type collection[T any] struct{}
+
+// ok: elohim-receiver-named-after-type
+func (reader *coreReader) pointerReceiver() {}
+
+// ok: elohim-receiver-named-after-type
+func (limits sampleLimits) valueReceiver() {}
+
+// ok: elohim-receiver-named-after-type
+func (schedule *schedule) wholeName() {}
+
+// ok: elohim-receiver-named-after-type
+func (machine Machine) exported() {}
+
+// ok: elohim-receiver-named-after-type
+func (CoreREADER *coreReader) caseIsIgnored() {}
+
+// ok: elohim-receiver-named-after-type
+func (collection *collection[T]) generic() {}
+
+// ok: elohim-receiver-named-after-type
+func (coreReader) unnamed() {}
+
+// ok: elohim-receiver-named-after-type
+func (_ coreReader) blank() {}
+
+// ruleid: elohim-receiver-named-after-type
+func (collections *schedule) wrongName() {}
+
+// ruleid: elohim-receiver-named-after-type
+func (fake *fakeAgent) notTheEnd() {}
+
+// ruleid: elohim-receiver-named-after-type
+func (m Machine) abbreviation() {}
+
+// ruleid: elohim-receiver-named-after-type
+func (eader *coreReader) notAtAWord() {}
+
+// ruleid: elohim-receiver-named-after-type
+func (limit *collection[T]) genericWrong() {}
+
+// ruleid: elohim-receiver-named-after-type
+func (self sampleLimits) valueWrong() {}
+
+type AgentCA struct{}
+type machineAPI struct{}
+type clientHTTP struct{}
+type HTTPReader struct{}
+
+// A receiver can't start inside an acronym.
+// ruleid: elohim-receiver-named-after-type
+func (a *AgentCA) insideAcronym() {}
+
+// ruleid: elohim-receiver-named-after-type
+func (pi *machineAPI) insideAcronymAtEnd() {}
+
+// ruleid: elohim-receiver-named-after-type
+func (ttp *clientHTTP) insideAcronymAfterWord() {}
+
+// ok: elohim-receiver-named-after-type
+func (agentCA *AgentCA) wholeNameWithAcronym() {}
+
+// ok: elohim-receiver-named-after-type
+func (ca *AgentCA) acronymAsLastWord() {}
+
+// ok: elohim-receiver-named-after-type
+func (api *machineAPI) acronymAsLastWordLower() {}
+
+// ok: elohim-receiver-named-after-type
+func (reader *HTTPReader) wordAfterAcronym() {}

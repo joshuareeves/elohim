@@ -114,20 +114,20 @@ func (point *distributionPoint) releaseFilesURL() string {
 // lockedBuffer collects log output written from the fetcher's goroutine
 // while the test reads it.
 type lockedBuffer struct {
-	mutex  sync.Mutex // guards buffer
-	buffer bytes.Buffer
+	mutex   sync.Mutex // guards written
+	written bytes.Buffer
 }
 
-func (locked *lockedBuffer) Write(data []byte) (int, error) {
-	locked.mutex.Lock()
-	defer locked.mutex.Unlock()
-	return locked.buffer.Write(data)
+func (buffer *lockedBuffer) Write(data []byte) (int, error) {
+	buffer.mutex.Lock()
+	defer buffer.mutex.Unlock()
+	return buffer.written.Write(data)
 }
 
-func (locked *lockedBuffer) String() string {
-	locked.mutex.Lock()
-	defer locked.mutex.Unlock()
-	return locked.buffer.String()
+func (buffer *lockedBuffer) String() string {
+	buffer.mutex.Lock()
+	defer buffer.mutex.Unlock()
+	return buffer.written.String()
 }
 
 // harness is a fetcher over migrated databases in a fresh directory, with
@@ -170,15 +170,15 @@ func newHarness(test *testing.T, buildVersion string) *harness {
 
 // newFetcher returns another fetcher over the harness's databases, as a
 // restarted hub would have, with a settings store of its own.
-func (testHarness *harness) newFetcher(test *testing.T, buildVersion string, trustedKeys []release.TrustedKey) *Fetcher {
+func (harness *harness) newFetcher(test *testing.T, buildVersion string, trustedKeys []release.TrustedKey) *Fetcher {
 	test.Helper()
 	releaseFilesURLChanged := make(chan struct{}, 1)
-	testHarness.settings = settings.NewStore(testHarness.mainDatabase, testHarness.auditLog, releaseFilesURLChanged)
+	harness.settings = settings.NewStore(harness.mainDatabase, harness.auditLog, releaseFilesURLChanged)
 	fetcher := New(Config{
-		MainDatabase: testHarness.mainDatabase, AuditLog: testHarness.auditLog, Settings: testHarness.settings,
+		MainDatabase: harness.mainDatabase, AuditLog: harness.auditLog, Settings: harness.settings,
 		ReleaseFilesURLChanged: releaseFilesURLChanged, BuildVersion: buildVersion, TrustedKeys: trustedKeys,
-		HTTPClient: testHarness.point.server.Client(), Now: func() time.Time { return testFetchTime },
-		Logger: slog.New(slog.NewJSONHandler(testHarness.logs, nil)),
+		HTTPClient: harness.point.server.Client(), Now: func() time.Time { return testFetchTime },
+		Logger: slog.New(slog.NewJSONHandler(harness.logs, nil)),
 	})
 	fetcher.initialBackoff = time.Millisecond
 	fetcher.maximumBackoff = 5 * time.Millisecond
@@ -201,16 +201,16 @@ func openDatabase(test *testing.T, path string) *sql.DB {
 
 // publishGenuine publishes a manifest of the hub's release signed by the
 // trusted key, and returns it.
-func (testHarness *harness) publishGenuine(test *testing.T) []byte {
+func (harness *harness) publishGenuine(test *testing.T) []byte {
 	test.Helper()
 	manifestFile := releasetest.Manifest(test, testReleaseVersion)
-	testHarness.point.publish(manifestFile, testHarness.signer.Sign(manifestFile))
+	harness.point.publish(manifestFile, harness.signer.Sign(manifestFile))
 	return manifestFile
 }
 
-func (testHarness *harness) setReleaseFilesURL(test *testing.T, releaseFilesURL string) {
+func (harness *harness) setReleaseFilesURL(test *testing.T, releaseFilesURL string) {
 	test.Helper()
-	_, updateError := testHarness.settings.Update(context.Background(), settings.Update{
+	_, updateError := harness.settings.Update(context.Background(), settings.Update{
 		ReleaseFilesURL: &settings.Change{Value: releaseFilesURL},
 	}, "192.0.2.7")
 	if updateError != nil {
@@ -220,9 +220,9 @@ func (testHarness *harness) setReleaseFilesURL(test *testing.T, releaseFilesURL 
 
 // setReleaseFilesURLQuietly changes the setting through a store that doesn't
 // signal the fetcher, so only its next attempt sees the change.
-func (testHarness *harness) setReleaseFilesURLQuietly(test *testing.T, releaseFilesURL string) {
+func (harness *harness) setReleaseFilesURLQuietly(test *testing.T, releaseFilesURL string) {
 	test.Helper()
-	quietSettings := settings.NewStore(testHarness.mainDatabase, testHarness.auditLog, nil)
+	quietSettings := settings.NewStore(harness.mainDatabase, harness.auditLog, nil)
 	_, updateError := quietSettings.Update(context.Background(), settings.Update{
 		ReleaseFilesURL: &settings.Change{Value: releaseFilesURL},
 	}, "192.0.2.7")
@@ -231,33 +231,33 @@ func (testHarness *harness) setReleaseFilesURLQuietly(test *testing.T, releaseFi
 	}
 }
 
-func (testHarness *harness) loadStored(test *testing.T) {
+func (harness *harness) loadStored(test *testing.T) {
 	test.Helper()
-	if loadError := testHarness.fetcher.LoadStored(context.Background()); loadError != nil {
+	if loadError := harness.fetcher.LoadStored(context.Background()); loadError != nil {
 		test.Fatal(loadError)
 	}
 }
 
 // runToCompletion runs the fetcher until Run returns, failing the test if
 // it hasn't within 10 seconds.
-func (testHarness *harness) runToCompletion(test *testing.T) {
+func (harness *harness) runToCompletion(test *testing.T) {
 	test.Helper()
 	runContext, cancelRun := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancelRun()
-	testHarness.fetcher.Run(runContext)
+	harness.fetcher.Run(runContext)
 	if runContext.Err() != nil {
-		test.Fatalf("Run didn't finish: status %+v, logs:\n%s", testHarness.fetcher.Status(), testHarness.logs.String())
+		test.Fatalf("Run didn't finish: status %+v, logs:\n%s", harness.fetcher.Status(), harness.logs.String())
 	}
 }
 
 // startRun runs the fetcher in the background; the returned function stops
 // it and reports whether Run returned within a second.
-func (testHarness *harness) startRun() func() bool {
+func (harness *harness) startRun() func() bool {
 	runContext, cancelRun := context.WithCancel(context.Background())
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
-		testHarness.fetcher.Run(runContext)
+		harness.fetcher.Run(runContext)
 	}()
 	return func() bool {
 		cancelRun()
@@ -271,32 +271,32 @@ func (testHarness *harness) startRun() func() bool {
 }
 
 // waitForStatus waits up to 10 seconds for the fetcher's status to be want.
-func (testHarness *harness) waitForStatus(test *testing.T, want State, wantReason Reason) {
+func (harness *harness) waitForStatus(test *testing.T, want State, wantReason Reason) {
 	test.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if status := testHarness.fetcher.Status(); status.State == want && status.Reason == wantReason {
+		if status := harness.fetcher.Status(); status.State == want && status.Reason == wantReason {
 			return
 		}
 		time.Sleep(time.Millisecond)
 	}
-	test.Fatalf("status %+v, want %s %s; logs:\n%s", testHarness.fetcher.Status(), want, wantReason, testHarness.logs.String())
+	test.Fatalf("status %+v, want %s %s; logs:\n%s", harness.fetcher.Status(), want, wantReason, harness.logs.String())
 }
 
-func (testHarness *harness) checkFailed(test *testing.T, wantReason Reason) {
+func (harness *harness) checkFailed(test *testing.T, wantReason Reason) {
 	test.Helper()
-	status := testHarness.fetcher.Status()
+	status := harness.fetcher.Status()
 	if status.State != StateFailed || status.Reason != wantReason || status.Verified != nil {
 		test.Errorf("status %+v, want failed with %s", status, wantReason)
 	}
-	if _, found := testHarness.fetcher.Current(); found {
+	if _, found := harness.fetcher.Current(); found {
 		test.Error("Current returned a release after a failure")
 	}
 }
 
-func (testHarness *harness) storedVersions(test *testing.T) []string {
+func (harness *harness) storedVersions(test *testing.T) []string {
 	test.Helper()
-	rows, queryError := testHarness.mainDatabase.QueryContext(context.Background(), "SELECT version FROM releases ORDER BY version")
+	rows, queryError := harness.mainDatabase.QueryContext(context.Background(), "SELECT version FROM releases ORDER BY version")
 	if queryError != nil {
 		test.Fatal(queryError)
 	}
@@ -319,9 +319,9 @@ func (testHarness *harness) storedVersions(test *testing.T) []string {
 	return versions
 }
 
-func (testHarness *harness) auditRecords(test *testing.T) []audit.Record {
+func (harness *harness) auditRecords(test *testing.T) []audit.Record {
 	test.Helper()
-	records, readError := testHarness.auditLog.Read(context.Background(), 0, audit.MaxPageSize)
+	records, readError := harness.auditLog.Read(context.Background(), 0, audit.MaxPageSize)
 	if readError != nil {
 		test.Fatal(readError)
 	}

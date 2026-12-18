@@ -86,29 +86,29 @@ type renewingAgent struct {
 
 // change changes how the agent renews from now on. apply only sets fields:
 // it runs with the agent's fields locked.
-func (renewer *renewingAgent) change(apply func(renewer *renewingAgent)) {
-	renewer.mutex.Lock()
-	defer renewer.mutex.Unlock()
-	apply(renewer)
+func (agent *renewingAgent) change(apply func(agent *renewingAgent)) {
+	agent.mutex.Lock()
+	defer agent.mutex.Unlock()
+	apply(agent)
 }
 
 // certificate returns the certificate the agent presents, in DER.
-func (renewer *renewingAgent) certificate() []byte {
-	renewer.mutex.Lock()
-	defer renewer.mutex.Unlock()
-	return renewer.heldCertificate
+func (agent *renewingAgent) certificate() []byte {
+	agent.mutex.Lock()
+	defer agent.mutex.Unlock()
+	return agent.heldCertificate
 }
 
-func (renewer *renewingAgent) completeCalls() []int {
-	renewer.mutex.Lock()
-	defer renewer.mutex.Unlock()
-	return append([]int(nil), renewer.callsAtComplete...)
+func (agent *renewingAgent) completeCalls() []int {
+	agent.mutex.Lock()
+	defer agent.mutex.Unlock()
+	return append([]int(nil), agent.callsAtComplete...)
 }
 
-func (renewer *renewingAgent) begin() (*agentprotocol.BeginRenewalResponse, error) {
-	renewer.mutex.Lock()
-	beforeBegin := renewer.beforeBegin
-	renewer.mutex.Unlock()
+func (agent *renewingAgent) begin() (*agentprotocol.BeginRenewalResponse, error) {
+	agent.mutex.Lock()
+	beforeBegin := agent.beforeBegin
+	agent.mutex.Unlock()
 	if beforeBegin != nil {
 		beforeBegin()
 	}
@@ -118,13 +118,13 @@ func (renewer *renewingAgent) begin() (*agentprotocol.BeginRenewalResponse, erro
 	}
 	// Only the fields are read and set under the lock: the test's own
 	// function runs after it is released.
-	renewer.mutex.Lock()
-	beginError := renewer.beginError
-	makeSigningRequest := renewer.makeSigningRequest
+	agent.mutex.Lock()
+	beginError := agent.beginError
+	makeSigningRequest := agent.makeSigningRequest
 	if beginError == nil {
-		renewer.renewalKey = renewalKey
+		agent.renewalKey = renewalKey
 	}
-	renewer.mutex.Unlock()
+	agent.mutex.Unlock()
 	if beginError != nil {
 		return nil, beginError
 	}
@@ -138,15 +138,15 @@ func (renewer *renewingAgent) begin() (*agentprotocol.BeginRenewalResponse, erro
 	return &agentprotocol.BeginRenewalResponse{CertificateSigningRequest: encodedRequest}, nil
 }
 
-func (renewer *renewingAgent) complete(ctx context.Context, encodedCertificate []byte) error {
+func (agent *renewingAgent) complete(ctx context.Context, encodedCertificate []byte) error {
 	// Nothing below calls out, to the test, the fake or the network, while
 	// the agent's fields are locked: what is needed is copied out first.
-	callsSoFar := renewer.fake.totalCalls()
-	renewer.mutex.Lock()
-	renewer.callsAtComplete = append(renewer.callsAtComplete, callsSoFar)
-	mode := renewer.completion
-	beforeComplete, onComplete := renewer.beforeComplete, renewer.onComplete
-	renewer.mutex.Unlock()
+	callsSoFar := agent.fake.totalCalls()
+	agent.mutex.Lock()
+	agent.callsAtComplete = append(agent.callsAtComplete, callsSoFar)
+	mode := agent.completion
+	beforeComplete, onComplete := agent.beforeComplete, agent.onComplete
+	agent.mutex.Unlock()
 	if beforeComplete != nil {
 		beforeComplete()
 	}
@@ -156,21 +156,21 @@ func (renewer *renewingAgent) complete(ctx context.Context, encodedCertificate [
 
 	storing := mode == completionStores || mode == completionLosesReply || mode == completionStoresAfterHubGaveUp
 	var newlyHeld *tls.Certificate
-	renewer.mutex.Lock()
-	if storing && renewer.renewalKey != nil {
-		renewer.heldCertificate, renewer.heldKey = encodedCertificate, renewer.renewalKey
-		newlyHeld = &tls.Certificate{Certificate: [][]byte{encodedCertificate}, PrivateKey: renewer.heldKey}
+	agent.mutex.Lock()
+	if storing && agent.renewalKey != nil {
+		agent.heldCertificate, agent.heldKey = encodedCertificate, agent.renewalKey
+		newlyHeld = &tls.Certificate{Certificate: [][]byte{encodedCertificate}, PrivateKey: agent.heldKey}
 	}
 	if storing || mode == completionAfterRestart {
-		renewer.renewalKey = nil
+		agent.renewalKey = nil
 	}
-	renewer.mutex.Unlock()
+	agent.mutex.Unlock()
 
 	if newlyHeld != nil {
-		renewer.fake.present(newlyHeld)
+		agent.fake.present(newlyHeld)
 	}
 	if mode == completionNeverArrives || mode == completionAfterRestart {
-		renewer.listener.dropConnections()
+		agent.listener.dropConnections()
 	}
 	if onComplete != nil {
 		onComplete()
@@ -209,11 +209,11 @@ func (hub *testHub) takeOverRenewing(test *testing.T, enrolled enrolledAgent) *r
 
 // serve serves the agent on the loopback port its machine is registered at,
 // which the real agent has left, until the test ends.
-func (renewer *renewingAgent) serve(test *testing.T, port int) {
+func (agent *renewingAgent) serve(test *testing.T, port int) {
 	test.Helper()
 	plainListener, _ := listenOn(test, port)
-	renewer.listener = &droppingListener{Listener: plainListener}
-	renewer.stop = serveFakeAgent(test, renewer.fake, renewer.listener)
+	agent.listener = &droppingListener{Listener: plainListener}
+	agent.stop = serveFakeAgent(test, agent.fake, agent.listener)
 }
 
 // enrollRenewingAgent enrolls a machine with the real agent, replaces the

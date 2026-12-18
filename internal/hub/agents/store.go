@@ -60,8 +60,8 @@ type machineFacts struct {
 
 // current returns the machine's current certificate; found is false when
 // the hub has issued it none.
-func (machine machineFacts) current() (current storedCertificate, found bool) {
-	for _, stored := range machine.certificates {
+func (facts machineFacts) current() (current storedCertificate, found bool) {
+	for _, stored := range facts.certificates {
 		if stored.role == roleCurrent {
 			return stored, true
 		}
@@ -73,8 +73,8 @@ func (machine machineFacts) current() (current storedCertificate, found bool) {
 // certificate: it has presented it in a verified handshake. A certificate
 // that was issued and never seen since doesn't make a machine enrolled: it
 // may not have arrived.
-func (machine machineFacts) enrolled() bool {
-	current, found := machine.current()
+func (facts machineFacts) enrolled() bool {
+	current, found := facts.current()
 	return found && current.presented
 }
 
@@ -82,17 +82,17 @@ func (machine machineFacts) enrolled() bool {
 // certificate that its agent hasn't presented yet, with no rejection since.
 // Either the agent comes back with the certificate, or it comes back
 // pending, its enrollment interrupted, and is refused for its used token.
-func (machine machineFacts) awaitsConfirmation() bool {
-	current, found := machine.current()
-	return found && !current.presented && !machine.tokenRejected
+func (facts machineFacts) awaitsConfirmation() bool {
+	current, found := facts.current()
+	return found && !current.presented && !facts.tokenRejected
 }
 
 // expectsEnrollment reports whether an agent may enroll now: the machine
 // holds a token that is unused, unexpired and not rejected. That is so for a
 // machine awaiting its first enrollment, and for an enrolled one that was
 // given a new token.
-func (machine machineFacts) expectsEnrollment(now time.Time) bool {
-	return !machine.tokenSpent && !machine.tokenRejected && now.Before(machine.tokenExpiresAt)
+func (facts machineFacts) expectsEnrollment(now time.Time) bool {
+	return !facts.tokenSpent && !facts.tokenRejected && now.Before(facts.tokenExpiresAt)
 }
 
 // asksPendingAgent reports whether a pending agent, one presenting a
@@ -100,16 +100,16 @@ func (machine machineFacts) expectsEnrollment(now time.Time) bool {
 // enrollment is expected, and when one may have been interrupted. In the
 // second case the token is used and the answer is a refusal, which is how
 // an interrupted enrollment becomes a rejected token.
-func (machine machineFacts) asksPendingAgent(now time.Time) bool {
-	return machine.expectsEnrollment(now) || machine.awaitsConfirmation()
+func (facts machineFacts) asksPendingAgent(now time.Time) bool {
+	return facts.expectsEnrollment(now) || facts.awaitsConfirmation()
 }
 
 // dialed reports whether the hub dials the machine now. An enrolled machine
 // always is: nothing about a token takes it offline. Any other is dialed
 // only while an agent could still enroll or confirm an enrollment, so an
 // expired or rejected token stops the dialing until a new one is issued.
-func (machine machineFacts) dialed(now time.Time) bool {
-	return machine.enrolled() || machine.asksPendingAgent(now)
+func (facts machineFacts) dialed(now time.Time) bool {
+	return facts.enrolled() || facts.asksPendingAgent(now)
 }
 
 // machineIDs returns the ID of every registered machine.

@@ -81,20 +81,20 @@ func (clock *testClock) advance(duration time.Duration) {
 // lockedBuffer is a bytes.Buffer a logger in another goroutine can write to
 // while the test reads it.
 type lockedBuffer struct {
-	mutex  sync.Mutex // guards buffer
-	buffer bytes.Buffer
+	mutex   sync.Mutex // guards written
+	written bytes.Buffer
 }
 
-func (locked *lockedBuffer) Write(content []byte) (int, error) {
-	locked.mutex.Lock()
-	defer locked.mutex.Unlock()
-	return locked.buffer.Write(content)
+func (buffer *lockedBuffer) Write(content []byte) (int, error) {
+	buffer.mutex.Lock()
+	defer buffer.mutex.Unlock()
+	return buffer.written.Write(content)
 }
 
-func (locked *lockedBuffer) String() string {
-	locked.mutex.Lock()
-	defer locked.mutex.Unlock()
-	return locked.buffer.String()
+func (buffer *lockedBuffer) String() string {
+	buffer.mutex.Lock()
+	defer buffer.mutex.Unlock()
+	return buffer.written.String()
 }
 
 // recordedWaits stands in for the dialer's timer: it records every wait the
@@ -705,9 +705,9 @@ func serveAgentWith(
 }
 
 // loadState reads the agent's state folder.
-func (real *realAgent) loadState(test *testing.T) agent.State {
+func (realAgent *realAgent) loadState(test *testing.T) agent.State {
 	test.Helper()
-	state, loadError := agent.LoadState(real.stateDirectory)
+	state, loadError := agent.LoadState(realAgent.stateDirectory)
 	if loadError != nil {
 		test.Fatal(loadError)
 	}
@@ -810,102 +810,102 @@ type fakeAgent struct {
 	delivered [][]byte
 }
 
-func (fake *fakeAgent) BeginEnrollment(
+func (fakeAgent *fakeAgent) BeginEnrollment(
 	ctx context.Context, request *agentprotocol.BeginEnrollmentRequest,
 ) (*agentprotocol.BeginEnrollmentResponse, error) {
-	if fake.begin == nil {
-		return fake.UnimplementedAgentServer.BeginEnrollment(ctx, request)
+	if fakeAgent.begin == nil {
+		return fakeAgent.UnimplementedAgentServer.BeginEnrollment(ctx, request)
 	}
-	return fake.begin()
+	return fakeAgent.begin()
 }
 
-func (fake *fakeAgent) CompleteEnrollment(
+func (fakeAgent *fakeAgent) CompleteEnrollment(
 	_ context.Context, request *agentprotocol.CompleteEnrollmentRequest,
 ) (*agentprotocol.CompleteEnrollmentResponse, error) {
 	// onComplete runs unlocked: it may call fake methods that take the mutex.
-	if fake.onComplete != nil {
-		fake.onComplete()
+	if fakeAgent.onComplete != nil {
+		fakeAgent.onComplete()
 	}
-	if fake.completeError != nil {
-		return nil, fake.completeError
+	if fakeAgent.completeError != nil {
+		return nil, fakeAgent.completeError
 	}
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
-	fake.delivered = append(fake.delivered, request.GetCertificate())
+	fakeAgent.mutex.Lock()
+	defer fakeAgent.mutex.Unlock()
+	fakeAgent.delivered = append(fakeAgent.delivered, request.GetCertificate())
 	return &agentprotocol.CompleteEnrollmentResponse{}, nil
 }
 
-func (fake *fakeAgent) GetConnectionReport(
+func (fakeAgent *fakeAgent) GetConnectionReport(
 	ctx context.Context, request *agentprotocol.GetConnectionReportRequest,
 ) (*agentprotocol.GetConnectionReportResponse, error) {
-	if fake.report == nil {
-		return fake.UnimplementedAgentServer.GetConnectionReport(ctx, request)
+	if fakeAgent.report == nil {
+		return fakeAgent.UnimplementedAgentServer.GetConnectionReport(ctx, request)
 	}
-	return fake.report()
+	return fakeAgent.report()
 }
 
-func (fake *fakeAgent) Heartbeat(ctx context.Context, request *agentprotocol.HeartbeatRequest) (*agentprotocol.HeartbeatResponse, error) {
-	if fake.heartbeat == nil {
-		return fake.UnimplementedAgentServer.Heartbeat(ctx, request)
+func (fakeAgent *fakeAgent) Heartbeat(ctx context.Context, request *agentprotocol.HeartbeatRequest) (*agentprotocol.HeartbeatResponse, error) {
+	if fakeAgent.heartbeat == nil {
+		return fakeAgent.UnimplementedAgentServer.Heartbeat(ctx, request)
 	}
-	if heartbeatError := fake.heartbeat(ctx); heartbeatError != nil {
+	if heartbeatError := fakeAgent.heartbeat(ctx); heartbeatError != nil {
 		return nil, heartbeatError
 	}
-	return &agentprotocol.HeartbeatResponse{AgentTimeUnixMilliseconds: fake.timeMilliseconds.Load()}, nil
+	return &agentprotocol.HeartbeatResponse{AgentTimeUnixMilliseconds: fakeAgent.timeMilliseconds.Load()}, nil
 }
 
-func (fake *fakeAgent) BeginRenewal(ctx context.Context, request *agentprotocol.BeginRenewalRequest) (*agentprotocol.BeginRenewalResponse, error) {
-	if fake.beginRenewal == nil {
-		return fake.UnimplementedAgentServer.BeginRenewal(ctx, request)
+func (fakeAgent *fakeAgent) BeginRenewal(ctx context.Context, request *agentprotocol.BeginRenewalRequest) (*agentprotocol.BeginRenewalResponse, error) {
+	if fakeAgent.beginRenewal == nil {
+		return fakeAgent.UnimplementedAgentServer.BeginRenewal(ctx, request)
 	}
-	return fake.beginRenewal()
+	return fakeAgent.beginRenewal()
 }
 
-func (fake *fakeAgent) CompleteRenewal(
+func (fakeAgent *fakeAgent) CompleteRenewal(
 	ctx context.Context, request *agentprotocol.CompleteRenewalRequest,
 ) (*agentprotocol.CompleteRenewalResponse, error) {
-	if fake.completeRenewal == nil {
-		return fake.UnimplementedAgentServer.CompleteRenewal(ctx, request)
+	if fakeAgent.completeRenewal == nil {
+		return fakeAgent.UnimplementedAgentServer.CompleteRenewal(ctx, request)
 	}
-	if completeError := fake.completeRenewal(ctx, request.GetCertificate()); completeError != nil {
+	if completeError := fakeAgent.completeRenewal(ctx, request.GetCertificate()); completeError != nil {
 		return nil, completeError
 	}
 	return &agentprotocol.CompleteRenewalResponse{}, nil
 }
 
 // present has the agent present certificate from its next handshake.
-func (fake *fakeAgent) present(certificate *tls.Certificate) {
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
-	fake.presented = certificate
+func (fakeAgent *fakeAgent) present(certificate *tls.Certificate) {
+	fakeAgent.mutex.Lock()
+	defer fakeAgent.mutex.Unlock()
+	fakeAgent.presented = certificate
 }
 
-func (fake *fakeAgent) handshakeCount() int {
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
-	return fake.handshakes
+func (fakeAgent *fakeAgent) handshakeCount() int {
+	fakeAgent.mutex.Lock()
+	defer fakeAgent.mutex.Unlock()
+	return fakeAgent.handshakes
 }
 
-func (fake *fakeAgent) callCount(method string) int {
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
-	return fake.calls[method]
+func (fakeAgent *fakeAgent) callCount(method string) int {
+	fakeAgent.mutex.Lock()
+	defer fakeAgent.mutex.Unlock()
+	return fakeAgent.calls[method]
 }
 
-func (fake *fakeAgent) totalCalls() int {
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
+func (fakeAgent *fakeAgent) totalCalls() int {
+	fakeAgent.mutex.Lock()
+	defer fakeAgent.mutex.Unlock()
 	total := 0
-	for _, count := range fake.calls {
+	for _, count := range fakeAgent.calls {
 		total += count
 	}
 	return total
 }
 
-func (fake *fakeAgent) deliveredCertificates() [][]byte {
-	fake.mutex.Lock()
-	defer fake.mutex.Unlock()
-	return append([][]byte(nil), fake.delivered...)
+func (fakeAgent *fakeAgent) deliveredCertificates() [][]byte {
+	fakeAgent.mutex.Lock()
+	defer fakeAgent.mutex.Unlock()
+	return append([][]byte(nil), fakeAgent.delivered...)
 }
 
 // serveFakeAgent serves fake on listener, with the protocol's TLS policy

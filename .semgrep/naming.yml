@@ -232,3 +232,29 @@ rules:
           # whose next char is lower case, which keeps RESTful and DB out), then
           # a banned word (case-insensitive only for the word), then a boundary.
           regex: '^.*?(?:^|(?=[A-Z]))(?=[A-Za-z][a-z])(?i:(?:args|arg|info|stat|chmod|chown|mkdir|getenv|stdout|stderr|stdin|cfg|conf|req|resp|res|tmp|temp|idx|buf|msg|pkg|dir|dst|src|num|cnt|val|str|fn|cb|ptr|obj|elem|env|addr|conn|db|tx|cert|priv|pub|der|pem|dist|impl|util|init|nav|hex|crumbs))(?:[A-Z0-9]|$)'
+
+  # A receiver is named after its type, in full (quality.md §1). Semgrep
+  # patterns can't compare two names, so this is a regex over the method's
+  # first line (gofmt puts it on one line). It matches a receiver that is NOT
+  # the end of its type's name, ignoring case, beginning at a word of the type.
+  # A word begins at the start of the name, or at an upper-case letter that
+  # follows a lower-case letter or digit or comes before a lower-case letter,
+  # so not inside an acronym ('pi *machineAPI' is reported). The negative
+  # lookahead tries an optional prefix up to a word, then the receiver (\1,
+  # case-insensitive), then the end of the type name (')' or the '[' of type
+  # parameters). Unnamed receivers and '_' have no name to check.
+  - id: elohim-receiver-named-after-type
+    languages: [generic]
+    severity: ERROR
+    paths:
+      include:
+        - "*.go"
+      exclude:
+        - "*.gen.go" # generated code follows its generator's naming
+        - "*.pb.go" # generated from api/proto; Protobuf's naming (quality.md)
+    message: >-
+      Receiver name does not match its type (quality.md §1). Name the receiver
+      after the type, in full, or after the last word of its name:
+      'func (reader *coreReader)', not 'func (cr *coreReader)' or
+      'func (collections *schedule)'.
+    pattern-regex: '(?m)^func \((?!_\s)(\w+)\s+\*?(?!(?:\w*?(?:(?<=[a-z0-9])(?=[A-Z])|(?=[A-Z][a-z]))|)(?i:\1)[\)\[])\w+'

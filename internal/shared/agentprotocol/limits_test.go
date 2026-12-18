@@ -40,34 +40,34 @@ type stubAgent struct {
 	handlerCalls    atomic.Int32
 }
 
-func (stub *stubAgent) Heartbeat(context.Context, *agentprotocol.HeartbeatRequest) (*agentprotocol.HeartbeatResponse, error) {
-	stub.handlerCalls.Add(1)
-	if statusTextBytes := stub.statusTextBytes.Load(); statusTextBytes > 0 {
+func (agent *stubAgent) Heartbeat(context.Context, *agentprotocol.HeartbeatRequest) (*agentprotocol.HeartbeatResponse, error) {
+	agent.handlerCalls.Add(1)
+	if statusTextBytes := agent.statusTextBytes.Load(); statusTextBytes > 0 {
 		return nil, status.Error(codes.FailedPrecondition, strings.Repeat("a", int(statusTextBytes)))
 	}
 	return &agentprotocol.HeartbeatResponse{}, nil
 }
 
-func (stub *stubAgent) BeginEnrollment(context.Context, *agentprotocol.BeginEnrollmentRequest) (*agentprotocol.BeginEnrollmentResponse, error) {
-	stub.handlerCalls.Add(1)
-	return &agentprotocol.BeginEnrollmentResponse{CertificateSigningRequest: make([]byte, stub.responseBytes.Load())}, nil
+func (agent *stubAgent) BeginEnrollment(context.Context, *agentprotocol.BeginEnrollmentRequest) (*agentprotocol.BeginEnrollmentResponse, error) {
+	agent.handlerCalls.Add(1)
+	return &agentprotocol.BeginEnrollmentResponse{CertificateSigningRequest: make([]byte, agent.responseBytes.Load())}, nil
 }
 
-func (stub *stubAgent) CompleteEnrollment(context.Context, *agentprotocol.CompleteEnrollmentRequest) (*agentprotocol.CompleteEnrollmentResponse, error) {
-	stub.handlerCalls.Add(1)
+func (agent *stubAgent) CompleteEnrollment(context.Context, *agentprotocol.CompleteEnrollmentRequest) (*agentprotocol.CompleteEnrollmentResponse, error) {
+	agent.handlerCalls.Add(1)
 	return &agentprotocol.CompleteEnrollmentResponse{}, nil
 }
 
-func (stub *stubAgent) StreamMetrics(stream grpc.BidiStreamingServer[agentprotocol.BatchAcknowledgement, agentprotocol.MetricBatch]) error {
-	stub.handlerCalls.Add(1)
-	if sendError := stream.Send(stub.batch); sendError != nil {
+func (agent *stubAgent) StreamMetrics(stream grpc.BidiStreamingServer[agentprotocol.BatchAcknowledgement, agentprotocol.MetricBatch]) error {
+	agent.handlerCalls.Add(1)
+	if sendError := stream.Send(agent.batch); sendError != nil {
 		return sendError
 	}
 	acknowledgement, receiveError := stream.Recv()
 	if receiveError != nil {
 		return receiveError
 	}
-	if acknowledgement.GetBatchNumber() != stub.batch.GetBatchNumber() ||
+	if acknowledgement.GetBatchNumber() != agent.batch.GetBatchNumber() ||
 		acknowledgement.GetResult() != agentprotocol.BatchResult_BATCH_RESULT_ACCEPTED {
 		return status.Errorf(codes.InvalidArgument, "acknowledgement %v", acknowledgement)
 	}
