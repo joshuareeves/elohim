@@ -8,10 +8,26 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// MaximumMessageBytes is the largest encoded message either side sends or
-// accepts in any RPC of spec m1/agent-enrollment. The largest legitimate
-// ones, a certificate or a certificate signing request, are a few kilobytes.
+// MaximumMessageBytes is the largest encoded message accepted in any RPC,
+// except a MetricBatch. The largest legitimate ones, a certificate or a
+// certificate signing request, are a few kilobytes.
 const MaximumMessageBytes = 64 * 1024
+
+// MaximumMetricBatchBytes is the largest encoded MetricBatch the agent sends
+// and the hub accepts, the same on both sides so that the agent never sends
+// one the hub can't read. A typical batch of MaximumSamplesPerBatch samples
+// is about a sixth of it, but one with the longest names and labels is
+// several times over.
+//
+// Compare a batch's size (proto.Size) with it before sending, and split a
+// batch that is over: gRPC also refuses to send one, but ends the stream
+// when it does.
+//
+// It bounds what the hub reads, not the memory a batch takes decoded: the
+// number of samples is only known after decoding, so a batch of empty samples
+// can take far more (tens of megabytes) until the hub rejects it for holding
+// more than MaximumSamplesPerBatch.
+const MaximumMetricBatchBytes = 1024 * 1024
 
 // Limits on a ConnectionReport's fields, which the hub enforces on every
 // report and the agent keeps to when composing one.
@@ -33,8 +49,8 @@ const (
 	MaximumReportCPUCoreCount = 4096
 )
 
-// hubReceiveLimitBytes is the largest response the hub accepts, per RPC
-// (by full method name). An RPC missing here can't be called through
+// hubReceiveLimitBytes is the largest response message the hub accepts, per
+// RPC (by full method name). An RPC missing here can't be called through
 // HubDialOptions, so adding an RPC forces a decision about its limit.
 var hubReceiveLimitBytes = map[string]int{
 	Agent_BeginEnrollment_FullMethodName:     MaximumMessageBytes,
@@ -43,16 +59,19 @@ var hubReceiveLimitBytes = map[string]int{
 	Agent_CompleteRenewal_FullMethodName:     MaximumMessageBytes,
 	Agent_GetConnectionReport_FullMethodName: MaximumMessageBytes,
 	Agent_Heartbeat_FullMethodName:           MaximumMessageBytes,
+	Agent_StreamMetrics_FullMethodName:       MaximumMetricBatchBytes,
 }
 
 // HubDialOptions returns the options that must be passed to every
 // grpc.NewClient for a hub connection to an agent. They cap what an agent's
 // untrusted data can make the hub read:
 //
-//   - per RPC, the size of the response the hub accepts and of the request
-//     it sends. A response over the limit fails the call with
-//     codes.ResourceExhausted before it is decoded. The limits can't be
-//     raised by call options passed at the call site;
+//   - per RPC, the size of each response message the hub accepts and of each
+//     request message it sends: MaximumMetricBatchBytes for a batch from
+//     StreamMetrics, and MaximumMessageBytes for everything else. A response
+//     over the limit fails the call with codes.ResourceExhausted before it is
+//     decoded. The limits can't be raised by call options passed at the call
+//     site;
 //   - per response, the headers and the trailers, at MaximumMessageBytes
 //     each. A failed RPC's status text and details arrive in the trailers,
 //     outside the per-RPC limit; one over the limit fails the call and its
@@ -69,14 +88,18 @@ func HubDialOptions() []grpc.DialOption {
 }
 
 // AgentServerOptions returns the options that must be passed to every
-// grpc.NewServer on an agent. They cap the size of any request the agent accepts and any
-// response it sends at MaximumMessageBytes. A request over the limit fails
-// with codes.ResourceExhausted before it is decoded, and its handler never
-// runs.
+// grpc.NewServer on an agent. They cap any message the agent accepts at
+// MaximumMessageBytes: a request over the limit fails with
+// codes.ResourceExhausted before it is decoded, and its handler never runs.
+//
+// They cap any message the agent sends at MaximumMetricBatchBytes. Only a
+// MetricBatch may be that large, but a gRPC server has one send limit for
+// all its methods; the hub's limits (HubDialOptions) hold every other
+// response to MaximumMessageBytes.
 func AgentServerOptions() []grpc.ServerOption {
 	return []grpc.ServerOption{
 		grpc.MaxRecvMsgSize(MaximumMessageBytes),
-		grpc.MaxSendMsgSize(MaximumMessageBytes),
+		grpc.MaxSendMsgSize(MaximumMetricBatchBytes),
 	}
 }
 

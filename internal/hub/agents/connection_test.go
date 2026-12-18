@@ -430,7 +430,8 @@ func (hub *testHub) connectTo(test *testing.T, machineID string) (agentprotocol.
 	return agentprotocol.NewAgentClient(connection), connection
 }
 
-// AC-12, AC-14, AC-20 (settled: RPC allowlists): the connections the dialer
+// AC-12, AC-14, AC-20 (settled: RPC allowlists), and AC-1 of
+// m1/metrics-collection for StreamMetrics: the connections the dialer
 // makes refuse, before anything is sent, every RPC their kind doesn't allow.
 // On an enrollment connection only the enrollment pair can be called; on a
 // normal one, everything but that pair; on a renewal-only one, to an agent
@@ -449,6 +450,12 @@ func TestDialerConnectionsAllowOnlyTheirKindsCalls(test *testing.T) {
 		_, callErrors[agentprotocol.Agent_CompleteRenewal_FullMethodName] = client.CompleteRenewal(timeoutContext, &agentprotocol.CompleteRenewalRequest{})
 		_, callErrors[agentprotocol.Agent_GetConnectionReport_FullMethodName] = client.GetConnectionReport(timeoutContext, &agentprotocol.GetConnectionReportRequest{})
 		_, callErrors[agentprotocol.Agent_Heartbeat_FullMethodName] = client.Heartbeat(timeoutContext, &agentprotocol.HeartbeatRequest{})
+		stream, streamError := client.StreamMetrics(timeoutContext)
+		if streamError == nil {
+			// What the agent answered arrives with the first receive.
+			_, streamError = stream.Recv()
+		}
+		callErrors[agentprotocol.Agent_StreamMetrics_FullMethodName] = streamError
 		return callErrors
 	}
 	enrollmentPair := map[string]struct{}{
@@ -460,11 +467,12 @@ func TestDialerConnectionsAllowOnlyTheirKindsCalls(test *testing.T) {
 	normalCalls := map[string]struct{}{
 		agentprotocol.Agent_BeginRenewal_FullMethodName: {}, agentprotocol.Agent_CompleteRenewal_FullMethodName: {},
 		agentprotocol.Agent_GetConnectionReport_FullMethodName: {}, agentprotocol.Agent_Heartbeat_FullMethodName: {},
+		agentprotocol.Agent_StreamMetrics_FullMethodName: {},
 	}
 	check := func(test *testing.T, fake *fakeAgent, callErrors map[string]error, allowedCalls map[string]struct{}) {
 		test.Helper()
-		if len(callErrors) != len(agentprotocol.Agent_ServiceDesc.Methods) {
-			test.Fatalf("%d RPCs called, but the service has %d: add the new one to this test", len(callErrors), len(agentprotocol.Agent_ServiceDesc.Methods))
+		if methodCount := len(agentprotocol.Agent_ServiceDesc.Methods) + len(agentprotocol.Agent_ServiceDesc.Streams); len(callErrors) != methodCount {
+			test.Fatalf("%d RPCs called, but the service has %d: add the new one to this test", len(callErrors), methodCount)
 		}
 		for method, callError := range callErrors {
 			_, wantAllowed := allowedCalls[method]

@@ -39,8 +39,9 @@ type Config struct {
 	AgentCA *hubkeys.AgentCA
 	// Identity is the key the hub proves itself with to agents.
 	Identity *hubkeys.Identity
-	// Now is the clock that tokens and certificates are judged by, and that
-	// last seen is taken from: time.Now outside tests.
+	// Now is the clock that tokens and certificates are judged by, that last
+	// seen is taken from, and that agents' clocks are compared with: time.Now
+	// outside tests.
 	Now func() time.Time
 	// LookupIP resolves a machine's registered hostname, at every attempt:
 	// net.DefaultResolver.LookupNetIP for "ip" outside tests.

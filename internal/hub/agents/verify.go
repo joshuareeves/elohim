@@ -59,6 +59,7 @@ var allowedMethods = map[connectionKind]map[string]struct{}{
 		agentprotocol.Agent_CompleteRenewal_FullMethodName:     {},
 		agentprotocol.Agent_GetConnectionReport_FullMethodName: {},
 		agentprotocol.Agent_Heartbeat_FullMethodName:           {},
+		agentprotocol.Agent_StreamMetrics_FullMethodName:       {},
 	},
 	kindRenewalOnly: {
 		agentprotocol.Agent_BeginRenewal_FullMethodName:    {},
@@ -207,7 +208,7 @@ func (attempt *connectionAttempt) allowUnaryCall(
 }
 
 // allowStream is the grpc.StreamClientInterceptor that does the same for a
-// streaming call, so a later streaming RPC can't skip the allowlist.
+// streaming call, so StreamMetrics can't skip the allowlist.
 func (attempt *connectionAttempt) allowStream(
 	ctx context.Context,
 	description *grpc.StreamDesc,

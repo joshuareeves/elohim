@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
@@ -104,6 +105,26 @@ func TestEnrolledAgentServesItsReportAndHeartbeats(test *testing.T) {
 	}
 	if _, heartbeatError := client.Heartbeat(timeoutContext, &agentprotocol.HeartbeatRequest{}); heartbeatError != nil {
 		test.Errorf("heartbeat: %v, want an answer", heartbeatError)
+	}
+}
+
+// AC-3 of m1/metrics-collection: every heartbeat's answer carries the time of
+// the agent's injected clock, in Unix milliseconds.
+func TestHeartbeatCarriesTheAgentsTime(test *testing.T) {
+	clock := newTestClock()
+	server, serverError := NewServer(enrolledState(test, validPin), test.TempDir(), testMachineDetails(), neverLimited(), clock.now, discardLogger())
+	if serverError != nil {
+		test.Fatal(serverError)
+	}
+	for range 2 {
+		clock.advance(1234 * time.Millisecond)
+		response, heartbeatError := server.Heartbeat(context.Background(), &agentprotocol.HeartbeatRequest{})
+		if heartbeatError != nil {
+			test.Fatal(heartbeatError)
+		}
+		if got, want := response.GetAgentTimeUnixMilliseconds(), clock.now().UnixMilli(); got != want {
+			test.Errorf("the heartbeat says the agent's time is %d, want %d", got, want)
+		}
 	}
 }
 

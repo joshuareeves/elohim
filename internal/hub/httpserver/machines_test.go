@@ -146,6 +146,8 @@ type listed struct {
 	State          string           `json:"state"`
 	TokenExpiresAt int64            `json:"tokenExpiresAt"`
 	LastSeenAt     *int64           `json:"lastSeenAt"`
+	ClockOffset    *int64           `json:"clockOffsetMilliseconds"`
+	ClockSkewed    bool             `json:"clockSkewed"`
 	Agent          *json.RawMessage `json:"agent"`
 }
 
@@ -418,6 +420,26 @@ func TestListMachines(test *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(body), "hash") || strings.Contains(body, `"token"`) {
 		test.Errorf("the list has a token or hash member: %s", body)
+	}
+}
+
+// AC-3 of m1/metrics-collection: the list shows a machine's clock offset,
+// absent until it is measured, and always whether the clock is flagged.
+func TestListMachinesShowsTheClockOffset(test *testing.T) {
+	api := newMachineAPI(test)
+	registered := api.register(test, `{"address": "pi.example.com", "displayName": "pi"}`)
+	body, machines := api.list(test)
+	if machines[0].ClockOffset != nil || !strings.Contains(body, `"clockSkewed":false`) {
+		test.Errorf("listed %s, want no offset and clockSkewed false before one is measured", body)
+	}
+	_, updateError := api.mainDatabase.ExecContext(context.Background(),
+		"UPDATE machines SET clock_offset_milliseconds = -90000 WHERE id = ?", registered.MachineID)
+	if updateError != nil {
+		test.Fatal(updateError)
+	}
+	_, machines = api.list(test)
+	if machines[0].ClockOffset == nil || *machines[0].ClockOffset != -90_000 || !machines[0].ClockSkewed {
+		test.Errorf("listed %+v, want an offset of -90000 and clockSkewed true", machines[0])
 	}
 }
 

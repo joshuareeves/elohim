@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
-	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -29,6 +28,7 @@ var (
 		agentprotocol.Agent_CompleteRenewal_FullMethodName:     {},
 		agentprotocol.Agent_GetConnectionReport_FullMethodName: {},
 		agentprotocol.Agent_Heartbeat_FullMethodName:           {},
+		agentprotocol.Agent_StreamMetrics_FullMethodName:       {},
 	}
 )
 
@@ -56,7 +56,7 @@ func (server *Server) allowUnaryCall(ctx context.Context, request any, call *grp
 }
 
 // allowStream is the grpc.StreamServerInterceptor that does the same for a
-// streaming call, so a later streaming RPC can't skip the allowlist.
+// streaming call, so StreamMetrics can't skip the allowlist.
 func (server *Server) allowStream(service any, stream grpc.ServerStream, call *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 	if allowError := server.checkMethodAllowed(call.FullMethod); allowError != nil {
 		return allowError
@@ -114,7 +114,7 @@ func (server *Server) CompleteEnrollment(
 
 	usedTokenHash := sha256.Sum256(pending.Token)
 	enrolled := State{HubPin: pending.HubPin, PrivateKey: pending.PrivateKey, Certificate: certificate, UsedTokenHash: usedTokenHash[:]}
-	presented, presentedError := presentedCertificate(enrolled, time.Now())
+	presented, presentedError := presentedCertificate(enrolled, server.now())
 	if presentedError != nil {
 		server.logger.Error("preparing the delivered certificate failed", "error", presentedError)
 		return nil, status.Error(codes.Internal, "storing the certificate failed")

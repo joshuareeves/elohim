@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"crypto/x509"
+	"database/sql"
 	"log/slog"
 	"time"
 
@@ -25,6 +26,10 @@ const (
 	// unanswered before the machine is down and its connection closed.
 	maximumMissedHeartbeats = 3
 )
+
+// maximumAgentTimeMilliseconds is the last millisecond of the year 9999, in
+// Unix milliseconds: the latest time an agent's heartbeat may report.
+const maximumAgentTimeMilliseconds = 253_402_300_799_999
 
 // downCause is the fixed code, in the log, of why a connection ended.
 type downCause string
@@ -72,10 +77,11 @@ type heartbeatCount struct {
 //
 // The machine is up from the first answered heartbeat until the connection
 // ends. Every answered heartbeat is stored as the machine's last seen, by
-// the hub's clock. When the connection ends, other than by ctx, the
-// machine's connection status is cleared here, before the end is logged, so
-// whoever reads the log line already sees the machine down; on a cancelled
-// ctx it is left to dialMachine, which clears it when it stops.
+// the hub's clock, with the offset of the agent's clock from it. When the
+// connection ends, other than by ctx, the machine's connection status is
+// cleared here, before the end is logged, so whoever reads the log line
+// already sees the machine down; on a cancelled ctx it is left to
+// dialMachine, which clears it when it stops.
 //
 // Once the first heartbeat is out, one wait runs beside the heartbeats, to
 // the earlier of the renewal's turn (renewalTurn) and the expiry of
@@ -219,12 +225,14 @@ func (dialer *Dialer) certificateDelay(certificate *x509.Certificate, memory *re
 }
 
 // countHeartbeat sends one heartbeat and counts its outcome. An answer
-// starts the count of misses over, is stored as the machine's last seen and,
-// if it is the connection's first, makes the machine up.
+// starts the count of misses over, is stored as the machine's last seen with
+// the offset of the agent's clock and, if it is the connection's first, makes
+// the machine up.
 func (dialer *Dialer) countHeartbeat(
 	ctx context.Context, client agentprotocol.AgentClient, machineID string, count *heartbeatCount, logger *slog.Logger,
 ) {
-	heartbeatError := dialer.sendHeartbeat(ctx, client)
+	sentAt := dialer.now()
+	response, heartbeatError := dialer.sendHeartbeat(ctx, client)
 	if ctx.Err() != nil {
 		return
 	}
@@ -236,8 +244,9 @@ func (dialer *Dialer) countHeartbeat(
 	}
 	count.missedInARow = 0
 	answeredAt := dialer.now()
+	clockOffset := clockOffsetMilliseconds(response.GetAgentTimeUnixMilliseconds(), sentAt, answeredAt)
 	// Not a miss if it fails: the agent answered.
-	if recordError := recordLastSeen(ctx, dialer.mainDatabase, machineID, answeredAt); recordError != nil && ctx.Err() == nil {
+	if recordError := recordAnsweredHeartbeat(ctx, dialer.mainDatabase, machineID, answeredAt, clockOffset); recordError != nil && ctx.Err() == nil {
 		logger.Error("recording the answered heartbeat failed", "error", recordError)
 	}
 	if !count.wasUp {
@@ -250,9 +259,27 @@ func (dialer *Dialer) countHeartbeat(
 
 // sendHeartbeat sends one heartbeat and waits up to the heartbeat timeout
 // for its answer. Any error is a miss, whatever its code.
-func (dialer *Dialer) sendHeartbeat(ctx context.Context, client agentprotocol.AgentClient) error {
+func (dialer *Dialer) sendHeartbeat(ctx context.Context, client agentprotocol.AgentClient) (*agentprotocol.HeartbeatResponse, error) {
 	heartbeatContext, cancelHeartbeat := context.WithTimeout(ctx, dialer.heartbeatTimeout)
 	defer cancelHeartbeat()
-	_, heartbeatError := client.Heartbeat(heartbeatContext, &agentprotocol.HeartbeatRequest{})
-	return heartbeatError
+	return client.Heartbeat(heartbeatContext, &agentprotocol.HeartbeatRequest{})
+}
+
+// clockOffsetMilliseconds returns how far the agent's clock is ahead of the
+// hub's (negative: behind), from the time the agent answered a heartbeat
+// with, in Unix milliseconds. The agent read its clock at some moment
+// between sentAt and answeredAt, by the hub's clock; their midpoint is the
+// estimate of it, off by at most half the round trip.
+//
+// The result is NULL, not measured, for a time that counts as not reported:
+// 0, as from an agent that doesn't send one, a negative one, or one past the
+// year 9999. Those bounds also keep the subtraction from overflowing,
+// whatever an agent sends. The offset isn't a time.Duration because one
+// can't hold 8,000 years.
+func clockOffsetMilliseconds(agentTimeMilliseconds int64, sentAt, answeredAt time.Time) sql.NullInt64 {
+	if agentTimeMilliseconds <= 0 || agentTimeMilliseconds > maximumAgentTimeMilliseconds {
+		return sql.NullInt64{}
+	}
+	midpoint := sentAt.Add(answeredAt.Sub(sentAt) / 2)
+	return sql.NullInt64{Int64: agentTimeMilliseconds - midpoint.UnixMilli(), Valid: true}
 }

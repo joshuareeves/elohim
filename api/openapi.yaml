@@ -264,7 +264,7 @@ components:
             $ref: "#/components/schemas/Machine"
     Machine:
       type: object
-      required: [id, displayName, address, port, state, tokenExpiresAt]
+      required: [id, displayName, address, port, state, tokenExpiresAt, clockSkewed]
       properties:
         id: { type: string }
         displayName: { type: string }
@@ -282,6 +282,18 @@ components:
             it has.
           type: integer
           format: int64
+        clockOffsetMilliseconds:
+          description: >-
+            How far the agent's clock was ahead of the hub's at lastSeenAt,
+            in milliseconds; negative when it was behind. Kept while the
+            machine is down. Absent when the agent hasn't reported its time.
+          type: integer
+          format: int64
+        clockSkewed:
+          description: >-
+            Whether clockOffsetMilliseconds is more than 30,000 either way;
+            false when it is absent.
+          type: boolean
         agent:
           $ref: "#/components/schemas/AgentReport"
     MachineState:

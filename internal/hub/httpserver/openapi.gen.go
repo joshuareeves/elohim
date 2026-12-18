@@ -198,9 +198,15 @@ type Machine struct {
 	Address string `json:"address"`
 
 	// Agent What the machine's agent reported about itself when it last connected with a report the hub accepted; absent until it has. Agent data, so untrusted: render it as text only. The hub has checked every string: valid UTF-8 within its length (stored limits are in bytes, so no string has more characters than its maxLength), with no control or format characters, no line or paragraph separators, no U+FFFD and no whitespace at either end. A field the agent left empty is absent.
-	Agent       *AgentReport `json:"agent,omitempty"`
-	DisplayName string       `json:"displayName"`
-	Id          string       `json:"id"`
+	Agent *AgentReport `json:"agent,omitempty"`
+
+	// ClockOffsetMilliseconds How far the agent's clock was ahead of the hub's at lastSeenAt, in milliseconds; negative when it was behind. Kept while the machine is down. Absent when the agent hasn't reported its time.
+	ClockOffsetMilliseconds *int64 `json:"clockOffsetMilliseconds,omitempty"`
+
+	// ClockSkewed Whether clockOffsetMilliseconds is more than 30,000 either way; false when it is absent.
+	ClockSkewed bool   `json:"clockSkewed"`
+	DisplayName string `json:"displayName"`
+	Id          string `json:"id"`
 
 	// LastSeenAt When the agent last answered, in Unix milliseconds; absent until it has.
 	LastSeenAt *int64 `json:"lastSeenAt,omitempty"`

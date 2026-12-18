@@ -651,12 +651,21 @@ func serveAgent(test *testing.T, stateDirectory string, listener net.Listener) *
 // machine chosen by the test.
 func serveAgentReporting(test *testing.T, stateDirectory string, listener net.Listener, details agent.MachineDetails) *realAgent {
 	test.Helper()
+	return serveAgentWith(test, stateDirectory, listener, details, time.Now)
+}
+
+// serveAgentWith is serveAgentReporting with the agent's clock chosen by the
+// test too.
+func serveAgentWith(
+	test *testing.T, stateDirectory string, listener net.Listener, details agent.MachineDetails, now func() time.Time,
+) *realAgent {
+	test.Helper()
 	state, loadError := agent.LoadState(stateDirectory)
 	if loadError != nil {
 		test.Fatal(loadError)
 	}
 	logs := &lockedBuffer{}
-	server, serverError := agent.NewServer(state, stateDirectory, details, neverLimited(), slog.New(slog.NewJSONHandler(logs, nil)))
+	server, serverError := agent.NewServer(state, stateDirectory, details, neverLimited(), now, slog.New(slog.NewJSONHandler(logs, nil)))
 	if serverError != nil {
 		test.Fatal(serverError)
 	}
@@ -759,6 +768,9 @@ type fakeAgent struct {
 	// heartbeat answers Heartbeat with what it returns, once it returns;
 	// nil answers Unimplemented.
 	heartbeat func(ctx context.Context) error
+	// timeMilliseconds is the agent's time in every answered heartbeat; 0,
+	// unless the test sets it, is an agent that doesn't report its time.
+	timeMilliseconds atomic.Int64
 	// beginRenewal answers BeginRenewal; nil answers Unimplemented.
 	beginRenewal func() (*agentprotocol.BeginRenewalResponse, error)
 	// completeRenewal answers CompleteRenewal, given the call's context and
@@ -820,7 +832,7 @@ func (fake *fakeAgent) Heartbeat(ctx context.Context, request *agentprotocol.Hea
 	if heartbeatError := fake.heartbeat(ctx); heartbeatError != nil {
 		return nil, heartbeatError
 	}
-	return &agentprotocol.HeartbeatResponse{}, nil
+	return &agentprotocol.HeartbeatResponse{AgentTimeUnixMilliseconds: fake.timeMilliseconds.Load()}, nil
 }
 
 func (fake *fakeAgent) BeginRenewal(ctx context.Context, request *agentprotocol.BeginRenewalRequest) (*agentprotocol.BeginRenewalResponse, error) {
@@ -906,7 +918,14 @@ func serveFakeAgent(test *testing.T, fake *fakeAgent, listener net.Listener) (st
 		fake.mutex.Unlock()
 		return handler(ctx, request)
 	}
-	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(tlsConfig)), grpc.ChainUnaryInterceptor(countCalls))
+	countStreams := func(service any, stream grpc.ServerStream, call *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		fake.mutex.Lock()
+		fake.calls[call.FullMethod]++
+		fake.mutex.Unlock()
+		return handler(service, stream)
+	}
+	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(tlsConfig)),
+		grpc.ChainUnaryInterceptor(countCalls), grpc.ChainStreamInterceptor(countStreams))
 	agentprotocol.RegisterAgentServer(server, fake)
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()

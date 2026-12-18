@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -35,6 +36,12 @@ func callEvery(client agentprotocol.AgentClient) map[string]error {
 	_, callErrors[agentprotocol.Agent_CompleteRenewal_FullMethodName] = client.CompleteRenewal(timeoutContext, &agentprotocol.CompleteRenewalRequest{})
 	_, callErrors[agentprotocol.Agent_GetConnectionReport_FullMethodName] = client.GetConnectionReport(timeoutContext, &agentprotocol.GetConnectionReportRequest{})
 	_, callErrors[agentprotocol.Agent_Heartbeat_FullMethodName] = client.Heartbeat(timeoutContext, &agentprotocol.HeartbeatRequest{})
+	stream, streamError := client.StreamMetrics(timeoutContext)
+	if streamError == nil {
+		// What the agent answered arrives with the first receive.
+		_, streamError = stream.Recv()
+	}
+	callErrors[agentprotocol.Agent_StreamMetrics_FullMethodName] = streamError
 	return callErrors
 }
 
@@ -51,13 +58,21 @@ func (counter *handlerCounter) intercept(ctx context.Context, request any, call 
 	return handler(ctx, request)
 }
 
+func (counter *handlerCounter) interceptStream(service any, stream grpc.ServerStream, call *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+	counter.mutex.Lock()
+	counter.counts[call.FullMethod]++
+	counter.mutex.Unlock()
+	return handler(service, stream)
+}
+
 func (counter *handlerCounter) count(method string) int {
 	counter.mutex.Lock()
 	defer counter.mutex.Unlock()
 	return counter.counts[method]
 }
 
-// AC-12, AC-14 (settled: RPC allowlists): a pending agent serves only the
+// AC-12, AC-14 (settled: RPC allowlists), and AC-1 of m1/metrics-collection
+// for StreamMetrics: a pending agent serves only the
 // enrollment pair, and an enrolled agent everything but that pair. A call
 // the agent's state doesn't serve is refused before its handler runs.
 func TestAgentServesOnlyTheCallsOfItsState(test *testing.T) {
@@ -69,10 +84,11 @@ func TestAgentServesOnlyTheCallsOfItsState(test *testing.T) {
 	for name, state := range states {
 		test.Run(name, func(test *testing.T) {
 			handled := &handlerCounter{counts: map[string]int{}}
-			running := startServer(test, state, neverLimited(), discardLogger(), handshakeTimeout, grpc.ChainUnaryInterceptor(handled.intercept))
+			running := startServer(test, state, neverLimited(), discardLogger(), handshakeTimeout,
+				grpc.ChainUnaryInterceptor(handled.intercept), grpc.ChainStreamInterceptor(handled.interceptStream))
 			callErrors := callEvery(dialAgent(test, running.address, hubTLSConfig(test, hub.presented(), nil)))
-			if len(callErrors) != len(agentprotocol.Agent_ServiceDesc.Methods) {
-				test.Fatalf("%d RPCs called, but the service has %d: add the new one to this test", len(callErrors), len(agentprotocol.Agent_ServiceDesc.Methods))
+			if methodCount := len(agentprotocol.Agent_ServiceDesc.Methods) + len(agentprotocol.Agent_ServiceDesc.Streams); len(callErrors) != methodCount {
+				test.Fatalf("%d RPCs called, but the service has %d: add the new one to this test", len(callErrors), methodCount)
 			}
 			for method, callError := range callErrors {
 				_, inPair := enrollmentPair[method]
@@ -99,7 +115,7 @@ func TestCheckMethodAllowedMatchesExactly(test *testing.T) {
 		strings.Replace(served, "Agent/", "Agent//", 1), "/other.Service" + served, "",
 	}
 	for name, state := range map[string]State{"pending": pendingState(test, validPin), "enrolled": enrolledState(test, validPin)} {
-		server, serverError := NewServer(state, test.TempDir(), testMachineDetails(), neverLimited(), discardLogger())
+		server, serverError := NewServer(state, test.TempDir(), testMachineDetails(), neverLimited(), time.Now, discardLogger())
 		if serverError != nil {
 			test.Fatal(serverError)
 		}

@@ -48,13 +48,16 @@ var (
 // service that completes a TLS handshake only with a peer holding the
 // pinned hub key. Make one with NewServer and call Serve once.
 type Server struct {
-	// Embedded because the generated service requires it: every RPC of
-	// this protocol version has a handler.
+	// Embedded because the generated service requires it. It answers
+	// StreamMetrics, which has no handler yet, with Unimplemented; every
+	// other RPC of this protocol version has one.
 	agentprotocol.UnimplementedAgentServer
 
 	grpcServer *grpc.Server
 	limiter    *RateLimiter
 	logger     *slog.Logger
+	// now is the agent's clock.
+	now func() time.Time
 	// stateDirectory is where a delivered certificate is stored.
 	stateDirectory string
 	// report is what GetConnectionReport answers, composed once at start
@@ -96,21 +99,28 @@ type Server struct {
 //
 // limiter decides which connection attempts are admitted before the TLS
 // handshake; pass NewRateLimiter(time.Now) outside tests.
-func NewServer(state State, stateDirectory string, details MachineDetails, limiter *RateLimiter, logger *slog.Logger) (*Server, error) {
-	return newServer(state, stateDirectory, details, limiter, logger, handshakeTimeout)
+//
+// now is the agent's clock, whose time every heartbeat's answer carries:
+// time.Now outside tests. Whatever else stamps times the hub sees, such as
+// metric samples, must use the same one, so the offset the hub measures from
+// the heartbeats holds for those times too.
+func NewServer(
+	state State, stateDirectory string, details MachineDetails, limiter *RateLimiter, now func() time.Time, logger *slog.Logger,
+) (*Server, error) {
+	return newServer(state, stateDirectory, details, limiter, now, logger, handshakeTimeout)
 }
 
 // newServer is NewServer with the handshake deadline and further gRPC
 // server options chosen by the caller, for tests.
 func newServer(
-	state State, stateDirectory string, details MachineDetails, limiter *RateLimiter, logger *slog.Logger, handshakeDeadline time.Duration,
-	additionalOptions ...grpc.ServerOption,
+	state State, stateDirectory string, details MachineDetails, limiter *RateLimiter, now func() time.Time, logger *slog.Logger,
+	handshakeDeadline time.Duration, additionalOptions ...grpc.ServerOption,
 ) (*Server, error) {
-	certificate, certificateError := presentedCertificate(state, time.Now())
+	certificate, certificateError := presentedCertificate(state, now())
 	if certificateError != nil {
 		return nil, certificateError
 	}
-	server := &Server{limiter: limiter, logger: logger, stateDirectory: stateDirectory, report: newReport(details)}
+	server := &Server{limiter: limiter, now: now, logger: logger, stateDirectory: stateDirectory, report: newReport(details)}
 	server.state.Store(&state)
 	server.presented.Store(certificate)
 
@@ -234,7 +244,7 @@ func Run(ctx context.Context, config RunConfig, logger *slog.Logger) error {
 	if loadError != nil {
 		return loadError
 	}
-	server, serverError := NewServer(state, config.StateDirectory, CollectMachineDetails(logger), NewRateLimiter(time.Now), logger)
+	server, serverError := NewServer(state, config.StateDirectory, CollectMachineDetails(logger), NewRateLimiter(time.Now), time.Now, logger)
 	if serverError != nil {
 		return serverError
 	}

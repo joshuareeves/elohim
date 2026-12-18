@@ -76,12 +76,14 @@ func (operations operations) ListMachines(ctx context.Context, _ ListMachinesReq
 	listed := make([]Machine, 0, len(registered))
 	for _, machine := range registered {
 		entry := Machine{
-			Id:             machine.ID,
-			DisplayName:    machine.DisplayName,
-			Address:        machine.Address,
-			Port:           machine.Port,
-			State:          MachineState(machine.State),
-			TokenExpiresAt: machine.TokenExpiresAt.UnixMilli(),
+			Id:                      machine.ID,
+			DisplayName:             machine.DisplayName,
+			Address:                 machine.Address,
+			Port:                    machine.Port,
+			State:                   MachineState(machine.State),
+			TokenExpiresAt:          machine.TokenExpiresAt.UnixMilli(),
+			ClockOffsetMilliseconds: machine.ClockOffsetMilliseconds,
+			ClockSkewed:             machine.ClockSkewed,
 		}
 		if machine.LastSeen != nil {
 			lastSeenAt := machine.LastSeen.UnixMilli()

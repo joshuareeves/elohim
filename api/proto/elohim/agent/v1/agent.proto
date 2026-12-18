@@ -1,4 +1,5 @@
-// The hub ↔ agent protocol (ARCHITECTURE.md §7, spec m1/agent-enrollment).
+// The hub ↔ agent protocol (ARCHITECTURE.md §7, specs m1/agent-enrollment
+// and m1/metrics-collection).
 //
 // The hub is the gRPC client and the agent the server, on one long-lived
 // mutual-TLS connection that the hub dials. The package's version is the
@@ -45,8 +46,20 @@ service Agent {
   rpc GetConnectionReport(GetConnectionReportRequest) returns (GetConnectionReportResponse);
 
   // Heartbeat proves the connection is alive. The hub calls it on a fixed
-  // interval and counts the calls that fail.
+  // interval and counts the calls that fail. The answer carries the agent's
+  // time, from which the hub measures how far the agent's clock is off.
   rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+
+  // StreamMetrics carries the agent's metric samples for as long as the hub
+  // keeps it open. The hub opens it; the agent sends batches of samples, and
+  // the hub acknowledges each one once. Several batches may be waiting for
+  // their acknowledgement at a time.
+  //
+  // Delivery is at least once: a batch that wasn't acknowledged is sent
+  // again on the next stream, unless the agent's bounded buffer had to drop
+  // it. A hub that can't store a batch doesn't acknowledge it and ends the
+  // stream. When the hub opens a second stream the agent ends the first.
+  rpc StreamMetrics(stream BatchAcknowledgement) returns (stream MetricBatch);
 }
 
 message BeginEnrollmentRequest {}
@@ -132,4 +145,78 @@ message ConnectionReport {
 
 message HeartbeatRequest {}
 
-message HeartbeatResponse {}
+message HeartbeatResponse {
+  // The agent's clock when it answered, in Unix milliseconds: the same clock
+  // that stamps its metric samples. 0, a negative number or a time past the
+  // year 9999 means not reported; any other time is taken as it is, however
+  // wrong.
+  int64 agent_time_unix_milliseconds = 1;
+}
+
+// MetricBatch is a batch of metric samples from the agent.
+//
+// The hub accepts or rejects it whole, by its content alone, so the same
+// samples sent again get the same answer. It rejects a batch with no samples
+// or with more than 2,000, and one holding a sample outside the limits
+// MetricSample's fields state. An encoded batch is at most 1 MiB. The limits
+// are constants beside the generated code, with the one check of a sample
+// that both sides use. Within this protocol version they may only be
+// loosened, since older agents keep to the older ones.
+message MetricBatch {
+  // Counts the batches of this stream from 1. It means nothing on another
+  // stream: a batch that is sent again gets a new number there, and only a
+  // sample's series and timestamp say that it was sent before.
+  uint64 batch_number = 1;
+
+  repeated MetricSample samples = 2;
+}
+
+// MetricSample is one value of one series at one time. The namespace, the
+// name and the labels together are the series.
+message MetricSample {
+  // Which part of the agent produced the sample: "core" for the core
+  // collector, the module's ID for a module. Set by the agent, never by the
+  // module. Matches [a-z][a-z0-9_]*, at most 32 bytes.
+  string namespace = 1;
+
+  // The metric's name, e.g. "cpu_usage_ratio". Matches [a-z_][a-z0-9_]*, at
+  // most 128 bytes.
+  string name = 2;
+
+  // At most 8 labels, by name. Names match [a-z_][a-z0-9_]*, at most 64
+  // bytes; values are 1 to 256 bytes of UTF-8 text for display, without
+  // control characters.
+  map<string, string> labels = 3;
+
+  // When the sample was taken, by the agent's clock, in Unix milliseconds.
+  // Any value can arrive here; whether it is recent enough to store is
+  // judged for the sample alone, not for its batch.
+  int64 timestamp_unix_milliseconds = 4;
+
+  // Finite: neither NaN nor an infinity.
+  double value = 5;
+}
+
+// BatchAcknowledgement is the hub's answer to a batch.
+message BatchAcknowledgement {
+  // The batch_number of the batch it answers, on the same stream.
+  uint64 batch_number = 1;
+
+  BatchResult result = 2;
+}
+
+// BatchResult is what the hub did with a batch. There is no result for a
+// batch the hub couldn't store: that one is never acknowledged.
+enum BatchResult {
+  // Never sent. The agent keeps a batch answered with this, or with a result
+  // it doesn't know, for the next stream.
+  BATCH_RESULT_UNSPECIFIED = 0;
+
+  // The batch was processed: the agent drops it. Also sent when the hub
+  // dropped some of its samples, e.g. as too old or already stored.
+  BATCH_RESULT_ACCEPTED = 1;
+
+  // The batch's content breaks a limit and nothing of it was stored. Sending
+  // it again would get the same answer: the agent drops it.
+  BATCH_RESULT_REJECTED = 2;
+}

@@ -1,4 +1,5 @@
-// The hub ↔ agent protocol (ARCHITECTURE.md §7, spec m1/agent-enrollment).
+// The hub ↔ agent protocol (ARCHITECTURE.md §7, specs m1/agent-enrollment
+// and m1/metrics-collection).
 //
 // The hub is the gRPC client and the agent the server, on one long-lived
 // mutual-TLS connection that the hub dials. The package's version is the
@@ -34,6 +35,7 @@ const (
 	Agent_CompleteRenewal_FullMethodName     = "/elohim.agent.v1.Agent/CompleteRenewal"
 	Agent_GetConnectionReport_FullMethodName = "/elohim.agent.v1.Agent/GetConnectionReport"
 	Agent_Heartbeat_FullMethodName           = "/elohim.agent.v1.Agent/Heartbeat"
+	Agent_StreamMetrics_FullMethodName       = "/elohim.agent.v1.Agent/StreamMetrics"
 )
 
 // AgentClient is the client API for Agent service.
@@ -68,8 +70,19 @@ type AgentClient interface {
 	// machine. The hub calls it once after connecting.
 	GetConnectionReport(ctx context.Context, in *GetConnectionReportRequest, opts ...grpc.CallOption) (*GetConnectionReportResponse, error)
 	// Heartbeat proves the connection is alive. The hub calls it on a fixed
-	// interval and counts the calls that fail.
+	// interval and counts the calls that fail. The answer carries the agent's
+	// time, from which the hub measures how far the agent's clock is off.
 	Heartbeat(ctx context.Context, in *HeartbeatRequest, opts ...grpc.CallOption) (*HeartbeatResponse, error)
+	// StreamMetrics carries the agent's metric samples for as long as the hub
+	// keeps it open. The hub opens it; the agent sends batches of samples, and
+	// the hub acknowledges each one once. Several batches may be waiting for
+	// their acknowledgement at a time.
+	//
+	// Delivery is at least once: a batch that wasn't acknowledged is sent
+	// again on the next stream, unless the agent's bounded buffer had to drop
+	// it. A hub that can't store a batch doesn't acknowledge it and ends the
+	// stream. When the hub opens a second stream the agent ends the first.
+	StreamMetrics(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[BatchAcknowledgement, MetricBatch], error)
 }
 
 type agentClient struct {
@@ -140,6 +153,19 @@ func (c *agentClient) Heartbeat(ctx context.Context, in *HeartbeatRequest, opts 
 	return out, nil
 }
 
+func (c *agentClient) StreamMetrics(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[BatchAcknowledgement, MetricBatch], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Agent_ServiceDesc.Streams[0], Agent_StreamMetrics_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[BatchAcknowledgement, MetricBatch]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Agent_StreamMetricsClient = grpc.BidiStreamingClient[BatchAcknowledgement, MetricBatch]
+
 // AgentServer is the server API for Agent service.
 // All implementations must embed UnimplementedAgentServer
 // for forward compatibility.
@@ -172,8 +198,19 @@ type AgentServer interface {
 	// machine. The hub calls it once after connecting.
 	GetConnectionReport(context.Context, *GetConnectionReportRequest) (*GetConnectionReportResponse, error)
 	// Heartbeat proves the connection is alive. The hub calls it on a fixed
-	// interval and counts the calls that fail.
+	// interval and counts the calls that fail. The answer carries the agent's
+	// time, from which the hub measures how far the agent's clock is off.
 	Heartbeat(context.Context, *HeartbeatRequest) (*HeartbeatResponse, error)
+	// StreamMetrics carries the agent's metric samples for as long as the hub
+	// keeps it open. The hub opens it; the agent sends batches of samples, and
+	// the hub acknowledges each one once. Several batches may be waiting for
+	// their acknowledgement at a time.
+	//
+	// Delivery is at least once: a batch that wasn't acknowledged is sent
+	// again on the next stream, unless the agent's bounded buffer had to drop
+	// it. A hub that can't store a batch doesn't acknowledge it and ends the
+	// stream. When the hub opens a second stream the agent ends the first.
+	StreamMetrics(grpc.BidiStreamingServer[BatchAcknowledgement, MetricBatch]) error
 	mustEmbedUnimplementedAgentServer()
 }
 
@@ -201,6 +238,9 @@ func (UnimplementedAgentServer) GetConnectionReport(context.Context, *GetConnect
 }
 func (UnimplementedAgentServer) Heartbeat(context.Context, *HeartbeatRequest) (*HeartbeatResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Heartbeat not implemented")
+}
+func (UnimplementedAgentServer) StreamMetrics(grpc.BidiStreamingServer[BatchAcknowledgement, MetricBatch]) error {
+	return status.Error(codes.Unimplemented, "method StreamMetrics not implemented")
 }
 func (UnimplementedAgentServer) mustEmbedUnimplementedAgentServer() {}
 func (UnimplementedAgentServer) testEmbeddedByValue()               {}
@@ -331,6 +371,13 @@ func _Agent_Heartbeat_Handler(srv interface{}, ctx context.Context, dec func(int
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Agent_StreamMetrics_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(AgentServer).StreamMetrics(&grpc.GenericServerStream[BatchAcknowledgement, MetricBatch]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Agent_StreamMetricsServer = grpc.BidiStreamingServer[BatchAcknowledgement, MetricBatch]
+
 // Agent_ServiceDesc is the grpc.ServiceDesc for Agent service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -363,6 +410,13 @@ var Agent_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Agent_Heartbeat_Handler,
 		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "StreamMetrics",
+			Handler:       _Agent_StreamMetrics_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
+		},
+	},
 	Metadata: "elohim/agent/v1/agent.proto",
 }

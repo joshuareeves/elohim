@@ -195,9 +195,15 @@ func nullIfEmpty(text string) sql.NullString {
 	return sql.NullString{String: text, Valid: text != ""}
 }
 
-// recordLastSeen stores when the machine's agent last answered a heartbeat.
-func recordLastSeen(ctx context.Context, mainDatabase *sql.DB, machineID string, answeredAt time.Time) error {
-	_, updateError := mainDatabase.ExecContext(ctx, "UPDATE machines SET last_seen_at = ? WHERE id = ?", answeredAt.UnixMilli(), machineID)
+// recordAnsweredHeartbeat stores when the machine's agent last answered a
+// heartbeat and the clock offset measured from that answer, in one update:
+// the stored offset is always the one measured at last seen. An offset of
+// NULL, not measured, clears the one before.
+func recordAnsweredHeartbeat(
+	ctx context.Context, mainDatabase *sql.DB, machineID string, answeredAt time.Time, clockOffset sql.NullInt64,
+) error {
+	_, updateError := mainDatabase.ExecContext(ctx,
+		"UPDATE machines SET last_seen_at = ?, clock_offset_milliseconds = ? WHERE id = ?", answeredAt.UnixMilli(), clockOffset, machineID)
 	if updateError != nil {
 		return fmt.Errorf("recording when machine %s was last seen: %w", machineID, updateError)
 	}

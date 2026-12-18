@@ -196,6 +196,13 @@ export interface components {
              * @description When the agent last answered, in Unix milliseconds; absent until it has.
              */
             lastSeenAt?: number;
+            /**
+             * Format: int64
+             * @description How far the agent's clock was ahead of the hub's at lastSeenAt, in milliseconds; negative when it was behind. Kept while the machine is down. Absent when the agent hasn't reported its time.
+             */
+            clockOffsetMilliseconds?: number;
+            /** @description Whether clockOffsetMilliseconds is more than 30,000 either way; false when it is absent. */
+            clockSkewed: boolean;
             agent?: components["schemas"]["AgentReport"];
         };
         /**

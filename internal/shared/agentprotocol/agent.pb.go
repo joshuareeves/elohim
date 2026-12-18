@@ -1,4 +1,5 @@
-// The hub ↔ agent protocol (ARCHITECTURE.md §7, spec m1/agent-enrollment).
+// The hub ↔ agent protocol (ARCHITECTURE.md §7, specs m1/agent-enrollment
+// and m1/metrics-collection).
 //
 // The hub is the gRPC client and the agent the server, on one long-lived
 // mutual-TLS connection that the hub dials. The package's version is the
@@ -29,6 +30,63 @@ const (
 	// Verify that runtime/protoimpl is sufficiently up-to-date.
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
+
+// BatchResult is what the hub did with a batch. There is no result for a
+// batch the hub couldn't store: that one is never acknowledged.
+type BatchResult int32
+
+const (
+	// Never sent. The agent keeps a batch answered with this, or with a result
+	// it doesn't know, for the next stream.
+	BatchResult_BATCH_RESULT_UNSPECIFIED BatchResult = 0
+	// The batch was processed: the agent drops it. Also sent when the hub
+	// dropped some of its samples, e.g. as too old or already stored.
+	BatchResult_BATCH_RESULT_ACCEPTED BatchResult = 1
+	// The batch's content breaks a limit and nothing of it was stored. Sending
+	// it again would get the same answer: the agent drops it.
+	BatchResult_BATCH_RESULT_REJECTED BatchResult = 2
+)
+
+// Enum value maps for BatchResult.
+var (
+	BatchResult_name = map[int32]string{
+		0: "BATCH_RESULT_UNSPECIFIED",
+		1: "BATCH_RESULT_ACCEPTED",
+		2: "BATCH_RESULT_REJECTED",
+	}
+	BatchResult_value = map[string]int32{
+		"BATCH_RESULT_UNSPECIFIED": 0,
+		"BATCH_RESULT_ACCEPTED":    1,
+		"BATCH_RESULT_REJECTED":    2,
+	}
+)
+
+func (x BatchResult) Enum() *BatchResult {
+	p := new(BatchResult)
+	*p = x
+	return p
+}
+
+func (x BatchResult) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (BatchResult) Descriptor() protoreflect.EnumDescriptor {
+	return file_elohim_agent_v1_agent_proto_enumTypes[0].Descriptor()
+}
+
+func (BatchResult) Type() protoreflect.EnumType {
+	return &file_elohim_agent_v1_agent_proto_enumTypes[0]
+}
+
+func (x BatchResult) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use BatchResult.Descriptor instead.
+func (BatchResult) EnumDescriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{0}
+}
 
 type BeginEnrollmentRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -612,9 +670,14 @@ func (*HeartbeatRequest) Descriptor() ([]byte, []int) {
 }
 
 type HeartbeatResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The agent's clock when it answered, in Unix milliseconds: the same clock
+	// that stamps its metric samples. 0, a negative number or a time past the
+	// year 9999 means not reported; any other time is taken as it is, however
+	// wrong.
+	AgentTimeUnixMilliseconds int64 `protobuf:"varint,1,opt,name=agent_time_unix_milliseconds,json=agentTimeUnixMilliseconds,proto3" json:"agent_time_unix_milliseconds,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *HeartbeatResponse) Reset() {
@@ -645,6 +708,221 @@ func (x *HeartbeatResponse) ProtoReflect() protoreflect.Message {
 // Deprecated: Use HeartbeatResponse.ProtoReflect.Descriptor instead.
 func (*HeartbeatResponse) Descriptor() ([]byte, []int) {
 	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *HeartbeatResponse) GetAgentTimeUnixMilliseconds() int64 {
+	if x != nil {
+		return x.AgentTimeUnixMilliseconds
+	}
+	return 0
+}
+
+// MetricBatch is a batch of metric samples from the agent.
+//
+// The hub accepts or rejects it whole, by its content alone, so the same
+// samples sent again get the same answer. It rejects a batch with no samples
+// or with more than 2,000, and one holding a sample outside the limits
+// MetricSample's fields state. An encoded batch is at most 1 MiB. The limits
+// are constants beside the generated code, with the one check of a sample
+// that both sides use. Within this protocol version they may only be
+// loosened, since older agents keep to the older ones.
+type MetricBatch struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Counts the batches of this stream from 1. It means nothing on another
+	// stream: a batch that is sent again gets a new number there, and only a
+	// sample's series and timestamp say that it was sent before.
+	BatchNumber   uint64          `protobuf:"varint,1,opt,name=batch_number,json=batchNumber,proto3" json:"batch_number,omitempty"`
+	Samples       []*MetricSample `protobuf:"bytes,2,rep,name=samples,proto3" json:"samples,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MetricBatch) Reset() {
+	*x = MetricBatch{}
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MetricBatch) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MetricBatch) ProtoMessage() {}
+
+func (x *MetricBatch) ProtoReflect() protoreflect.Message {
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MetricBatch.ProtoReflect.Descriptor instead.
+func (*MetricBatch) Descriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *MetricBatch) GetBatchNumber() uint64 {
+	if x != nil {
+		return x.BatchNumber
+	}
+	return 0
+}
+
+func (x *MetricBatch) GetSamples() []*MetricSample {
+	if x != nil {
+		return x.Samples
+	}
+	return nil
+}
+
+// MetricSample is one value of one series at one time. The namespace, the
+// name and the labels together are the series.
+type MetricSample struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Which part of the agent produced the sample: "core" for the core
+	// collector, the module's ID for a module. Set by the agent, never by the
+	// module. Matches [a-z][a-z0-9_]*, at most 32 bytes.
+	Namespace string `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	// The metric's name, e.g. "cpu_usage_ratio". Matches [a-z_][a-z0-9_]*, at
+	// most 128 bytes.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// At most 8 labels, by name. Names match [a-z_][a-z0-9_]*, at most 64
+	// bytes; values are 1 to 256 bytes of UTF-8 text for display, without
+	// control characters.
+	Labels map[string]string `protobuf:"bytes,3,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// When the sample was taken, by the agent's clock, in Unix milliseconds.
+	// Any value can arrive here; whether it is recent enough to store is
+	// judged for the sample alone, not for its batch.
+	TimestampUnixMilliseconds int64 `protobuf:"varint,4,opt,name=timestamp_unix_milliseconds,json=timestampUnixMilliseconds,proto3" json:"timestamp_unix_milliseconds,omitempty"`
+	// Finite: neither NaN nor an infinity.
+	Value         float64 `protobuf:"fixed64,5,opt,name=value,proto3" json:"value,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MetricSample) Reset() {
+	*x = MetricSample{}
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MetricSample) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MetricSample) ProtoMessage() {}
+
+func (x *MetricSample) ProtoReflect() protoreflect.Message {
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MetricSample.ProtoReflect.Descriptor instead.
+func (*MetricSample) Descriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *MetricSample) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *MetricSample) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *MetricSample) GetLabels() map[string]string {
+	if x != nil {
+		return x.Labels
+	}
+	return nil
+}
+
+func (x *MetricSample) GetTimestampUnixMilliseconds() int64 {
+	if x != nil {
+		return x.TimestampUnixMilliseconds
+	}
+	return 0
+}
+
+func (x *MetricSample) GetValue() float64 {
+	if x != nil {
+		return x.Value
+	}
+	return 0
+}
+
+// BatchAcknowledgement is the hub's answer to a batch.
+type BatchAcknowledgement struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The batch_number of the batch it answers, on the same stream.
+	BatchNumber   uint64      `protobuf:"varint,1,opt,name=batch_number,json=batchNumber,proto3" json:"batch_number,omitempty"`
+	Result        BatchResult `protobuf:"varint,2,opt,name=result,proto3,enum=elohim.agent.v1.BatchResult" json:"result,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BatchAcknowledgement) Reset() {
+	*x = BatchAcknowledgement{}
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BatchAcknowledgement) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BatchAcknowledgement) ProtoMessage() {}
+
+func (x *BatchAcknowledgement) ProtoReflect() protoreflect.Message {
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BatchAcknowledgement.ProtoReflect.Descriptor instead.
+func (*BatchAcknowledgement) Descriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *BatchAcknowledgement) GetBatchNumber() uint64 {
+	if x != nil {
+		return x.BatchNumber
+	}
+	return 0
+}
+
+func (x *BatchAcknowledgement) GetResult() BatchResult {
+	if x != nil {
+		return x.Result
+	}
+	return BatchResult_BATCH_RESULT_UNSPECIFIED
 }
 
 var File_elohim_agent_v1_agent_proto protoreflect.FileDescriptor
@@ -679,15 +957,36 @@ const file_elohim_agent_v1_agent_proto_rawDesc = "" +
 	"\x0ehardware_model\x18\a \x01(\tR\rhardwareModel\x12\x1b\n" +
 	"\tcpu_model\x18\b \x01(\tR\bcpuModel\x12$\n" +
 	"\x0ecpu_core_count\x18\t \x01(\rR\fcpuCoreCount\"\x12\n" +
-	"\x10HeartbeatRequest\"\x13\n" +
-	"\x11HeartbeatResponse2\xe5\x04\n" +
+	"\x10HeartbeatRequest\"T\n" +
+	"\x11HeartbeatResponse\x12?\n" +
+	"\x1cagent_time_unix_milliseconds\x18\x01 \x01(\x03R\x19agentTimeUnixMilliseconds\"i\n" +
+	"\vMetricBatch\x12!\n" +
+	"\fbatch_number\x18\x01 \x01(\x04R\vbatchNumber\x127\n" +
+	"\asamples\x18\x02 \x03(\v2\x1d.elohim.agent.v1.MetricSampleR\asamples\"\x94\x02\n" +
+	"\fMetricSample\x12\x1c\n" +
+	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12A\n" +
+	"\x06labels\x18\x03 \x03(\v2).elohim.agent.v1.MetricSample.LabelsEntryR\x06labels\x12>\n" +
+	"\x1btimestamp_unix_milliseconds\x18\x04 \x01(\x03R\x19timestampUnixMilliseconds\x12\x14\n" +
+	"\x05value\x18\x05 \x01(\x01R\x05value\x1a9\n" +
+	"\vLabelsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"o\n" +
+	"\x14BatchAcknowledgement\x12!\n" +
+	"\fbatch_number\x18\x01 \x01(\x04R\vbatchNumber\x124\n" +
+	"\x06result\x18\x02 \x01(\x0e2\x1c.elohim.agent.v1.BatchResultR\x06result*a\n" +
+	"\vBatchResult\x12\x1c\n" +
+	"\x18BATCH_RESULT_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15BATCH_RESULT_ACCEPTED\x10\x01\x12\x19\n" +
+	"\x15BATCH_RESULT_REJECTED\x10\x022\xbf\x05\n" +
 	"\x05Agent\x12d\n" +
 	"\x0fBeginEnrollment\x12'.elohim.agent.v1.BeginEnrollmentRequest\x1a(.elohim.agent.v1.BeginEnrollmentResponse\x12m\n" +
 	"\x12CompleteEnrollment\x12*.elohim.agent.v1.CompleteEnrollmentRequest\x1a+.elohim.agent.v1.CompleteEnrollmentResponse\x12[\n" +
 	"\fBeginRenewal\x12$.elohim.agent.v1.BeginRenewalRequest\x1a%.elohim.agent.v1.BeginRenewalResponse\x12d\n" +
 	"\x0fCompleteRenewal\x12'.elohim.agent.v1.CompleteRenewalRequest\x1a(.elohim.agent.v1.CompleteRenewalResponse\x12p\n" +
 	"\x13GetConnectionReport\x12+.elohim.agent.v1.GetConnectionReportRequest\x1a,.elohim.agent.v1.GetConnectionReportResponse\x12R\n" +
-	"\tHeartbeat\x12!.elohim.agent.v1.HeartbeatRequest\x1a\".elohim.agent.v1.HeartbeatResponseB&Z$elohim/internal/shared/agentprotocolb\x06proto3"
+	"\tHeartbeat\x12!.elohim.agent.v1.HeartbeatRequest\x1a\".elohim.agent.v1.HeartbeatResponse\x12X\n" +
+	"\rStreamMetrics\x12%.elohim.agent.v1.BatchAcknowledgement\x1a\x1c.elohim.agent.v1.MetricBatch(\x010\x01B&Z$elohim/internal/shared/agentprotocolb\x06proto3"
 
 var (
 	file_elohim_agent_v1_agent_proto_rawDescOnce sync.Once
@@ -701,41 +1000,52 @@ func file_elohim_agent_v1_agent_proto_rawDescGZIP() []byte {
 	return file_elohim_agent_v1_agent_proto_rawDescData
 }
 
-var file_elohim_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_elohim_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_elohim_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_elohim_agent_v1_agent_proto_goTypes = []any{
-	(*BeginEnrollmentRequest)(nil),      // 0: elohim.agent.v1.BeginEnrollmentRequest
-	(*BeginEnrollmentResponse)(nil),     // 1: elohim.agent.v1.BeginEnrollmentResponse
-	(*CompleteEnrollmentRequest)(nil),   // 2: elohim.agent.v1.CompleteEnrollmentRequest
-	(*CompleteEnrollmentResponse)(nil),  // 3: elohim.agent.v1.CompleteEnrollmentResponse
-	(*BeginRenewalRequest)(nil),         // 4: elohim.agent.v1.BeginRenewalRequest
-	(*BeginRenewalResponse)(nil),        // 5: elohim.agent.v1.BeginRenewalResponse
-	(*CompleteRenewalRequest)(nil),      // 6: elohim.agent.v1.CompleteRenewalRequest
-	(*CompleteRenewalResponse)(nil),     // 7: elohim.agent.v1.CompleteRenewalResponse
-	(*GetConnectionReportRequest)(nil),  // 8: elohim.agent.v1.GetConnectionReportRequest
-	(*GetConnectionReportResponse)(nil), // 9: elohim.agent.v1.GetConnectionReportResponse
-	(*ConnectionReport)(nil),            // 10: elohim.agent.v1.ConnectionReport
-	(*HeartbeatRequest)(nil),            // 11: elohim.agent.v1.HeartbeatRequest
-	(*HeartbeatResponse)(nil),           // 12: elohim.agent.v1.HeartbeatResponse
+	(BatchResult)(0),                    // 0: elohim.agent.v1.BatchResult
+	(*BeginEnrollmentRequest)(nil),      // 1: elohim.agent.v1.BeginEnrollmentRequest
+	(*BeginEnrollmentResponse)(nil),     // 2: elohim.agent.v1.BeginEnrollmentResponse
+	(*CompleteEnrollmentRequest)(nil),   // 3: elohim.agent.v1.CompleteEnrollmentRequest
+	(*CompleteEnrollmentResponse)(nil),  // 4: elohim.agent.v1.CompleteEnrollmentResponse
+	(*BeginRenewalRequest)(nil),         // 5: elohim.agent.v1.BeginRenewalRequest
+	(*BeginRenewalResponse)(nil),        // 6: elohim.agent.v1.BeginRenewalResponse
+	(*CompleteRenewalRequest)(nil),      // 7: elohim.agent.v1.CompleteRenewalRequest
+	(*CompleteRenewalResponse)(nil),     // 8: elohim.agent.v1.CompleteRenewalResponse
+	(*GetConnectionReportRequest)(nil),  // 9: elohim.agent.v1.GetConnectionReportRequest
+	(*GetConnectionReportResponse)(nil), // 10: elohim.agent.v1.GetConnectionReportResponse
+	(*ConnectionReport)(nil),            // 11: elohim.agent.v1.ConnectionReport
+	(*HeartbeatRequest)(nil),            // 12: elohim.agent.v1.HeartbeatRequest
+	(*HeartbeatResponse)(nil),           // 13: elohim.agent.v1.HeartbeatResponse
+	(*MetricBatch)(nil),                 // 14: elohim.agent.v1.MetricBatch
+	(*MetricSample)(nil),                // 15: elohim.agent.v1.MetricSample
+	(*BatchAcknowledgement)(nil),        // 16: elohim.agent.v1.BatchAcknowledgement
+	nil,                                 // 17: elohim.agent.v1.MetricSample.LabelsEntry
 }
 var file_elohim_agent_v1_agent_proto_depIdxs = []int32{
-	10, // 0: elohim.agent.v1.GetConnectionReportResponse.connection_report:type_name -> elohim.agent.v1.ConnectionReport
-	0,  // 1: elohim.agent.v1.Agent.BeginEnrollment:input_type -> elohim.agent.v1.BeginEnrollmentRequest
-	2,  // 2: elohim.agent.v1.Agent.CompleteEnrollment:input_type -> elohim.agent.v1.CompleteEnrollmentRequest
-	4,  // 3: elohim.agent.v1.Agent.BeginRenewal:input_type -> elohim.agent.v1.BeginRenewalRequest
-	6,  // 4: elohim.agent.v1.Agent.CompleteRenewal:input_type -> elohim.agent.v1.CompleteRenewalRequest
-	8,  // 5: elohim.agent.v1.Agent.GetConnectionReport:input_type -> elohim.agent.v1.GetConnectionReportRequest
-	11, // 6: elohim.agent.v1.Agent.Heartbeat:input_type -> elohim.agent.v1.HeartbeatRequest
-	1,  // 7: elohim.agent.v1.Agent.BeginEnrollment:output_type -> elohim.agent.v1.BeginEnrollmentResponse
-	3,  // 8: elohim.agent.v1.Agent.CompleteEnrollment:output_type -> elohim.agent.v1.CompleteEnrollmentResponse
-	5,  // 9: elohim.agent.v1.Agent.BeginRenewal:output_type -> elohim.agent.v1.BeginRenewalResponse
-	7,  // 10: elohim.agent.v1.Agent.CompleteRenewal:output_type -> elohim.agent.v1.CompleteRenewalResponse
-	9,  // 11: elohim.agent.v1.Agent.GetConnectionReport:output_type -> elohim.agent.v1.GetConnectionReportResponse
-	12, // 12: elohim.agent.v1.Agent.Heartbeat:output_type -> elohim.agent.v1.HeartbeatResponse
-	7,  // [7:13] is the sub-list for method output_type
-	1,  // [1:7] is the sub-list for method input_type
-	1,  // [1:1] is the sub-list for extension type_name
-	1,  // [1:1] is the sub-list for extension extendee
-	0,  // [0:1] is the sub-list for field type_name
+	11, // 0: elohim.agent.v1.GetConnectionReportResponse.connection_report:type_name -> elohim.agent.v1.ConnectionReport
+	15, // 1: elohim.agent.v1.MetricBatch.samples:type_name -> elohim.agent.v1.MetricSample
+	17, // 2: elohim.agent.v1.MetricSample.labels:type_name -> elohim.agent.v1.MetricSample.LabelsEntry
+	0,  // 3: elohim.agent.v1.BatchAcknowledgement.result:type_name -> elohim.agent.v1.BatchResult
+	1,  // 4: elohim.agent.v1.Agent.BeginEnrollment:input_type -> elohim.agent.v1.BeginEnrollmentRequest
+	3,  // 5: elohim.agent.v1.Agent.CompleteEnrollment:input_type -> elohim.agent.v1.CompleteEnrollmentRequest
+	5,  // 6: elohim.agent.v1.Agent.BeginRenewal:input_type -> elohim.agent.v1.BeginRenewalRequest
+	7,  // 7: elohim.agent.v1.Agent.CompleteRenewal:input_type -> elohim.agent.v1.CompleteRenewalRequest
+	9,  // 8: elohim.agent.v1.Agent.GetConnectionReport:input_type -> elohim.agent.v1.GetConnectionReportRequest
+	12, // 9: elohim.agent.v1.Agent.Heartbeat:input_type -> elohim.agent.v1.HeartbeatRequest
+	16, // 10: elohim.agent.v1.Agent.StreamMetrics:input_type -> elohim.agent.v1.BatchAcknowledgement
+	2,  // 11: elohim.agent.v1.Agent.BeginEnrollment:output_type -> elohim.agent.v1.BeginEnrollmentResponse
+	4,  // 12: elohim.agent.v1.Agent.CompleteEnrollment:output_type -> elohim.agent.v1.CompleteEnrollmentResponse
+	6,  // 13: elohim.agent.v1.Agent.BeginRenewal:output_type -> elohim.agent.v1.BeginRenewalResponse
+	8,  // 14: elohim.agent.v1.Agent.CompleteRenewal:output_type -> elohim.agent.v1.CompleteRenewalResponse
+	10, // 15: elohim.agent.v1.Agent.GetConnectionReport:output_type -> elohim.agent.v1.GetConnectionReportResponse
+	13, // 16: elohim.agent.v1.Agent.Heartbeat:output_type -> elohim.agent.v1.HeartbeatResponse
+	14, // 17: elohim.agent.v1.Agent.StreamMetrics:output_type -> elohim.agent.v1.MetricBatch
+	11, // [11:18] is the sub-list for method output_type
+	4,  // [4:11] is the sub-list for method input_type
+	4,  // [4:4] is the sub-list for extension type_name
+	4,  // [4:4] is the sub-list for extension extendee
+	0,  // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_elohim_agent_v1_agent_proto_init() }
@@ -748,13 +1058,14 @@ func file_elohim_agent_v1_agent_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_elohim_agent_v1_agent_proto_rawDesc), len(file_elohim_agent_v1_agent_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   13,
+			NumEnums:      1,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_elohim_agent_v1_agent_proto_goTypes,
 		DependencyIndexes: file_elohim_agent_v1_agent_proto_depIdxs,
+		EnumInfos:         file_elohim_agent_v1_agent_proto_enumTypes,
 		MessageInfos:      file_elohim_agent_v1_agent_proto_msgTypes,
 	}.Build()
 	File_elohim_agent_v1_agent_proto = out.File

@@ -132,7 +132,7 @@ func startServerIn(
 	additionalOptions ...grpc.ServerOption,
 ) runningServer {
 	test.Helper()
-	server, serverError := newServer(state, stateDirectory, testMachineDetails(), limiter, logger, handshakeDeadline, additionalOptions...)
+	server, serverError := newServer(state, stateDirectory, testMachineDetails(), limiter, time.Now, logger, handshakeDeadline, additionalOptions...)
 	if serverError != nil {
 		test.Fatal(serverError)
 	}
@@ -595,7 +595,7 @@ func TestRunServesThePinnedHubWhenPendingOrEnrolled(test *testing.T) {
 // AC-9 (settled: run stops when told to): a stop that arrives before Serve
 // has begun is a clean stop, not an error.
 func TestServeReturnsNilWhenAlreadyCancelled(test *testing.T) {
-	server, serverError := NewServer(pendingState(test, validPin), test.TempDir(), testMachineDetails(), neverLimited(), discardLogger())
+	server, serverError := NewServer(pendingState(test, validPin), test.TempDir(), testMachineDetails(), neverLimited(), time.Now, discardLogger())
 	if serverError != nil {
 		test.Fatal(serverError)
 	}

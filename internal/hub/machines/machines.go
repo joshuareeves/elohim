@@ -32,6 +32,12 @@ const tokenSize = 32
 // lower-cased rand.Text.
 var idPattern = regexp.MustCompile(`^[a-z2-7]{26}$`)
 
+// maximumClockOffsetMilliseconds is how far an agent's clock may be from the
+// hub's, either way, before the machine is flagged. It is half of how far
+// ahead the hub still accepts metric samples (60 seconds), so a drifting
+// clock is flagged before samples are lost.
+const maximumClockOffsetMilliseconds = 30_000
+
 // ErrAddressTaken is returned (wrapped) by Register when a machine with the
 // same normalised address and port is already registered.
 var ErrAddressTaken = errors.New("a machine with this address and port is already registered")
@@ -154,6 +160,13 @@ type Machine struct {
 	// LastSeen is when the agent last answered a heartbeat, by the hub's
 	// clock; nil until it has answered one.
 	LastSeen *time.Time
+	// ClockOffsetMilliseconds is how far the agent's clock was ahead of the
+	// hub's (negative: behind) when it last answered a heartbeat; nil until
+	// it has answered one with its time, and when the last answer held none.
+	ClockOffsetMilliseconds *int64
+	// ClockSkewed says that offset is more than 30 seconds, either way; false
+	// when there is none.
+	ClockSkewed bool
 	// Agent is nil until the agent has reported its details.
 	Agent *AgentReport
 }
@@ -322,7 +335,7 @@ func (registry *Registry) List(ctx context.Context) (_ []Machine, listError erro
 	connections := registry.dialer.Connections()
 	now := registry.now()
 	rows, queryError := registry.mainDatabase.QueryContext(ctx, `
-		SELECT id, display_name, address, port, token_expires_at, token_rejected_at, last_seen_at,
+		SELECT id, display_name, address, port, token_expires_at, token_rejected_at, last_seen_at, clock_offset_milliseconds,
 			agent_version, agent_os, agent_os_version, agent_os_id, agent_architecture,
 			agent_hostname, agent_hardware_model, agent_cpu_model, agent_cpu_core_count,
 			EXISTS (SELECT 1 FROM agent_certificates
@@ -369,10 +382,10 @@ func scanMachine(rows *sql.Rows) (Machine, facts, error) {
 	var machine Machine
 	var stored facts
 	var tokenExpiresAt int64
-	var tokenRejectedAt, lastSeenAt, cpuCoreCount sql.NullInt64
+	var tokenRejectedAt, lastSeenAt, clockOffset, cpuCoreCount sql.NullInt64
 	var version, operatingSystem, osVersion, osID, architecture, hostname, hardwareModel, cpuModel sql.NullString
-	scanError := rows.Scan(&machine.ID, &machine.DisplayName, &machine.Address, &machine.Port, &tokenExpiresAt, &tokenRejectedAt, &lastSeenAt,
-		&version, &operatingSystem, &osVersion, &osID, &architecture, &hostname, &hardwareModel, &cpuModel, &cpuCoreCount,
+	scanError := rows.Scan(&machine.ID, &machine.DisplayName, &machine.Address, &machine.Port, &tokenExpiresAt, &tokenRejectedAt,
+		&lastSeenAt, &clockOffset, &version, &operatingSystem, &osVersion, &osID, &architecture, &hostname, &hardwareModel, &cpuModel, &cpuCoreCount,
 		&stored.hasCertificate, &stored.certificatePresented)
 	if scanError != nil {
 		return Machine{}, facts{}, fmt.Errorf("listing machines: %w", scanError)
@@ -383,6 +396,10 @@ func scanMachine(rows *sql.Rows) (Machine, facts, error) {
 	if lastSeenAt.Valid {
 		lastSeen := time.UnixMilli(lastSeenAt.Int64)
 		machine.LastSeen = &lastSeen
+	}
+	if clockOffset.Valid {
+		machine.ClockOffsetMilliseconds = &clockOffset.Int64
+		machine.ClockSkewed = clockOffset.Int64 > maximumClockOffsetMilliseconds || clockOffset.Int64 < -maximumClockOffsetMilliseconds
 	}
 	// A stored report always has a version; the other columns that are NULL
 	// read as empty.

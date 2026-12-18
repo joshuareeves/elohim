@@ -310,11 +310,14 @@ func TestHeartbeatThatIsNotAnsweredInTimeIsAMiss(test *testing.T) {
 }
 
 // AC-17 (settled: last seen): failing to store an answered heartbeat is
-// logged and isn't a miss: the machine stays up.
+// logged and isn't a miss: the machine stays up. The clock offset is written
+// in the same update (AC-3 of m1/metrics-collection), so it isn't stored
+// either, and stays the one measured at the listed last seen.
 func TestFailedLastSeenWriteIsNotAMiss(test *testing.T) {
 	hub := startTestHub(test)
 	enrolled := hub.enrollRealAgent(test)
 	lastSeenBefore := hub.lastSeen(test, enrolled.machineID)
+	offsetBefore := hub.listed(test, enrolled.machineID).ClockOffsetMilliseconds
 	hub.execute(test, `
 		CREATE TRIGGER refuse_last_seen BEFORE UPDATE OF last_seen_at ON machines
 		BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`)
@@ -335,6 +338,11 @@ func TestFailedLastSeenWriteIsNotAMiss(test *testing.T) {
 	}
 	if lastSeen := hub.lastSeen(test, enrolled.machineID); lastSeen == nil || !lastSeen.Equal(*lastSeenBefore) {
 		test.Errorf("last seen is %v, want %v still", lastSeen, lastSeenBefore)
+	}
+	// The test moved the hub's clock on and not the agent's, so a new offset
+	// would differ.
+	if offset := hub.listed(test, enrolled.machineID).ClockOffsetMilliseconds; offsetBefore == nil || offset == nil || *offset != *offsetBefore {
+		test.Errorf("the clock offset is %v, want %v still", offset, offsetBefore)
 	}
 }
 

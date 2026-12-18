@@ -177,9 +177,10 @@ func TestClassifyPeer(test *testing.T) {
 	}
 }
 
-// AC-12, AC-14, AC-20 (settled: RPC allowlists): every RPC of the service
-// is allowed only on the kinds of connection listed here: the enrollment
-// pair on an enrollment connection, the rest on a normal one, and on a
+// AC-12, AC-14, AC-20 (settled: RPC allowlists), and AC-1 of
+// m1/metrics-collection for StreamMetrics: every RPC of the service is
+// allowed only on the kinds of connection listed here: the enrollment pair
+// on an enrollment connection, the rest on a normal one, and on a
 // renewal-only connection the renewal pair and nothing else. Nothing is
 // allowed on an unverified connection, and a name must match exactly.
 func TestCheckMethodAllowed(test *testing.T) {
@@ -190,10 +191,18 @@ func TestCheckMethodAllowed(test *testing.T) {
 		agentprotocol.Agent_CompleteRenewal_FullMethodName:     {kindNormal: {}, kindRenewalOnly: {}},
 		agentprotocol.Agent_GetConnectionReport_FullMethodName: {kindNormal: {}},
 		agentprotocol.Agent_Heartbeat_FullMethodName:           {kindNormal: {}},
+		agentprotocol.Agent_StreamMetrics_FullMethodName:       {kindNormal: {}},
 	}
 	kinds := []connectionKind{kindUnverified, kindEnrollment, kindNormal, kindRenewalOnly, connectionKind(99)}
+	methodNames := make([]string, 0, len(wantKinds))
 	for _, method := range agentprotocol.Agent_ServiceDesc.Methods {
-		fullName := "/" + agentprotocol.Agent_ServiceDesc.ServiceName + "/" + method.MethodName
+		methodNames = append(methodNames, method.MethodName)
+	}
+	for _, stream := range agentprotocol.Agent_ServiceDesc.Streams {
+		methodNames = append(methodNames, stream.StreamName)
+	}
+	for _, methodName := range methodNames {
+		fullName := "/" + agentprotocol.Agent_ServiceDesc.ServiceName + "/" + methodName
 		allowedKinds, listed := wantKinds[fullName]
 		if !listed {
 			test.Errorf("%s isn't in this test: decide which kinds of connection may call it", fullName)

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"math"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -618,6 +619,28 @@ func TestListCarriesTheAgentReportAndLastSeen(test *testing.T) {
 	}
 	if listed[2].Agent != nil || listed[2].LastSeen != nil {
 		test.Errorf("a machine with no report listed with %+v, last seen %v", listed[2].Agent, listed[2].LastSeen)
+	}
+}
+
+// AC-3 of m1/metrics-collection: a stored clock offset is listed as it is, and
+// one of more than 30 seconds, either way, is flagged; exactly 30 isn't. A
+// machine with none lists neither.
+func TestListCarriesTheClockOffsetAndFlagsALargeOne(test *testing.T) {
+	registry := newTestRegistry(test)
+	registered := registry.mustRegister(test, "nas.example.com", 7475, "NAS")
+	if listed := registry.mustList(test); listed[0].ClockOffsetMilliseconds != nil || listed[0].ClockSkewed {
+		test.Errorf("listed %+v, want no offset and no flag before one is measured", listed[0])
+	}
+	wantSkewedByOffset := map[int64]bool{
+		0: false, 30_000: false, -30_000: false, 30_001: true, -30_001: true, math.MaxInt64: true, math.MinInt64: true,
+	}
+	for offsetMilliseconds, wantSkewed := range wantSkewedByOffset {
+		registry.execute(test, "UPDATE machines SET clock_offset_milliseconds = ? WHERE id = ?", offsetMilliseconds, registered.MachineID)
+		listed := registry.mustList(test)[0]
+		if listed.ClockOffsetMilliseconds == nil || *listed.ClockOffsetMilliseconds != offsetMilliseconds || listed.ClockSkewed != wantSkewed {
+			test.Errorf("an offset of %d is listed as %v, skewed %v; want it as it is, skewed %v",
+				offsetMilliseconds, listed.ClockOffsetMilliseconds, listed.ClockSkewed, wantSkewed)
+		}
 	}
 }
 

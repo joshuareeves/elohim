@@ -22,12 +22,19 @@ import (
 // fits.
 const overheadBytes = 16
 
-// stubAgent serves the enrollment pair and Heartbeat. BeginEnrollment answers
-// with a certificate signing request of responseBytes bytes, Heartbeat fails
-// with a status text of statusTextBytes bytes (or succeeds when that is 0),
-// and all three count their calls. Every other RPC is unimplemented.
+// Tests for specs m1/agent-enrollment and, where their comment says so,
+// m1/metrics-collection; AC numbers refer to them.
+
+// stubAgent serves the enrollment pair, Heartbeat and StreamMetrics.
+// BeginEnrollment answers with a certificate signing request of responseBytes
+// bytes, Heartbeat fails with a status text of statusTextBytes bytes (or
+// succeeds when that is 0), and StreamMetrics sends batch, once, and ends
+// when it has the hub's acknowledgement. All four count their calls. Every
+// other RPC is unimplemented.
 type stubAgent struct {
 	agentprotocol.UnimplementedAgentServer
+	// batch is set before the stub serves.
+	batch           *agentprotocol.MetricBatch
 	responseBytes   atomic.Int64
 	statusTextBytes atomic.Int64
 	handlerCalls    atomic.Int32
@@ -49,6 +56,22 @@ func (stub *stubAgent) BeginEnrollment(context.Context, *agentprotocol.BeginEnro
 func (stub *stubAgent) CompleteEnrollment(context.Context, *agentprotocol.CompleteEnrollmentRequest) (*agentprotocol.CompleteEnrollmentResponse, error) {
 	stub.handlerCalls.Add(1)
 	return &agentprotocol.CompleteEnrollmentResponse{}, nil
+}
+
+func (stub *stubAgent) StreamMetrics(stream grpc.BidiStreamingServer[agentprotocol.BatchAcknowledgement, agentprotocol.MetricBatch]) error {
+	stub.handlerCalls.Add(1)
+	if sendError := stream.Send(stub.batch); sendError != nil {
+		return sendError
+	}
+	acknowledgement, receiveError := stream.Recv()
+	if receiveError != nil {
+		return receiveError
+	}
+	if acknowledgement.GetBatchNumber() != stub.batch.GetBatchNumber() ||
+		acknowledgement.GetResult() != agentprotocol.BatchResult_BATCH_RESULT_ACCEPTED {
+		return status.Errorf(codes.InvalidArgument, "acknowledgement %v", acknowledgement)
+	}
+	return nil
 }
 
 // connectToStub serves stub over loopback with the agent's TLS policy and
@@ -180,11 +203,12 @@ func TestHubDoesNotSendOversizedRequest(test *testing.T) {
 	}
 }
 
-// AC-3: the agent doesn't send a response over the limit: the call fails
-// with ResourceExhausted, even to a peer with no limit of its own.
+// AC-3: the agent doesn't send a response over its send limit, the largest
+// of any RPC's: the call fails with ResourceExhausted, even to a peer with no
+// limit of its own.
 func TestAgentDoesNotSendOversizedResponse(test *testing.T) {
 	stub := &stubAgent{}
-	stub.responseBytes.Store(agentprotocol.MaximumMessageBytes + 1)
+	stub.responseBytes.Store(agentprotocol.MaximumMetricBatchBytes + 1)
 	unlimitedHub := agentprotocol.NewAgentClient(connectToStub(test, stub, agentprotocol.AgentServerOptions(), nil))
 
 	response, callError := unlimitedHub.BeginEnrollment(context.Background(), &agentprotocol.BeginEnrollmentRequest{})
@@ -194,14 +218,12 @@ func TestAgentDoesNotSendOversizedResponse(test *testing.T) {
 	}
 }
 
-// AC-3: every RPC of the service has a limit on the hub. Each one, called
-// through the hub's connection, reaches the agent (which answers
-// Unimplemented) instead of being refused for having no limit.
+// AC-3, and AC-1 of m1/metrics-collection: every RPC of the service has a
+// limit on the hub. Each one, called through the hub's connection, reaches
+// the agent (which answers Unimplemented) instead of being refused for having
+// no limit.
 func TestEveryAgentRPCHasAHubLimit(test *testing.T) {
-	connection := connectToStub(test, &stubAgent{}, agentprotocol.AgentServerOptions(), agentprotocol.HubDialOptions())
-	if len(agentprotocol.Agent_ServiceDesc.Streams) != 0 {
-		test.Fatal("the service gained streaming RPCs: extend this test to cover them")
-	}
+	connection := connectToStub(test, &stubAgent{batch: typicalBatch(1)}, agentprotocol.AgentServerOptions(), agentprotocol.HubDialOptions())
 	implementedByStub := map[string]struct{}{"BeginEnrollment": {}, "CompleteEnrollment": {}, "Heartbeat": {}}
 	for _, method := range agentprotocol.Agent_ServiceDesc.Methods {
 		fullMethodName := fmt.Sprintf("/%s/%s", agentprotocol.Agent_ServiceDesc.ServiceName, method.MethodName)
@@ -213,6 +235,18 @@ func TestEveryAgentRPCHasAHubLimit(test *testing.T) {
 		if status.Code(callError) != want {
 			test.Errorf("%s: call error = %v, want code %v", fullMethodName, callError, want)
 		}
+	}
+	// The stub serves the one streaming RPC, and answers with a batch.
+	for _, stream := range agentprotocol.Agent_ServiceDesc.Streams {
+		fullMethodName := fmt.Sprintf("/%s/%s", agentprotocol.Agent_ServiceDesc.ServiceName, stream.StreamName)
+		streamContext, endStream := context.WithCancel(context.Background())
+		opened, openError := connection.NewStream(streamContext, &stream, fullMethodName)
+		if openError != nil {
+			test.Errorf("%s: opening the stream: %v", fullMethodName, openError)
+		} else if receiveError := opened.RecvMsg(&emptypb.Empty{}); receiveError != nil {
+			test.Errorf("%s: receiving: %v", fullMethodName, receiveError)
+		}
+		endStream()
 	}
 }
 

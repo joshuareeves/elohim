@@ -5,7 +5,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
-	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -85,7 +84,7 @@ func (server *Server) CompleteRenewal(
 	renewedState := State{
 		HubPin: currentState.HubPin, PrivateKey: *renewalKey, Certificate: certificate, UsedTokenHash: currentState.UsedTokenHash,
 	}
-	tlsCertificate, presentedError := presentedCertificate(renewedState, time.Now())
+	tlsCertificate, presentedError := presentedCertificate(renewedState, server.now())
 	if presentedError != nil {
 		server.logger.Error("preparing the delivered certificate failed", "error", presentedError)
 		return nil, status.Error(codes.Internal, "storing the certificate failed")
