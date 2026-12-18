@@ -261,6 +261,7 @@ Review entries:
 - **Triage:** tooling (a test fix, at once, per the machine-list race's lesson)
 - **Action:** fixed in a task of its own.
 - **Update:** the same wait was missing in three more places. A second flake, `TestInterruptedEnrollmentShowsTokenRejectedAndStopsTheDialing`, came from the hub: an attempt begun before a token was reissued judges the new agent by the old facts. Accepted as a known limit in the spec, and the test waits out such an attempt.
+- **Merged 2026-12-18:** review clean but for one comment. Each fix was proven with a temporary pause in the hub that made the old test fail every time, then 200 runs under load: worth doing for every flake.
 
 ### 2026-12-18: m1/metrics-collection task b merged
 - **Spec:** m1/metrics-collection
