@@ -1,6 +1,6 @@
 # Spec m1/metrics-collection
 
-**Status:** Agreed · **Milestone:** M1 · **Depends on:** [m1/agent-enrollment](agent-enrollment.md) · [M1 index](README.md)
+**Status:** In build · **Milestone:** M1 · **Depends on:** [m1/agent-enrollment](agent-enrollment.md) · [M1 index](README.md)
 
 Core host metrics on the agent side: the core collector on Linux and Windows (including temperatures and their thresholds), streaming over the agent connection, and a bounded agent buffer with backfill. The hub side (ingest limits, store, rollups, queries) is [m1/metrics-store](metrics-store.md); the two meet at the proto message for a batch of samples.
 
