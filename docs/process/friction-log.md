@@ -344,3 +344,17 @@ Review entries:
 - **Impact:** one small fix round. The Windows adapter has only been compiled.
 - **Triage:** no action
 - **Action:** none. Asking for facts to be checked against the sources found a fault no test here could.
+
+### 2026-12-19: a test of a broken installer filled 208 GB of the development machine's disk
+- **Spec:** m1/install-bundles
+- **What happened:** to see whether a test noticed, task d's developer removed the installer's size limit. The test's server sent data without end, and a container wrote about 208 GB to the WSL disk before it was removed by ID.
+- **Impact:** none that lasted; the space came back. A smaller disk would have been full, for the user's own work too.
+- **Triage:** review later
+- **Action:** the test's server now sends 256 MiB at most. Later briefs say: before breaking something on purpose, make sure the broken version can't fill the disk or run without end.
+
+### 2026-12-19: m1/install-bundles task d merged
+- **Spec:** m1/install-bundles
+- **What happened:** full review: security 0 blocking / 1 warning (curl had no limit once connected, though the ruling said a stalled server can't hang the install); spec 0 blocking / 2 warnings / 1 question (the other processor's branch never ran; modes tested only where they were right already; curl again); quality 1 blocking / 2 warnings / 1 question (comments restating names; does the casing rule hold for shell? The owner ruled yes, for PowerShell too). Round 1: one new quality warning. Round 2: clean.
+- **Impact:** two fix rounds. `task check` now needs Docker and takes about 100 seconds.
+- **Triage:** no action
+- **Action:** the naming ruling is in quality.md.
