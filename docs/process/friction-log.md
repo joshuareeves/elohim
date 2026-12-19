@@ -330,3 +330,10 @@ Review entries:
 - **Impact:** one fix round, one line of documentation.
 - **Triage:** review later
 - **Action:** golangci-lint ignores a misspelled setting in silence; only `golangci-lint config verify` reports it. Try a new setting on code that must fail.
+
+### 2026-12-19: m1/install-bundles question passes and task b merged
+- **Spec:** m1/install-bundles
+- **What happened:** five question passes ran in parallel before any build (14, 22, 28, 23 and 38 questions); two went to the owner. They found that this spec and m1/host-screens contradicted each other on a missing setting, that the release files URL could carry shell code into a script that runs as root, that an ordinary Windows user could plant a state file for an agent running as SYSTEM, and that pasting a bundle twice took a working agent offline. Task b's full review: security clean; spec 0 blocking / 1 question (a URL that was just set counted as missing, as the orchestrator's ruling had said: ruled unintended); quality 0 blocking / 1 warning (a release and its reason read in two locked calls). Verification clean.
+- **Impact:** one fix round, caused by a ruling that was wrong in one state.
+- **Triage:** review later
+- **Action:** the ruling tied "missing" to a status that lags behind the setting. When a ruling names a status as the sign of something, check when that status changes.
