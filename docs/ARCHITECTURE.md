@@ -926,8 +926,8 @@ One per feature in `docs/specs/`, with **numbered, testable acceptance criteria*
 ### Gates
 
 - **A single check script** (`task check`) is the one definition of green. It runs:
-  - Go build for every target, unit tests **with the race detector** (`go test -race`), frontend type-check, tests and build;
-  - `golangci-lint` with the linter set in [standards/quality.md](standards/quality.md) (incl. `gosec`, `depguard`), ESLint (strict `typescript-eslint`), Semgrep CE;
+  - Go build for every target, unit tests **with the race detector** (`go test -race`), integration tests in containers, frontend type-check, tests and build;
+  - `golangci-lint` with the linter set in [standards/quality.md](standards/quality.md) (incl. `gosec`, `depguard`), ESLint (strict `typescript-eslint`), Semgrep CE, `shellcheck` on the Linux installer;
   - `govulncheck`, OSV-Scanner, Trivy (fs);
   - Gitleaks.
 - **Pre-push:** a git hook runs the check script. Agents push only when it's green.
@@ -936,7 +936,7 @@ One per feature in `docs/specs/`, with **numbered, testable acceptance criteria*
   2. Builds multi-arch images and binaries.
   3. Scans images with Trivy.
   4. Signs the release manifest in a separate signing job and publishes to the distribution point.
-- **Integration tests** run against real Docker and sshd **in containers**, never against real machines.
+- **Integration tests** run against real Docker and sshd **in containers**, never against real machines. They have the build tag `integration`, and without Docker the check script fails. Debian is the only distribution the Linux installer is tested on.
 
 ### Principles
 
@@ -959,7 +959,7 @@ cmd/elohim-hub/           hub entrypoint
 cmd/elohim-agent/         agent entrypoint
 cmd/elohim/               CLI
 cmd/elohim-release/       CI tool that writes the release manifest
-internal/hub/             hub internals
+internal/hub/             hub internals, with the install bundles' templates in bundles/
 internal/agent/           agent internals
 internal/shared/          shared by hub and agent (mTLS, protocol, logging)
 sdk/                      public module/plugin SDK: contract, gRPC adapter, conformance suite
@@ -968,7 +968,7 @@ extensions/hub/<name>/    first-party hub providers (GoDaddy, UniFi…)
 api/openapi.yaml          public API contract
 api/proto/                hub ↔ agent and plugin protocols
 web/                      Vue SPA (embedded into the hub at build time)
-deploy/                   compose files, systemd unit, Windows service install
+deploy/                   Dockerfiles of the release images
 docs/                     ARCHITECTURE.md, deployment/, specs/, standards/
 .claude/agents/           developer and reviewer agent definitions
 go.mod, go.sum            one Go module at the repo root

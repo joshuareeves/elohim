@@ -51,50 +51,100 @@ func (api *machineAPI) setReleaseFilesURL(test *testing.T) {
 }
 
 // AC-2, AC-3, AC-4: registering a machine and issuing a token each return the
-// compose file for the machine's port and that token, with the verified
-// release's image digest. It never holds the machine's display name, ID or
-// address, and nothing else the hub keeps or answers holds it or the token.
+// bundle of the platform asked for, with the machine's port, that token and
+// the verified release's hashes. It never holds the machine's display name,
+// ID or address, and nothing else the hub keeps or answers holds it or the
+// token.
 func TestEnrollmentResponsesHoldTheInstallBundle(test *testing.T) {
+	const displayName, address = `Cellar \"$(reboot)\" NAS`, "cellar.example.com"
+	for platform, testCase := range map[string]struct {
+		prepare func(test *testing.T, api *machineAPI)
+		// wantLines returns what the bundle for a token holds, each once.
+		wantLines func(token string) []string
+		// bundleText is in every bundle for the platform.
+		bundleText string
+	}{
+		"docker": {
+			func(test *testing.T, api *machineAPI) {
+				api.setAgentImageRepository(test, "ghcr.io/owner/elohim-agent")
+			},
+			func(token string) []string {
+				return []string{
+					fmt.Sprintf(`image: "ghcr.io/owner/elohim-agent@sha256:%s"`, strings.Repeat("d", 64)),
+					fmt.Sprintf(`ELOHIM_AGENT_HUB_PIN: "%s"`, fixturePin),
+					fmt.Sprintf(`ELOHIM_AGENT_TOKEN: "%s"`, token),
+					`ELOHIM_AGENT_LISTEN: ":7480"`,
+				}
+			},
+			"elohim-agent-state",
+		},
+		"linux": {
+			func(test *testing.T, api *machineAPI) { api.setReleaseFilesURL(test) },
+			func(token string) []string {
+				return []string{
+					fmt.Sprintf("hubPin='%s'", fixturePin),
+					fmt.Sprintf("token='%s'", token),
+					"agentPort='7480'",
+					"amd64Url='https://example.com/releases/v0.3.0/elohim-agent-linux-amd64'",
+					fmt.Sprintf("amd64Sha256='%s'", strings.Repeat("a", 64)),
+					"arm64Url='https://example.com/releases/v0.3.0/elohim-agent-linux-arm64'",
+					fmt.Sprintf("arm64Sha256='%s'", strings.Repeat("b", 64)),
+				}
+			},
+			"ElohimInstaller",
+		},
+	} {
+		test.Run(platform, func(test *testing.T) {
+			api := newMachineAPI(test)
+			api.useRelease(test, false)
+			testCase.prepare(test, api)
+
+			registration := fmt.Sprintf(`{"address": "%s", "port": 7480, "displayName": "%s", "platform": "%s"}`, address, displayName, platform)
+			response, registerLogs := serve(api.operations, newRequest(http.MethodPost, "/api/v1/machines", strings.NewReader(registration)))
+			registered := api.checkCredentials(test, response, http.StatusCreated)
+			response, issueLogs := serve(api.operations, newRequest(http.MethodPost, fmt.Sprintf("/api/v1/machines/%s/token", registered.MachineID),
+				strings.NewReader(fmt.Sprintf(`{"platform": "%s"}`, platform))))
+			reissued := api.checkCredentials(test, response, http.StatusOK)
+
+			listBody, listedMachines := api.list(test)
+			if len(listedMachines) != 1 || listedMachines[0].Platform != platform {
+				test.Errorf("listed %+v, want one machine with the platform %s", listedMachines, platform)
+			}
+			auditEntries, encodeError := json.Marshal(api.auditRecords(test))
+			if encodeError != nil {
+				test.Fatal(encodeError)
+			}
+			elsewhere := strings.Join([]string{registerLogs, issueLogs, listBody, string(auditEntries)}, "\n")
+			for _, issued := range []credentials{registered, reissued} {
+				if issued.Bundle == nil {
+					test.Fatalf("no bundle, but the problem %s", issued.BundleProblem)
+				}
+				for _, want := range testCase.wantLines(issued.Token) {
+					if strings.Count(*issued.Bundle, want+"\n") != 1 {
+						test.Errorf("the bundle is\n%s\nwant it to hold %s once", *issued.Bundle, want)
+					}
+				}
+				for _, unwanted := range []string{"Cellar", "reboot", "cellar", issued.MachineID} {
+					if strings.Contains(*issued.Bundle, unwanted) {
+						test.Errorf("the bundle holds %q, which is the machine's display name, address or ID:\n%s", unwanted, *issued.Bundle)
+					}
+				}
+				if strings.Contains(elsewhere, issued.Token) || strings.Contains(elsewhere, testCase.bundleText) {
+					test.Errorf("the logs, the machine list or the audit log hold the token or the bundle:\n%s", elsewhere)
+				}
+			}
+		})
+	}
+}
+
+// AC-1: a shell script needs the release files URL, also with a verified
+// release, and the response for a Linux machine says so beside the token.
+func TestAShellScriptNeedsTheReleaseFilesURL(test *testing.T) {
 	api := newMachineAPI(test)
 	api.useRelease(test, false)
-	api.setAgentImageRepository(test, "ghcr.io/owner/elohim-agent")
-	const displayName, address = `Cellar \"$(reboot)\" NAS`, "cellar.example.com"
-
-	registration := fmt.Sprintf(`{"address": "%s", "port": 7480, "displayName": "%s", "platform": "docker"}`, address, displayName)
-	response, registerLogs := serve(api.operations, newRequest(http.MethodPost, "/api/v1/machines", strings.NewReader(registration)))
-	registered := api.checkCredentials(test, response, http.StatusCreated)
-	response, issueLogs := serve(api.operations,
-		newRequest(http.MethodPost, fmt.Sprintf("/api/v1/machines/%s/token", registered.MachineID), strings.NewReader(dockerRequestBody)))
-	reissued := api.checkCredentials(test, response, http.StatusOK)
-
-	listBody, _ := api.list(test)
-	auditEntries, encodeError := json.Marshal(api.auditRecords(test))
-	if encodeError != nil {
-		test.Fatal(encodeError)
-	}
-	elsewhere := strings.Join([]string{registerLogs, issueLogs, listBody, string(auditEntries)}, "\n")
-	for _, issued := range []credentials{registered, reissued} {
-		if issued.Bundle == nil {
-			test.Fatalf("no bundle, but the problem %s", issued.BundleProblem)
-		}
-		for _, want := range []string{
-			fmt.Sprintf(`image: "ghcr.io/owner/elohim-agent@sha256:%s"`, strings.Repeat("d", 64)),
-			fmt.Sprintf(`ELOHIM_AGENT_HUB_PIN: "%s"`, fixturePin),
-			fmt.Sprintf(`ELOHIM_AGENT_TOKEN: "%s"`, issued.Token),
-			`ELOHIM_AGENT_LISTEN: ":7480"`,
-		} {
-			if strings.Count(*issued.Bundle, want+"\n") != 1 {
-				test.Errorf("the bundle is\n%s\nwant it to hold %s once", *issued.Bundle, want)
-			}
-		}
-		for _, unwanted := range []string{"Cellar", "reboot", "cellar", issued.MachineID} {
-			if strings.Contains(*issued.Bundle, unwanted) {
-				test.Errorf("the bundle holds %q, which is the machine's display name, address or ID:\n%s", unwanted, *issued.Bundle)
-			}
-		}
-		if strings.Contains(elsewhere, issued.Token) || strings.Contains(elsewhere, "elohim-agent-state") {
-			test.Errorf("the logs, the machine list or the audit log hold the token or the bundle:\n%s", elsewhere)
-		}
+	registered := api.register(test, `{"address": "nas.example.com", "displayName": "NAS", "platform": "linux"}`)
+	if problem := string(registered.BundleProblem); !strings.Contains(problem, `"missingSettings":["releaseFilesUrl"],"status":409`) {
+		test.Errorf("bundleProblem %s, want status 409 with releaseFilesUrl missing", problem)
 	}
 }
 

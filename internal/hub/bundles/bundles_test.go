@@ -85,17 +85,24 @@ var hostileTexts = []string{
 	"\x00", "\x7f", "é", "\u2028", "\u201d", "\xff", "{{.Token}}",
 }
 
+// malformedDigitTexts returns texts that aren't 64 lower-case hex digits.
+func malformedDigitTexts() []string {
+	digits := strings.Repeat("a", 64)
+	// First the wrong length or case, then a hostile text after the digits,
+	// before them and in their place.
+	malformedDigits := append(make([]string, 0, 4+3*len(hostileTexts)), "", digits[1:], digits+"a", strings.ToUpper(digits))
+	for _, hostileText := range hostileTexts {
+		malformedDigits = append(malformedDigits, digits+hostileText, hostileText+digits, hostileText+digits[len(hostileText):])
+	}
+	return malformedDigits
+}
+
 // AC-4: every value of the hub's own is checked before it's written: one that
 // is hostile or not in its format gives an error that doesn't quote it, and
 // no bundle.
 func TestGenerateRefusesMalformedValues(test *testing.T) {
 	digits := strings.Repeat("a", 64)
-	// What isn't 64 lower-case hex digits: first the wrong length or case,
-	// then a hostile text after the digits, before them and in their place.
-	malformedDigits := append(make([]string, 0, 4+3*len(hostileTexts)), "", digits[1:], digits+"a", strings.ToUpper(digits))
-	for _, hostileText := range hostileTexts {
-		malformedDigits = append(malformedDigits, digits+hostileText, hostileText+digits, hostileText+digits[len(hostileText):])
-	}
+	malformedDigits := malformedDigitTexts()
 	malformedTokens := append([]string{"sha256:" + digits}, malformedDigits...)
 	malformedHashes := append(make([]string, 0, len(malformedDigits)+3), "", digits, "sha512:"+digits)
 	for _, malformed := range malformedDigits {

@@ -24,15 +24,20 @@ const (
 	displayNameLengthDetail   = "Must be 1 to 64 characters."
 	displayNameContentDetail  = "Must not contain control or format characters, line separators or the replacement character."
 	displayNameTrimmingDetail = "Must not start or end with whitespace."
-	platformDetail            = "Must be docker."
+	platformDetail            = "Must be docker or linux."
 )
 
 // Platform is what a machine's agent is installed on, which decides the form
 // of its install bundle, with the values of the API's Platform.
 type Platform string
 
-// PlatformDocker is a Docker host, where the agent runs as a container.
-const PlatformDocker Platform = "docker"
+const (
+	// PlatformDocker is a Docker host, where the agent runs as a container.
+	PlatformDocker Platform = "docker"
+	// PlatformLinux is a Linux machine with systemd, where the agent runs as
+	// a service.
+	PlatformLinux Platform = "linux"
+)
 
 // Field names a part of what Register and IssueToken are given, by its name
 // in the API.
@@ -172,7 +177,7 @@ func checkDisplayName(displayName string) (detail string) {
 
 // checkPlatform returns why platform isn't acceptable, or "" if it is.
 func checkPlatform(platform Platform) (detail string) {
-	if platform != PlatformDocker {
+	if platform != PlatformDocker && platform != PlatformLinux {
 		return platformDetail
 	}
 	return ""

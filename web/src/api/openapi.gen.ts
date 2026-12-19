@@ -209,10 +209,10 @@ export interface components {
             platform: components["schemas"]["Platform"];
         };
         /**
-         * @description What the agent is installed on, which decides the form of the install bundle. docker: a compose.yaml for a Docker host with systemd.
+         * @description What the agent is installed on, which decides the form of the install bundle. docker: a compose.yaml for a Docker host with systemd. linux: a shell command for any other Linux machine with systemd.
          * @enum {string}
          */
-        Platform: "docker";
+        Platform: "docker" | "linux";
         /** @description What the agent on a machine is started with to enroll. It holds either bundle or bundleProblem. The token, and the bundle with it, is returned here and never again. */
         EnrollmentCredentials: {
             machineId: string;
@@ -225,7 +225,7 @@ export interface components {
              * @description Unix milliseconds.
              */
             tokenExpiresAt: number;
-            /** @description The install bundle to use on the machine, complete as it is. It holds the token. For docker, the text of a compose.yaml. */
+            /** @description The install bundle to use on the machine, complete as it is. It holds the token. For docker, the text of a compose.yaml; for linux, a command to paste into a root shell. */
             bundle?: string;
             bundleProblem?: components["schemas"]["BundleProblem"];
         };

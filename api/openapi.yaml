@@ -364,9 +364,10 @@ components:
     Platform:
       description: >-
         What the agent is installed on, which decides the form of the install
-        bundle. docker: a compose.yaml for a Docker host with systemd.
+        bundle. docker: a compose.yaml for a Docker host with systemd. linux:
+        a shell command for any other Linux machine with systemd.
       type: string
-      enum: [docker]
+      enum: [docker, linux]
     EnrollmentCredentials:
       description: >-
         What the agent on a machine is started with to enroll. It holds
@@ -388,7 +389,8 @@ components:
         bundle:
           description: >-
             The install bundle to use on the machine, complete as it is. It
-            holds the token. For docker, the text of a compose.yaml.
+            holds the token. For docker, the text of a compose.yaml; for linux,
+            a command to paste into a root shell.
           type: string
         bundleProblem:
           $ref: "#/components/schemas/BundleProblem"

@@ -153,12 +153,15 @@ func (e MetricRejectionReason) Valid() bool {
 // Defines values for Platform.
 const (
 	Docker Platform = "docker"
+	Linux  Platform = "linux"
 )
 
 // Valid indicates whether the value is a known member of the Platform enum.
 func (e Platform) Valid() bool {
 	switch e {
 	case Docker:
+		return true
+	case Linux:
 		return true
 	default:
 		return false
@@ -318,7 +321,7 @@ type DroppedSampleCount struct {
 
 // EnrollmentCredentials What the agent on a machine is started with to enroll. It holds either bundle or bundleProblem. The token, and the bundle with it, is returned here and never again.
 type EnrollmentCredentials struct {
-	// Bundle The install bundle to use on the machine, complete as it is. It holds the token. For docker, the text of a compose.yaml.
+	// Bundle The install bundle to use on the machine, complete as it is. It holds the token. For docker, the text of a compose.yaml; for linux, a command to paste into a root shell.
 	Bundle *string `json:"bundle,omitempty"`
 
 	// BundleProblem Why there is no install bundle, as RFC 9457 problem details with status 409. The machine and its token aren't affected: once the cause is gone, issuing a new token gives a bundle.
@@ -380,7 +383,7 @@ type Machine struct {
 	// LastSeenAt When the agent last answered, in Unix milliseconds; absent until it has.
 	LastSeenAt *int64 `json:"lastSeenAt,omitempty"`
 
-	// Platform What the agent is installed on, which decides the form of the install bundle. docker: a compose.yaml for a Docker host with systemd.
+	// Platform What the agent is installed on, which decides the form of the install bundle. docker: a compose.yaml for a Docker host with systemd. linux: a shell command for any other Linux machine with systemd.
 	Platform *Platform `json:"platform,omitempty"`
 	Port     int       `json:"port"`
 
@@ -435,7 +438,7 @@ type MetricSeries struct {
 	Points [][]float64 `json:"points"`
 }
 
-// Platform What the agent is installed on, which decides the form of the install bundle. docker: a compose.yaml for a Docker host with systemd.
+// Platform What the agent is installed on, which decides the form of the install bundle. docker: a compose.yaml for a Docker host with systemd. linux: a shell command for any other Linux machine with systemd.
 type Platform string
 
 // Problem RFC 9457 problem details. With type "about:blank", title is the HTTP status text. Detail never contains internal error text.

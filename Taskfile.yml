@@ -1,5 +1,6 @@
 # `task check` is the single definition of green (ARCHITECTURE.md §15).
-# The pre-push hook runs it; CI runs it again. Run inside Linux (WSL on Windows).
+# The pre-push hook runs it; CI runs it again. Run inside Linux (WSL on Windows),
+# as a user who may use Docker: the integration tests fail without it.
 version: "3"
 
 vars:
@@ -7,6 +8,9 @@ vars:
   # buf compiles api/proto (task generate). Install exactly this version:
   #   go install github.com/bufbuild/buf/cmd/buf@v<BUF_VERSION>
   BUF_VERSION: 1.76.0
+  # shellcheck checks the Linux installer (task shellcheck). Debian 13 has
+  # exactly this version as a package.
+  SHELLCHECK_VERSION: 0.10.0
   # Release targets per binary (ARCHITECTURE.md §2.2).
   HUB_TARGETS: linux/amd64 linux/arm64
   AGENT_TARGETS: linux/amd64 linux/arm64 windows/amd64
@@ -22,7 +26,9 @@ tasks:
       - task: go-format
       - task: go-lint
       - task: go-lint-windows
+      - task: shellcheck
       - task: go-test
+      - task: go-test-integration
       - task: go-build
       - task: web-install
       - task: web-check
@@ -143,11 +149,36 @@ tasks:
     cmds:
       - golangci-lint run ./...
 
+  shellcheck:
+    desc: shellcheck on the Linux installer, as the hub generates it.
+    preconditions:
+      - sh: '[ "$(shellcheck --version | sed -n "s/^version: //p")" = "{{.SHELLCHECK_VERSION}}" ]'
+        msg: "shellcheck {{.SHELLCHECK_VERSION}} is required: https://github.com/koalaman/shellcheck/releases/tag/v{{.SHELLCHECK_VERSION}}"
+    vars:
+      INSTALLER: internal/hub/bundles/install.expected.sh
+    cmds:
+      - shellcheck --shell=sh {{.INSTALLER}}
+      # What is pasted is one heredoc, which shellcheck doesn't look into: the
+      # script is what's between its first and last line.
+      - sed '1d;$d' {{.INSTALLER}} | shellcheck --shell=sh -
+
   go-test:
     desc: Unit tests with the race detector.
     deps: [web-build]
     cmds:
       - go test -race ./...
+
+  go-test-integration:
+    desc: Integration tests in containers (package containertest). Needs Docker, for the user that runs this.
+    # Runs all tests of every package that has a file with the build tag, so
+    # a new one can't be left out.
+    deps: [web-build]
+    vars:
+      INTEGRATION_PACKAGES:
+        sh: grep --recursive --files-with-matches --include='*_test.go' '^//go:build .*integration' cmd internal | xargs -n 1 dirname | sort -u | sed 's|^|./|' | tr '\n' ' '
+    cmds:
+      # Never from the test cache, which doesn't see the agent or Docker change.
+      - go test -race -count=1 -tags integration -timeout 20m {{.INTEGRATION_PACKAGES}}
 
   benchmark-metrics-store:
     desc: Measure a full metrics.db (size, ingest and query times). Takes over an hour and 2 GB of disk; not part of check.

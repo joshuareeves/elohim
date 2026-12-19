@@ -34,7 +34,14 @@ type enrollmentCredentials struct {
 func registerMachine(test *testing.T, hubAddress string, port int) enrollmentCredentials {
 	test.Helper()
 	body := fmt.Sprintf(`{"address": "127.0.0.1", "port": %d, "displayName": "Agent on %d", "platform": "docker"}`, port, port)
-	request, requestError := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://"+hubAddress+"/api/v1/machines", strings.NewReader(body))
+	return requestCredentials(test, fmt.Sprintf("http://%s/api/v1/machines", hubAddress), body, http.StatusCreated)
+}
+
+// requestCredentials posts body to url, an endpoint that answers with a new
+// token.
+func requestCredentials(test *testing.T, url, body string, wantStatus int) enrollmentCredentials {
+	test.Helper()
+	request, requestError := http.NewRequestWithContext(context.Background(), http.MethodPost, url, strings.NewReader(body))
 	if requestError != nil {
 		test.Fatal(requestError)
 	}
@@ -45,8 +52,8 @@ func registerMachine(test *testing.T, hubAddress string, port int) enrollmentCre
 	}
 	var issued enrollmentCredentials
 	decodeError := json.NewDecoder(response.Body).Decode(&issued)
-	if closeError := response.Body.Close(); decodeError != nil || closeError != nil || response.StatusCode != http.StatusCreated {
-		test.Fatalf("registering: status %d, %v", response.StatusCode, errors.Join(decodeError, closeError))
+	if closeError := response.Body.Close(); decodeError != nil || closeError != nil || response.StatusCode != wantStatus {
+		test.Fatalf("requesting a token: status %d, %v", response.StatusCode, errors.Join(decodeError, closeError))
 	}
 	return issued
 }

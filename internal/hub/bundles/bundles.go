@@ -24,6 +24,12 @@ var (
 	tokenPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	// prefixedSHA256Pattern is the form of the hub pin and of an image digest.
 	prefixedSHA256Pattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	// sha256Pattern is the form of a binary's hash.
+	sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	// releaseVersionPattern and fileNamePattern allow the characters a
+	// release version and an artifact's file name need and no others.
+	releaseVersionPattern = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.-]{0,63}$`)
+	fileNamePattern       = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,127}$`)
 	// agentImageRepositoryPattern and releaseFilesURLPattern allow the
 	// characters those settings need and no others. Whether the value is a
 	// sensible one is the settings' own rule.
@@ -86,12 +92,16 @@ func (unavailableError *UnavailableError) Error() string {
 // platform's artifact is missing, in that order. A setting with a character
 // that may not be written into a bundle counts as missing. Any other error is
 // a defect: an unknown platform, or a value of the hub's own (the pin, token,
-// port or a hash) that isn't in its format.
+// port, or a part of the release) that isn't in its format.
 func Generate(request Request) (string, error) {
-	if request.Platform != machines.PlatformDocker {
+	switch request.Platform {
+	case machines.PlatformDocker:
+		return composeFile(request)
+	case machines.PlatformLinux:
+		return shellScript(request)
+	default:
 		return "", fmt.Errorf("making an install bundle: unknown platform %q", request.Platform)
 	}
-	return composeFile(request)
 }
 
 // releaseFilesURLMissing reports whether the hub has no verified release and

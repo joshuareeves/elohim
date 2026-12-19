@@ -1000,12 +1000,12 @@ func TestMachinesKeepThePlatformOfTheirNewestToken(test *testing.T) {
 	if listed := registry.mustList(test); listed[0].Platform != "" {
 		test.Errorf("listed platform %q, want none", listed[0].Platform)
 	}
-	issued, issueError := registry.IssueToken(context.Background(), registered.MachineID, PlatformDocker, testSourceIP)
+	issued, issueError := registry.IssueToken(context.Background(), registered.MachineID, PlatformLinux, testSourceIP)
 	if issueError != nil {
 		test.Fatal(issueError)
 	}
-	if listed := registry.mustList(test); listed[0].Platform != PlatformDocker || issued.Port != 7480 {
-		test.Errorf("issued with port %d and listed %+v, want port 7480 and platform docker", issued.Port, listed[0])
+	if listed := registry.mustList(test); listed[0].Platform != PlatformLinux || issued.Port != 7480 {
+		test.Errorf("issued with port %d and listed %+v, want port 7480 and platform linux", issued.Port, listed[0])
 	}
 }
 

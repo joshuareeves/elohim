@@ -2,6 +2,10 @@
 # still checks every rule; these catch the mechanical cases.
 version: "2"
 
+run:
+  build-tags:
+    - integration # the container tests (task go-test-integration)
+
 linters:
   default: standard # errcheck, govet, ineffassign, staticcheck, unused
   enable:
