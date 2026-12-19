@@ -46,6 +46,11 @@ What the Add host flow gives you to paste on a machine, and what that sets up th
     - The state folder is deleted without going through links; the outer folder only if it's empty. Of files there, only `elohim-agent.exe`, `.exe.new` and `.exe.old` (the planned update's) are ours. Deleting is tried again for a few seconds, since scanners hold files briefly.
     - The event source goes too, so Event Viewer shows the old entries with a note that it has no description for them. The docs say so.
   - **Not cleaned up, and in the docs:** a download left in the temporary folder by an install whose window was closed.
+  - *Settled while building task f:*
+    - **Something mounted inside the Linux state folder:** only the files directly in the folder go, the agent's key among them, because `rm` would also empty a folder of the same file system that's mounted there. The folder is listed as left until that's unmounted. If the state folder is itself a mount point, its contents go and the empty folder is listed as left.
+    - **What others added isn't a failure:** files in `C:\Program Files\Elohim` that aren't ours, and a drop-in folder on Linux, stay and are named.
+    - **The Windows block reports a failure in warnings,** as the installer does, so the window stays open. The Linux one also ends with an error code.
+    - **If Windows refuses to delete the service,** a process that won't stop is left running and listed, since Windows would start it again.
 - **Known gap: no real Windows install is tested.** CI is Linux, so the PowerShell installer is tested by static analysis and with Windows cmdlets mocked. Its first real run is on a real Windows host. Windows Sandbox (built into Windows 11 Pro) is a possible later check that needs no VM. Raise this before the first Windows deployment.
 - **Build order** *(2026-12-18)*: task a (ACs 5–6), b (ACs 1–4, with the compose text), c (AC 7), d (ACs 8–9) and e (ACs 10–12). a and b run in parallel; d follows b and builds the container harness; c and e follow a, and c reuses that harness. Task f (ACs 13–15) follows e. Task b's API knows only the platform `docker`; d adds `linux` and e adds `windows`, each with its part of ACs 1, 3 and 4, so no unfinished installer is ever on `main`.
 - **Settled before building, for every task** *(pre-build question passes, 2026-12-18)*:
