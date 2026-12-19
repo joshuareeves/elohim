@@ -94,7 +94,11 @@ Updating agents to the hub's current verified release: the hub tells an agent to
   - **Exit code 10.** systemd gives names to 2–7, which would mislead. A stop requested at the same moment wins: then it's a stop.
   - **Accepted:** an update looks like a failed service in the journal and the System log, and counts as a failure for Windows' restart delays. The agent logs that it restarts for an update, and the docs say so.
   - **Not done:** trying the new program before the swap. A new version that Windows blocks or that crashes leaves the machine down, as "No rollback in M1" says.
-  - **The Windows swap and removal** are settled after a run in Windows Sandbox.
+  - **The Windows swap,** settled on what Windows Sandbox showed ([trials](agent-update-trials.md#results)):
+    - Windows can't replace a running program in one step, so there are two renames, with no program at the service's path for about a millisecond. If the machine loses power right then, the agent stays down until a new bundle is pasted: accepted under "No rollback in M1", and in the docs.
+    - If the second rename fails, it's tried again for 5 seconds, since scanners hold new files briefly; then the old program is renamed back and the update fails. The agent never ends while the path is empty: if renaming back fails too, it goes on trying for as long as it runs, and logs it.
+    - `.old` is deleted when the service starts; a failure is a warning. An update deletes it first if it's still there, and refuses if it can't.
+  - **The Windows removal needs no change:** a process whose file was renamed still counts as running from `elohim-agent.exe`. It gets a test for the state with `.old`, `.new` and no `.exe`.
 - **Settled before building task d (ACs 8–10, container)** *(pre-build question pass, 2026-12-19, checked against the sources of Docker, Compose and TrueNAS)*:
   - **One label changes:** `com.docker.compose.image` gets the new image's ID, as Compose itself would write it. With every label copied, `docker compose up -d` would see no difference and leave the new version, against AC 10. All other labels are copied.
   - **TrueNAS** recreates the container on every start of the app, so stopping and starting it there always goes back to the install-time version. The docs say so.
