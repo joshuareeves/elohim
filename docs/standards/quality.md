@@ -189,6 +189,8 @@ These preferences were considered and **don't apply**, because the language or i
 
 **Protobuf (`.proto` files):** [Protobuf's own style guide](https://protobuf.dev/programming-guides/style/) applies instead of §1's casing: `snake_case` fields, Pascal-case messages, services and RPCs, and enum values in `SCREAMING_SNAKE_CASE` prefixed with the enum's name, with an `_UNSPECIFIED` zero value. Generated Go names are accepted as `protoc-gen-go` writes them (`OsVersion`, not `OSVersion`), also where hand-written code uses them. The abbreviation rule still applies to the words (`certificate_signing_request`, not `csr`).
 
+**Shell and PowerShell scripts:** §1 applies, also where the language's habit differs. Variables and functions are camel case (`hubPin`, `exitCode`, not `hub_pin`), and a heredoc's delimiter is Pascal case. Not ours to name: environment variables and commands that exist already (`ELOHIM_AGENT_TOKEN`, `PATH`). PowerShell functions keep its `Verb-Noun` form with an approved verb (`Install-Agent`), and their parameters are Pascal case, as its own are.
+
 ---
 
 ## Enforced by tooling (part of `task check`)
