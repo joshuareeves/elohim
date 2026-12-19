@@ -379,3 +379,10 @@ Review entries:
 - **Impact:** one more task and review on merged code.
 - **Triage:** review later
 - **Action:** the orchestrator no longer accepts a security risk alone: it goes to the owner as a yes or no with a recommendation.
+
+### 2026-12-19: m1/install-bundles task f merged
+- **Spec:** m1/install-bundles
+- **What happened:** the removal (ACs 13–15). Full review: security 1 blocking / 3 warnings / 2 questions (with a linked state folder, the Windows block said the agent was removed while its key stayed; on Linux the ruling itself allowed the same); spec 0 blocking / 3 warnings / 1 question; quality 1 blocking (a name) / 4 warnings. During the fixes the owner added a case, a service already deleted by hand, which showed one wrong message on Windows. Round 1: two quality warnings. Round 2: one, a name that the fix before had brought in. Round 3: clean.
+- **Impact:** three fix rounds, all that the cap allows; the last one was a rename of one variable. The Windows block has never run on Windows.
+- **Triage:** no action
+- **Action:** the trial checklist has the cases that only a real Windows can show.
