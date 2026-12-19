@@ -365,3 +365,10 @@ Review entries:
 - **Impact:** one small fix round.
 - **Triage:** no action
 - **Action:** none.
+
+### 2026-12-19: m1/install-bundles task e merged
+- **Spec:** m1/install-bundles
+- **What happened:** full review: security 1 blocking / 1 question (the data folder was created open and locked afterwards; an ordinary user who opened it in between could later turn it into a link and give the LocalSystem agent their own state); spec 0 blocking / 1 warning (the generator's hub address check was looser than the setting's) / 1 question; quality 0 blocking / 2 warnings / 1 question. Round 1: one new quality warning, a name. Round 2: clean. The orchestrator's own ruling had asked for a folder check that still left the hole, and its first wording of the accepted race made it sound harder than it is.
+- **Impact:** two fix rounds. The script has never run on Windows.
+- **Triage:** no action
+- **Action:** the checklist for the first real run is in `docs/specs/m1/install-bundles-trials.md`.

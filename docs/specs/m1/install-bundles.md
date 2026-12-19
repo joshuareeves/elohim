@@ -106,7 +106,7 @@ What the Add host flow gives you to paste on a machine, and what that sets up th
     - **x64 only;** ARM64 and 32-bit PowerShell are refused. The check is on PowerShell itself: the emulated x64 one on an ARM machine passes and gets the emulated agent, which is untested. Failures print what went wrong and end the block without closing the window. With script block logging on, Windows logs the token too (accepted: it works once, for 15 minutes).
     - **The generator checks the hub address as strictly as the setting does:** canonical text, not IPv4-mapped, no zone, not unspecified, not multicast.
     - **The agent that was running is started again after any failure,** also when restarting it is what failed, as on Linux.
-    - **A wrong parameter name is caught** after all, by PSScriptAnalyzer's profiles of two systems with 5.1. What no test here can show is the checklist for the first real install, which goes with the trial.
+    - **A wrong parameter name is caught** after all, by PSScriptAnalyzer's profiles of two systems with 5.1. What no test here can show is on the [checklist for the first real install](install-bundles-trials.md).
 
 ## Acceptance criteria
 
