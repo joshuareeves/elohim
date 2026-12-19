@@ -209,10 +209,10 @@ export interface components {
             platform: components["schemas"]["Platform"];
         };
         /**
-         * @description What the agent is installed on, which decides the form of the install bundle. docker: a compose.yaml for a Docker host with systemd. linux: a shell command for any other Linux machine with systemd.
+         * @description What the agent is installed on, which decides the form of the install bundle. docker: a compose.yaml for a Docker host with systemd. linux: a shell command for any other Linux machine with systemd. windows: a PowerShell command for a Windows machine.
          * @enum {string}
          */
-        Platform: "docker" | "linux";
+        Platform: "docker" | "linux" | "windows";
         /** @description What the agent on a machine is started with to enroll. It holds either bundle or bundleProblem. The token, and the bundle with it, is returned here and never again. */
         EnrollmentCredentials: {
             machineId: string;
@@ -225,7 +225,7 @@ export interface components {
              * @description Unix milliseconds.
              */
             tokenExpiresAt: number;
-            /** @description The install bundle to use on the machine, complete as it is. It holds the token. For docker, the text of a compose.yaml; for linux, a command to paste into a root shell. */
+            /** @description The install bundle to use on the machine, complete as it is. It holds the token. For docker, the text of a compose.yaml; for linux, a command to paste into a root shell; for windows, one to paste into Windows PowerShell, opened as administrator. */
             bundle?: string;
             bundleProblem?: components["schemas"]["BundleProblem"];
         };
@@ -368,7 +368,7 @@ export interface components {
         Settings: {
             /** @description Where release files are fetched from: each release's files are under v<version>/ beneath it. An HTTPS URL with no user info, query or fragment, and no trailing slash. */
             releaseFilesUrl?: string;
-            /** @description The hub's IP address as agents see it, in canonical form. It's for the Windows install bundle, which isn't offered yet: its firewall rule will let in this address only, so changing the setting later won't change the rule on a machine already installed, which needs a new bundle for that. */
+            /** @description The hub's IP address as agents see it, in canonical form. The Windows install bundle needs it: its firewall rule lets in this address only. Changing the setting doesn't change the firewall rule on Windows machines already installed; pasting a new bundle there does. */
             hubAddress?: string;
             /** @description The agent image's repository, with its registry host and no tag or digest (the digest comes from the release manifest), e.g. ghcr.io/owner/elohim-agent. */
             agentImageRepository?: string;

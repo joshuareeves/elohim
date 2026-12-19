@@ -50,6 +50,14 @@ func (api *machineAPI) setReleaseFilesURL(test *testing.T) {
 	}
 }
 
+func (api *machineAPI) setHubAddress(test *testing.T) {
+	test.Helper()
+	_, updateError := api.mainDatabase.ExecContext(context.Background(), "UPDATE settings SET hub_address = '192.0.2.10'")
+	if updateError != nil {
+		test.Fatal(updateError)
+	}
+}
+
 // AC-2, AC-3, AC-4: registering a machine and issuing a token each return the
 // bundle of the platform asked for, with the machine's port, that token and
 // the verified release's hashes. It never holds the machine's display name,
@@ -92,6 +100,23 @@ func TestEnrollmentResponsesHoldTheInstallBundle(test *testing.T) {
 				}
 			},
 			"ElohimInstaller",
+		},
+		"windows": {
+			func(test *testing.T, api *machineAPI) {
+				api.setReleaseFilesURL(test)
+				api.setHubAddress(test)
+			},
+			func(token string) []string {
+				return []string{
+					fmt.Sprintf("$hubPin = '%s'", fixturePin),
+					fmt.Sprintf("$token = '%s'", token),
+					"$agentPort = '7480'",
+					"$hubAddress = '192.0.2.10'",
+					"$agentUrl = 'https://example.com/releases/v0.3.0/elohim-agent-windows-amd64.exe'",
+					fmt.Sprintf("$agentSha256 = '%s'", strings.Repeat("c", 64)),
+				}
+			},
+			"$ErrorActionPreference",
 		},
 	} {
 		test.Run(platform, func(test *testing.T) {
@@ -145,6 +170,17 @@ func TestAShellScriptNeedsTheReleaseFilesURL(test *testing.T) {
 	registered := api.register(test, `{"address": "nas.example.com", "displayName": "NAS", "platform": "linux"}`)
 	if problem := string(registered.BundleProblem); !strings.Contains(problem, `"missingSettings":["releaseFilesUrl"],"status":409`) {
 		test.Errorf("bundleProblem %s, want status 409 with releaseFilesUrl missing", problem)
+	}
+}
+
+// AC-1: a PowerShell script also needs the hub address, and the response for a
+// Windows machine names both settings while neither has a value.
+func TestAPowerShellScriptNeedsTheHubAddress(test *testing.T) {
+	api := newMachineAPI(test)
+	api.useRelease(test, false)
+	registered := api.register(test, `{"address": "pc.example.com", "displayName": "PC", "platform": "windows"}`)
+	if problem := string(registered.BundleProblem); !strings.Contains(problem, `"missingSettings":["releaseFilesUrl","hubAddress"],"status":409`) {
+		test.Errorf("bundleProblem %s, want status 409 with releaseFilesUrl and hubAddress missing", problem)
 	}
 }
 

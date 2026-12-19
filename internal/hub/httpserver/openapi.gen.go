@@ -152,8 +152,9 @@ func (e MetricRejectionReason) Valid() bool {
 
 // Defines values for Platform.
 const (
-	Docker Platform = "docker"
-	Linux  Platform = "linux"
+	Docker  Platform = "docker"
+	Linux   Platform = "linux"
+	Windows Platform = "windows"
 )
 
 // Valid indicates whether the value is a known member of the Platform enum.
@@ -162,6 +163,8 @@ func (e Platform) Valid() bool {
 	case Docker:
 		return true
 	case Linux:
+		return true
+	case Windows:
 		return true
 	default:
 		return false
@@ -321,7 +324,7 @@ type DroppedSampleCount struct {
 
 // EnrollmentCredentials What the agent on a machine is started with to enroll. It holds either bundle or bundleProblem. The token, and the bundle with it, is returned here and never again.
 type EnrollmentCredentials struct {
-	// Bundle The install bundle to use on the machine, complete as it is. It holds the token. For docker, the text of a compose.yaml; for linux, a command to paste into a root shell.
+	// Bundle The install bundle to use on the machine, complete as it is. It holds the token. For docker, the text of a compose.yaml; for linux, a command to paste into a root shell; for windows, one to paste into Windows PowerShell, opened as administrator.
 	Bundle *string `json:"bundle,omitempty"`
 
 	// BundleProblem Why there is no install bundle, as RFC 9457 problem details with status 409. The machine and its token aren't affected: once the cause is gone, issuing a new token gives a bundle.
@@ -383,7 +386,7 @@ type Machine struct {
 	// LastSeenAt When the agent last answered, in Unix milliseconds; absent until it has.
 	LastSeenAt *int64 `json:"lastSeenAt,omitempty"`
 
-	// Platform What the agent is installed on, which decides the form of the install bundle. docker: a compose.yaml for a Docker host with systemd. linux: a shell command for any other Linux machine with systemd.
+	// Platform What the agent is installed on, which decides the form of the install bundle. docker: a compose.yaml for a Docker host with systemd. linux: a shell command for any other Linux machine with systemd. windows: a PowerShell command for a Windows machine.
 	Platform *Platform `json:"platform,omitempty"`
 	Port     int       `json:"port"`
 
@@ -438,7 +441,7 @@ type MetricSeries struct {
 	Points [][]float64 `json:"points"`
 }
 
-// Platform What the agent is installed on, which decides the form of the install bundle. docker: a compose.yaml for a Docker host with systemd. linux: a shell command for any other Linux machine with systemd.
+// Platform What the agent is installed on, which decides the form of the install bundle. docker: a compose.yaml for a Docker host with systemd. linux: a shell command for any other Linux machine with systemd. windows: a PowerShell command for a Windows machine.
 type Platform string
 
 // Problem RFC 9457 problem details. With type "about:blank", title is the HTTP status text. Detail never contains internal error text.
@@ -516,7 +519,7 @@ type Settings struct {
 	// AgentImageRepository The agent image's repository, with its registry host and no tag or digest (the digest comes from the release manifest), e.g. ghcr.io/owner/elohim-agent.
 	AgentImageRepository *string `json:"agentImageRepository,omitempty"`
 
-	// HubAddress The hub's IP address as agents see it, in canonical form. It's for the Windows install bundle, which isn't offered yet: its firewall rule will let in this address only, so changing the setting later won't change the rule on a machine already installed, which needs a new bundle for that.
+	// HubAddress The hub's IP address as agents see it, in canonical form. The Windows install bundle needs it: its firewall rule lets in this address only. Changing the setting doesn't change the firewall rule on Windows machines already installed; pasting a new bundle there does.
 	HubAddress *string `json:"hubAddress,omitempty"`
 
 	// MetricsOneMinuteRetentionHours How long one-minute rollups of metrics are kept, in hours.

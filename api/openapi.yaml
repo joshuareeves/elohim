@@ -365,9 +365,10 @@ components:
       description: >-
         What the agent is installed on, which decides the form of the install
         bundle. docker: a compose.yaml for a Docker host with systemd. linux:
-        a shell command for any other Linux machine with systemd.
+        a shell command for any other Linux machine with systemd. windows: a
+        PowerShell command for a Windows machine.
       type: string
-      enum: [docker, linux]
+      enum: [docker, linux, windows]
     EnrollmentCredentials:
       description: >-
         What the agent on a machine is started with to enroll. It holds
@@ -390,7 +391,8 @@ components:
           description: >-
             The install bundle to use on the machine, complete as it is. It
             holds the token. For docker, the text of a compose.yaml; for linux,
-            a command to paste into a root shell.
+            a command to paste into a root shell; for windows, one to paste into
+            Windows PowerShell, opened as administrator.
           type: string
         bundleProblem:
           $ref: "#/components/schemas/BundleProblem"
@@ -673,11 +675,11 @@ components:
           type: string
         hubAddress:
           description: >-
-            The hub's IP address as agents see it, in canonical form. It's
-            for the Windows install bundle, which isn't offered yet: its
-            firewall rule will let in this address only, so changing the
-            setting later won't change the rule on a machine already
-            installed, which needs a new bundle for that.
+            The hub's IP address as agents see it, in canonical form. The
+            Windows install bundle needs it: its firewall rule lets in this
+            address only. Changing the setting doesn't change the firewall
+            rule on Windows machines already installed; pasting a new bundle
+            there does.
           type: string
         agentImageRepository:
           description: >-

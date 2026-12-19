@@ -11,6 +11,11 @@ vars:
   # shellcheck checks the Linux installer (task shellcheck). Debian 13 has
   # exactly this version as a package.
   SHELLCHECK_VERSION: 0.10.0
+  # PowerShell runs the Windows installer's checks (task powershell-installer):
+  # PSScriptAnalyzer and Pester, modules from the PowerShell Gallery.
+  POWERSHELL_VERSION: 7.7.1
+  SCRIPT_ANALYZER_VERSION: 1.25.0
+  PESTER_VERSION: 6.3.0
   # Release targets per binary (ARCHITECTURE.md §2.2).
   HUB_TARGETS: linux/amd64 linux/arm64
   AGENT_TARGETS: linux/amd64 linux/arm64 windows/amd64
@@ -27,6 +32,7 @@ tasks:
       - task: go-lint
       - task: go-lint-windows
       - task: shellcheck
+      - task: powershell-installer
       - task: go-test
       - task: go-test-integration
       - task: go-build
@@ -161,6 +167,37 @@ tasks:
       # What is pasted is one heredoc, which shellcheck doesn't look into: the
       # script is what's between its first and last line.
       - sed '1d;$d' {{.INSTALLER}} | shellcheck --shell=sh -
+
+  powershell-installer:
+    desc: PSScriptAnalyzer and Pester on the Windows installer, as the hub generates it.
+    env:
+      # .NET otherwise needs the ICU library, which a minimal Linux doesn't have.
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+      POWERSHELL_TELEMETRY_OPTOUT: "1"
+    preconditions:
+      - sh: '[ "$(pwsh -NoProfile -Command ''$PSVersionTable.PSVersion.ToString()'')" = "{{.POWERSHELL_VERSION}}" ]'
+        msg: "PowerShell {{.POWERSHELL_VERSION}} is required, as pwsh: https://github.com/PowerShell/PowerShell/releases/tag/v{{.POWERSHELL_VERSION}}"
+      - sh: pwsh -NoProfile -Command 'Import-Module PSScriptAnalyzer -RequiredVersion {{.SCRIPT_ANALYZER_VERSION}} -ErrorAction Stop'
+        msg: "PSScriptAnalyzer {{.SCRIPT_ANALYZER_VERSION}} is required: pwsh -Command 'Install-Module PSScriptAnalyzer -RequiredVersion {{.SCRIPT_ANALYZER_VERSION}} -Scope CurrentUser'"
+      - sh: pwsh -NoProfile -Command 'Import-Module Pester -RequiredVersion {{.PESTER_VERSION}} -ErrorAction Stop'
+        msg: "Pester {{.PESTER_VERSION}} is required: pwsh -Command 'Install-Module Pester -RequiredVersion {{.PESTER_VERSION}} -Scope CurrentUser'"
+    vars:
+      BUNDLES: internal/hub/bundles
+    cmds:
+      - |
+        pwsh -NoProfile -Command '
+          $ErrorActionPreference = "Stop"
+          Import-Module PSScriptAnalyzer -RequiredVersion {{.SCRIPT_ANALYZER_VERSION}}
+          $findings = @(Invoke-ScriptAnalyzer -Path {{.BUNDLES}}/install.expected.ps1 -Settings {{.BUNDLES}}/analyzer-settings.psd1)
+          $findings | Format-List -Property RuleName, Severity, Line, Message
+          if ($findings.Count -gt 0) { exit 1 }
+        '
+      - |
+        pwsh -NoProfile -Command '
+          $ErrorActionPreference = "Stop"
+          Import-Module Pester -RequiredVersion {{.PESTER_VERSION}}
+          Invoke-Pester -Configuration @{ Run = @{ Path = "{{.BUNDLES}}/install.Tests.ps1"; Exit = $true }; Output = @{ Verbosity = "Normal" } }
+        '
 
   go-test:
     desc: Unit tests with the race detector.

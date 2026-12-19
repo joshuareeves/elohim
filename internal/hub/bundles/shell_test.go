@@ -88,10 +88,10 @@ func TestGenerateRefusesMalformedValuesForTheShellScript(test *testing.T) {
 		"hub pin":         {"hub pin", malformedHashes, func(request *Request, value string) { request.HubPin = "sha256:" + value }},
 		"token":           {"token", malformedHashes, func(request *Request, value string) { request.Token = value }},
 		"release version": {"release version", malformedVersions, func(request *Request, value string) { request.Release.Version = value }},
-		"amd64 file name": {"file name", malformedNames, func(request *Request, value string) { agentArtifact(test, request, "amd64").FileName = value }},
-		"arm64 file name": {"file name", malformedNames, func(request *Request, value string) { agentArtifact(test, request, "arm64").FileName = value }},
-		"amd64 hash":      {"binary hash", malformedHashes, func(request *Request, value string) { agentArtifact(test, request, "amd64").SHA256 = value }},
-		"arm64 hash":      {"binary hash", malformedHashes, func(request *Request, value string) { agentArtifact(test, request, "arm64").SHA256 = value }},
+		"amd64 file name": {"file name", malformedNames, func(request *Request, value string) { agentArtifact(test, request, "linux", "amd64").FileName = value }},
+		"arm64 file name": {"file name", malformedNames, func(request *Request, value string) { agentArtifact(test, request, "linux", "arm64").FileName = value }},
+		"amd64 hash":      {"binary hash", malformedHashes, func(request *Request, value string) { agentArtifact(test, request, "linux", "amd64").SHA256 = value }},
+		"arm64 hash":      {"binary hash", malformedHashes, func(request *Request, value string) { agentArtifact(test, request, "linux", "arm64").SHA256 = value }},
 	} {
 		for _, value := range refused.values {
 			request := linuxRequest(test)
@@ -115,17 +115,17 @@ func TestGenerateRefusesMalformedValuesForTheShellScript(test *testing.T) {
 	}
 }
 
-// agentArtifact returns the release's agent binary for Linux on
-// architecture, to be changed in place.
-func agentArtifact(test *testing.T, request *Request, architecture string) *release.Artifact {
+// agentArtifact returns the release's agent binary for a platform, to be
+// changed in place.
+func agentArtifact(test *testing.T, request *Request, operatingSystem, architecture string) *release.Artifact {
 	test.Helper()
 	for artifactIndex, artifact := range request.Release.Artifacts {
 		if artifact.Component == release.ComponentAgent && artifact.Kind == release.KindBinary &&
-			artifact.OS == "linux" && artifact.Architecture == architecture {
+			artifact.OS == operatingSystem && artifact.Architecture == architecture {
 			return &request.Release.Artifacts[artifactIndex]
 		}
 	}
-	test.Fatalf("the test's release has no agent binary for linux/%s", architecture)
+	test.Fatalf("the test's release has no agent binary for %s/%s", operatingSystem, architecture)
 	return nil
 }
 

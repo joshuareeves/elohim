@@ -99,6 +99,8 @@ func Generate(request Request) (string, error) {
 		return composeFile(request)
 	case machines.PlatformLinux:
 		return shellScript(request)
+	case machines.PlatformWindows:
+		return powerShellScript(request)
 	default:
 		return "", fmt.Errorf("making an install bundle: unknown platform %q", request.Platform)
 	}

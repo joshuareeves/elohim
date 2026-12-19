@@ -1,0 +1,242 @@
+& {
+  # Installs the Elohim agent as a service on 64-bit Windows 10, Windows Server
+  # 2016 or later. Paste it into Windows PowerShell, opened with "Run as
+  # administrator". Pasting it again is safe: every step can be repeated.
+  # It's one block that ends on the last line, so half a paste does nothing.
+  $hubPin = 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  $token = '1111111111111111111111111111111111111111111111111111111111111111'
+  $agentPort = '7475'
+  $hubAddress = '192.0.2.10'
+  $agentUrl = 'https://example.com/releases/v0.3.0/elohim-agent-windows-amd64.exe'
+  $agentSha256 = 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
+  # The name of the service, the firewall rule and the source of log entries.
+  $agentName = 'elohim-agent'
+  $binaryFolder = "$env:ProgramFiles\Elohim"
+  $binary = "$binaryFolder\elohim-agent.exe"
+  $dataFolder = "$env:ProgramData\Elohim"
+  $stateFolder = "$dataFolder\agent"
+  # The path is in quotes because it has a space: Windows would otherwise try
+  # C:\Program.exe first.
+  $serviceCommand = '"{0}" run --state-dir "{1}" --listen :{2}' -f $binary, $stateFolder, $agentPort
+  # Files that aren't in place yet, which are removed at the end.
+  $downloadedFile = $null
+  $newBinary = "$binary.new"
+  # For a failure: the step under way with a hint for it, whether anything was
+  # changed, and whether an agent that was running has to be started again.
+  $install = @{ Step = 'starting'; Hint = ''; MachineChanged = $false; AgentStopped = $false }
+  $blockedHint = 'If Windows could not read or run the file, security software may have blocked it, such as Microsoft Defender or Smart App Control: the agent is not signed yet.'
+  $logHint = "The agent's log may say why: Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = '$agentName' } -MaxEvents 20"
+  # These don't reach commands that Windows PowerShell has as functions of a
+  # module, such as Get-FileHash and those for the firewall: they get their own
+  # -ErrorAction. Nor do they make a program's exit code an error.
+  $ErrorActionPreference = 'Stop'
+  $WarningPreference = 'Continue'
+  # Names the step that starts now, with what to say if it fails.
+  function Enter-Step {
+    param([string]$Name, [string]$Hint = '')
+    $install.Step = $Name
+    $install.Hint = $Hint
+    Write-Information "elohim: $Name" -InformationAction Continue
+  }
+  # Invoke-WebRequest isn't used because it can't limit how large a download
+  # gets, nor how long it takes once it has begun: a hostile server could fill
+  # the disk or hang the install.
+  function Save-Download {
+    param([string]$Url, [string]$Path)
+    $deadline = (Get-Date).AddMinutes(10)
+    $request = [System.Net.WebRequest]::Create($Url)
+    # Milliseconds: until the answer begins, and for each read of it.
+    $request.Timeout = 30000
+    $request.ReadWriteTimeout = 30000
+    $file = [System.IO.File]::Create($Path)
+    try {
+      $content = $request.GetResponse().GetResponseStream()
+      $buffer = New-Object -TypeName byte[] -ArgumentList 65536
+      $totalSize = 0
+      while ($true) {
+        $readSize = $content.Read($buffer, 0, $buffer.Length)
+        if ($readSize -eq 0) { break }
+        $totalSize += $readSize
+        if ($totalSize -gt 200MB) { throw 'It is larger than 200 MiB, far more than the agent is.' }
+        if ((Get-Date) -gt $deadline) { throw 'It took longer than 10 minutes.' }
+        $file.Write($buffer, 0, $readSize)
+      }
+    } finally {
+      $file.Dispose()
+      # Ends the connection, also with data still to come.
+      $request.Abort()
+    }
+  }
+  # Fails unless the folder is as this installer creates one, which is what an
+  # earlier install left. Someone else may have made any other and still hold
+  # it open with rights that outlast a change of its permissions, enough to
+  # turn it into a link to a folder of their own.
+  function Assert-LockedFolder {
+    param([string]$Path)
+    $advice = 'Find out why, then move it somewhere else.'
+    if (((Get-Item -LiteralPath $Path -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+      throw "$Path is a link. $advice"
+    }
+    $permissions = Get-Acl -LiteralPath $Path
+    # LocalSystem and the Administrators group.
+    $allowedHolders = 'S-1-5-18', 'S-1-5-32-544'
+    $owner = $permissions.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+    if ($owner -notin $allowedHolders) { throw "The owner of $Path is $owner, not LocalSystem or the Administrators group. $advice" }
+    if (-not $permissions.AreAccessRulesProtected) { throw "$Path inherits permissions from the folder it is in. $advice" }
+    # Rules as text, since two with the same meaning aren't equal as objects.
+    $ruleFormat = '{0} {1} to {2} (inheritance {3}, propagation {4})'
+    $expectedRules = foreach ($holder in $allowedHolders) {
+      $ruleFormat -f 'Allow', 'FullControl', $holder, 'ContainerInherit, ObjectInherit', 'None'
+    }
+    $rules = @(foreach ($rule in $permissions.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
+      $ruleFormat -f $rule.AccessControlType, $rule.FileSystemRights, $rule.IdentityReference.Value, $rule.InheritanceFlags, $rule.PropagationFlags
+    })
+    if ($rules.Count -ne 2 -or $expectedRules[0] -notin $rules -or $expectedRules[1] -notin $rules) {
+      throw "The permissions of $Path are not full access for LocalSystem and the Administrators group only, but: $($rules -join '; '). $advice"
+    }
+  }
+  try {
+    Enter-Step 'checking this machine'
+    # First, because this mode refuses most of what follows.
+    if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
+      throw "PowerShell is in $($ExecutionContext.SessionState.LanguageMode) mode here, by a policy of this machine, and can't install the agent."
+    }
+    # PowerShell 7 is the Core edition. It can't create a folder with its
+    # permissions, and would fail only after the agent was stopped.
+    if ($PSVersionTable.PSEdition -ne 'Desktop') {
+      throw "This is PowerShell $($PSVersionTable.PSVersion), which can't install the agent. Open Windows PowerShell with ""Run as administrator"" and paste it there."
+    }
+    if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
+      throw "This needs 64-bit PowerShell on an x64 processor, and this one is $env:PROCESSOR_ARCHITECTURE. There is no agent for others."
+    }
+    $windowsVersion = (Get-CimInstance -ClassName Win32_OperatingSystem).Version
+    if ([Version]$windowsVersion -lt [Version]'10.0') {
+      throw "This needs Windows 10, Windows Server 2016 or later, and this is version $windowsVersion."
+    }
+    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [System.Security.Principal.WindowsPrincipal]$identity
+    if (-not $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)) {
+      throw 'This needs an administrator. Open Windows PowerShell with "Run as administrator" and paste it there.'
+    }
+    Enter-Step "downloading $agentUrl"
+    # 0 leaves the choice to Windows, which has TLS 1.2 on. Older settings may
+    # allow no more than TLS 1.0.
+    if ([int][System.Net.ServicePointManager]::SecurityProtocol -ne 0) {
+      [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
+    }
+    $downloadedFile = (New-TemporaryFile -ErrorAction Stop).FullName
+    Save-Download -Url $agentUrl -Path $downloadedFile
+    Enter-Step 'reading the downloaded file' $blockedHint
+    $downloadedSha256 = (Get-FileHash -LiteralPath $downloadedFile -Algorithm SHA256 -ErrorAction Stop).Hash
+    Enter-Step 'checking the downloaded file'
+    if ($downloadedSha256 -ne $agentSha256) {
+      throw "Its SHA-256 is $downloadedSha256, but this release's is $agentSha256. It is not the agent, so it was not installed."
+    }
+    Enter-Step 'stopping the agent, if it is running'
+    $service = Get-CimInstance -ClassName Win32_Service -Filter "Name = '$agentName'"
+    if ($service -and $service.State -ne 'Stopped') {
+      $install.MachineChanged = $true
+      $install.AgentStopped = $true
+      Stop-Service -Name $agentName
+      # A service has stopped a moment before its process ends and lets go of
+      # its file. The error ignored here is that the process is gone already;
+      # if it's still there after this, installing the binary fails.
+      Wait-Process -Id $service.ProcessId -Timeout 30 -ErrorAction SilentlyContinue
+    }
+    Enter-Step "preparing $stateFolder"
+    # Every user may create folders in ProgramData and could plant the state
+    # of an agent that obeys their hub. So the folders get their owner and
+    # permissions as they are created, and one that is there is never changed.
+    # Owned by Administrators (BA), nothing inherited (P), and full access for
+    # LocalSystem (SY) and Administrators only, also to what is in it.
+    $permissions = [System.Security.AccessControl.DirectorySecurity]::new()
+    $permissions.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', 'Owner, Access')
+    foreach ($folder in $dataFolder, $stateFolder) {
+      if (-not (Test-Path -LiteralPath $folder)) {
+        $install.MachineChanged = $true
+        # Says nothing if someone else made the folder just before; the check
+        # below refuses theirs.
+        [System.IO.Directory]::CreateDirectory($folder, $permissions) | Out-Null
+      }
+      Assert-LockedFolder -Path $folder
+    }
+    Enter-Step "copying the agent to $binaryFolder" $blockedHint
+    New-Item -Path $binaryFolder -ItemType Directory -Force | Out-Null
+    # Copied, because a moved file keeps the permissions it had in the
+    # temporary folder, where programs of this user may change it.
+    Copy-Item -LiteralPath $downloadedFile -Destination $newBinary -Force
+    # Checked again, because such a program may have changed the file since the
+    # first check. The copy can only be changed with administrator rights.
+    $copiedSha256 = (Get-FileHash -LiteralPath $newBinary -Algorithm SHA256 -ErrorAction Stop).Hash
+    Enter-Step 'checking the copied file'
+    if ($copiedSha256 -ne $agentSha256) {
+      throw "Its SHA-256 is $copiedSha256, but this release's is $agentSha256. Something on this machine changed the file after it was downloaded, so it was not installed."
+    }
+    Enter-Step "installing $binary" "The old file may still be in use. $blockedHint"
+    Move-Item -LiteralPath $newBinary -Destination $binary -Force
+    Enter-Step 'setting up the service'
+    if ($service) {
+      $change = Invoke-CimMethod -InputObject $service -MethodName Change -Arguments @{
+        DisplayName = 'Elohim agent'
+        PathName = $serviceCommand
+        StartMode = 'Automatic'
+        StartName = 'LocalSystem'
+        StartPassword = ''
+      }
+      if ($change.ReturnValue -ne 0) { throw "Windows refused to change it: Win32_Service.Change returned $($change.ReturnValue)." }
+    } else {
+      # Without a credential it runs as LocalSystem.
+      New-Service -Name $agentName -DisplayName 'Elohim agent' -BinaryPathName $serviceCommand -StartupType Automatic | Out-Null
+    }
+    # Milliseconds; the last one is repeated. A day without a failure starts
+    # over with the first.
+    $failureOutput = & "$env:SystemRoot\System32\sc.exe" failure $agentName reset= 86400 actions= restart/5000/restart/5000/restart/60000
+    if ($LASTEXITCODE -ne 0) { throw "sc.exe failure ended with exit code ${LASTEXITCODE}: $failureOutput" }
+    # Windows' own EventCreate.exe has a message for the agent's event ID that
+    # is just the event's text.
+    $eventSource = "HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\$agentName"
+    New-Item -Path $eventSource -Force | Out-Null
+    New-ItemProperty -LiteralPath $eventSource -Name EventMessageFile -PropertyType ExpandString -Value '%SystemRoot%\System32\EventCreate.exe' -Force | Out-Null
+    Enter-Step "letting $hubAddress in on TCP port $agentPort"
+    # A rule that blocks, or a policy that ignores this machine's own rules,
+    # wins over this one. The error ignored here is that there is no rule yet:
+    # if an old one can't be removed, its name is taken and creating the new
+    # one fails.
+    Remove-NetFirewallRule -Name $agentName -ErrorAction SilentlyContinue
+    New-NetFirewallRule -Name $agentName -DisplayName 'Elohim agent' -Direction Inbound -Action Allow -Profile Any -Protocol TCP -LocalPort $agentPort -RemoteAddress $hubAddress -ErrorAction Stop | Out-Null
+    Enter-Step 'enrolling the agent' $blockedHint
+    # In the environment, because other users can list a command's arguments.
+    $env:ELOHIM_AGENT_HUB_PIN = $hubPin
+    $env:ELOHIM_AGENT_TOKEN = $token
+    & $binary enroll --state-dir $stateFolder
+    if ($LASTEXITCODE -ne 0) { throw "elohim-agent enroll ended with exit code $LASTEXITCODE. What it wrote above says why." }
+    Enter-Step 'starting the service' $logHint
+    # Not Start-Service, which leaves a running service alone: Windows may have
+    # restarted an agent that failed, and it wouldn't see the new enrollment.
+    Restart-Service -Name $agentName
+    # From here on Windows restarts the agent if it fails.
+    $install.AgentStopped = $false
+    Enter-Step 'checking that the service stays running' $logHint
+    for ($check = 1; $check -le 5; $check++) {
+      Start-Sleep -Seconds 1
+      if ((Get-Service -Name $agentName).Status -ne 'Running') { throw 'It stopped again.' }
+    }
+    Write-Information 'elohim: done. The agent is running. Elohim connects to it within about a minute and enrolls it.' -InformationAction Continue
+    Write-Information "elohim: if it doesn't, another firewall rule or a policy may keep $hubAddress out on TCP port $agentPort." -InformationAction Continue
+  } catch {
+    Write-Warning "elohim: FAILED while $($install.Step). $($_.Exception.Message)"
+    if ($install.Hint) { Write-Warning "elohim: $($install.Hint)" }
+    if (-not $install.MachineChanged) { Write-Warning 'elohim: nothing on this machine was changed.' }
+    if ($install.AgentStopped) { Write-Warning 'elohim: starting the agent that was running before.' }
+    Write-Warning 'elohim: once the cause is fixed, paste the whole bundle again.'
+    Write-Warning 'elohim: its token works for 15 minutes; after that, get a new one in Elohim.'
+  } finally {
+    # Also after Ctrl+C, which skips the catch block.
+    $env:ELOHIM_AGENT_HUB_PIN = $null
+    $env:ELOHIM_AGENT_TOKEN = $null
+    if ($install.AgentStopped) { Start-Service -Name $agentName -ErrorAction Continue }
+    foreach ($unusedFile in $downloadedFile, $newBinary) {
+      if ($unusedFile -and (Test-Path -LiteralPath $unusedFile)) { Remove-Item -LiteralPath $unusedFile -Force -ErrorAction Continue }
+    }
+  }
+}

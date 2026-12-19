@@ -24,7 +24,7 @@ const (
 	displayNameLengthDetail   = "Must be 1 to 64 characters."
 	displayNameContentDetail  = "Must not contain control or format characters, line separators or the replacement character."
 	displayNameTrimmingDetail = "Must not start or end with whitespace."
-	platformDetail            = "Must be docker or linux."
+	platformDetail            = "Must be docker, linux or windows."
 )
 
 // Platform is what a machine's agent is installed on, which decides the form
@@ -37,6 +37,8 @@ const (
 	// PlatformLinux is a Linux machine with systemd, where the agent runs as
 	// a service.
 	PlatformLinux Platform = "linux"
+	// PlatformWindows is a Windows machine, where the agent runs as a service.
+	PlatformWindows Platform = "windows"
 )
 
 // Field names a part of what Register and IssueToken are given, by its name
@@ -177,7 +179,7 @@ func checkDisplayName(displayName string) (detail string) {
 
 // checkPlatform returns why platform isn't acceptable, or "" if it is.
 func checkPlatform(platform Platform) (detail string) {
-	if platform != PlatformDocker && platform != PlatformLinux {
+	if platform != PlatformDocker && platform != PlatformLinux && platform != PlatformWindows {
 		return platformDetail
 	}
 	return ""
