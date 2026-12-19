@@ -716,10 +716,26 @@ func TestLinuxScriptsAreSafeToPaste(test *testing.T) {
 			test.Run(fmt.Sprintf("%s in %s", scriptName, shellName), func(test *testing.T) {
 				// The terminal shows what is typed too, so what is looked for in
 				// the output isn't in the script or the line after it as such.
+				//
+				// script loses text it hasn't passed on yet when its input ends while
+				// the terminal's buffer is full (14 hangs in 600 runs), and a real
+				// terminal never ends its input after a paste. So this shell keeps
+				// the input open on a pipe until script is gone, and the 60 seconds
+				// end a shell that stays open, which fails the exit code check.
+				const typeIntoTerminal = `
+					pipe=$(mktemp -u) && mkfifo "$pipe" || exit
+					timeout 60 script --quiet --command "$1" /dev/null <"$pipe" &
+					exec 3>"$pipe"
+					rm "$pipe"
+					cat >&3
+					wait "$!"`
 				result := machine.Run(test, containertest.Command{
-					Arguments: []string{"script", "--quiet", "--command", shell, "/dev/null"},
+					Arguments: []string{"sh", "-c", typeIntoTerminal, "sh", shell},
 					Input:     fmt.Sprintf("%secho the shell is open: $((6 * 7))\nexit\n", pasted.script),
 				})
+				if result.ExitCode != 0 {
+					test.Errorf("the terminal ended with exit code %d, which is not 0 (124 is a shell still open after 60 seconds):\n%s", result.ExitCode, result.Output)
+				}
 				for _, want := range []string{"elohim: This machine is not running systemd", pasted.wantRefusal, "the shell is open: 42"} {
 					if !strings.Contains(result.Output, want) {
 						test.Errorf("the terminal shows\n%s\nwant it to hold %q", result.Output, want)
