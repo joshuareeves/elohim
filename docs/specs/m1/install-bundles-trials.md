@@ -24,7 +24,7 @@ On a throwaway Windows first (Windows Sandbox). Note beforehand whether `C:\Prog
 11. Windows restarts the agent after its process is killed. Also start the service with its port in use.
 12. Nothing changes when one digit of the hash is different, without administrator rights, or in PowerShell 7 with an agent running.
 13. The agent comes back after a reboot.
-14. `$env:ProgramFiles = 'C:\x'; $env:SystemRoot = 'C:\x'; [Environment]::GetFolderPath('ProgramFiles'); [Environment]::SystemDirectory` prints Windows' own folders, not `C:\x`. The same holds in an elevated window after setting `ProgramFiles` under `HKCU\Environment` and signing in again.
+14. `$env:ProgramFiles = 'C:\x'; $env:ProgramW6432 = 'C:\x'; $env:SystemRoot = 'C:\x'; [Environment]::GetFolderPath('ProgramFiles'); [Environment]::SystemDirectory` prints Windows' own folders, not `C:\x`. The same holds in an elevated window after setting `ProgramFiles` under `HKCU\Environment` and signing in again. If not, the installer has to read `ProgramFilesDir` under `HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion` instead.
 15. The undo commands below remove everything:
     - the service, the process, the firewall rule, the event source and `C:\Program Files\Elohim` are gone, and still gone after a reboot;
     - the port is closed, and the hub shows the machine as down;
