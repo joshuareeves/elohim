@@ -386,3 +386,10 @@ Review entries:
 - **Impact:** three fix rounds, all that the cap allows; the last one was a rename of one variable. The Windows block has never run on Windows.
 - **Triage:** no action
 - **Action:** the trial checklist has the cases that only a real Windows can show.
+
+### 2026-12-19: the paste test hung, and a commit went in before its check was read
+- **Spec:** m1/install-bundles
+- **What happened:** `task check` failed after a docs change: the test that pastes the removal block into a terminal hung, in about one run in six once repeated. The cause was the test's own terminal tool, `script`, which loses text when its input ends while the terminal's buffer is full: 14 hangs in 600 pastes with the input closed, none in 3,000 with it open, as in a real terminal. The orchestrator had chained the commit to the check without reading its result. Full review: security clean; spec 0 blocking / 2 warnings; quality 0 blocking / 1 warning / 1 question. Round 1: 1 blocking (a hang after the last line passed, because of a plain `wait` the orchestrator had suggested). Round 2: clean.
+- **Impact:** two fix rounds on one test, and `main` wasn't known to be green for about two hours. Four green runs of `task check` had missed it.
+- **Triage:** review later
+- **Action:** the result of a check is read before the commit, in a step of its own. Repeating a new test that uses a terminal or timing 20 times before its merge would have shown this one.
