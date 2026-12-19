@@ -41,6 +41,19 @@ On a throwaway Windows first (Windows Sandbox). Note beforehand whether `C:\Prog
 
 **Undo** with the block for Windows in [removing-the-agent.md](../../removing-the-agent.md#windows).
 
+## Linux installer and Docker
+
+On a machine with systemd and Docker, with a trial hub, download server and image registry on the machine itself.
+
+1. A first install, and a second one over it: the service starts with the machine, only root can open the state folder, and the hub gets metrics.
+2. The agent runs again after it is killed, and after its port was in use.
+3. Nothing changes with one wrong digit in the hash, or without root.
+4. The removal leaves nothing, pasted once or twice. The same with the service deleted by hand, stopped or running.
+5. With the state folder replaced by a link, the removal names what is left, and finishes once the link is gone.
+6. In Docker: `docker compose up`, a killed agent, and `docker compose down --volumes --rmi all` after the compose file moved.
+7. After a restart the agent runs, and the hub connects again with no new token.
+8. The removal pasted by hand into a root shell. Services, programs, containers, images, volumes and networks are then as before.
+
 ## TrueNAS
 
 1. The custom app accepts the compose text, its `name:` included, and the agent enrolls.
@@ -67,3 +80,9 @@ On a throwaway Windows first (Windows Sandbox). Note beforehand whether `C:\Prog
 - After the removal, old log entries stay, without a message text but with the text in their data, as the docs say.
 - After a restart the agent ran again with its enrollment, and after a removal and a restart nothing was back. **Not shown:** that the hub connects again after a restart, because the sandbox got a new address.
 - **Also not shown:** whether Microsoft Defender or Smart App Control leaves the binary alone (step 2), and that a third machine can't reach the port (step 7).
+
+**2026-12-19, a Raspberry Pi 5 in daily use (Debian 13, arm64, systemd 257, Docker 29.10), Linux installer and Docker:** all steps as expected. This was the first run on ARM. A script ran the cases and checked each one; the restart and the last removal were done by hand.
+
+- The Pi's own containers kept running during the trial and came back after the restart.
+- A first try stopped at step 6, because of the trial's own image registry: Docker falls back to a connection without TLS only if the answer looks like HTTP, and Python 3.13's server answers with a bare page. With TLS in the registry it worked. The bundle wasn't involved.
+- **Not shown:** a hub, download or image on another machine, a firewall on the machine, and amd64 outside of containers.
