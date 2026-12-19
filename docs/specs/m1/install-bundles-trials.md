@@ -34,3 +34,12 @@ Remove-NetFirewallRule -Name elohim-agent
 Remove-Item -Recurse 'HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\elohim-agent'
 Remove-Item -Recurse 'C:\Program Files\Elohim', 'C:\ProgramData\Elohim'
 ```
+
+### Results
+
+**2026-12-19, Windows Sandbox (Windows 11, build 26100), first install:** steps 1, 3, 4, 5, 6 and 8 as expected, and the hub showed the machine as up within five seconds of the download.
+
+- Both folders got exactly `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)` with the owner `BA`.
+- Ordinary users may create folders in `C:\ProgramData` and get write access to them, as the security review assumed.
+- **Step 4 found what the accepted race needs:** Windows comes with folders that have exactly these permissions, such as `C:\PerfLogs\Admin` and `C:\Windows\SystemTemp`.
+- Not shown here: whether Microsoft Defender or Smart App Control leaves the binary alone (step 2), and steps 7 and 9 to 13.
