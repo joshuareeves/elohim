@@ -358,3 +358,10 @@ Review entries:
 - **Impact:** two fix rounds. `task check` now needs Docker and takes about 100 seconds.
 - **Triage:** no action
 - **Action:** the naming ruling is in quality.md.
+
+### 2026-12-19: m1/install-bundles task c merged
+- **Spec:** m1/install-bundles
+- **What happened:** the compose file, written in task b without Docker, ran unchanged. Full review: spec clean; security 0 blocking / 1 warning (the test hosts write to their cgroups, which are the container's own only by the daemon's default; also in task d's merged code, where nobody had noticed); quality 0 blocking / 1 warning (an unchecked image digest) / 1 question (fixtures nothing could read). Verification clean.
+- **Impact:** one small fix round.
+- **Triage:** no action
+- **Action:** none.
