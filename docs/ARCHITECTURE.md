@@ -614,6 +614,10 @@ The hub's DNS record is created manually (Elohim doesn't manage local DNS, §8).
 **SQLite** (`modernc.org/sqlite`, pure Go, WAL mode) on the hub host's **local SSD/NVMe**, with **goose** migrations.
 - **A properly relational model:** foreign keys, unique constraints, typed columns.
 - **JSON columns only for plugin-defined data** whose shape the core can't know.
+- **Where the hub's container keeps it** (decided):
+  - The data folder has one fixed path in the container. The hub's compose file mounts a **named volume** there by default, which works on any machine without preparing a folder or its permissions.
+  - A machine whose SSD isn't where Docker keeps its volumes (say it boots from an SD card) uses **a folder on the SSD** instead, by changing that one line. The compose file's comment shows how, with `create_host_path: false` and a folder *below* the mount point: if the SSD didn't mount, the hub then refuses to start, rather than starting with an empty database on the SD card.
+  - **Never a network share** (NFS, SMB): SQLite's WAL mode doesn't work over one. Backups may go there (§10.4).
 
 **Three database files** (decided):
 - **`elohim.db`, the main database.** Migrations are **forward-only** (no down migrations). Before applying new migrations, the hub writes a snapshot of the database (`VACUUM INTO`) to its data directory. It refuses to start on a schema newer than it knows.
