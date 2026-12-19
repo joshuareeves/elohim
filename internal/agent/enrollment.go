@@ -11,19 +11,26 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"elohim/internal/shared/agenthandshake"
 	"elohim/internal/shared/agentprotocol"
 )
 
-// The RPCs each state of the agent serves, by full method name. A pending
-// agent serves only the enrollment pair, and an enrolled one everything
-// else: it never again produces a message that holds a token. A method
-// that isn't listed is refused, so adding an RPC means listing it here.
+// The RPCs each state of the agent serves, by full method name. Both serve
+// the version handshake, which the hub makes before any other call. Beside
+// it a pending agent serves only the enrollment pair, and an enrolled one
+// everything else: it never again produces a message that holds a token. A
+// method that isn't listed is refused, so adding an RPC means listing it
+// here.
 var (
 	pendingMethods = map[string]struct{}{
+		agenthandshake.VersionHandshake_GetProtocolVersion_FullMethodName: {},
+
 		agentprotocol.Agent_BeginEnrollment_FullMethodName:    {},
 		agentprotocol.Agent_CompleteEnrollment_FullMethodName: {},
 	}
 	enrolledMethods = map[string]struct{}{
+		agenthandshake.VersionHandshake_GetProtocolVersion_FullMethodName: {},
+
 		agentprotocol.Agent_BeginRenewal_FullMethodName:        {},
 		agentprotocol.Agent_CompleteRenewal_FullMethodName:     {},
 		agentprotocol.Agent_GetConnectionReport_FullMethodName: {},

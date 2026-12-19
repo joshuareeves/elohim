@@ -189,6 +189,13 @@ func hubTLSConfig(test *testing.T, certificate *tls.Certificate, seenAgent *atom
 // call.
 func dialAgent(test *testing.T, address string, tlsConfig *tls.Config, dialOptions ...grpc.DialOption) agentprotocol.AgentClient {
 	test.Helper()
+	return agentprotocol.NewAgentClient(connectToAgent(test, address, tlsConfig, dialOptions...))
+}
+
+// connectToAgent is dialAgent for a test that calls more than the Agent
+// service.
+func connectToAgent(test *testing.T, address string, tlsConfig *tls.Config, dialOptions ...grpc.DialOption) *grpc.ClientConn {
+	test.Helper()
 	connection, dialError := grpc.NewClient(address,
 		append([]grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig))}, dialOptions...)...)
 	if dialError != nil {
@@ -199,7 +206,7 @@ func dialAgent(test *testing.T, address string, tlsConfig *tls.Config, dialOptio
 			test.Errorf("closing the connection to the agent: %v", closeError)
 		}
 	})
-	return agentprotocol.NewAgentClient(connection)
+	return connection
 }
 
 // heartbeat calls Heartbeat and returns the call's error.

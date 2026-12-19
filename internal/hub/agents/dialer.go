@@ -56,9 +56,11 @@ type Config struct {
 // Dialer keeps the hub connected to the agents of registered machines. It
 // dials every machine that should be dialed, enrolls an agent that presents
 // its machine's token, and accepts from an enrolled agent only its machine's
-// current certificate. On such a connection it stores the agent's report of
-// itself and sends heartbeats, which decide whether the machine is up,
-// stores the metrics the agent streams to it while it is, and has the agent
+// current certificate. The first call on every connection asks which protocol
+// version the agent speaks, and an agent that speaks none the hub does is
+// asked nothing more. On a connection with the current certificate it stores
+// the agent's report of itself and sends heartbeats, which decide whether the
+// machine is up, stores the metrics the agent streams to it while it is, and has the agent
 // renew its certificate at two-thirds of its lifetime; once the certificate
 // has expired, a connection is used only to renew it. Make one with
 // NewDialer, queue the registered machines with WakeAll, and call Run once.
@@ -86,6 +88,9 @@ type Dialer struct {
 	// heartbeatTimeout is how long each heartbeat may take: the constant of
 	// that name, which tests shorten.
 	heartbeatTimeout time.Duration
+	// versionCallTimeout is how long the version handshake may take: the
+	// constant of that name, which tests shorten.
+	versionCallTimeout time.Duration
 	// renewalCallTimeout is how long each of the two renewal RPCs may take:
 	// the constant of that name, which tests shorten.
 	renewalCallTimeout time.Duration
@@ -106,12 +111,16 @@ type Dialer struct {
 	// signal at most, so sending never blocks.
 	wakeSignal chan struct{}
 
-	mutex sync.Mutex // guards pendingWakes and connections
+	mutex sync.Mutex // guards pendingWakes, connections and incompatibleMemories
 	// pendingWakes are the machines woken since Run last looked.
 	pendingWakes map[string]struct{}
 	// connections is what the dialer last saw of each machine it dials. A
 	// machine it doesn't dial has no entry.
 	connections map[string]machines.ConnectionStatus
+	// incompatibleMemories is what is remembered of each machine's
+	// incompatible answers, by machine ID. What an entry points to is used
+	// only by the machine's one goroutine, without the lock.
+	incompatibleMemories map[string]*incompatibleMemory
 }
 
 // NewDialer returns a dialer for config. It builds the certificate the hub
@@ -129,6 +138,7 @@ func NewDialer(config Config) (*Dialer, error) {
 		hubCertificate: hubCertificate, now: config.Now, lookupIP: config.LookupIP, metricsStore: config.MetricsStore, logger: config.Logger,
 		startWait:       time.NewTimer,
 		startHeartbeats: startTicker, heartbeatTimeout: heartbeatTimeout,
+		versionCallTimeout:   versionCallTimeout,
 		renewalCallTimeout:   renewalCallTimeout,
 		startCertificateWait: time.NewTimer,
 		startStreamWait:      time.NewTimer,
@@ -136,6 +146,7 @@ func NewDialer(config Config) (*Dialer, error) {
 		wakeSignal:           make(chan struct{}, 1),
 		pendingWakes:         map[string]struct{}{},
 		connections:          map[string]machines.ConnectionStatus{},
+		incompatibleMemories: map[string]*incompatibleMemory{},
 	}, nil
 }
 
@@ -288,7 +299,7 @@ func (dialer *Dialer) dialMachine(ctx context.Context, machineID string, wake <-
 	// Whatever this goroutine saw is forgotten when it stops dialing.
 	defer dialer.setConnection(machineID, machines.ConnectionNone)
 	backoff := initialBackoff
-	memory := machineMemory{metrics: newMetricMemory()}
+	memory := machineMemory{metrics: newMetricMemory(), incompatible: dialer.incompatibleMemoryOf(machineID)}
 	for ctx.Err() == nil {
 		result := attemptFailed
 		machine, found, loadError := loadMachine(ctx, dialer.mainDatabase, machineID)

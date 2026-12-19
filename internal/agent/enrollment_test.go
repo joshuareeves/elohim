@@ -19,17 +19,24 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"elohim/internal/shared/agenthandshake"
 	"elohim/internal/shared/agentprotocol"
 )
 
 // Tests for spec m1/agent-enrollment; AC numbers refer to it.
 
-// callEvery calls each RPC of the Agent service once and returns the
-// calls' errors by full method name.
-func callEvery(client agentprotocol.AgentClient) map[string]error {
+// versionMethod is the version handshake's one RPC, by full method name.
+const versionMethod = agenthandshake.VersionHandshake_GetProtocolVersion_FullMethodName
+
+// callEvery calls each RPC of the version handshake and of the Agent service
+// once and returns the calls' errors by full method name.
+func callEvery(connection *grpc.ClientConn) map[string]error {
+	client := agentprotocol.NewAgentClient(connection)
 	timeoutContext, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 	callErrors := map[string]error{}
+	_, callErrors[versionMethod] = agenthandshake.NewVersionHandshakeClient(connection).
+		GetProtocolVersion(timeoutContext, &agenthandshake.GetProtocolVersionRequest{})
 	_, callErrors[agentprotocol.Agent_BeginEnrollment_FullMethodName] = client.BeginEnrollment(timeoutContext, &agentprotocol.BeginEnrollmentRequest{})
 	_, callErrors[agentprotocol.Agent_CompleteEnrollment_FullMethodName] = client.CompleteEnrollment(timeoutContext, &agentprotocol.CompleteEnrollmentRequest{})
 	_, callErrors[agentprotocol.Agent_BeginRenewal_FullMethodName] = client.BeginRenewal(timeoutContext, &agentprotocol.BeginRenewalRequest{})
@@ -75,9 +82,10 @@ func (counter *handlerCounter) count(method string) int {
 	return counter.counts[method]
 }
 
-// AC-12, AC-14 (settled: RPC allowlists), and AC-1 of m1/metrics-collection
-// for StreamMetrics: a pending agent serves only the
-// enrollment pair, and an enrolled agent everything but that pair. A call
+// AC-12, AC-14 (settled: RPC allowlists), AC-1 of m1/metrics-collection
+// for StreamMetrics, and AC-1 of m1/agent-update for the version handshake:
+// every agent serves the version handshake; beside it a pending agent serves
+// only the enrollment pair, and an enrolled agent everything but that pair. A call
 // the agent's state doesn't serve is refused before its handler runs.
 func TestAgentServesOnlyTheCallsOfItsState(test *testing.T) {
 	hub := newTestHub(test)
@@ -90,13 +98,15 @@ func TestAgentServesOnlyTheCallsOfItsState(test *testing.T) {
 			handled := &handlerCounter{counts: map[string]int{}}
 			running := startServer(test, state, neverLimited(), discardLogger(), handshakeTimeout,
 				grpc.ChainUnaryInterceptor(handled.intercept), grpc.ChainStreamInterceptor(handled.interceptStream))
-			callErrors := callEvery(dialAgent(test, running.address, hubTLSConfig(test, hub.presented(), nil)))
-			if methodCount := len(agentprotocol.Agent_ServiceDesc.Methods) + len(agentprotocol.Agent_ServiceDesc.Streams); len(callErrors) != methodCount {
-				test.Fatalf("%d RPCs called, but the service has %d: add the new one to this test", len(callErrors), methodCount)
+			callErrors := callEvery(connectToAgent(test, running.address, hubTLSConfig(test, hub.presented(), nil)))
+			methodCount := len(agenthandshake.VersionHandshake_ServiceDesc.Methods) +
+				len(agentprotocol.Agent_ServiceDesc.Methods) + len(agentprotocol.Agent_ServiceDesc.Streams)
+			if len(callErrors) != methodCount {
+				test.Fatalf("%d RPCs called, but the services have %d: add the new one to this test", len(callErrors), methodCount)
 			}
 			for method, callError := range callErrors {
 				_, inPair := enrollmentPair[method]
-				served := inPair != state.Enrolled()
+				served := inPair != state.Enrolled() || method == versionMethod
 				denied := status.Code(callError) == codes.PermissionDenied
 				if served && (denied || handled.count(method) != 1) {
 					test.Errorf("%s: error %v after %d handler runs, want it served", method, callError, handled.count(method))

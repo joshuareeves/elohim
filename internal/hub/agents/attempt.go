@@ -31,7 +31,8 @@ type attemptResult int
 
 const (
 	// attemptFailed: the agent wasn't reached, its certificate wasn't
-	// accepted, an enrollment didn't complete, a renewed certificate
+	// accepted, the version handshake failed or showed an incompatible
+	// agent, an enrollment didn't complete, a renewed certificate
 	// couldn't be made the current one, a renewal-only connection sent no
 	// certificate or dropped while waiting to renew, or its connection ended
 	// before it had stayed up for a heartbeat interval. The next attempt
@@ -74,6 +75,10 @@ type machineMemory struct {
 	// a verified handshake clears it: not reaching the agent in between
 	// doesn't.
 	lastRejection auditedRejection
+	// incompatible is what is remembered about the machine's incompatible
+	// answers to the version handshake. It is the dialer's, and outlives the
+	// goroutine (incompatibleMemoryOf).
+	incompatible *incompatibleMemory
 	// supersededLogged says the log already has that the agent still holds
 	// the token before the newest.
 	supersededLogged bool
@@ -222,6 +227,11 @@ func (attempt *connectionAttempt) newConnection() (*grpc.ClientConn, error) {
 // kept, with heartbeats, until it ends, or, after the certificate's expiry,
 // a renewal and nothing else. It returns when the connection is closed.
 //
+// The version handshake is the first call on each of them: unless the agent
+// speaks a protocol version the hub does, nothing else is called and the
+// connection is closed. What the TLS handshake proved about the agent's
+// certificate is recorded before it, whatever the protocol version.
+//
 // memory is what the machine's goroutine remembers between attempts, which
 // attempt updates.
 func (dialer *Dialer) attempt(ctx context.Context, machine machineFacts, memory *machineMemory) attemptResult {
@@ -248,6 +258,9 @@ func (dialer *Dialer) attempt(ctx context.Context, machine machineFacts, memory 
 	memory.lastRejection = auditedRejection{}
 	switch verdict.kind {
 	case kindEnrollment:
+		if !dialer.agreeOnProtocol(ctx, connection, machine, verdict.certificate, memory, logger) {
+			return attemptFailed
+		}
 		dialer.setConnection(machine.id, machines.ConnectionNone)
 		return dialer.enroll(ctx, agentprotocol.NewAgentClient(connection), machine, verdict.certificate, memory)
 	case kindNormal, kindRenewalOnly:
@@ -274,6 +287,9 @@ func (dialer *Dialer) attempt(ctx context.Context, machine machineFacts, memory 
 				dialer.setConnection(machine.id, machines.ConnectionNone)
 				return attemptFailed
 			}
+		}
+		if !dialer.agreeOnProtocol(ctx, connection, machine, verdict.certificate, memory, logger) {
+			return attemptFailed
 		}
 		if verdict.kind == kindRenewalOnly {
 			dialer.setConnection(machine.id, machines.ConnectionCertificateExpired)

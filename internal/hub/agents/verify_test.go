@@ -177,14 +177,17 @@ func TestClassifyPeer(test *testing.T) {
 	}
 }
 
-// AC-12, AC-14, AC-20 (settled: RPC allowlists), and AC-1 of
-// m1/metrics-collection for StreamMetrics: every RPC of the service is
-// allowed only on the kinds of connection listed here: the enrollment pair
+// AC-12, AC-14, AC-20 (settled: RPC allowlists), AC-1 of
+// m1/metrics-collection for StreamMetrics, and AC-1 of m1/agent-update for
+// the version handshake: every RPC an agent serves is allowed only on the
+// kinds of connection listed here: the version handshake on every kind
+// whose certificate was accepted, the enrollment pair
 // on an enrollment connection, the rest on a normal one, and on a
 // renewal-only connection the renewal pair and nothing else. Nothing is
 // allowed on an unverified connection, and a name must match exactly.
 func TestCheckMethodAllowed(test *testing.T) {
 	wantKinds := map[string]map[connectionKind]struct{}{
+		versionMethod: {kindEnrollment: {}, kindNormal: {}, kindRenewalOnly: {}},
 		agentprotocol.Agent_BeginEnrollment_FullMethodName:     {kindEnrollment: {}},
 		agentprotocol.Agent_CompleteEnrollment_FullMethodName:  {kindEnrollment: {}},
 		agentprotocol.Agent_BeginRenewal_FullMethodName:        {kindNormal: {}, kindRenewalOnly: {}},
@@ -194,15 +197,7 @@ func TestCheckMethodAllowed(test *testing.T) {
 		agentprotocol.Agent_StreamMetrics_FullMethodName:       {kindNormal: {}},
 	}
 	kinds := []connectionKind{kindUnverified, kindEnrollment, kindNormal, kindRenewalOnly, connectionKind(99)}
-	methodNames := make([]string, 0, len(wantKinds))
-	for _, method := range agentprotocol.Agent_ServiceDesc.Methods {
-		methodNames = append(methodNames, method.MethodName)
-	}
-	for _, stream := range agentprotocol.Agent_ServiceDesc.Streams {
-		methodNames = append(methodNames, stream.StreamName)
-	}
-	for _, methodName := range methodNames {
-		fullName := "/" + agentprotocol.Agent_ServiceDesc.ServiceName + "/" + methodName
+	for _, fullName := range servedMethods() {
 		allowedKinds, listed := wantKinds[fullName]
 		if !listed {
 			test.Errorf("%s isn't in this test: decide which kinds of connection may call it", fullName)
@@ -259,6 +254,7 @@ func TestTimings(test *testing.T) {
 		"connect and handshake timeout": {connectTimeout, 10 * time.Second},
 		"enrollment call timeout":       {enrollmentCallTimeout, 10 * time.Second},
 		"renewal call timeout":          {renewalCallTimeout, 10 * time.Second},
+		"version handshake timeout":     {versionCallTimeout, 10 * time.Second},
 		"initial backoff":               {initialBackoff, time.Second},
 		"maximum backoff":               {maximumBackoff, 60 * time.Second},
 		"agent certificate lifetime":    {agentCertificateLifetime, 30 * 24 * time.Hour},
@@ -271,8 +267,12 @@ func TestTimings(test *testing.T) {
 			test.Errorf("%s = %v, want %v", name, duration[0], duration[1])
 		}
 	}
-	if dialerTimeout := newTestHub(test).dialer.renewalCallTimeout; dialerTimeout != renewalCallTimeout {
-		test.Errorf("the dialer's renewal call timeout is %v, want %v", dialerTimeout, renewalCallTimeout)
+	dialer := newTestHub(test).dialer
+	if dialer.renewalCallTimeout != renewalCallTimeout {
+		test.Errorf("the dialer's renewal call timeout is %v, want %v", dialer.renewalCallTimeout, renewalCallTimeout)
+	}
+	if dialer.versionCallTimeout != versionCallTimeout {
+		test.Errorf("the dialer's version handshake timeout is %v, want %v", dialer.versionCallTimeout, versionCallTimeout)
 	}
 	if maximumMissedHeartbeats != 3 {
 		test.Errorf("a machine is down after %d missed heartbeats, want 3", maximumMissedHeartbeats)

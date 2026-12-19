@@ -610,7 +610,9 @@ components:
         or dropped after 3 heartbeats in a row went unanswered; the hub
         keeps redialing. certificateRejected: the agent presented a certificate that isn't
         the machine's current one. certificateExpired: connected only to
-        renew.
+        renew. incompatible: the agent speaks a version of the agent
+        protocol that this hub doesn't, so the hub asks nothing more of it;
+        the agent needs a reinstall, and the hub keeps redialing.
       type: string
       enum:
         - awaitingEnrollment
@@ -620,6 +622,7 @@ components:
         - up
         - certificateRejected
         - certificateExpired
+        - incompatible
     AgentReport:
       description: >-
         What the machine's agent reported about itself when it last

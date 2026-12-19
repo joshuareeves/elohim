@@ -1,0 +1,10 @@
+# The protocols' module. task proto-breaking fails on a change here that an
+# agent or a hub already built wouldn't understand, compared with main.
+#
+# A package is frozen from the commit on main that adds it. An exception is an
+# entry under "breaking" ("ignore" or "ignore_only"), with a comment that says
+# why no released build can be hurt by it.
+version: v2
+breaking:
+  use:
+    - FILE # the strictest category; it also refuses a removed RPC

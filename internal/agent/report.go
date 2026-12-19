@@ -7,6 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"elohim/internal/shared/agenthandshake"
 	"elohim/internal/shared/agentprotocol"
 	"elohim/internal/shared/version"
 )
@@ -96,6 +97,17 @@ func joinWords(words ...string) string {
 		}
 	}
 	return strings.Join(presentWords, " ")
+}
+
+// GetProtocolVersion answers the version handshake, in every state of the
+// agent: the major version of the protocol this build speaks, and the
+// build's version as the connection report has it.
+func (server *Server) GetProtocolVersion(
+	context.Context, *agenthandshake.GetProtocolVersionRequest,
+) (*agenthandshake.GetProtocolVersionResponse, error) {
+	return &agenthandshake.GetProtocolVersionResponse{
+		ProtocolMajor: version.AgentProtocolMajor, AgentVersion: server.report.GetAgentVersion(),
+	}, nil
 }
 
 // GetConnectionReport returns the agent's report of itself and its

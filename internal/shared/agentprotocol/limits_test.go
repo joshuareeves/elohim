@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/types/known/emptypb"
 
+	"elohim/internal/shared/agenthandshake"
 	"elohim/internal/shared/agentprotocol"
 )
 
@@ -221,7 +222,8 @@ func TestAgentDoesNotSendOversizedResponse(test *testing.T) {
 	}
 }
 
-// AC-3, and AC-1 of m1/metrics-collection: every RPC of the service has a
+// AC-3, AC-1 of m1/metrics-collection, and AC-1 of m1/agent-update for the
+// version handshake: every RPC an agent serves has a
 // limit on the hub. Each one, called through the hub's connection, reaches
 // the agent (which answers Unimplemented) instead of being refused for having
 // no limit.
@@ -237,6 +239,13 @@ func TestEveryAgentRPCHasAHubLimit(test *testing.T) {
 		}
 		if status.Code(callError) != want {
 			test.Errorf("%s: call error = %v, want code %v", fullMethodName, callError, want)
+		}
+	}
+	for _, method := range agenthandshake.VersionHandshake_ServiceDesc.Methods {
+		fullMethodName := fmt.Sprintf("/%s/%s", agenthandshake.VersionHandshake_ServiceDesc.ServiceName, method.MethodName)
+		callError := connection.Invoke(context.Background(), fullMethodName, &emptypb.Empty{}, &emptypb.Empty{})
+		if status.Code(callError) != codes.Unimplemented {
+			test.Errorf("%s: call error = %v, want code Unimplemented", fullMethodName, callError)
 		}
 	}
 	// The stub serves the one streaming RPC, and answers with a batch.

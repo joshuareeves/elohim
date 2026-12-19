@@ -72,6 +72,10 @@ const (
 	// StateCertificateExpired is a machine whose agent presented, at the
 	// last attempt, its current certificate after it had expired.
 	StateCertificateExpired State = "certificateExpired"
+	// StateIncompatible is a machine whose agent, at the last attempt, spoke
+	// no version of the agent protocol that the hub speaks. It needs a
+	// reinstall.
+	StateIncompatible State = "incompatible"
 )
 
 // ConnectionStatus is what the dialer last saw when it dialed a machine. It
@@ -97,6 +101,10 @@ const (
 	// current certificate after it had expired: the hub connected only to
 	// renew it.
 	ConnectionCertificateExpired ConnectionStatus = "certificateExpired"
+	// ConnectionIncompatible means the agent's certificate was accepted, for
+	// whatever kind of connection, and the agent speaks no version of the
+	// agent protocol that the hub speaks: the hub closed the connection.
+	ConnectionIncompatible ConnectionStatus = "incompatible"
 )
 
 // Dialer is what the registry needs from the hub's dialer of agents
@@ -477,9 +485,10 @@ type facts struct {
 //
 // An enrolled machine's token doesn't count: used, expired or rejected, the
 // machine keeps its certificate and is down unless the dialer saw its agent
-// present a certificate it refused, or holds a connection on which the agent
-// answers heartbeats, which makes it up. A live connection with no answered
-// heartbeat is still down.
+// present a certificate it refused or speak a protocol version the hub
+// doesn't, or holds a connection on which the agent answers heartbeats,
+// which makes it up. A live connection with no answered heartbeat is still
+// down.
 func stateOf(stored facts, now time.Time) State {
 	if stored.certificatePresented {
 		switch stored.connection {
@@ -487,6 +496,8 @@ func stateOf(stored facts, now time.Time) State {
 			return StateCertificateRejected
 		case ConnectionCertificateExpired:
 			return StateCertificateExpired
+		case ConnectionIncompatible:
+			return StateIncompatible
 		case ConnectionUp:
 			return StateUp
 		case ConnectionNone, ConnectionEstablished:
@@ -501,10 +512,14 @@ func stateOf(stored facts, now time.Time) State {
 	if !stored.hasCertificate && !now.Before(stored.tokenExpiresAt) {
 		return StateTokenExpired
 	}
-	// Only a machine being dialed can have a certificate refused; the
-	// dialer forgets what it saw of one it has stopped dialing.
+	// Only a machine being dialed can have a certificate refused or an
+	// incompatible agent; the dialer forgets what it saw of one it has
+	// stopped dialing.
 	if stored.connection == ConnectionCertificateRejected {
 		return StateCertificateRejected
+	}
+	if stored.connection == ConnectionIncompatible {
+		return StateIncompatible
 	}
 	return StateAwaitingEnrollment
 }

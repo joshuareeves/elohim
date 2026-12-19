@@ -6,6 +6,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"elohim/internal/shared/agenthandshake"
 )
 
 // MaximumMessageBytes is the largest encoded message accepted in any RPC,
@@ -58,6 +60,8 @@ const (
 // RPC (by full method name). An RPC missing here can't be called through
 // HubDialOptions, so adding an RPC forces a decision about its limit.
 var hubReceiveLimitBytes = map[string]int{
+	agenthandshake.VersionHandshake_GetProtocolVersion_FullMethodName: MaximumMessageBytes,
+
 	Agent_BeginEnrollment_FullMethodName:     MaximumMessageBytes,
 	Agent_CompleteEnrollment_FullMethodName:  MaximumMessageBytes,
 	Agent_BeginRenewal_FullMethodName:        MaximumMessageBytes,

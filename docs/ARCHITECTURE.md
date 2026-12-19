@@ -932,6 +932,7 @@ One per feature in `docs/specs/`, with **numbered, testable acceptance criteria*
 - **A single check script** (`task check`) is the one definition of green. It runs:
   - Go build for every target, unit tests **with the race detector** (`go test -race`), integration tests in containers, Pester tests of the Windows installer with stand-ins for Windows' commands, frontend type-check, tests and build;
   - `golangci-lint` with the linter set in [standards/quality.md](standards/quality.md) (incl. `gosec`, `depguard`), ESLint (strict `typescript-eslint`), Semgrep CE, `shellcheck` on the Linux installer, PSScriptAnalyzer on the Windows installer;
+  - `buf breaking` on `api/proto` against the local branch `main`, so no change breaks a protocol that released hubs and agents speak;
   - `govulncheck`, OSV-Scanner, Trivy (fs);
   - Gitleaks.
 - **Pre-push:** a git hook runs the check script. Agents push only when it's green.

@@ -729,8 +729,8 @@ func TestRenewalSurvivesInterruptionAtEachStep(test *testing.T) {
 }
 
 // AC-20, AC-21: with an expired current certificate the hub connects only
-// to renew. Counted on the agent's side, the renewal pair is all it calls
-// on that connection: no report, no heartbeat. The machine shows
+// to renew. Counted on the agent's side, the version handshake and the
+// renewal pair are all it calls on that connection: no report, no heartbeat. The machine shows
 // certificate expired, is never up, and its last seen isn't touched, until
 // the agent reconnects with the new certificate. The audit entry's reason
 // is "renewalAfterExpiry".
@@ -760,8 +760,8 @@ func TestExpiredCurrentCertificateConnectsOnlyToRenew(test *testing.T) {
 	if !hub.loggedFor(enrolled.machineID, "connected to the agent only to renew: its certificate has expired") {
 		test.Error("the renewal-only connection wasn't logged as one")
 	}
-	if calls := renewer.fake.totalCalls(); calls != 1 {
-		test.Errorf("%d RPCs reached the agent on the renewal-only connection, want BeginRenewal only", calls)
+	if calls := renewer.fake.totalCalls(); calls != 2 || renewer.fake.callCount(versionMethod) != 1 {
+		test.Errorf("%d RPCs reached the agent on the renewal-only connection, want the version handshake and BeginRenewal only", calls)
 	}
 	if lastSeen := hub.lastSeen(test, enrolled.machineID); lastSeen == nil || !lastSeen.Equal(*lastSeenBefore) {
 		test.Errorf("last seen is %v on the renewal-only connection, want %v still", lastSeen, lastSeenBefore)
@@ -778,10 +778,11 @@ func TestExpiredCurrentCertificateConnectsOnlyToRenew(test *testing.T) {
 		return bytes.Equal(row.certificate, renewer.certificate()) && !bytes.Equal(row.certificate, oldRow.certificate) &&
 			hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp
 	})
-	// When the certificate arrived, the renewal pair was all the agent had
-	// been asked: everything else came on the next connection.
-	if calls := renewer.completeCalls(); len(calls) != 1 || calls[0] != 2 {
-		test.Errorf("RPCs that had reached the agent at each CompleteRenewal: %v, want one renewal, of 2 calls", calls)
+	// When the certificate arrived, the version handshake and the renewal
+	// pair were all the agent had been asked: everything else came on the
+	// next connection.
+	if calls := renewer.completeCalls(); len(calls) != 1 || calls[0] != 3 {
+		test.Errorf("RPCs that had reached the agent at each CompleteRenewal: %v, want one renewal, of 3 calls", calls)
 	}
 	// The log line comes after the connection is up: wait for it. At least
 	// one more, not exactly one: a second line then fails the check below
@@ -1036,8 +1037,8 @@ func TestNeverPresentedCurrentCertificateReachedAfterExpiryIsRenewalOnly(test *t
 	if state := hub.state(test, enrolled.machineID); state != machines.StateCertificateExpired {
 		test.Errorf("state = %s, want certificateExpired", state)
 	}
-	if calls := fake.totalCalls(); calls != fake.callCount(agentprotocol.Agent_BeginRenewal_FullMethodName) {
-		test.Errorf("%d RPCs reached the agent, want BeginRenewal only", calls)
+	if calls := fake.callsBesides(versionMethod, agentprotocol.Agent_BeginRenewal_FullMethodName); calls != 0 {
+		test.Errorf("%d other RPCs reached the agent, want the version handshake and BeginRenewal only", calls)
 	}
 	if failures := hub.auditRecords(test, "machine.enrollment_failed"); len(failures) != 0 {
 		test.Errorf("enrollment failures %+v, want none", failures)

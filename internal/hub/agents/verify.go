@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"elohim/internal/shared/agenthandshake"
 	"elohim/internal/shared/agentprotocol"
 )
 
@@ -33,28 +34,34 @@ const (
 	kindUnverified connectionKind = iota
 	// kindEnrollment is a connection to an agent that presented a
 	// certificate from outside the agent CA while its machine expects an
-	// enrollment, or may have had one interrupted. Only the enrollment pair
-	// may be called.
+	// enrollment, or may have had one interrupted. Only the version handshake
+	// and the enrollment pair may be called.
 	kindEnrollment
 	// kindNormal is a connection to an agent that presented, within its
 	// validity, its machine's current certificate or the one a renewal issued
 	// to replace it. Everything but the enrollment pair may be called.
 	kindNormal
 	// kindRenewalOnly is a connection to an agent that presented such a
-	// certificate after it expired. Only the renewal pair may be called: an
-	// expired certificate allows nothing else.
+	// certificate after it expired. Only the version handshake and the
+	// renewal pair may be called: an expired certificate allows nothing else.
 	kindRenewalOnly
 )
 
 // allowedMethods lists, by full method name, the RPCs the hub may call on a
 // connection of each kind. A kind or a method that isn't listed is refused:
-// adding an RPC or a kind means listing it here.
+// adding an RPC or a kind means listing it here. The version handshake is
+// the first call on every kind: it decides whether the others may be made
+// at all (agreeOnProtocol).
 var allowedMethods = map[connectionKind]map[string]struct{}{
 	kindEnrollment: {
+		agenthandshake.VersionHandshake_GetProtocolVersion_FullMethodName: {},
+
 		agentprotocol.Agent_BeginEnrollment_FullMethodName:    {},
 		agentprotocol.Agent_CompleteEnrollment_FullMethodName: {},
 	},
 	kindNormal: {
+		agenthandshake.VersionHandshake_GetProtocolVersion_FullMethodName: {},
+
 		agentprotocol.Agent_BeginRenewal_FullMethodName:        {},
 		agentprotocol.Agent_CompleteRenewal_FullMethodName:     {},
 		agentprotocol.Agent_GetConnectionReport_FullMethodName: {},
@@ -62,6 +69,8 @@ var allowedMethods = map[connectionKind]map[string]struct{}{
 		agentprotocol.Agent_StreamMetrics_FullMethodName:       {},
 	},
 	kindRenewalOnly: {
+		agenthandshake.VersionHandshake_GetProtocolVersion_FullMethodName: {},
+
 		agentprotocol.Agent_BeginRenewal_FullMethodName:    {},
 		agentprotocol.Agent_CompleteRenewal_FullMethodName: {},
 	},

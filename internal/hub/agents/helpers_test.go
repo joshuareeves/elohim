@@ -37,6 +37,7 @@ import (
 	"elohim/internal/hub/hubkeys"
 	"elohim/internal/hub/machines"
 	"elohim/internal/hub/vault"
+	"elohim/internal/shared/agenthandshake"
 	"elohim/internal/shared/agentprotocol"
 )
 
@@ -778,13 +779,20 @@ func (hub *testHub) firstPresentedAt(test *testing.T, machineID string) sql.Null
 }
 
 // fakeAgent is an agent that does what the test tells it to: it presents
-// any certificate and answers BeginEnrollment, the renewal pair,
+// any certificate and answers the version handshake, BeginEnrollment, the renewal pair,
 // GetConnectionReport, Heartbeat and StreamMetrics with anything. It accepts
 // every peer, and records what the hub did.
 type fakeAgent struct {
+	agenthandshake.UnimplementedVersionHandshakeServer
 	agentprotocol.UnimplementedAgentServer
 	// presented is the certificate for the next handshake.
 	presented *tls.Certificate
+	// withoutVersionHandshake serves the agent without the version
+	// handshake's service, as one built before there was one.
+	withoutVersionHandshake bool
+	// protocolVersion answers the version handshake; nil answers that the
+	// agent speaks the hub's protocol.
+	protocolVersion func(ctx context.Context) (*agenthandshake.GetProtocolVersionResponse, error)
 	// begin answers BeginEnrollment; nil answers Unimplemented.
 	begin func() (*agentprotocol.BeginEnrollmentResponse, error)
 	// completeError fails CompleteEnrollment when it isn't nil.
@@ -821,6 +829,15 @@ type fakeAgent struct {
 	calls map[string]int
 	// delivered are the certificates CompleteEnrollment received.
 	delivered [][]byte
+}
+
+func (fakeAgent *fakeAgent) GetProtocolVersion(
+	ctx context.Context, _ *agenthandshake.GetProtocolVersionRequest,
+) (*agenthandshake.GetProtocolVersionResponse, error) {
+	if fakeAgent.protocolVersion == nil {
+		return &agenthandshake.GetProtocolVersionResponse{ProtocolMajor: 1, AgentVersion: "v0.3.0"}, nil
+	}
+	return fakeAgent.protocolVersion(ctx)
 }
 
 func (fakeAgent *fakeAgent) BeginEnrollment(
@@ -922,6 +939,24 @@ func (fakeAgent *fakeAgent) totalCalls() int {
 	return total
 }
 
+// callsBesides returns how many RPCs reached the agent that are none of
+// methods.
+func (fakeAgent *fakeAgent) callsBesides(methods ...string) int {
+	fakeAgent.mutex.Lock()
+	defer fakeAgent.mutex.Unlock()
+	expected := make(map[string]struct{}, len(methods))
+	for _, method := range methods {
+		expected[method] = struct{}{}
+	}
+	others := 0
+	for method, count := range fakeAgent.calls {
+		if _, isExpected := expected[method]; !isExpected {
+			others += count
+		}
+	}
+	return others
+}
+
 func (fakeAgent *fakeAgent) deliveredCertificates() [][]byte {
 	fakeAgent.mutex.Lock()
 	defer fakeAgent.mutex.Unlock()
@@ -965,6 +1000,9 @@ func serveFakeAgent(test *testing.T, fake *fakeAgent, listener net.Listener) (st
 	}
 	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(tlsConfig)),
 		grpc.ChainUnaryInterceptor(countCalls), grpc.ChainStreamInterceptor(countStreams))
+	if !fake.withoutVersionHandshake {
+		agenthandshake.RegisterVersionHandshakeServer(server, fake)
+	}
 	agentprotocol.RegisterAgentServer(server, fake)
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()

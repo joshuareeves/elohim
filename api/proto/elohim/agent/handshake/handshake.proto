@@ -1,0 +1,40 @@
+// The version handshake between the hub and an agent (ARCHITECTURE.md §7,
+// spec m1/agent-update). It tells the hub which major version of the agent
+// protocol (elohim.agent.v1 and its successors) the agent speaks, so it has
+// to mean the same to every hub and every agent ever built.
+//
+// This package has no version and never gets one. It is never changed
+// incompatibly: fields may be added, and nothing here may be removed,
+// renamed, renumbered or given another meaning.
+//
+// Everything an agent returns is untrusted input to the hub, whatever the
+// field comments ask of the agent: the hub validates every field.
+syntax = "proto3";
+
+package elohim.agent.handshake;
+
+option go_package = "elohim/internal/shared/agenthandshake";
+
+// VersionHandshake is served by every agent, beside the Agent service of the
+// protocol version it speaks.
+service VersionHandshake {
+  // GetProtocolVersion says which protocol the agent speaks. The hub calls it
+  // first on every connection, whatever the agent presented in the TLS
+  // handshake: enrollment pending, its current certificate, or an expired
+  // one. The hub calls nothing else on a connection to an agent that doesn't
+  // serve it or that speaks a major version the hub doesn't.
+  rpc GetProtocolVersion(GetProtocolVersionRequest) returns (GetProtocolVersionResponse);
+}
+
+message GetProtocolVersionRequest {}
+
+message GetProtocolVersionResponse {
+  // The major version of the agent protocol the agent speaks: 1 for
+  // elohim.agent.v1. Never 0.
+  uint32 protocol_major = 1;
+
+  // The agent build's version, e.g. "v0.3.0", in the form and within the
+  // limits of agent_version in the connection report of elohim.agent.v1. For
+  // people only: the hub never decides anything by it.
+  string agent_version = 2;
+}

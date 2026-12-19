@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"net/netip"
 	"net/url"
 	"strings"
@@ -17,6 +18,7 @@ import (
 
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/machines"
+	"elohim/internal/shared/agenthandshake"
 	"elohim/internal/shared/agentprotocol"
 )
 
@@ -430,20 +432,25 @@ func (hub *testHub) connectTo(test *testing.T, machineID string) (agentprotocol.
 	return agentprotocol.NewAgentClient(connection), connection
 }
 
-// AC-12, AC-14, AC-20 (settled: RPC allowlists), and AC-1 of
-// m1/metrics-collection for StreamMetrics: the connections the dialer
+// AC-12, AC-14, AC-20 (settled: RPC allowlists), AC-1 of
+// m1/metrics-collection for StreamMetrics, and AC-1 of m1/agent-update for
+// the version handshake: the connections the dialer
 // makes refuse, before anything is sent, every RPC their kind doesn't allow.
-// On an enrollment connection only the enrollment pair can be called; on a
+// The version handshake can be called on every kind. Beside it, on an
+// enrollment connection only the enrollment pair can be called; on a
 // normal one, everything but that pair; on a renewal-only one, to an agent
 // that presented the machine's current certificate after its expiry, only
 // the renewal pair.
 func TestDialerConnectionsAllowOnlyTheirKindsCalls(test *testing.T) {
 	// The dialer isn't running: the test makes its connections itself.
 	hub := newTestHub(test)
-	callAll := func(client agentprotocol.AgentClient) map[string]error {
+	callAll := func(connection *grpc.ClientConn) map[string]error {
+		client := agentprotocol.NewAgentClient(connection)
 		timeoutContext, cancel := context.WithTimeout(context.Background(), testTimeout)
 		defer cancel()
 		callErrors := map[string]error{}
+		_, callErrors[versionMethod] = agenthandshake.NewVersionHandshakeClient(connection).
+			GetProtocolVersion(timeoutContext, &agenthandshake.GetProtocolVersionRequest{})
 		_, callErrors[agentprotocol.Agent_BeginEnrollment_FullMethodName] = client.BeginEnrollment(timeoutContext, &agentprotocol.BeginEnrollmentRequest{})
 		_, callErrors[agentprotocol.Agent_CompleteEnrollment_FullMethodName] = client.CompleteEnrollment(timeoutContext, &agentprotocol.CompleteEnrollmentRequest{})
 		_, callErrors[agentprotocol.Agent_BeginRenewal_FullMethodName] = client.BeginRenewal(timeoutContext, &agentprotocol.BeginRenewalRequest{})
@@ -458,21 +465,24 @@ func TestDialerConnectionsAllowOnlyTheirKindsCalls(test *testing.T) {
 		callErrors[agentprotocol.Agent_StreamMetrics_FullMethodName] = streamError
 		return callErrors
 	}
-	enrollmentPair := map[string]struct{}{
+	enrollmentCalls := map[string]struct{}{
+		versionMethod: {},
 		agentprotocol.Agent_BeginEnrollment_FullMethodName: {}, agentprotocol.Agent_CompleteEnrollment_FullMethodName: {},
 	}
-	renewalPair := map[string]struct{}{
+	renewalOnlyCalls := map[string]struct{}{
+		versionMethod: {},
 		agentprotocol.Agent_BeginRenewal_FullMethodName: {}, agentprotocol.Agent_CompleteRenewal_FullMethodName: {},
 	}
 	normalCalls := map[string]struct{}{
+		versionMethod: {},
 		agentprotocol.Agent_BeginRenewal_FullMethodName: {}, agentprotocol.Agent_CompleteRenewal_FullMethodName: {},
 		agentprotocol.Agent_GetConnectionReport_FullMethodName: {}, agentprotocol.Agent_Heartbeat_FullMethodName: {},
 		agentprotocol.Agent_StreamMetrics_FullMethodName: {},
 	}
 	check := func(test *testing.T, fake *fakeAgent, callErrors map[string]error, allowedCalls map[string]struct{}) {
 		test.Helper()
-		if methodCount := len(agentprotocol.Agent_ServiceDesc.Methods) + len(agentprotocol.Agent_ServiceDesc.Streams); len(callErrors) != methodCount {
-			test.Fatalf("%d RPCs called, but the service has %d: add the new one to this test", len(callErrors), methodCount)
+		if methodCount := len(servedMethods()); len(callErrors) != methodCount {
+			test.Fatalf("%d RPCs called, but the services have %d: add the new one to this test", len(callErrors), methodCount)
 		}
 		for method, callError := range callErrors {
 			_, wantAllowed := allowedCalls[method]
@@ -492,8 +502,8 @@ func TestDialerConnectionsAllowOnlyTheirKindsCalls(test *testing.T) {
 		issued := hub.register(test, "127.0.0.1", port)
 		fake, _ := pendingFake(test, tokenBytes(test, issued.Token))
 		serveFakeAgent(test, fake, listener)
-		client, _ := hub.connectTo(test, issued.MachineID)
-		check(test, fake, callAll(client), enrollmentPair)
+		_, connection := hub.connectTo(test, issued.MachineID)
+		check(test, fake, callAll(connection), enrollmentCalls)
 	})
 
 	test.Run("normal", func(test *testing.T) {
@@ -506,8 +516,8 @@ func TestDialerConnectionsAllowOnlyTheirKindsCalls(test *testing.T) {
 			VALUES (?, 'current', ?, '', '', 0, 0, ?)`, issued.MachineID, current.Certificate[0], hub.agentCA.ID)
 		fake := &fakeAgent{presented: current}
 		serveFakeAgent(test, fake, listener)
-		client, _ := hub.connectTo(test, issued.MachineID)
-		check(test, fake, callAll(client), normalCalls)
+		_, connection := hub.connectTo(test, issued.MachineID)
+		check(test, fake, callAll(connection), normalCalls)
 	})
 
 	test.Run("renewal only", func(test *testing.T) {
@@ -520,8 +530,8 @@ func TestDialerConnectionsAllowOnlyTheirKindsCalls(test *testing.T) {
 		hub.clock.advance(agentCertificateLifetime + time.Second)
 		fake := &fakeAgent{presented: expiredCertificate}
 		serveFakeAgent(test, fake, listener)
-		client, _ := hub.connectTo(test, issued.MachineID)
-		check(test, fake, callAll(client), renewalPair)
+		_, connection := hub.connectTo(test, issued.MachineID)
+		check(test, fake, callAll(connection), renewalOnlyCalls)
 	})
 
 	// A method name that only resembles an allowed one is refused too, and a
@@ -553,6 +563,7 @@ func TestDialerConnectionsAllowOnlyTheirKindsCalls(test *testing.T) {
 // lookalikeMethods returns names that resemble method, a full method name,
 // without being it.
 func lookalikeMethods(method string) []string {
+	lastSlash := strings.LastIndex(method, "/")
 	return []string{
 		strings.TrimPrefix(method, "/"),
 		method + "/",
@@ -560,7 +571,7 @@ func lookalikeMethods(method string) []string {
 		"/" + method,
 		strings.ToLower(method),
 		method[:len(method)-1],
-		strings.Replace(method, "Agent/", "Agent//", 1),
+		fmt.Sprintf("%s/%s", method[:lastSlash], method[lastSlash:]),
 		"/other.Service" + method,
 		url.PathEscape(method),
 		"",

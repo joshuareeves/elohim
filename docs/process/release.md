@@ -4,6 +4,8 @@ How a release is built, signed and published. The design and its reasons are in 
 
 > **Status:** the CI release workflow and the real signing key don't exist yet (pre-production infrastructure). Until the key is added to `trusted-keys.json`, builds trust no key and no release verifies. The steps below are what the workflow will run, and they work by hand against a test registry.
 
+> **For the workflow:** it runs `task check` first, which compares `api/proto` with the local branch `main` and fails without one. A checkout of a tag doesn't have it, so the workflow has to fetch it: `git fetch origin main:main`.
+
 ## What a release is
 
 One tag `vX.Y.Z` on `main` gives one release, with every part at that version:

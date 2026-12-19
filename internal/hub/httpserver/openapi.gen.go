@@ -45,6 +45,7 @@ const (
 	CertificateExpired  MachineState = "certificateExpired"
 	CertificateRejected MachineState = "certificateRejected"
 	Down                MachineState = "down"
+	Incompatible        MachineState = "incompatible"
 	TokenExpired        MachineState = "tokenExpired"
 	TokenRejected       MachineState = "tokenRejected"
 	Up                  MachineState = "up"
@@ -60,6 +61,8 @@ func (e MachineState) Valid() bool {
 	case CertificateRejected:
 		return true
 	case Down:
+		return true
+	case Incompatible:
 		return true
 	case TokenExpired:
 		return true
@@ -393,7 +396,7 @@ type Machine struct {
 	// RejectedBatches The batches of metric samples the hub has rejected since it started, by reason, ordered by it. Only reasons that happened are listed.
 	RejectedBatches []RejectedBatchCount `json:"rejectedBatches"`
 
-	// State The state of the hub's connection to the machine's agent. awaitingEnrollment: registered, with a token that can still be used. tokenExpired: never enrolled, and its token ran out. tokenRejected: an enrollment attempt failed; a new token is needed. up: enrolled, and its agent answers the hub's heartbeats, sent every 15 seconds on the connection the hub holds. down: enrolled, and either not connected, connected with no heartbeat answered yet, or dropped after 3 heartbeats in a row went unanswered; the hub keeps redialing. certificateRejected: the agent presented a certificate that isn't the machine's current one. certificateExpired: connected only to renew.
+	// State The state of the hub's connection to the machine's agent. awaitingEnrollment: registered, with a token that can still be used. tokenExpired: never enrolled, and its token ran out. tokenRejected: an enrollment attempt failed; a new token is needed. up: enrolled, and its agent answers the hub's heartbeats, sent every 15 seconds on the connection the hub holds. down: enrolled, and either not connected, connected with no heartbeat answered yet, or dropped after 3 heartbeats in a row went unanswered; the hub keeps redialing. certificateRejected: the agent presented a certificate that isn't the machine's current one. certificateExpired: connected only to renew. incompatible: the agent speaks a version of the agent protocol that this hub doesn't, so the hub asks nothing more of it; the agent needs a reinstall, and the hub keeps redialing.
 	State MachineState `json:"state"`
 
 	// TokenExpiresAt When the machine's newest token expires or expired, in Unix milliseconds.
@@ -408,7 +411,7 @@ type MachineList struct {
 // MachineRegistration defines model for MachineRegistration.
 type MachineRegistration = json.RawMessage
 
-// MachineState The state of the hub's connection to the machine's agent. awaitingEnrollment: registered, with a token that can still be used. tokenExpired: never enrolled, and its token ran out. tokenRejected: an enrollment attempt failed; a new token is needed. up: enrolled, and its agent answers the hub's heartbeats, sent every 15 seconds on the connection the hub holds. down: enrolled, and either not connected, connected with no heartbeat answered yet, or dropped after 3 heartbeats in a row went unanswered; the hub keeps redialing. certificateRejected: the agent presented a certificate that isn't the machine's current one. certificateExpired: connected only to renew.
+// MachineState The state of the hub's connection to the machine's agent. awaitingEnrollment: registered, with a token that can still be used. tokenExpired: never enrolled, and its token ran out. tokenRejected: an enrollment attempt failed; a new token is needed. up: enrolled, and its agent answers the hub's heartbeats, sent every 15 seconds on the connection the hub holds. down: enrolled, and either not connected, connected with no heartbeat answered yet, or dropped after 3 heartbeats in a row went unanswered; the hub keeps redialing. certificateRejected: the agent presented a certificate that isn't the machine's current one. certificateExpired: connected only to renew. incompatible: the agent speaks a version of the agent protocol that this hub doesn't, so the hub asks nothing more of it; the agent needs a reinstall, and the hub keeps redialing.
 type MachineState string
 
 // MetricDropReason Why a single metric sample was dropped. tooOld: more than 24 hours older than the hub's clock, as some are after a long outage. tooFarAhead: more than 60 seconds ahead of it. overSeriesLimit: of a new series on a machine that already has 500. repeated: stored before, which is normal after a reconnect or a certificate renewal. tooFrequent: a second one of its series in the same second.

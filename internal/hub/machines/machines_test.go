@@ -779,6 +779,20 @@ func TestStateOf(test *testing.T) {
 		"no certificate, live token, certificate rejected": {
 			facts{tokenExpiresAt: live, connection: ConnectionCertificateRejected}, StateCertificateRejected,
 		},
+		// m1/agent-update AC-1: an incompatible agent shows on any machine
+		// that is dialed, but an expired or rejected token is shown first.
+		"no certificate, live token, incompatible": {
+			facts{tokenExpiresAt: live, connection: ConnectionIncompatible}, StateIncompatible,
+		},
+		"no certificate, expired token, incompatible": {
+			facts{tokenExpiresAt: expired, connection: ConnectionIncompatible}, StateTokenExpired,
+		},
+		"no certificate, rejected token, incompatible": {
+			facts{tokenExpiresAt: live, tokenRejected: true, connection: ConnectionIncompatible}, StateTokenRejected,
+		},
+		"unseen certificate, expired token, incompatible": {
+			facts{hasCertificate: true, tokenExpiresAt: expired, connection: ConnectionIncompatible}, StateIncompatible,
+		},
 		// Ruled: a certificate no agent has presented doesn't make a machine
 		// enrolled. It is still dialed, so it awaits enrollment whatever its
 		// token's expiry, until its token is rejected.
@@ -810,6 +824,13 @@ func TestStateOf(test *testing.T) {
 		"enrolled, certificate expired": {
 			facts{hasCertificate: true, certificatePresented: true, tokenExpiresAt: expired, connection: ConnectionCertificateExpired},
 			StateCertificateExpired,
+		},
+		"enrolled, incompatible": {
+			facts{hasCertificate: true, certificatePresented: true, tokenExpiresAt: expired, connection: ConnectionIncompatible}, StateIncompatible,
+		},
+		"enrolled, incompatible, a rejection stored": {
+			facts{hasCertificate: true, certificatePresented: true, tokenExpiresAt: expired, tokenRejected: true, connection: ConnectionIncompatible},
+			StateIncompatible,
 		},
 	}
 	for name, stateCase := range cases {

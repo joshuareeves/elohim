@@ -10,6 +10,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"elohim/internal/shared/agenthandshake"
 	"elohim/internal/shared/agentprotocol"
 	"elohim/internal/shared/version"
 )
@@ -105,6 +106,30 @@ func TestEnrolledAgentServesItsReportAndHeartbeats(test *testing.T) {
 	}
 	if _, heartbeatError := client.Heartbeat(timeoutContext, &agentprotocol.HeartbeatRequest{}); heartbeatError != nil {
 		test.Errorf("heartbeat: %v, want an answer", heartbeatError)
+	}
+}
+
+// AC-1 of m1/agent-update: the agent answers the version handshake in every
+// state, pending and enrolled, with the major of the protocol it speaks and
+// the version in its connection report.
+func TestAgentAnswersTheVersionHandshakeInEveryState(test *testing.T) {
+	hub := newTestHub(test)
+	for name, state := range map[string]State{"pending": pendingState(test, hub.pin), "enrolled": enrolledState(test, hub.pin)} {
+		test.Run(name, func(test *testing.T) {
+			running := startServer(test, state, neverLimited(), discardLogger(), handshakeTimeout)
+			connection := connectToAgent(test, running.address, hubTLSConfig(test, hub.presented(), nil))
+			timeoutContext, cancel := context.WithTimeout(context.Background(), testTimeout)
+			defer cancel()
+			response, callError := agenthandshake.NewVersionHandshakeClient(connection).
+				GetProtocolVersion(timeoutContext, &agenthandshake.GetProtocolVersionRequest{})
+			if callError != nil {
+				test.Fatal(callError)
+			}
+			wantVersion := newReport(testMachineDetails()).GetAgentVersion()
+			if response.GetProtocolMajor() != 1 || response.GetAgentVersion() != wantVersion || wantVersion == "" {
+				test.Errorf("the agent speaks major %d and is version %q, want 1 and %q", response.GetProtocolMajor(), response.GetAgentVersion(), wantVersion)
+			}
+		})
 	}
 }
 

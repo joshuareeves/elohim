@@ -39,16 +39,19 @@ type machineAPI struct {
 	auditLog     *audit.Log
 	// metricCounts is what the dialer says it hasn't stored.
 	metricCounts map[string]machines.MetricCounts
+	// connections is what the dialer says it last saw.
+	connections map[string]machines.ConnectionStatus
 }
 
 // notDialing is a dialer that dials nothing: these tests are about the API
-// over the registry. It has the metric counts the test gives the API.
+// over the registry. It has the connections and metric counts the test gives
+// the API.
 type notDialing struct{ api *machineAPI }
 
 func (notDialing) Wake(string) {}
 
-func (notDialing) Connections() map[string]machines.ConnectionStatus {
-	return map[string]machines.ConnectionStatus{}
+func (dialing notDialing) Connections() map[string]machines.ConnectionStatus {
+	return dialing.api.connections
 }
 
 func (dialing notDialing) MetricCounts() map[string]machines.MetricCounts {
@@ -340,6 +343,17 @@ func TestRegisterMachineTwiceIsA409Problem(test *testing.T) {
 	}
 	// Another port on the same address is another agent.
 	api.register(test, `{"address": "nas.example.com", "port": 7476, "displayName": "NAS", "platform": "docker"}`)
+}
+
+// AC-1 of m1/agent-update: the API lists a machine whose agent speaks a
+// protocol version the hub doesn't as incompatible, a state of its contract.
+func TestIncompatibleMachineIsListedAsSuch(test *testing.T) {
+	api := newMachineAPI(test)
+	registered := api.register(test, `{"address": "nas.example.com", "displayName": "NAS", "platform": "docker"}`)
+	api.connections = map[string]machines.ConnectionStatus{registered.MachineID: machines.ConnectionIncompatible}
+	if _, listed := api.list(test); listed[0].State != "incompatible" || !MachineState(listed[0].State).Valid() {
+		test.Errorf("state %s, want incompatible, as openapi.yaml has it", listed[0].State)
+	}
 }
 
 // AC-5: POST /machines/{id}/token returns a new token in the registration's

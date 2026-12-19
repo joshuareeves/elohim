@@ -42,8 +42,10 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// Agent is the one service every agent serves. Which RPCs a connection may
-// use depends on what the agent presented in the TLS handshake:
+// Agent is the service every agent of this protocol version serves. The hub
+// calls it only after the version handshake (elohim.agent.handshake) has told
+// it that the agent speaks this version. Which RPCs a connection may use then
+// depends on what the agent presented in the TLS handshake:
 //
 //   - a self-signed certificate (enrollment pending): BeginEnrollment and
 //     CompleteEnrollment only;
@@ -170,8 +172,10 @@ type Agent_StreamMetricsClient = grpc.BidiStreamingClient[BatchAcknowledgement, 
 // All implementations must embed UnimplementedAgentServer
 // for forward compatibility.
 //
-// Agent is the one service every agent serves. Which RPCs a connection may
-// use depends on what the agent presented in the TLS handshake:
+// Agent is the service every agent of this protocol version serves. The hub
+// calls it only after the version handshake (elohim.agent.handshake) has told
+// it that the agent speaks this version. Which RPCs a connection may use then
+// depends on what the agent presented in the TLS handshake:
 //
 //   - a self-signed certificate (enrollment pending): BeginEnrollment and
 //     CompleteEnrollment only;

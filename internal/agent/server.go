@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	"elohim/internal/agent/collector"
+	"elohim/internal/shared/agenthandshake"
 	"elohim/internal/shared/agentprotocol"
 	"elohim/internal/shared/version"
 )
@@ -53,12 +54,14 @@ var (
 	errHubKeyNotPinned  = errors.New("the peer's key isn't the pinned hub key")
 )
 
-// Server is the agent's listener for the hub: a gRPC server for the Agent
-// service that completes a TLS handshake only with a peer holding the
-// pinned hub key. Make one with NewServer and call Serve once.
+// Server is the agent's listener for the hub: a gRPC server for the version
+// handshake and the Agent service that completes a TLS handshake only with a
+// peer holding the pinned hub key. Make one with NewServer and call Serve
+// once.
 type Server struct {
-	// Embedded because the generated service requires it. Every RPC of this
-	// protocol version has a handler.
+	// Embedded because the generated services require it. Every RPC of the
+	// version handshake and of this protocol version has a handler.
+	agenthandshake.UnimplementedVersionHandshakeServer
 	agentprotocol.UnimplementedAgentServer
 
 	grpcServer *grpc.Server
@@ -71,7 +74,7 @@ type Server struct {
 	// stateDirectory is where a delivered certificate is stored.
 	stateDirectory string
 	// report is what GetConnectionReport answers, composed once at start
-	// and never changed.
+	// and never changed. The version handshake answers with its version.
 	report *agentprotocol.ConnectionReport
 	// state is the agent's state now: what LoadState returned, until an
 	// enrollment or a renewal completes and replaces it. It is never nil.
@@ -104,10 +107,10 @@ type Server struct {
 // whatever its validity period: an expired certificate is still presented,
 // because the hub accepts it to renew.
 //
-// A pending agent serves only the enrollment RPCs. When the hub delivers
-// its certificate, the server stores it in stateDirectory and is an
-// enrolled agent from then on, without a restart. A renewal's new key and
-// certificate are stored there too.
+// A pending agent serves only the version handshake and the enrollment RPCs.
+// When the hub delivers its certificate, the server stores it in
+// stateDirectory and is an enrolled agent from then on, without a restart. A
+// renewal's new key and certificate are stored there too.
 //
 // details is what the agent reports about its machine for as long as it
 // runs: pass CollectMachineDetails' result outside tests. Its strings are
@@ -162,6 +165,7 @@ func newServer(
 		grpc.ChainStreamInterceptor(server.allowStream),
 	)
 	server.grpcServer = grpc.NewServer(append(serverOptions, additionalOptions...)...)
+	agenthandshake.RegisterVersionHandshakeServer(server.grpcServer, server)
 	agentprotocol.RegisterAgentServer(server.grpcServer, server)
 	return server, nil
 }

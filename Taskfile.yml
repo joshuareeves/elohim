@@ -27,6 +27,8 @@ tasks:
     cmds:
       - task: claude-md-budget
       - task: generate-check
+      - task: proto-breaking
+      - task: proto-breaking-test
       - task: web-build
       - task: go-format
       - task: go-lint
@@ -68,7 +70,7 @@ tasks:
   generate:
     desc: Regenerate the Go server and TypeScript types from api/openapi.yaml, TypeScript types from the JSON Schemas in api/, and the hub ↔ agent protocol's Go code from api/proto.
     deps: [web-install]
-    preconditions:
+    preconditions: &bufInstalled
       - sh: '[ "$(buf --version)" = "{{.BUF_VERSION}}" ]'
         msg: "buf {{.BUF_VERSION}} is required: go install github.com/bufbuild/buf/cmd/buf@v{{.BUF_VERSION}}"
     vars:
@@ -116,18 +118,100 @@ tasks:
         diff -u web/src/api/openapi.gen.ts "{{.SCRATCH}}/openapi.gen.ts" || stale=1
         diff -u web/src/api/screen.gen.ts "{{.SCRATCH}}/screen.gen.ts" || stale=1
         diff -u web/src/api/live.gen.ts "{{.SCRATCH}}/live.gen.ts" || stale=1
-        # Both ways: a stale or orphaned committed file, then a generated file that isn't committed.
-        for committed in internal/shared/agentprotocol/*.pb.go; do
+        # Every generated protocol file, both ways: a stale or orphaned
+        # committed file, then a generated file that isn't committed.
+        for committed in $(find . -name node_modules -prune -o -name '*.pb.go' -print); do
           diff -u "$committed" "{{.SCRATCH}}/proto/$committed" || stale=1
         done
-        for generated in "{{.SCRATCH}}"/proto/internal/shared/agentprotocol/*.pb.go; do
-          committed="internal/shared/agentprotocol/$(basename "$generated")"
-          [ -f "$committed" ] || { echo "$committed is missing"; stale=1; }
+        for generated in $(cd "{{.SCRATCH}}/proto" && find . -name '*.pb.go'); do
+          [ -f "$generated" ] || { echo "$generated is missing"; stale=1; }
         done
         if [ "$stale" -ne 0 ]; then
           echo "Generated code is stale against api/: run task generate and commit the result."
           exit 1
         fi
+
+  proto-breaking:
+    desc: Fail on a change in api/proto that breaks builds of main, such as a removed field or RPC.
+    # On main itself it compares main with itself: it counts on the branch,
+    # before the merge. api/proto/buf.yaml has the rules and any exception.
+    preconditions: *bufInstalled
+    vars:
+      # Named for the task: Task runs one command text once per invocation, so
+      # another task's plain mktemp -d would give its folder, removed by now.
+      SCRATCH: { sh: mktemp -d -t proto-breaking.XXXXXX }
+    cmds:
+      - defer: rm -rf "{{.SCRATCH}}"
+      - |
+        git rev-parse --verify --quiet 'refs/heads/main^{commit}' > /dev/null || {
+          echo "There is no local branch main to compare api/proto with. Fetch it: git fetch origin main:main"
+          exit 1
+        }
+      # git archive rather than buf's own git input, which doesn't find the
+      # repository from a git worktree.
+      - git archive --output "{{.SCRATCH}}/main.tar" refs/heads/main:api/proto
+      - mkdir "{{.SCRATCH}}/main" && tar -xf "{{.SCRATCH}}/main.tar" -C "{{.SCRATCH}}/main"
+      - |
+        buf breaking api/proto --against "{{.SCRATCH}}/main" || {
+          echo "api/proto breaks the protocol as it is on main. If main has moved on since this branch was cut, bring it in first."
+          exit 1
+        }
+
+  proto-breaking-test:
+    desc: Verify that proto-breaking fails on breaking edits and passes without one.
+    # It runs the task itself, in a git worktree of a repository made for this,
+    # and with GIT_DIR set, as git does for a hook in a worktree.
+    preconditions: *bufInstalled
+    vars:
+      SCRATCH: { sh: mktemp -d -t proto-breaking-test.XXXXXX }
+      HANDSHAKE_PROTO_PATH: api/proto/elohim/agent/handshake/handshake.proto
+      AGENT_PROTO_PATH: api/proto/elohim/agent/v1/agent.proto
+    cmds:
+      - defer: rm -rf "{{.SCRATCH}}"
+      - |
+        set -eu
+        # In a hook these name the real repository, which must not be touched.
+        unset $(git rev-parse --local-env-vars)
+        repository="{{.SCRATCH}}/repository"
+        branch="{{.SCRATCH}}/branch"
+        mkdir "$repository"
+        cp -r Taskfile.yml api "$repository"
+        cd "$repository"
+        git init --quiet --initial-branch main
+        git add .
+        git -c user.name=test -c user.email=test@example.com -c commit.gpgSign=false commit --quiet --no-verify --message main
+        git worktree add --quiet -b branch "$branch"
+        cd "$branch"
+
+        # expect <what> <result> <text>: the check must end with that result
+        # (0 is a pass) and say text; then the branch is as main again.
+        expect() {
+          result=0
+          output=$(GIT_DIR="$repository/.git/worktrees/branch" task --silent proto-breaking 2>&1) || result=1
+          if [ "$result" -ne "$2" ] || ! echo "$output" | grep --quiet --fixed-strings "$3"; then
+            echo "proto-breaking, with $1: result $result, want $2 and the text \"$3\". It said:"
+            echo "$output"
+            exit 1
+          fi
+          git checkout --quiet .
+        }
+
+        expect "nothing changed" 0 ""
+        sed -i 's/^message HeartbeatRequest {}/message HeartbeatRequest { string note = 1; }/' {{.AGENT_PROTO_PATH}}
+        grep --quiet 'string note = 1' {{.AGENT_PROTO_PATH}}
+        expect "a field added" 0 ""
+
+        sed -i '/agent_time_unix_milliseconds = 1;/d' {{.AGENT_PROTO_PATH}}
+        expect "a field removed" 1 'Previously present field "1" with name "agent_time_unix_milliseconds"'
+        sed -i '/rpc Heartbeat(/d' {{.AGENT_PROTO_PATH}}
+        expect "an RPC removed" 1 'Previously present RPC "Heartbeat"'
+        sed -i 's/uint32 protocol_major = 1;/string protocol_major = 1;/' {{.HANDSHAKE_PROTO_PATH}}
+        expect "the handshake changed" 1 'Field "1" with name "protocol_major"'
+        rm {{.HANDSHAKE_PROTO_PATH}}
+        expect "a protocol file deleted" 1 'Previously present file "elohim/agent/handshake/handshake.proto"'
+
+        git -C "$repository" branch --move main trunk
+        expect "no local branch main" 1 "There is no local branch main"
 
   web-build:
     desc: Build the UI into web/dist, which the hub embeds. Go code that imports elohim/web needs it.
