@@ -56,3 +56,14 @@ On a throwaway Windows first (Windows Sandbox). Note beforehand whether `C:\Prog
 - Not shown here: whether Microsoft Defender or Smart App Control leaves the binary alone (step 2), and steps 7 and 9 to 13.
 
 **2026-12-19, a Windows 11 PC in daily use, step 14 only:** with the three variables overridden in the session, both lookups gave Windows' own folders, in Windows PowerShell 5.1 (the one the installer runs in) and in PowerShell 7.6. An override under `HKCU\Environment` reaches a program only as such a variable, so that part needn't be tried separately.
+
+**2026-12-19, Windows Sandbox (Windows 11, build 26100), with the state in `C:\Program Files\Elohim\state` and the undo block:** steps 1, 3 to 6 and 8 to 18 as expected, except as noted below. The first install and one removal were pasted by hand; a script ran the other cases and checked each one.
+
+- The state folder got exactly `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)` with the owner `BA`, and ordinary users may only read and run what is in `C:\Program Files\Elohim`.
+- A killed agent ran again after 4 seconds. With its port in use, Windows tried again after 5 and then 60 seconds, and it ran once the port was free.
+- Windows accepts a stop for a service that `sc.exe delete` has marked while the agent runs, and the removal then finishes without a warning.
+- `.Target` names where a junction leads, also when that folder is gone.
+- With the Services window open, the service went at once. So nothing here has shown the message for a service that Windows keeps.
+- After the removal, old log entries stay, without a message text but with the text in their data, as the docs say.
+- After a restart the agent ran again with its enrollment, and after a removal and a restart nothing was back. **Not shown:** that the hub connects again after a restart, because the sandbox got a new address.
+- **Also not shown:** whether Microsoft Defender or Smart App Control leaves the binary alone (step 2), and that a third machine can't reach the port (step 7).
