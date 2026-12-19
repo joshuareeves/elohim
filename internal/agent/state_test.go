@@ -12,6 +12,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -100,6 +102,49 @@ func TestEnrollStoresANewKeyWithThePinAndToken(test *testing.T) {
 	}
 	if state.Enrolled() || state.HubPin != validPin || !bytes.Equal(state.Token, token) || !state.PrivateKey.Equal(storedKey) {
 		test.Errorf("loaded state = %v, want the pending enrollment that was stored", state)
+	}
+}
+
+// AC-15 of m1/install-bundles: on Windows a missing state folder isn't
+// created, whether the state is a new enrollment or a renewed certificate.
+// Both that and loading the state say to install the agent again. A folder
+// that is there is used as elsewhere.
+func TestStateFolderIsNotCreatedOnWindows(test *testing.T) {
+	stateDirectory := filepath.Join(test.TempDir(), "state")
+	token, _ := newToken(test)
+	const wantAdvice = "is missing: install the agent again"
+
+	_, linuxLoadError := loadState(stateDirectory, "linux")
+	if !errors.Is(linuxLoadError, ErrNoState) || strings.Contains(linuxLoadError.Error(), wantAdvice) {
+		test.Errorf("on Linux, loading the state gives %v, want ErrNoState with the advice to enroll", linuxLoadError)
+	}
+	_, thisSystemLoadError := loadState(stateDirectory, runtime.GOOS)
+	if _, loadError := LoadState(stateDirectory); fmt.Sprint(loadError) != fmt.Sprint(thisSystemLoadError) {
+		test.Errorf("LoadState gives %v, want this system's %v", loadError, thisSystemLoadError)
+	}
+	if _, loadError := loadState(stateDirectory, "windows"); !errors.Is(loadError, ErrNoState) || !strings.Contains(loadError.Error(), wantAdvice) {
+		test.Errorf("loading the state gives %v, want ErrNoState with %q", loadError, wantAdvice)
+	}
+	for _, state := range []State{pendingState(test, validPin), enrolledWith(test, token)} {
+		if saveError := saveState(stateDirectory, state, "windows"); saveError == nil || !strings.Contains(saveError.Error(), wantAdvice) {
+			test.Errorf("saving %v gives %v, want an error with %q", state, saveError, wantAdvice)
+		}
+		if _, inspectError := os.Stat(stateDirectory); !errors.Is(inspectError, os.ErrNotExist) {
+			test.Errorf("after saving %v, looking for the folder gives %v, want that it isn't there", state, inspectError)
+		}
+	}
+
+	if createError := os.Mkdir(stateDirectory, 0o700); createError != nil {
+		test.Fatal(createError)
+	}
+	if _, loadError := loadState(stateDirectory, "windows"); !errors.Is(loadError, ErrNoState) || strings.Contains(loadError.Error(), wantAdvice) {
+		test.Errorf("from an empty folder, loading the state gives %v, want ErrNoState with the advice to enroll", loadError)
+	}
+	if saveError := saveState(stateDirectory, pendingState(test, validPin), "windows"); saveError != nil {
+		test.Fatal(saveError)
+	}
+	if _, loadError := loadState(stateDirectory, "windows"); loadError != nil {
+		test.Error(loadError)
 	}
 }
 

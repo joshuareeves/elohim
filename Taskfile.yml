@@ -8,10 +8,10 @@ vars:
   # buf compiles api/proto (task generate). Install exactly this version:
   #   go install github.com/bufbuild/buf/cmd/buf@v<BUF_VERSION>
   BUF_VERSION: 1.76.0
-  # shellcheck checks the Linux installer (task shellcheck). Debian 13 has
+  # shellcheck checks the Linux scripts (task shellcheck). Debian 13 has
   # exactly this version as a package.
   SHELLCHECK_VERSION: 0.10.0
-  # PowerShell runs the Windows installer's checks (task powershell-installer):
+  # PowerShell runs the Windows scripts' checks (task powershell-scripts):
   # PSScriptAnalyzer and Pester, modules from the PowerShell Gallery.
   POWERSHELL_VERSION: 7.7.1
   SCRIPT_ANALYZER_VERSION: 1.25.0
@@ -32,7 +32,7 @@ tasks:
       - task: go-lint
       - task: go-lint-windows
       - task: shellcheck
-      - task: powershell-installer
+      - task: powershell-scripts
       - task: go-test
       - task: go-test-integration
       - task: go-build
@@ -156,20 +156,21 @@ tasks:
       - golangci-lint run ./...
 
   shellcheck:
-    desc: shellcheck on the Linux installer, as the hub generates it.
+    desc: shellcheck on the Linux installer, as the hub generates it, and on the removal.
     preconditions:
       - sh: '[ "$(shellcheck --version | sed -n "s/^version: //p")" = "{{.SHELLCHECK_VERSION}}" ]'
         msg: "shellcheck {{.SHELLCHECK_VERSION}} is required: https://github.com/koalaman/shellcheck/releases/tag/v{{.SHELLCHECK_VERSION}}"
     vars:
-      INSTALLER: internal/hub/bundles/install.expected.sh
+      SCRIPTS: internal/hub/bundles/install.expected.sh internal/hub/bundles/remove.sh
     cmds:
-      - shellcheck --shell=sh {{.INSTALLER}}
+      - shellcheck --shell=sh {{.SCRIPTS}}
       # What is pasted is one heredoc, which shellcheck doesn't look into: the
       # script is what's between its first and last line.
-      - sed '1d;$d' {{.INSTALLER}} | shellcheck --shell=sh -
+      - for: { var: SCRIPTS, split: " " }
+        cmd: sed '1d;$d' {{.ITEM}} | shellcheck --shell=sh -
 
-  powershell-installer:
-    desc: PSScriptAnalyzer and Pester on the Windows installer, as the hub generates it.
+  powershell-scripts:
+    desc: PSScriptAnalyzer and Pester on the Windows installer, as the hub generates it, and on the removal.
     env:
       # .NET otherwise needs the ICU library, which a minimal Linux doesn't have.
       DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
@@ -188,15 +189,17 @@ tasks:
         pwsh -NoProfile -Command '
           $ErrorActionPreference = "Stop"
           Import-Module PSScriptAnalyzer -RequiredVersion {{.SCRIPT_ANALYZER_VERSION}}
-          $findings = @(Invoke-ScriptAnalyzer -Path {{.BUNDLES}}/install.expected.ps1 -Settings {{.BUNDLES}}/analyzer-settings.psd1)
-          $findings | Format-List -Property RuleName, Severity, Line, Message
+          $findings = @(foreach ($script in "install.expected.ps1", "remove.ps1") {
+            Invoke-ScriptAnalyzer -Path "{{.BUNDLES}}/$script" -Settings {{.BUNDLES}}/analyzer-settings.psd1
+          })
+          $findings | Format-List -Property ScriptName, RuleName, Severity, Line, Message
           if ($findings.Count -gt 0) { exit 1 }
         '
       - |
         pwsh -NoProfile -Command '
           $ErrorActionPreference = "Stop"
           Import-Module Pester -RequiredVersion {{.PESTER_VERSION}}
-          Invoke-Pester -Configuration @{ Run = @{ Path = "{{.BUNDLES}}/install.Tests.ps1"; Exit = $true }; Output = @{ Verbosity = "Normal" } }
+          Invoke-Pester -Configuration @{ Run = @{ Path = "{{.BUNDLES}}/install.Tests.ps1", "{{.BUNDLES}}/remove.Tests.ps1"; Exit = $true }; Output = @{ Verbosity = "Normal" } }
         '
 
   go-test:

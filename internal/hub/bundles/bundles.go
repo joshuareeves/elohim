@@ -5,6 +5,9 @@
 // characters that mean nothing inside quotes to a shell, PowerShell or YAML.
 // Everything else in a bundle is fixed text, in the templates beside this
 // file.
+//
+// Beside them are also remove.sh and remove.ps1, the fixed texts that remove an
+// agent again. No code uses them yet: docs/removing-the-agent.md shows them.
 package bundles
 
 import (

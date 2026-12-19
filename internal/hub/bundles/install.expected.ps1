@@ -139,10 +139,11 @@
     if ($service -and $service.State -ne 'Stopped') {
       $install.MachineChanged = $true
       $install.AgentStopped = $true
-      Stop-Service -Name $agentName
-      # A service has stopped a moment before its process ends and lets go of
-      # its file. The error ignored here is that the process is gone already;
-      # if it's still there after this, installing the binary fails.
+      # Without -NoWait it can wait forever.
+      Stop-Service -Name $agentName -NoWait
+      # Only once its process has ended is its file free. The error ignored
+      # here is that the process is gone already; if it's still there after
+      # this, installing the binary fails.
       Wait-Process -Id $service.ProcessId -Timeout 30 -ErrorAction SilentlyContinue
     }
     Enter-Step "preparing $stateFolder"

@@ -31,7 +31,7 @@ import (
 
 // Integration tests for spec m1/install-bundles, AC-8 and AC-9; AC numbers
 // refer to it. They paste bundles from a running hub's API into Debian
-// containers.
+// containers. Those for AC-14 are in linux_removal_test.go.
 
 const (
 	// installedAgentPort isn't the default, so that it has to come from the
@@ -697,49 +697,54 @@ func TestLinuxBundleFailingHalfwayCanBeRepeated(test *testing.T) {
 	}
 }
 
-// AC-8: typed into a terminal in each shell a root user may have, the bundle
-// runs in a shell of its own, so its failure, here for want of systemd, leaves
-// the user's shell open and able to run the next line. Cut short anywhere, it
-// runs nothing.
-func TestLinuxBundleIsSafeToPaste(test *testing.T) {
+// AC-8, AC-14: typed into a terminal in each shell a root user may have, the
+// bundle and the removal block run in a shell of their own, so their failure,
+// here for want of systemd, leaves the user's shell open and able to run the
+// next line. Cut short anywhere, they run nothing.
+func TestLinuxScriptsAreSafeToPaste(test *testing.T) {
 	test.Parallel()
 	environment := newInstallEnvironment(test, []byte("stands in for the agent: nothing in this test runs it"))
 	machine := containertest.Start(test, "--network", "none", containertest.BuildDebianImage(test), "sleep", "infinity")
-	bundle := environment.register(test, "192.0.2.1").Bundle
-
-	for name, shell := range map[string]string{"bash": "bash --norc -i", "dash": "dash -i", "zsh": "zsh -f -i", "ksh": "ksh -i"} {
-		test.Run(name, func(test *testing.T) {
-			// The terminal shows what is typed too, so what is looked for in
-			// the output isn't in the bundle or the line after it as such.
-			result := machine.Run(test, containertest.Command{
-				Arguments: []string{"script", "--quiet", "--command", shell, "/dev/null"},
-				Input:     fmt.Sprintf("%secho the shell is open: $((6 * 7))\nexit\n", bundle),
-			})
-			for _, want := range []string{"elohim: This machine is not running systemd", "elohim: FAILED while checking this machine", "the shell is open: 42"} {
-				if !strings.Contains(result.Output, want) {
-					test.Errorf("the terminal shows\n%s\nwant it to hold %q", result.Output, want)
+	for scriptName, pasted := range map[string]struct {
+		script      string
+		wantRefusal string
+	}{
+		"bundle":  {environment.register(test, "192.0.2.1").Bundle, "elohim: FAILED while checking this machine"},
+		"removal": {removalBlock(test), "elohim: nothing was removed."},
+	} {
+		for shellName, shell := range map[string]string{"bash": "bash --norc -i", "dash": "dash -i", "zsh": "zsh -f -i", "ksh": "ksh -i"} {
+			test.Run(fmt.Sprintf("%s in %s", scriptName, shellName), func(test *testing.T) {
+				// The terminal shows what is typed too, so what is looked for in
+				// the output isn't in the script or the line after it as such.
+				result := machine.Run(test, containertest.Command{
+					Arguments: []string{"script", "--quiet", "--command", shell, "/dev/null"},
+					Input:     fmt.Sprintf("%secho the shell is open: $((6 * 7))\nexit\n", pasted.script),
+				})
+				for _, want := range []string{"elohim: This machine is not running systemd", pasted.wantRefusal, "the shell is open: 42"} {
+					if !strings.Contains(result.Output, want) {
+						test.Errorf("the terminal shows\n%s\nwant it to hold %q", result.Output, want)
+					}
 				}
-			}
-		})
-	}
+			})
+		}
 
-	// The bundle without its last two lines, which end the heredoc and run
-	// the installer, and then one line less each time. The last line that
-	// runs it is tried half typed too.
-	body, isCut := strings.CutSuffix(bundle, "elohimInstall\nElohimInstaller\n")
-	if !isCut {
-		test.Fatalf("the bundle doesn't end with the call of the installer:\n%s", bundle)
-	}
-	machine.WriteFile(test, "/tmp/body", body)
-	machine.WriteFile(test, "/tmp/half-typed", fmt.Sprintf("%selohimInst", body))
-	const pasteEachPart = `
-		lines=$(wc -l </tmp/body)
-		while [ "$lines" -gt 0 ]; do head -n "$lines" /tmp/body | "$1"; lines=$((lines - 1)); done
-		"$1" </tmp/half-typed
-		true`
-	for _, shell := range []string{"bash", "dash", "zsh", "ksh"} {
-		if output := machine.MustRun(test, "sh", "-c", pasteEachPart, "sh", shell); strings.Contains(output, "elohim: ") {
-			test.Errorf("a part of the bundle ran in %s:\n%s", shell, output)
+		// The script without its last two lines, which run it and end the
+		// heredoc, and then one line less each time. The last line that runs it
+		// is tried half typed too.
+		lines := strings.SplitAfter(pasted.script, "\n")
+		lastCall := lines[len(lines)-3]
+		body := strings.Join(lines[:len(lines)-3], "")
+		machine.WriteFile(test, "/tmp/body", body)
+		machine.WriteFile(test, "/tmp/half-typed", body+lastCall[:len(lastCall)-3])
+		const pasteEachPart = `
+			lines=$(wc -l </tmp/body)
+			while [ "$lines" -gt 0 ]; do head -n "$lines" /tmp/body | "$1"; lines=$((lines - 1)); done
+			"$1" </tmp/half-typed
+			true`
+		for _, shell := range []string{"bash", "dash", "zsh", "ksh"} {
+			if output := machine.MustRun(test, "sh", "-c", pasteEachPart, "sh", shell); strings.Contains(output, "elohim: ") {
+				test.Errorf("a part of the %s ran in %s:\n%s", scriptName, shell, output)
+			}
 		}
 	}
 }

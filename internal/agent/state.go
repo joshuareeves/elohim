@@ -156,9 +156,19 @@ type stateFileHeader struct {
 // the file isn't a pending enrollment or an enrolled agent in this agent's
 // format. Errors never contain the file's contents.
 func LoadState(stateDirectory string) (State, error) {
+	return loadState(stateDirectory, runtime.GOOS)
+}
+
+// loadState is LoadState on operatingSystem, one of Go's GOOS values.
+func loadState(stateDirectory, operatingSystem string) (State, error) {
 	path := filepath.Join(stateDirectory, stateFileName)
 	content, readError := readStateFile(path)
 	if errors.Is(readError, os.ErrNotExist) {
+		if operatingSystem == "windows" {
+			if missingError := checkStateFolderExists(stateDirectory); missingError != nil {
+				return State{}, fmt.Errorf("%w: %w", ErrNoState, missingError)
+			}
+		}
 		return State{}, fmt.Errorf("%w in %s: run elohim-agent enroll first, or set both ELOHIM_AGENT_HUB_PIN and ELOHIM_AGENT_TOKEN", ErrNoState, stateDirectory)
 	}
 	if readError != nil {
@@ -169,6 +179,18 @@ func LoadState(stateDirectory string) (State, error) {
 		return State{}, fmt.Errorf("%s: %w", path, parseError)
 	}
 	return state, nil
+}
+
+// checkStateFolderExists is for Windows, where only the installer may create
+// the state folder: Go ignores a folder's mode there, so one that the agent
+// created would let every user read its key. With the folder gone, what helps
+// is installing the agent again, not enrolling it.
+func checkStateFolderExists(stateDirectory string) error {
+	if _, inspectError := os.Stat(stateDirectory); errors.Is(inspectError, os.ErrNotExist) {
+		return fmt.Errorf("the state folder %s is missing: install the agent again, with a new bundle from Elohim", stateDirectory)
+	}
+	// Any other problem shows when the folder is used.
+	return nil
 }
 
 func readStateFile(path string) (_ []byte, readError error) {
@@ -233,7 +255,9 @@ func parseStateFile(content []byte) (State, error) {
 
 // SaveState stores state as the agent's whole state in stateDirectory,
 // replacing whatever was there: an earlier key, token and certificate are
-// gone once it returns. The folder is created, owner-only, if it's missing.
+// gone once it returns. The folder is created, owner-only, if it's missing,
+// except on Windows, where a missing folder is an error
+// (checkStateFolderExists).
 //
 // The replacement is atomic: the state is written to a temporary file in
 // the same folder, synced and renamed over the state file, so a crash
@@ -244,6 +268,11 @@ func parseStateFile(content []byte) (State, error) {
 // It returns an error wrapping ErrInvalidState, and stores nothing, when
 // state is neither a pending enrollment nor an enrolled agent.
 func SaveState(stateDirectory string, state State) error {
+	return saveState(stateDirectory, state, runtime.GOOS)
+}
+
+// saveState is SaveState on operatingSystem, one of Go's GOOS values.
+func saveState(stateDirectory string, state State, operatingSystem string) error {
 	if checkError := state.check(); checkError != nil {
 		return checkError
 	}
@@ -263,9 +292,13 @@ func SaveState(stateDirectory string, state State) error {
 		return fmt.Errorf("encoding the agent's state: %w", encodeError)
 	}
 
-	// An existing folder keeps its mode: its permissions are the
-	// installer's business (spec m1/install-bundles).
-	if createError := os.MkdirAll(stateDirectory, 0o700); createError != nil {
+	if operatingSystem == "windows" {
+		if missingError := checkStateFolderExists(stateDirectory); missingError != nil {
+			return missingError
+		}
+	} else if createError := os.MkdirAll(stateDirectory, 0o700); createError != nil {
+		// An existing folder keeps its mode: its permissions are the
+		// installer's business (spec m1/install-bundles).
 		return fmt.Errorf("creating the state folder: %w", createError)
 	}
 	// os.CreateTemp creates the file with mode 0600.

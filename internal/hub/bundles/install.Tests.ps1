@@ -1,12 +1,13 @@
 # Tests of the Windows installer (spec m1/install-bundles; AC numbers refer to
 # it), run on the expected bundle, so on what is pasted, by PowerShell on
-# Linux (task powershell-installer). Everything the installer uses of Windows
+# Linux (task powershell-scripts). Everything the installer uses of Windows
 # has a stand-in here that records how it's called, and if one is missing the
 # installer isn't run at all. What a stand-in does is what Microsoft documents,
 # so these tests can't show that the installer works on a real Windows.
 
 BeforeAll {
   Set-StrictMode -Version Latest
+  . (Join-Path $PSScriptRoot 'standins.ps1')
   $installer = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'install.expected.ps1')
   $hubPin = 'sha256:{0}' -f ('a' * 64)
   $token = '1' * 64
@@ -16,18 +17,8 @@ BeforeAll {
   $binaryFolder = 'C:\Program Files\Elohim'
   $stateFolder = 'C:\Program Files\Elohim\state'
 
-  # The .NET types the installer uses that only work on Windows, or that would
+  # More .NET types the installer uses that only work on Windows, or that would
   # reach the network.
-  class FakeIdentity {
-    static [bool] $IsAdministrator
-    static [FakeIdentity] GetCurrent() { return [FakeIdentity]::new() }
-  }
-  class FakePrincipal {
-    FakePrincipal([FakeIdentity]$identity) { }
-    [bool] IsInRole([System.Security.Principal.WindowsBuiltInRole]$role) {
-      return $role -eq 'Administrator' -and [FakeIdentity]::IsAdministrator
-    }
-  }
   # A folder's owner and rules, as Get-Acl returns them or as the installer
   # writes them, of which only the form it uses is understood.
   class FakePermissions {
@@ -80,15 +71,6 @@ BeforeAll {
       return 'the folder'
     }
   }
-  # Where Windows itself says its folders are.
-  class FakeEnvironment {
-    static [string] $ProgramFiles
-    static [string] $SystemDirectory = 'C:\Windows\System32'
-    static [string] GetFolderPath([System.Environment+SpecialFolder]$folder) {
-      if ($folder -ne 'ProgramFiles') { throw "no stand-in for the folder $folder" }
-      return [FakeEnvironment]::ProgramFiles
-    }
-  }
   # What the distribution point sends. It ends after 256 MiB, so that an
   # installer without a limit can't fill the disk.
   class FakeContent : System.IO.MemoryStream {
@@ -127,34 +109,7 @@ BeforeAll {
     'System.IO.Directory' = [FakeDirectory]
     'System.Security.AccessControl.DirectorySecurity' = [FakePermissions]
   }
-  # PowerShell looks a type's name up here before it looks for the type.
-  $typeAccelerators = [psobject].Assembly.GetType('System.Management.Automation.TypeAccelerators')
   foreach ($typeName in $fakeTypes.Keys) { [void]$typeAccelerators::Add($typeName, $fakeTypes[$typeName]) }
-
-  # Records a call as one line, with its parameters in alphabetical order, and
-  # then fails if the test wants that command to. A command that is a function
-  # of a module in Windows PowerShell doesn't see the caller's
-  # $ErrorActionPreference, only its own -ErrorAction.
-  function Add-Call {
-    param([string]$Command, [System.Collections.IDictionary]$Parameters, [switch]$IsModuleFunction)
-    $line = [System.Text.StringBuilder]::new($Command)
-    foreach ($name in ($Parameters.Keys | Sort-Object)) {
-      $value = $Parameters[$name]
-      if ($value -is [switch]) { [void]$line.Append(" -$name"); continue }
-      if ($value -is [System.Collections.IDictionary]) {
-        $value = ($value.Keys | Sort-Object | ForEach-Object { '{0}=<{1}>' -f $_, $value[$_] }) -join ' '
-      }
-      [void]$line.Append(" -$name <$value>")
-    }
-    $machine.Calls.Add($line.ToString())
-    if ($machine.FailingCall -and $line.ToString().StartsWith($machine.FailingCall)) {
-      if ($IsModuleFunction) {
-        $ErrorActionPreference = 'Continue'
-        if ($null -ne $Parameters['ErrorAction']) { $ErrorActionPreference = $Parameters['ErrorAction'] }
-      }
-      Write-Error "$Command failed" -ErrorAction $ErrorActionPreference
-    }
-  }
 
   function Get-CimInstance {
     [CmdletBinding()] param([string]$ClassName, [string]$Filter)
@@ -186,7 +141,7 @@ BeforeAll {
     if ($machine.SwappedSha256) { $machine.DownloadedSha256 = $machine.SwappedSha256 }
     return [pscustomobject]@{ Hash = $sha256 }
   }
-  function Stop-Service { [CmdletBinding()] param([string]$Name) Add-Call Stop-Service $PSBoundParameters }
+  function Stop-Service { [CmdletBinding()] param([string]$Name, [switch]$NoWait) Add-Call Stop-Service $PSBoundParameters }
   function Start-Service { [CmdletBinding()] param([string]$Name) Add-Call Start-Service $PSBoundParameters }
   function Restart-Service { [CmdletBinding()] param([string]$Name) Add-Call Restart-Service $PSBoundParameters }
   function Get-Service {
@@ -275,46 +230,10 @@ BeforeAll {
   $harmlessCommands = 'Out-Null', 'New-Object', 'Write-Information', 'Write-Warning', 'Enter-Step', 'Save-Download', 'Assert-LockedFolder'
   $harmlessTypes = 'string', 'int', 'Version', 'System.IO.File', 'System.Net.ServicePointManager',
     'System.Net.SecurityProtocolType', 'System.Security.Principal.SecurityIdentifier', 'System.Security.Principal.WindowsBuiltInRole'
-  $parseErrors = $null
-  $syntaxTree = [System.Management.Automation.Language.Parser]::ParseInput($installer, [ref]$null, [ref]$parseErrors)
-  if ($parseErrors) { throw "the installer doesn't parse: $($parseErrors[0])" }
-  foreach ($command in $syntaxTree.FindAll({ $args[0] -is [System.Management.Automation.Language.CommandAst] }, $true)) {
-    $name = $command.GetCommandName()
-    $callText = $command.CommandElements[0].Extent.Text
-    if ($null -eq $name) {
-      # The installer's own block, and the two programs, whose paths are
-      # aliases of their stand-ins.
-      $hasStandIn = $command.Extent.StartOffset -eq 0 -or $callText -in '$binary', '$serviceController'
-    } else {
-      $hasStandIn = $name -in $harmlessCommands -or (Get-Command -Name $name -CommandType Function -ErrorAction Ignore)
-    }
-    if (-not $hasStandIn) { throw "the installer calls $callText, which has no stand-in" }
-  }
-  foreach ($type in $syntaxTree.FindAll({ $args[0] -is [System.Management.Automation.Language.TypeExpressionAst] -or
-        $args[0] -is [System.Management.Automation.Language.TypeConstraintAst] }, $true)) {
-    # In full, because PSScriptAnalyzer checks no type that leaves out System.
-    $typeName = $type.TypeName.FullName
-    if ($typeName -notin $harmlessTypes -and -not $fakeTypes.ContainsKey($typeName)) { throw "the installer uses the type $typeName, which has no stand-in" }
-  }
+  Assert-StandIn -Script $installer -HarmlessCommands $harmlessCommands -HarmlessTypes $harmlessTypes -StandInTypes $fakeTypes `
+    -CalledVariables '$binary', '$serviceController'
 
-  # Runs the installer on $machine and returns its output as lines of text,
-  # those of warnings with "WARNING: " before them.
-  function Invoke-Installer {
-    # A session may have preferences of its own, which must not matter.
-    $ErrorActionPreference = 'SilentlyContinue'
-    $WarningPreference = 'SilentlyContinue'
-    $global:LASTEXITCODE = 0
-    $lines = [System.Collections.Generic.List[string]]::new()
-    # The variable is constant, but not the table in it.
-    $testEdition = $PSVersionTable.PSEdition
-    $PSVersionTable.PSEdition = $machine.PowerShellEdition
-    try {
-      foreach ($record in (& ([scriptblock]::Create($installer)) *>&1)) {
-        if ($record -is [System.Management.Automation.WarningRecord]) { $lines.Add("WARNING: $record") } else { $lines.Add("$record") }
-      }
-    } finally { $PSVersionTable.PSEdition = $testEdition }
-    return , $lines
-  }
+  function Invoke-Installer { return , (Invoke-Script -Script $installer) }
 
   # The folders as an earlier install left them. The state folder has the
   # permissions it was created with, which Windows may list in another order,
@@ -411,14 +330,7 @@ Describe 'the Windows installer' {
 
   Context 'what it is made of' {
     It 'does nothing when only a part of it is pasted' {
-      $installerLines = $installer.TrimEnd("`n").Split("`n")
-      for ($pastedLineCount = 1; $pastedLineCount -lt $installerLines.Count; $pastedLineCount++) {
-        $pastedErrors = $null
-        $pastedText = $installerLines[0..($pastedLineCount - 1)] -join "`n"
-        [void][System.Management.Automation.Language.Parser]::ParseInput($pastedText, [ref]$null, [ref]$pastedErrors)
-        # The console then waits for the rest.
-        @($pastedErrors | Where-Object IncompleteInput).Count | Should -BeGreaterThan 0 -Because "line $pastedLineCount isn't the last"
-      }
+      Get-RunnablePart -Script $installer | Should -BeNullOrEmpty
     }
   }
 
@@ -483,7 +395,7 @@ Describe 'the Windows installer' {
 
     $machine.Calls | Should -Be (Get-ExpectedCalls ($callsUntilHash + @(
           "Get-CimInstance -ClassName <Win32_Service> -Filter <Name = 'elohim-agent'>"
-          'Stop-Service -Name <elohim-agent>'
+          'Stop-Service -Name <elohim-agent> -NoWait'
           'Wait-Process -ErrorAction <SilentlyContinue> -Id <4321> -Timeout <30>'
           "Copy-Item -Destination <$binary.new> -Force -LiteralPath <TEMPORARY>"
           "Get-FileHash -Algorithm <SHA256> -ErrorAction <Stop> -LiteralPath <$binary.new>"
@@ -509,7 +421,7 @@ Describe 'the Windows installer' {
 
     $output = Invoke-Installer
 
-    $machine.Calls | Should -Not -Contain 'Stop-Service -Name <elohim-agent>'
+    $machine.Calls -join "`n" | Should -Not -BeLike '*Stop-Service*'
     $output -join "`n" | Should -BeLike '*FAILED while enrolling the agent.*'
     $machine.Calls -join "`n" | Should -Not -BeLike "*`nStart-Service*" -Because 'it was not running before'
   }
@@ -577,16 +489,7 @@ Describe 'the Windows installer' {
     }
 
     It 'refuses Constrained Language Mode' {
-      # It has no stand-ins. Nothing would come of that, since the next two
-      # checks refuse this machine.
-      $env:PROCESSOR_ARCHITECTURE = 'x86'
-      $constrainedState = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
-      $constrainedState.LanguageMode = 'ConstrainedLanguage'
-      $constrainedShell = [powershell]::Create($constrainedState)
-      try {
-        [void]$constrainedShell.AddScript($installer).Invoke()
-        $warnings = @($constrainedShell.Streams.Warning | ForEach-Object { $_.Message })
-      } finally { $constrainedShell.Dispose() }
+      $warnings = @(Get-ConstrainedWarning -Script $installer)
       $warnings | Should -HaveCount 4
       $warnings[0] | Should -BeLike 'elohim: FAILED while checking this machine. PowerShell is in ConstrainedLanguage mode here*'
     }
@@ -647,6 +550,13 @@ Describe 'the Windows installer' {
 
     $machine.Folders[$binaryFolder] | Should -Be $administratorsPermissions
     $machine.Calls | Should -Contain "CreateDirectory $stateFolder"
+  }
+
+  It 'AC-10: works in a session with strict mode on' {
+    # As Invoke-Script runs every script in these tests.
+    { Invoke-Script -Script '$ErrorActionPreference = "Stop"; $notSet' } | Should -Throw '*has not been set*'
+
+    (Invoke-Installer)[-2] | Should -BeLike 'elohim: done. The agent is running.*'
   }
 
   It "AC-10: uses Windows' own folders when the environment names others" {

@@ -25,7 +25,7 @@ On a throwaway Windows first (Windows Sandbox). Note beforehand whether `C:\Prog
 12. Nothing changes when one digit of the hash is different, without administrator rights, or in PowerShell 7 with an agent running.
 13. The agent comes back after a reboot.
 14. `$env:ProgramFiles = 'C:\x'; $env:ProgramW6432 = 'C:\x'; $env:SystemRoot = 'C:\x'; [Environment]::GetFolderPath('ProgramFiles'); [Environment]::SystemDirectory` prints Windows' own folders, not `C:\x`. The same holds in an elevated window after setting `ProgramFiles` under `HKCU\Environment` and signing in again. If not, the installer has to read `ProgramFilesDir` under `HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion` instead.
-15. The undo commands below remove everything:
+15. The undo block below removes everything:
     - the service, the process, the firewall rule, the event source and `C:\Program Files\Elohim` are gone, and still gone after a reboot;
     - the port is closed, and the hub shows the machine as down;
     - pasting a new bundle afterwards installs the agent again.
@@ -39,15 +39,7 @@ On a throwaway Windows first (Windows Sandbox). Note beforehand whether `C:\Prog
 17. After `Set-StrictMode -Version Latest` in the same window, both blocks still work.
 18. With the state folder deleted and the service started, the agent doesn't create the folder again, and its log says to install it again.
 
-**Undo,** in Windows PowerShell as administrator, leaving out a folder that was there before. Then remove the machine in Elohim.
-
-```powershell
-Stop-Service elohim-agent
-sc.exe delete elohim-agent
-Remove-NetFirewallRule -Name elohim-agent
-Remove-Item -Recurse 'HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\elohim-agent'
-Remove-Item -Recurse 'C:\Program Files\Elohim'
-```
+**Undo** with the block for Windows in [removing-the-agent.md](../../removing-the-agent.md#windows).
 
 ## TrueNAS
 

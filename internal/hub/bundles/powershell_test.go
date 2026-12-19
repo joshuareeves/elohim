@@ -42,6 +42,13 @@ func TestGenerateWritesTheExpectedPowerShellScript(test *testing.T) {
 	if script != expectedPowerShellScript {
 		test.Errorf("the PowerShell script is\n%s\nwant install.expected.ps1:\n%s", script, expectedPowerShellScript)
 	}
+	checkPasteablePowerShell(test, script)
+}
+
+// checkPasteablePowerShell checks that script can be pasted into the Windows
+// PowerShell console.
+func checkPasteablePowerShell(test *testing.T, script string) {
+	test.Helper()
 	for _, character := range []byte(script) {
 		if character != '\n' && (character < ' ' || character > '~') {
 			test.Errorf("the PowerShell script holds the byte %#x, want only printable ASCII and LF", character)

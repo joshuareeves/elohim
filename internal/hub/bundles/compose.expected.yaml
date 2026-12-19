@@ -4,6 +4,10 @@
 # For hosts with systemd only (Debian, Ubuntu, Raspberry Pi OS, TrueNAS).
 # Docker refuses the "rslave" mount of the host's root below unless / is a
 # shared mount, which systemd makes it.
+
+# Without a name, Compose names the project after this file's folder. After the
+# file is moved, "docker compose down" would then miss the agent.
+name: "elohim-agent"
 services:
   elohim-agent:
     image: "ghcr.io/owner/elohim-agent@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"

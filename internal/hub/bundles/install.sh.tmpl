@@ -50,7 +50,7 @@ elohimInstall() {
 
   begin "downloading $url"
   # Beside the binary, so that moving it into place later is one rename.
-  newBinary=$(mktemp "$binary.XXXXXX")
+  newBinary=$(mktemp "$binary.new.XXXXXX")
   (
     # At most 200 MiB, whatever the server sends.
     ulimit -f 409600
@@ -72,7 +72,7 @@ elohimInstall() {
     fail "Its SHA-256 is $downloadedSha256, but this release's is $sha256. It is not the agent, so it was not installed."
 
   begin "writing $unit"
-  newUnit=$(mktemp "$unit.XXXXXX")
+  newUnit=$(mktemp "$unit.new.XXXXXX")
   cat >"$newUnit" <<Unit
 [Unit]
 Description=Elohim agent

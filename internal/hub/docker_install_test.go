@@ -15,7 +15,7 @@ import (
 	"elohim/internal/shared/containertest"
 )
 
-// Integration test for spec m1/install-bundles, AC-7. The Docker host is a
+// Integration test for spec m1/install-bundles, AC-7 and AC-13. The Docker host is a
 // container with a daemon of its own, so the compose file mounts that
 // container's root and sockets, never this machine's.
 
@@ -24,6 +24,8 @@ const (
 	// busSocketPath is where the compose file takes the D-Bus system socket
 	// from.
 	busSocketPath = "/var/run/dbus/system_bus_socket"
+	// composeRemovalCommand is the one docs/removing-the-agent.md gives.
+	composeRemovalCommand = "docker compose down --volumes --rmi all"
 )
 
 // agentContainer is the part of docker inspect's answer that the compose file
@@ -92,8 +94,21 @@ func pushAgentImage(test *testing.T, host containertest.Container, repository st
 // composeUp starts the compose file in folder with the command in its header.
 func composeUp(test *testing.T, host containertest.Container, folder string) containertest.Result {
 	test.Helper()
-	// The folder is an argument of the script, not part of its text.
-	return host.Run(test, containertest.Command{Arguments: []string{"sh", "-c", `cd "$1" && docker compose up -d`, "sh", folder}})
+	return runInFolder(test, host, folder, "docker compose up -d")
+}
+
+// runInFolder runs a command line of the test's own in folder on host.
+func runInFolder(test *testing.T, host containertest.Container, folder, commandLine string) containertest.Result {
+	test.Helper()
+	// Both are arguments of the script, not part of its text.
+	return host.Run(test, containertest.Command{Arguments: []string{"sh", "-c", `cd "$1" && eval "$2"`, "sh", folder, commandLine}})
+}
+
+// dockerHoldings lists the IDs of all containers and images and the names of
+// all volumes on host.
+func dockerHoldings(test *testing.T, host containertest.Container) string {
+	test.Helper()
+	return host.MustRun(test, "sh", "-c", "docker ps --all --quiet && docker volume ls --quiet && docker image ls --all --quiet")
 }
 
 // inspectAgent returns the agent's container on host, with its mounts sorted
@@ -120,6 +135,10 @@ func inspectAgent(test *testing.T, host containertest.Container) agentContainer 
 // restarts it when it dies, and the same file started from another folder
 // keeps its identity. Without a socket it doesn't start, and nothing is put in
 // the socket's place.
+//
+// AC-13: the documented command, run beside the compose file, then removes the
+// container, the volume and the image, although the file was moved since the
+// agent was started.
 func TestComposeFileRunsAnAgentOnADockerHost(test *testing.T) {
 	test.Parallel()
 	agentBinary := buildAgent(test, "0.3.0")
@@ -128,6 +147,9 @@ func TestComposeFileRunsAnAgentOnADockerHost(test *testing.T) {
 	host := containertest.StartDockerHost(test, environment.network, registryAddress, "--hostname", dockerHostName)
 	repository := fmt.Sprintf("%s/elohim-agent", registryAddress)
 	environment.agentImageDigest = pushAgentImage(test, host, repository, agentBinary)
+	if holdings := dockerHoldings(test, host); holdings != "" {
+		test.Fatalf("before the agent is installed, the host's Docker holds\n%s\nwant nothing", holdings)
+	}
 	environment.publish(test, "0.3.0", agentBinary)
 	environment.startHub(test, "0.3.0")
 	// Not a cleanup: the host can't be asked any more by then.
@@ -235,4 +257,22 @@ func TestComposeFileRunsAnAgentOnADockerHost(test *testing.T) {
 		test.Fatalf("docker compose up in another folder ended with exit code %d:\n%s", result.ExitCode, result.Output)
 	}
 	waitUntilReconnected("its compose file was moved", connectionsBefore)
+
+	documentation, readError := os.ReadFile("../../docs/removing-the-agent.md")
+	if readError != nil {
+		test.Fatal(readError)
+	}
+	if want := fmt.Sprintf("\n```sh\n%s\n```\n", composeRemovalCommand); !strings.Contains(string(documentation), want) {
+		test.Errorf("docs/removing-the-agent.md doesn't give the command %s", composeRemovalCommand)
+	}
+	if holdings := strings.Fields(dockerHoldings(test, host)); len(holdings) != 3 {
+		test.Fatalf("with the agent running, the host's Docker holds %q, want a container, a volume and an image", holdings)
+	}
+	host.MustRun(test, "mv", "/srv/moved", "/srv/renamed")
+	if result := runInFolder(test, host, "/srv/renamed", composeRemovalCommand); result.ExitCode != 0 {
+		test.Errorf("%s ended with exit code %d:\n%s", composeRemovalCommand, result.ExitCode, result.Output)
+	}
+	if holdings := dockerHoldings(test, host); holdings != "" {
+		test.Errorf("after %s, the host's Docker still holds\n%s", composeRemovalCommand, holdings)
+	}
 }

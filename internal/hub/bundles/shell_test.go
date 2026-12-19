@@ -42,13 +42,20 @@ func TestGenerateWritesTheExpectedShellScript(test *testing.T) {
 	if script != expectedShellScript {
 		test.Errorf("the shell script is\n%s\nwant install.expected.sh:\n%s", script, expectedShellScript)
 	}
+	checkPasteableShell(test, script, "ElohimInstaller", "elohimInstall")
+}
+
+// checkPasteableShell checks that script can be pasted into a terminal: one
+// quoted heredoc with the delimiter, whose last line calls the function.
+func checkPasteableShell(test *testing.T, script, delimiter, function string) {
+	test.Helper()
 	for _, character := range []byte(script) {
 		if character != '\n' && (character < ' ' || character > '~' || character == '!') {
 			test.Errorf("the shell script holds the byte %#x, want only printable ASCII without '!', and LF", character)
 		}
 	}
-	if !strings.HasPrefix(script, "sh <<'ElohimInstaller'\n") || !strings.HasSuffix(script, "\nelohimInstall\nElohimInstaller\n") {
-		test.Error("the shell script isn't one quoted heredoc whose last line runs it")
+	if !strings.HasPrefix(script, fmt.Sprintf("sh <<'%s'\n", delimiter)) || !strings.HasSuffix(script, fmt.Sprintf("\n%s\n%s\n", function, delimiter)) {
+		test.Errorf("the shell script isn't one heredoc quoted with %s whose last line runs %s", delimiter, function)
 	}
 }
 
