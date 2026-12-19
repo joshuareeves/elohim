@@ -337,3 +337,10 @@ Review entries:
 - **Impact:** one fix round, caused by a ruling that was wrong in one state.
 - **Triage:** review later
 - **Action:** the ruling tied "missing" to a status that lags behind the setting. When a ruling names a status as the sign of something, check when that status changes.
+
+### 2026-12-19: m1/install-bundles task a merged
+- **Spec:** m1/install-bundles
+- **What happened:** full review: spec clean; security 0 blocking / 1 warning (Event Viewer expands a `%1` in an event's text) / 1 question (ordinary users can read and write the Application log; accepted and recorded); quality 0 blocking / 1 warning (a doc comment naming a parameter that was gone). Verification clean. The developer, asked to check the Windows facts against the sources, found that Go turns Windows' "a user logged off" into SIGTERM, which would have stopped the service.
+- **Impact:** one small fix round. The Windows adapter has only been compiled.
+- **Triage:** no action
+- **Action:** none. Asking for facts to be checked against the sources found a fault no test here could.
