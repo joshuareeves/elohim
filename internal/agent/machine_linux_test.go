@@ -71,11 +71,11 @@ func TestCollectMachineDetailsReadsTheMachinesFiles(test *testing.T) {
 		},
 		"a Raspberry Pi: the device tree wins over DMI, and there is no model name": {
 			fstest.MapFS{
-				"etc/os-release":                fixtureFile(debianOSRelease),
-				"proc/device-tree/model":        fixtureFile("Raspberry Pi 5 Model B Rev 1.0\x00"),
-				"sys/class/dmi/id/sys_vendor":   fixtureFile("Ignored\n"),
-				"sys/class/dmi/id/product_name": fixtureFile("Ignored\n"),
-				"proc/cpuinfo":                  fixtureFile(arm64CPUInformation),
+				"etc/os-release":                     fixtureFile(debianOSRelease),
+				"sys/firmware/devicetree/base/model": fixtureFile("Raspberry Pi 5 Model B Rev 1.0\x00"),
+				"sys/class/dmi/id/sys_vendor":        fixtureFile("Ignored\n"),
+				"sys/class/dmi/id/product_name":      fixtureFile("Ignored\n"),
+				"proc/cpuinfo":                       fixtureFile(arm64CPUInformation),
 			},
 			MachineDetails{OSVersion: "13", OSID: "debian", Hostname: "nas", HardwareModel: "Raspberry Pi 5 Model B Rev 1.0", CPUCoreCount: 12},
 		},
@@ -92,8 +92,8 @@ func TestCollectMachineDetailsReadsTheMachinesFiles(test *testing.T) {
 		},
 		"an empty device-tree model falls back to DMI": {
 			fstest.MapFS{
-				"proc/device-tree/model":      fixtureFile("\x00"),
-				"sys/class/dmi/id/sys_vendor": fixtureFile("QEMU\n"),
+				"sys/firmware/devicetree/base/model": fixtureFile("\x00"),
+				"sys/class/dmi/id/sys_vendor":        fixtureFile("QEMU\n"),
 			},
 			MachineDetails{Hostname: "nas", HardwareModel: "QEMU", CPUCoreCount: 12},
 		},

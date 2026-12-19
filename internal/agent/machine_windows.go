@@ -14,8 +14,9 @@ import (
 // the running system: the Windows version from the kernel, the hardware's
 // manufacturer and model and the processor's name from the registry. Call
 // it once at start and pass the result to NewServer. It never fails: what
-// can't be read is left empty, and logged unless it simply isn't there.
-func CollectMachineDetails(logger *slog.Logger) MachineDetails {
+// can't be read is left empty, and logged unless it simply isn't there. The
+// host root is for an agent in a container, which Windows has none of.
+func CollectMachineDetails(_ string, logger *slog.Logger) MachineDetails {
 	majorVersion, minorVersion, buildNumber := windows.RtlGetNtVersionNumbers()
 	return windowsMachineDetails(registryTextReader(logger), majorVersion, minorVersion, buildNumber, os.Hostname, runtime.NumCPU(), logger)
 }

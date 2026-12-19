@@ -55,6 +55,9 @@ type installEnvironment struct {
 	// agentHashes are the SHA-256 of the agent for Linux in the release that
 	// was published last, by architecture.
 	agentHashes map[string]string
+	// agentImageDigest is the digest of the agent's image that publish puts
+	// into the manifest; "" leaves one there that no image has.
+	agentImageDigest string
 	// hub is the running hub; startHub replaces it.
 	hub runningHub
 }
@@ -63,13 +66,20 @@ type installEnvironment struct {
 // agent for this machine's architecture, and starts a hub of that version.
 func newInstallEnvironment(test *testing.T, agentBinary []byte) *installEnvironment {
 	test.Helper()
-	network := containertest.NewNetwork(test)
-	environment := &installEnvironment{
-		network: network, releaseServer: startReleaseServer(test, network), signer: releasetest.NewSigner(test), dataDirectory: ownerOnlyDirectory(test),
-	}
+	environment := newEmptyInstallEnvironment(test)
 	environment.publish(test, "0.3.0", agentBinary)
 	environment.startHub(test, "0.3.0")
 	return environment
+}
+
+// newEmptyInstallEnvironment is newInstallEnvironment without a release and
+// without a hub, for a test whose release needs the network first.
+func newEmptyInstallEnvironment(test *testing.T) *installEnvironment {
+	test.Helper()
+	network := containertest.NewNetwork(test)
+	return &installEnvironment{
+		network: network, releaseServer: startReleaseServer(test, network), signer: releasetest.NewSigner(test), dataDirectory: ownerOnlyDirectory(test),
+	}
 }
 
 // publish puts a release at the distribution point, with agentBinary as its
@@ -83,6 +93,9 @@ func (environment *installEnvironment) publish(test *testing.T, releaseVersion s
 	}
 	environment.agentHashes = map[string]string{}
 	for artifactIndex, artifact := range manifest.Artifacts {
+		if artifact.Component == release.ComponentAgent && artifact.Kind == release.KindImage && environment.agentImageDigest != "" {
+			manifest.Artifacts[artifactIndex].Digest = environment.agentImageDigest
+		}
 		if artifact.Component != release.ComponentAgent || artifact.OS != "linux" {
 			continue
 		}

@@ -49,8 +49,8 @@ Each image is pushed for `linux/amd64` and `linux/arm64` under one tag. `--metad
 AGENT_IMAGE=ghcr.io/<owner>/elohim-agent
 HUB_IMAGE=ghcr.io/<owner>/elohim-hub
 
-docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION="v$VERSION" \
-  --file deploy/agent.Dockerfile --tag "$AGENT_IMAGE:v$VERSION" --push --metadata-file dist/agent-image.json .
+docker buildx build --platform linux/amd64,linux/arm64 \
+  --file deploy/agent.Dockerfile --tag "$AGENT_IMAGE:v$VERSION" --push --metadata-file dist/agent-image.json dist/binaries
 docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION="v$VERSION" \
   --file deploy/hub.Dockerfile --tag "$HUB_IMAGE:v$VERSION" --push --metadata-file dist/hub-image.json .
 
@@ -60,7 +60,9 @@ HUB_IMAGE_DIGEST=$(jq -r '."containerimage.digest"' dist/hub-image.json)
 
 The `v<version>` tag is for people. The hub never uses a tag: it pulls `<agent image repository>@<digest>` with the digest from the manifest.
 
-> The two Dockerfiles aren't in the repo yet; they arrive with the container packaging. The paths above are placeholders until then.
+The agent's image is made from the binaries of step 1, copied as they are: it holds the same files whose hashes the manifest lists.
+
+> `deploy/hub.Dockerfile` isn't in the repo yet; it arrives with the hub's container packaging. Its command above is a placeholder until then.
 
 ### 3. Write the manifest
 

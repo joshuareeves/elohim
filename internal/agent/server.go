@@ -293,7 +293,7 @@ func Run(ctx context.Context, config RunConfig, logger *slog.Logger, notifyListe
 	// NewServer asks.
 	now := time.Now
 	metricBuffer := NewMetricBuffer(now, logger)
-	server, serverError := NewServer(state, config.StateDirectory, CollectMachineDetails(logger), NewRateLimiter(time.Now), metricBuffer, now, logger)
+	server, serverError := NewServer(state, config.StateDirectory, CollectMachineDetails(config.HostRoot, logger), NewRateLimiter(time.Now), metricBuffer, now, logger)
 	if serverError != nil {
 		return serverError
 	}

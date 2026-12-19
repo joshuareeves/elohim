@@ -15,9 +15,10 @@ package containertest
 import (
 	"bytes"
 	"context"
-	_ "embed" // for the Dockerfile
+	_ "embed" // for the Dockerfiles
 	"errors"
 	"fmt"
+	"net"
 	"os/exec"
 	"strings"
 	"testing"
@@ -30,18 +31,26 @@ const (
 	// cleanupReserve is how long before go test would kill the process its
 	// docker commands are stopped: the test then fails and still cleans up.
 	cleanupReserve = 2 * time.Minute
-	// bootTimeout bounds the start of systemd in a container, which takes a
-	// second or two on an idle machine.
+	// bootTimeout bounds the start of systemd, a Docker daemon or a registry
+	// in a container, which takes a second or two on an idle machine.
 	bootTimeout = 3 * time.Minute
 	// runTimeout bounds a command in a container, so one that hangs doesn't
 	// hold up the test until its time runs out.
 	runTimeout = 5 * time.Minute
+	// dialTimeout bounds one attempt to connect to a container.
+	dialTimeout = 5 * time.Second
 	// pollInterval is the wait between two looks at a condition.
 	pollInterval = 100 * time.Millisecond
 )
 
 //go:embed debian.Dockerfile
 var debianDockerfile string
+
+//go:embed docker-host.Dockerfile
+var dockerHostDockerfile string
+
+//go:embed registry.Dockerfile
+var registryDockerfile string
 
 // Network is an internal Docker network of a test's own, from NewNetwork.
 // Containers on it reach each other and this machine, and nothing else.
@@ -53,9 +62,9 @@ type Network struct {
 	Gateway string
 }
 
-// Container is a container of a test's own, running since Start or
-// StartDebianHost returned it. That function also has it removed when its
-// test ends, so a test never removes it itself.
+// Container is a container of a test's own, running since Start,
+// StartDebianHost or StartDockerHost returned it. That function also has it
+// removed when its test ends, so a test never removes it itself.
 type Container struct {
 	ID string
 	// Address is its IP address on its network; "" if it has none.
@@ -117,12 +126,21 @@ func NewNetwork(test *testing.T) Network {
 // Start creates a container and starts it. The arguments are those of docker
 // create: options, the image and its command. It doesn't wait for anything
 // in the container.
+//
+// The container has a cgroup namespace of its own, whatever the daemon's
+// default is: the hosts below make their /sys/fs/cgroup writable and change it,
+// which without one would be this machine's. The test fails before the
+// container starts if Docker says it wouldn't have one.
 func Start(test *testing.T, createArguments ...string) Container {
 	test.Helper()
 	// Created and started in two steps, so a container that doesn't start
 	// has an ID to remove it by.
-	containerID := mustRunDocker(test, "", append([]string{"create", "--label", label(test)}, createArguments...)...)
+	containerID := mustRunDocker(test, "", append([]string{"create", "--label", label(test), "--cgroupns", "private"}, createArguments...)...)
 	removeAtEnd(test, "rm", "--force", "--volumes", containerID)
+	if cgroupNamespace := mustRunDocker(test, "", "inspect", "--format", "{{.HostConfig.CgroupnsMode}}", containerID); cgroupNamespace != "private" {
+		test.Fatalf("container %.12s would have the cgroup namespace %q, want a private one: it isn't started, since it could change this machine's cgroups",
+			containerID, cgroupNamespace)
+	}
 	mustRunDocker(test, "", "start", containerID)
 	address := mustRunDocker(test, "", "inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", containerID)
 	return Container{ID: containerID, Address: address}
@@ -148,21 +166,81 @@ func StartDebianHost(test *testing.T, image string, network Network, createArgum
 		"--env", "container=docker", "--tty",
 	}, createArguments...)
 	host := Start(test, append(arguments, image)...)
-	hasBooted := false
-	test.Cleanup(func() {
-		if !hasBooted {
-			test.Logf("the log of container %.12s:\n%s", host.ID, host.log(test))
-		}
-	})
-	WaitUntil(test, bootTimeout, "systemd to boot", func() (progress string, booted bool) {
+	waitForBoot(test, host, "systemd to boot", func() (progress string, hasBooted bool) {
 		result := host.Run(test, Command{Arguments: []string{"systemctl", "is-system-running"}})
 		state := strings.TrimSpace(result.Output)
 		// Degraded is booted, with a unit that failed: which of Debian's own
 		// units work depends on the machine Docker runs on.
 		return state, state == "running" || state == "degraded"
 	})
-	hasBooted = true
 	return host
+}
+
+// StartDockerHost starts a container that stands in for a machine with Docker
+// and Compose, and waits until its daemon answers. The daemon and its
+// containers are the test's own: it shares nothing with the Docker that runs
+// the test, and all it holds is removed with the container. Its root is a
+// shared mount, as on a machine with systemd, but it doesn't run systemd or
+// D-Bus. Its containers can only use the host's network. It pulls images from
+// registryAddress (StartRegistry) without TLS. createArguments are more options
+// of docker create.
+//
+// It isn't privileged: it has Docker's default capabilities and device
+// restrictions, plus CAP_SYS_ADMIN for the mounts and cgroups of its
+// containers and CAP_NET_ADMIN for a network namespace the daemon always
+// makes. Docker's system call filter is off, since it refuses the keyctl and
+// pivot_root that starting a container takes, and so is AppArmor, whose
+// profile refuses every mount. That makes it no boundary: root in it could
+// mount /proc writable and so change this machine's kernel settings. Run only
+// our own code in it.
+func StartDockerHost(test *testing.T, network Network, registryAddress string, createArguments ...string) Container {
+	test.Helper()
+	arguments := append([]string{
+		"--network", network.ID, "--cap-add", "SYS_ADMIN", "--cap-add", "NET_ADMIN",
+		"--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined",
+	}, createArguments...)
+	arguments = append(arguments, BuildImage(test, dockerHostDockerfile), fmt.Sprintf("--insecure-registry=%s", registryAddress))
+	host := Start(test, arguments...)
+	waitForBoot(test, host, "the host's Docker daemon to answer", func() (progress string, hasBooted bool) {
+		result := host.Run(test, Command{Arguments: []string{"docker", "version"}})
+		return result.Output, result.ExitCode == 0
+	})
+	return host
+}
+
+// StartRegistry starts an empty image registry on network, for the daemon of
+// a StartDockerHost to push to and pull from, and returns its host:port, the
+// first part of its images' names.
+func StartRegistry(test *testing.T, network Network) string {
+	test.Helper()
+	registry := Start(test, "--network", network.ID, BuildImage(test, registryDockerfile))
+	address := net.JoinHostPort(registry.Address, "5000")
+	waitForBoot(test, registry, "the registry to listen", func() (progress string, hasBooted bool) {
+		dialContext, cancelDial := context.WithTimeout(test.Context(), dialTimeout)
+		defer cancelDial()
+		connection, dialError := (&net.Dialer{}).DialContext(dialContext, "tcp", address)
+		if dialError != nil {
+			return dialError.Error(), false
+		}
+		// Only the connect mattered.
+		_ = connection.Close()
+		return "", true
+	})
+	return address
+}
+
+// waitForBoot is WaitUntil for what container starts, with bootTimeout. If it
+// doesn't boot, the test also logs what the container wrote.
+func waitForBoot(test *testing.T, container Container, awaited string, condition func() (progress string, hasBooted bool)) {
+	test.Helper()
+	hasBooted := false
+	test.Cleanup(func() {
+		if !hasBooted {
+			test.Logf("the log of container %.12s:\n%s", container.ID, container.log(test))
+		}
+	})
+	WaitUntil(test, bootTimeout, awaited, condition)
+	hasBooted = true
 }
 
 // Run runs a command in the container and waits for it. A command that fails

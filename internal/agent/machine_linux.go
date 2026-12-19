@@ -21,21 +21,24 @@ const maximumDetailFileBytes = 64 * 1024
 const (
 	osReleasePath         = "etc/os-release"
 	osReleaseFallbackPath = "usr/lib/os-release"
-	deviceTreeModelPath   = "proc/device-tree/model"
+	// The device tree itself: proc/device-tree is an absolute link to it, which
+	// would lead out of a host root to the container's own /sys.
+	deviceTreeModelPath = "sys/firmware/devicetree/base/model"
 	// DMI's vendor and product, which the firmware provides.
 	firmwareVendorPath  = "sys/class/dmi/id/sys_vendor"
 	firmwareProductPath = "sys/class/dmi/id/product_name"
 	cpuInformationPath  = "proc/cpuinfo"
 )
 
-// CollectMachineDetails reads what the agent reports about its machine from
-// the running system: the OS from os-release, the hardware model from the
-// device tree or DMI, the processor from /proc/cpuinfo. Call it once at
-// start and pass the result to NewServer. It never fails: what can't be
-// read is left empty, and logged unless the file simply isn't there. An
-// agent in a container reports what its own file system shows.
-func CollectMachineDetails(logger *slog.Logger) MachineDetails {
-	return collectMachineDetails(os.DirFS("/"), os.Hostname, runtime.NumCPU(), logger)
+// CollectMachineDetails reads what the agent reports about its machine: the
+// OS from os-release, the hardware model from the device tree or DMI, the
+// processor from /proc/cpuinfo, all under hostRoot (RunConfig.HostRoot). So an
+// agent in a container reports its host and not its image. The hostname is the
+// process' own, which a container on the host's network shares with the host.
+// Call it once at start and pass the result to NewServer. It never fails: what
+// can't be read is left empty, and logged unless the file simply isn't there.
+func CollectMachineDetails(hostRoot string, logger *slog.Logger) MachineDetails {
+	return collectMachineDetails(os.DirFS(hostRoot), os.Hostname, runtime.NumCPU(), logger)
 }
 
 // collectMachineDetails is CollectMachineDetails with its sources chosen by

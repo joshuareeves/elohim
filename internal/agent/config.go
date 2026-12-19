@@ -108,8 +108,9 @@ type RunConfig struct {
 	// a numeric port.
 	ListenAddress string
 	// HostRoot is the folder the machine's file system is seen under: "/",
-	// or where a container mounts its host's root. Always absolute. Only the
-	// metrics of Linux are read through it.
+	// or where a container mounts its host's root. Always absolute. On Linux
+	// the metrics and the machine's details are read through it; Windows
+	// doesn't use it.
 	HostRoot string
 	// Enrollment is what to enroll with when the state folder calls for it;
 	// nil when the pin and token variables aren't set. Its StateDirectory is
@@ -196,7 +197,7 @@ func LoadRunConfig(arguments []string, lookupEnvironment func(string) string, us
 	listenFlag := flags.String("listen", "",
 		fmt.Sprintf("host:port to listen on for the hub (env ELOHIM_AGENT_LISTEN, default %s)", defaultListenAddress))
 	hostRootFlag := flags.String("host-root", "",
-		fmt.Sprintf("folder the host's file system is seen under, for metrics on Linux: in a container, where the host's / is mounted (env ELOHIM_AGENT_HOST_ROOT, default %s)",
+		fmt.Sprintf("folder the host's file system is seen under, for the metrics and the machine's details on Linux: in a container, where the host's / is mounted (env ELOHIM_AGENT_HOST_ROOT, default %s)",
 			defaultHostRoot))
 	// As in LoadEnrollConfig: the flag package quotes what it couldn't
 	// parse, and a command line meant for enroll could put the token there.
