@@ -55,6 +55,7 @@ A single-pane-of-glass monitoring and management app for home-lab servers. It's 
 - Add a dependency without stating why in your report.
 - Edit this file, `docs/standards/`, specs or agent definitions unless that is your task. Propose changes in your report. Exception: keep the table in **Where things are** current when you add, move or rename docs.
 - Push to a remote.
+- **Accept a security risk.** Only the user does: put it in your report, and the orchestrator takes it to them with a recommendation. If the answer is to fix it, fix it without asking.
 
 ## Lessons
 

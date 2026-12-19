@@ -393,3 +393,10 @@ Review entries:
 - **Impact:** two fix rounds on one test, and `main` wasn't known to be green for about two hours. Four green runs of `task check` had missed it.
 - **Triage:** review later
 - **Action:** the result of a check is read before the commit, in a step of its own. Repeating a new test that uses a terminal or timing 20 times before its merge would have shown this one.
+
+### 2026-12-19: Review: m1/install-bundles
+- **Went well:** all 15 ACs, three of them (the removal) added by the user during the build. Trials on Windows Sandbox, a Raspberry Pi and TrueNAS, the last with a stand-in for the agent. The first Windows install showed that an accepted risk was bigger than written, and the state moved to Program Files. The user's case of a service already deleted by hand found a wrong message.
+- **Didn't:** the Windows installer was merged before it had ever run on Windows, though the process asks for a real run first; that cost a task and a review. The orchestrator accepted a security risk that was the user's to decide, and committed once before reading the result of the checks. Two faults in test tools cost time: the Pi trial's image registry, and the paste test that hung.
+- **Improvement for next spec:** only the user accepts a security risk, while one that should simply be fixed is fixed without asking. Now a rule in `CLAUDE.md` and `orchestration.md`. Suggested by the user, in place of the orchestrator's proposal (the Windows Sandbox script in the repository, with a pass required before merging).
+- **CLAUDE.md:** one rule added under **Never**.
+- **Left for the first published release:** the agent itself on TrueNAS, Microsoft Defender and Smart App Control, and the Windows firewall rule tried from a third machine (see `install-bundles-trials.md`).

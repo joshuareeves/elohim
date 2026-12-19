@@ -27,7 +27,7 @@ The orchestrator plans with the user, writes and splits specs, dispatches agents
    - **Never pass on the developer's report** or summary.
    - **Never tell reviewers the round cap or their round number.**
 6. **Fix loop:**
-   1. **Answer questions first,** from the spec and architecture, or by asking the user. Each answer turns a question into a blocking finding, a warning, or nothing; record spec gaps it reveals in the spec.
+   1. **Answer questions first,** from the spec and architecture, or by asking the user. Accepting a security risk is always the user's decision; one that should simply be fixed needs no question. Each answer turns a question into a blocking finding, a warning, or nothing; record spec gaps it reveals in the spec.
    2. Send **blocking findings and warnings** to a developer. Exceptions are recorded in the friction log:
       - warnings whose fix needs a product decision: accept them for now and raise them with the user;
       - `pre-existing` warnings: log them, don't fix them in this task.
