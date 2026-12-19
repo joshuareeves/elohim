@@ -163,6 +163,48 @@ func TestRunCommandFailsWithoutAnEnrollment(test *testing.T) {
 	}
 }
 
+// m1/install-bundles AC-5: "elohim-agent run" with only one of the two
+// variables, or a malformed one, exits with an error that quotes neither, and
+// leaves the state folder alone.
+func TestRunCommandRefusesIncompleteOrMalformedVariables(test *testing.T) {
+	malformedToken := testToken() + "0"
+	cases := map[string]map[string]string{
+		"pin only":        {"ELOHIM_AGENT_HUB_PIN": testPin},
+		"token only":      {"ELOHIM_AGENT_TOKEN": testToken()},
+		"malformed token": {"ELOHIM_AGENT_HUB_PIN": testPin, "ELOHIM_AGENT_TOKEN": malformedToken},
+		"swapped":         {"ELOHIM_AGENT_HUB_PIN": testToken(), "ELOHIM_AGENT_TOKEN": testPin},
+	}
+	for name, variables := range cases {
+		test.Run(name, func(test *testing.T) {
+			stateDirectory := filepath.Join(test.TempDir(), "state")
+			result := runCommand(variables, "run", "--state-dir", stateDirectory, "--listen", "127.0.0.1:0")
+			if result.exitCode != 1 || !strings.Contains(result.standardOutput, `"msg":"invalid configuration"`) {
+				test.Errorf("exit code %d, standard output %q; want 1 and an invalid configuration", result.exitCode, result.standardOutput)
+			}
+			output := result.standardOutput + result.standardError
+			if strings.Contains(output, testToken()) || strings.Contains(output, testPin) {
+				test.Errorf("the output quotes a value: %s", output)
+			}
+			if _, inspectError := os.Stat(stateDirectory); !errors.Is(inspectError, os.ErrNotExist) {
+				test.Errorf("the state folder was created (stat error: %v)", inspectError)
+			}
+		})
+	}
+}
+
+// m1/install-bundles (settled: enroll with the token already used): pasting
+// the same bundle twice runs "elohim-agent enroll" twice with one token. The
+// second says that nothing changes and succeeds.
+func TestEnrollCommandTwiceWithOneToken(test *testing.T) {
+	arguments := []string{"enroll", "--state-dir", filepath.Join(test.TempDir(), "state"), "--hub-pin", testPin, "--token", testToken()}
+	for _, wantMessage := range []string{`"msg":"enrollment stored`, `"msg":"nothing to enroll`} {
+		result := runCommand(nil, arguments...)
+		if result.exitCode != 0 || !strings.Contains(result.standardOutput, wantMessage) {
+			test.Errorf("exit code %d, standard output %q; want 0 and %s", result.exitCode, result.standardOutput, wantMessage)
+		}
+	}
+}
+
 // freeLoopbackAddress finds a port that's free right now, for a child
 // process that must be told its port up front.
 func freeLoopbackAddress(test *testing.T) string {
@@ -178,7 +220,8 @@ func freeLoopbackAddress(test *testing.T) string {
 	return address
 }
 
-// AC-9: the real agent process, enrolled through "elohim-agent enroll",
+// AC-9, and AC-5 and AC-6 of m1/install-bundles: the real agent process,
+// enrolled through "elohim-agent enroll" or by itself from its variables,
 // listens on ELOHIM_AGENT_LISTEN and, on SIGTERM or SIGINT, stops and exits
 // 0.
 func TestRunCommandListensAndStopsOnSignals(test *testing.T) {
@@ -186,12 +229,21 @@ func TestRunCommandListensAndStopsOnSignals(test *testing.T) {
 	if executableError != nil {
 		test.Fatal(executableError)
 	}
-	for _, stopSignal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
-		test.Run(stopSignal.String(), func(test *testing.T) {
+	cases := map[string]struct {
+		stopSignal    syscall.Signal
+		enrollsItself bool
+	}{
+		"SIGTERM": {stopSignal: syscall.SIGTERM}, "SIGINT": {stopSignal: syscall.SIGINT},
+		"SIGTERM after enrolling itself": {stopSignal: syscall.SIGTERM, enrollsItself: true},
+	}
+	for name, testCase := range cases {
+		test.Run(name, func(test *testing.T) {
 			stateDirectory := filepath.Join(test.TempDir(), "state")
-			enrolled := runCommand(nil, "enroll", "--state-dir", stateDirectory, "--hub-pin", testPin, "--token", testToken())
-			if enrolled.exitCode != 0 {
-				test.Fatalf("enroll: exit code %d: %s", enrolled.exitCode, enrolled.standardOutput)
+			if !testCase.enrollsItself {
+				enrolled := runCommand(nil, "enroll", "--state-dir", stateDirectory, "--hub-pin", testPin, "--token", testToken())
+				if enrolled.exitCode != 0 {
+					test.Fatalf("enroll: exit code %d: %s", enrolled.exitCode, enrolled.standardOutput)
+				}
 			}
 			address := freeLoopbackAddress(test)
 
@@ -202,6 +254,9 @@ func TestRunCommandListensAndStopsOnSignals(test *testing.T) {
 				"ELOHIM_AGENT_STATE_DIR=" + stateDirectory, "ELOHIM_AGENT_LISTEN=" + address,
 				// An empty one, so that no metrics are read from the machine the tests run on.
 				"ELOHIM_AGENT_HOST_ROOT=" + test.TempDir(),
+			}
+			if testCase.enrollsItself {
+				command.Env = append(command.Env, "ELOHIM_AGENT_HUB_PIN="+testPin, "ELOHIM_AGENT_TOKEN="+testToken())
 			}
 			standardOutput := &bytes.Buffer{}
 			command.Stdout = standardOutput
@@ -224,7 +279,7 @@ func TestRunCommandListensAndStopsOnSignals(test *testing.T) {
 				stopped = processEnded
 				test.Fatalf("the agent exited before listening, or didn't listen within 20s; standard output:\n%s", standardOutput)
 			}
-			if signalError := command.Process.Signal(stopSignal); signalError != nil {
+			if signalError := command.Process.Signal(testCase.stopSignal); signalError != nil {
 				test.Fatal(signalError)
 			}
 			select {

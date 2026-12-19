@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
@@ -57,7 +58,8 @@ type State struct {
 	// Certificate is the agent's current certificate; nil while pending.
 	Certificate *x509.Certificate
 	// UsedTokenHash is the SHA-256 of the token this agent enrolled with,
-	// kept for spec m1/install-bundles; nil while pending. Never the token.
+	// so that enrolling with it again changes nothing; nil while pending.
+	// Never the token.
 	UsedTokenHash []byte
 }
 
@@ -157,7 +159,7 @@ func LoadState(stateDirectory string) (State, error) {
 	path := filepath.Join(stateDirectory, stateFileName)
 	content, readError := readStateFile(path)
 	if errors.Is(readError, os.ErrNotExist) {
-		return State{}, fmt.Errorf("%w in %s: run elohim-agent enroll first", ErrNoState, stateDirectory)
+		return State{}, fmt.Errorf("%w in %s: run elohim-agent enroll first, or set both ELOHIM_AGENT_HUB_PIN and ELOHIM_AGENT_TOKEN", ErrNoState, stateDirectory)
 	}
 	if readError != nil {
 		return State{}, readError
@@ -313,18 +315,105 @@ func syncDirectory(directory string) error {
 	return nil
 }
 
-// Enroll is the enroll command: it generates a new Ed25519 key and stores
-// it with the hub pin and the token as a pending enrollment in the state
-// folder, replacing any earlier key, token and certificate. A running agent
-// reads the folder only at start, so restart it afterwards.
-func Enroll(config EnrollConfig) error {
+// hasHubPin reports whether hubPin is the pin state holds.
+func (state State) hasHubPin(hubPin string) bool {
+	return subtle.ConstantTimeCompare([]byte(state.HubPin), []byte(hubPin)) == 1
+}
+
+// hasEnrollment reports whether enrolling with enrollment would only repeat
+// what state already is: an agent that enrolled with this token, whatever
+// the pin, or a pending enrollment with this pin and token. It's false for an
+// enrolled agent with no recorded token hash, which can't tell.
+func (state State) hasEnrollment(enrollment EnrollConfig) bool {
+	if state.Enrolled() {
+		tokenHash := sha256.Sum256(enrollment.Token)
+		return subtle.ConstantTimeCompare(state.UsedTokenHash, tokenHash[:]) == 1
+	}
+	return subtle.ConstantTimeCompare(state.Token, enrollment.Token) == 1 && state.hasHubPin(enrollment.HubPin)
+}
+
+// logUnchanged logs that enrollment, which state already has, changes
+// nothing, with a warning if its pin isn't the one the agent keeps.
+func logUnchanged(logger *slog.Logger, state State, enrollment EnrollConfig) {
+	logger.Info("nothing to enroll: the agent already has the enrollment of this token", "enrolled", state.Enrolled())
+	if !state.hasHubPin(enrollment.HubPin) {
+		logger.Warn("the hub pin given isn't the one the agent enrolled with, which it keeps; to change hubs, enroll with a new token")
+	}
+}
+
+// storeEnrollment generates a new Ed25519 key and stores it with
+// enrollment's pin and token as a pending enrollment, replacing whatever the
+// state folder held. It returns the state it stored.
+func storeEnrollment(enrollment EnrollConfig) (State, error) {
 	_, privateKey, generateError := ed25519.GenerateKey(rand.Reader)
 	if generateError != nil {
-		return fmt.Errorf("generating the agent's key: %w", generateError)
+		return State{}, fmt.Errorf("generating the agent's key: %w", generateError)
 	}
-	state := State{HubPin: config.HubPin, PrivateKey: privateKey, Token: config.Token}
-	if saveError := SaveState(config.StateDirectory, state); saveError != nil {
-		return fmt.Errorf("storing the enrollment: %w", saveError)
+	pending := State{HubPin: enrollment.HubPin, PrivateKey: privateKey, Token: enrollment.Token}
+	if saveError := SaveState(enrollment.StateDirectory, pending); saveError != nil {
+		return State{}, fmt.Errorf("storing the enrollment: %w", saveError)
 	}
+	return pending, nil
+}
+
+// Enroll is the enroll command: it generates a new Ed25519 key and stores
+// it with the hub pin and the token as a pending enrollment in the state
+// folder, replacing any earlier key, token and certificate at once. That
+// includes a state that can't be read or isn't valid: enrolling is the way to
+// repair one. A running agent reads the folder only at start, so restart it
+// afterwards.
+//
+// With the token the agent already enrolled with, or the pin and token
+// already pending, it changes nothing and succeeds, so that installing twice
+// with the same token doesn't end a working identity. The log says which of
+// the two happened.
+func Enroll(config EnrollConfig, logger *slog.Logger) error {
+	state, loadError := LoadState(config.StateDirectory)
+	if loadError == nil && state.hasEnrollment(config) {
+		logUnchanged(logger, state, config)
+		return nil
+	}
+	if loadError != nil && !errors.Is(loadError, ErrNoState) {
+		logger.Warn("replacing an agent state that can't be used", "error", loadError)
+	}
+	if _, storeError := storeEnrollment(config); storeError != nil {
+		return storeError
+	}
+	logger.Info("enrollment stored; start or restart the agent to use it", "stateDirectory", config.StateDirectory, "hubPin", config.HubPin)
 	return nil
+}
+
+// stateForRun returns the state the run command starts with: the one in the
+// state folder, after enrolling with config.Enrollment where that's called
+// for. It enrolls when there is no state yet, when another pin or token is
+// pending, and when the agent enrolled with another token.
+//
+// Unlike Enroll it never replaces a state that is invalid or can't be read,
+// and returns LoadState's error for it: an older agent started by mistake
+// reads a newer state as invalid, and would end a good identity. For an
+// enrolled agent with no recorded token hash it can't know whether the token
+// is new, so it keeps that state too, with a warning.
+func stateForRun(config RunConfig, logger *slog.Logger) (State, error) {
+	state, loadError := LoadState(config.StateDirectory)
+	if config.Enrollment == nil {
+		return state, loadError
+	}
+	enrollment := *config.Enrollment
+	switch {
+	case errors.Is(loadError, ErrNoState):
+		logger.Info("no enrollment yet: enrolling with the hub pin and token of the variables")
+	case loadError != nil:
+		return State{}, loadError
+	case state.hasEnrollment(enrollment):
+		logUnchanged(logger, state, enrollment)
+		return state, nil
+	case !state.Enrolled():
+		logger.Info("replacing the pending enrollment: the variables hold another hub pin or token")
+	case len(state.UsedTokenHash) == 0:
+		logger.Warn("keeping the agent's enrollment and ignoring the token of the variables: the state doesn't record which token was used; to enroll again, run elohim-agent enroll")
+		return state, nil
+	default:
+		logger.Warn("enrolling again and giving up the agent's certificate: ELOHIM_AGENT_TOKEN isn't the token it enrolled with")
+	}
+	return storeEnrollment(enrollment)
 }

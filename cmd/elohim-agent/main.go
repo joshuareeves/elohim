@@ -1,8 +1,10 @@
 // Command elohim-agent runs on each managed machine and serves the hub.
 // "elohim-agent enroll" stores a new key with the hub's pin and a one-time
-// token; "elohim-agent run" listens for the hub. Settings are
-// ELOHIM_AGENT_* environment variables or the matching flags
-// (elohim-agent <command> -help); logs are JSON lines on stdout.
+// token; "elohim-agent run" listens for the hub, and enrolls first when the
+// pin and token are in its environment. Settings are ELOHIM_AGENT_*
+// environment variables or the matching flags (elohim-agent <command> -help).
+// Logs are JSON lines on stdout; as a Windows service, "run" writes them to
+// the Event Log instead.
 package main
 
 import (
@@ -21,18 +23,33 @@ import (
 const usage = `Usage:
   elohim-agent enroll --state-dir <folder> --hub-pin <pin> --token <token>
       Store a new key, the hub's pin and the one-time token, replacing any
-      earlier enrollment.
+      earlier enrollment. With the token the agent already has, nothing changes.
   elohim-agent run --state-dir <folder> [--listen <host:port>] [--host-root <folder>]
-      Collect the machine's metrics and listen for the hub.
+      Collect the machine's metrics and listen for the hub. If
+      ELOHIM_AGENT_HUB_PIN and ELOHIM_AGENT_TOKEN are set, enroll with them
+      first, unless the agent already has that token.
 
-Every setting is also an ELOHIM_AGENT_* variable: elohim-agent <command> -help.
+Every flag is also an ELOHIM_AGENT_* variable: elohim-agent <command> -help.
 `
 
 func main() {
+	os.Exit(runProcess(os.Args[1:]))
+}
+
+// runProcess runs the command in arguments as this process was started: as
+// a service when the Windows service manager started it, and otherwise until
+// SIGTERM or SIGINT. It returns the exit code.
+func runProcess(arguments []string) int {
+	if len(arguments) > 0 && arguments[0] == "run" {
+		if exitCode, isService := runAsWindowsService(arguments[1:]); isService {
+			return exitCode
+		}
+	}
+	// Never in a Windows service: Go also turns the event that tells services
+	// a user logged off into SIGTERM, which would stop the agent.
 	signalContext, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	exitCode := run(signalContext, os.Args[1:], os.Getenv, os.Stdout, os.Stderr)
-	stopSignals()
-	os.Exit(exitCode)
+	defer stopSignals()
+	return run(signalContext, arguments, os.Getenv, os.Stdout, os.Stderr)
 }
 
 // run is main without the process: it runs the command in arguments until
@@ -42,7 +59,7 @@ func run(ctx context.Context, arguments []string, lookupEnvironment func(string)
 		writeUsage(standardError)
 		return 2
 	}
-	logger := slog.New(slog.NewJSONHandler(standardOutput, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logger := slog.New(newJSONHandler(standardOutput))
 	switch arguments[0] {
 	case "enroll":
 		config, configError := agent.LoadEnrollConfig(arguments[1:], lookupEnvironment, standardError)
@@ -53,31 +70,48 @@ func run(ctx context.Context, arguments []string, lookupEnvironment func(string)
 			logger.Error("invalid configuration", "error", configError)
 			return 1
 		}
-		if enrollError := agent.Enroll(config); enrollError != nil {
+		if enrollError := agent.Enroll(config, logger); enrollError != nil {
 			logger.Error("enrolling failed", "error", enrollError)
 			return 1
 		}
-		logger.Info("enrollment stored; start or restart the agent to use it", "stateDirectory", config.StateDirectory, "hubPin", config.HubPin)
 		return 0
 	case "run":
-		config, configError := agent.LoadRunConfig(arguments[1:], lookupEnvironment, standardError)
-		if errors.Is(configError, flag.ErrHelp) {
-			return 0
-		}
-		if configError != nil {
-			logger.Error("invalid configuration", "error", configError)
-			return 1
-		}
-		if runError := agent.Run(ctx, config, logger); runError != nil {
-			logger.Error("agent stopped with an error", "error", runError)
-			return 1
-		}
-		logger.Info("agent stopped")
-		return 0
+		// Nothing waits for the listener: the process stands on its own.
+		return runAgent(ctx, arguments[1:], lookupEnvironment, logger, standardError, func() {})
 	default:
 		writeUsage(standardError)
 		return 2
 	}
+}
+
+// runAgent is the run command, with arguments after its name, the same for a
+// process of its own and for a Windows service. It runs until ctx is
+// cancelled or the agent fails, calls notifyListening once the agent listens
+// for the hub, and returns the exit code: 0 for a requested stop (or -help),
+// 1 for an error.
+func runAgent(
+	ctx context.Context, arguments []string, lookupEnvironment func(string) string, logger *slog.Logger, usageOutput io.Writer, notifyListening func(),
+) int {
+	config, configError := agent.LoadRunConfig(arguments, lookupEnvironment, usageOutput)
+	if errors.Is(configError, flag.ErrHelp) {
+		return 0
+	}
+	if configError != nil {
+		logger.Error("invalid configuration", "error", configError)
+		return 1
+	}
+	if runError := agent.Run(ctx, config, logger, notifyListening); runError != nil {
+		logger.Error("agent stopped with an error", "error", runError)
+		return 1
+	}
+	logger.Info("agent stopped")
+	return 0
+}
+
+// newJSONHandler returns the handler of the agent's log, one JSON object per
+// record at info and above, written to output.
+func newJSONHandler(output io.Writer) slog.Handler {
+	return slog.NewJSONHandler(output, &slog.HandlerOptions{Level: slog.LevelInfo})
 }
 
 func writeUsage(standardError io.Writer) {

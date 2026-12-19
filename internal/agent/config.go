@@ -83,8 +83,9 @@ func checkHubPin(hubPin string) error {
 	return nil
 }
 
-// EnrollConfig holds the enroll command's settings. LoadEnrollConfig
-// produces and validates it; a value built by hand, as tests do, must
+// EnrollConfig holds the enroll command's settings, which the run command
+// can have too (RunConfig.Enrollment). LoadEnrollConfig and LoadRunConfig
+// produce and validate it; a value built by hand, as tests do, must
 // already meet the invariants on its fields, because Enroll checks only what
 // the state file requires.
 type EnrollConfig struct {
@@ -110,6 +111,10 @@ type RunConfig struct {
 	// or where a container mounts its host's root. Always absolute. Only the
 	// metrics of Linux are read through it.
 	HostRoot string
+	// Enrollment is what to enroll with when the state folder calls for it;
+	// nil when the pin and token variables aren't set. Its StateDirectory is
+	// this configuration's.
+	Enrollment *EnrollConfig
 }
 
 // LoadEnrollConfig reads the enroll command's settings from command-line
@@ -177,7 +182,9 @@ func LoadEnrollConfig(arguments []string, lookupEnvironment func(string) string,
 // (arguments, without the program and command names) and environment
 // variables (through lookupEnvironment, e.g. os.Getenv). A flag overrides
 // its variable; an empty variable counts as unset. Usage text for -help goes
-// to usageOutput; a flag error prints nothing.
+// to usageOutput; a flag error prints nothing. The pin and token to enroll
+// with come only from ELOHIM_AGENT_HUB_PIN and ELOHIM_AGENT_TOKEN, which must
+// be set together or not at all.
 //
 // It returns flag.ErrHelp when help was requested, and otherwise an error
 // naming the setting at fault. No error and no usage text contains an
@@ -185,7 +192,7 @@ func LoadEnrollConfig(arguments []string, lookupEnvironment func(string) string,
 func LoadRunConfig(arguments []string, lookupEnvironment func(string) string, usageOutput io.Writer) (RunConfig, error) {
 	flags := flag.NewFlagSet("elohim-agent run", flag.ContinueOnError)
 	stateDirectory := flags.String("state-dir", "",
-		"folder holding the agent's key and certificate, written by enroll (env ELOHIM_AGENT_STATE_DIR, required)")
+		"folder holding the agent's key and certificate, written by enroll, or by run itself when ELOHIM_AGENT_HUB_PIN and ELOHIM_AGENT_TOKEN are set (env ELOHIM_AGENT_STATE_DIR, required)")
 	listenFlag := flags.String("listen", "",
 		fmt.Sprintf("host:port to listen on for the hub (env ELOHIM_AGENT_LISTEN, default %s)", defaultListenAddress))
 	hostRootFlag := flags.String("host-root", "",
@@ -222,7 +229,38 @@ func LoadRunConfig(arguments []string, lookupEnvironment func(string) string, us
 		// Not quoted, as in stateDirectorySetting.
 		return RunConfig{}, fmt.Errorf("ELOHIM_AGENT_HOST_ROOT (--host-root): %w", hostRootError)
 	}
-	return RunConfig{StateDirectory: absoluteStateDirectory, ListenAddress: listenAddress, HostRoot: absoluteHostRoot}, nil
+	enrollment, enrollmentError := enrollmentFromVariables(absoluteStateDirectory, lookupEnvironment)
+	if enrollmentError != nil {
+		return RunConfig{}, enrollmentError
+	}
+	return RunConfig{
+		StateDirectory: absoluteStateDirectory, ListenAddress: listenAddress, HostRoot: absoluteHostRoot, Enrollment: enrollment,
+	}, nil
+}
+
+// enrollmentFromVariables returns what ELOHIM_AGENT_HUB_PIN and
+// ELOHIM_AGENT_TOKEN say to enroll stateDirectory with, or nil when neither
+// is set. Its errors quote neither value: with the two swapped, the pin is
+// the token.
+func enrollmentFromVariables(stateDirectory string, lookupEnvironment func(string) string) (*EnrollConfig, error) {
+	hubPin := lookupEnvironment("ELOHIM_AGENT_HUB_PIN")
+	tokenText := lookupEnvironment("ELOHIM_AGENT_TOKEN")
+	switch {
+	case hubPin == "" && tokenText == "":
+		return nil, nil
+	case hubPin == "":
+		return nil, errors.New("ELOHIM_AGENT_HUB_PIN is missing beside ELOHIM_AGENT_TOKEN: set both, or neither")
+	case tokenText == "":
+		return nil, errors.New("ELOHIM_AGENT_TOKEN is missing beside ELOHIM_AGENT_HUB_PIN: set both, or neither")
+	}
+	if pinError := checkHubPin(hubPin); pinError != nil {
+		return nil, fmt.Errorf("ELOHIM_AGENT_HUB_PIN: %w", pinError)
+	}
+	token, tokenError := ParseToken(tokenText)
+	if tokenError != nil {
+		return nil, fmt.Errorf("ELOHIM_AGENT_TOKEN: %w", tokenError)
+	}
+	return &EnrollConfig{StateDirectory: stateDirectory, HubPin: hubPin, Token: token}, nil
 }
 
 // stateDirectorySetting checks the state folder setting, which has no

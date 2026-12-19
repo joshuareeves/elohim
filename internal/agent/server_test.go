@@ -537,12 +537,17 @@ func startRun(test *testing.T, stateDirectory string) string {
 // startRunUnder is startRun with the host root chosen by the caller.
 func startRunUnder(test *testing.T, stateDirectory, hostRoot string) string {
 	test.Helper()
-	logOutput := &synchronizedBuffer{}
+	return startRunWith(test, RunConfig{StateDirectory: stateDirectory, ListenAddress: "127.0.0.1:0", HostRoot: hostRoot}, &synchronizedBuffer{})
+}
+
+// startRunWith is startRun with the whole configuration chosen by the
+// caller, who also gets the log, in logOutput.
+func startRunWith(test *testing.T, config RunConfig, logOutput *synchronizedBuffer) string {
+	test.Helper()
 	runContext, stopRunning := context.WithCancel(context.Background())
 	finished := make(chan error, 1)
 	go func() {
-		finished <- Run(runContext, RunConfig{StateDirectory: stateDirectory, ListenAddress: "127.0.0.1:0", HostRoot: hostRoot},
-			slog.New(slog.NewJSONHandler(logOutput, nil)))
+		finished <- Run(runContext, config, slog.New(slog.NewJSONHandler(logOutput, nil)), func() {})
 	}()
 	test.Cleanup(func() {
 		stopRunning()
@@ -584,7 +589,7 @@ func TestRunServesThePinnedHubWhenPendingOrEnrolled(test *testing.T) {
 	token, _ := newToken(test)
 
 	pendingDirectory := test.TempDir()
-	if enrollError := Enroll(EnrollConfig{StateDirectory: pendingDirectory, HubPin: hub.pin, Token: token}); enrollError != nil {
+	if enrollError := Enroll(EnrollConfig{StateDirectory: pendingDirectory, HubPin: hub.pin, Token: token}, discardLogger()); enrollError != nil {
 		test.Fatal(enrollError)
 	}
 	enrolledDirectory := test.TempDir()
@@ -625,7 +630,7 @@ func TestRunCollectsMetricsUnderTheHostRoot(test *testing.T) {
 	defer stopRunning()
 	config := RunConfig{StateDirectory: stateDirectory, ListenAddress: "127.0.0.1:0", HostRoot: hostRoot}
 	finished := make(chan error, 1)
-	go func() { finished <- Run(runContext, config, slog.New(slog.NewJSONHandler(logOutput, nil))) }()
+	go func() { finished <- Run(runContext, config, slog.New(slog.NewJSONHandler(logOutput, nil)), func() {}) }()
 	isCollecting := func() bool {
 		return strings.Contains(logOutput.String(), `"source":"proc/uptime","error":"is a directory"`)
 	}
@@ -668,7 +673,7 @@ func TestServeReturnsNilWhenAlreadyCancelled(test *testing.T) {
 // certificate nor a pending enrollment: no state at all, or a key alone.
 func TestRunFailsWithoutACertificateOrPendingEnrollment(test *testing.T) {
 	emptyDirectory := test.TempDir()
-	runError := Run(context.Background(), RunConfig{StateDirectory: emptyDirectory, ListenAddress: "127.0.0.1:0"}, discardLogger())
+	runError := Run(context.Background(), RunConfig{StateDirectory: emptyDirectory, ListenAddress: "127.0.0.1:0"}, discardLogger(), func() {})
 	if !errors.Is(runError, ErrNoState) {
 		test.Errorf("empty state folder: error = %v, want ErrNoState", runError)
 	}
@@ -680,7 +685,7 @@ func TestRunFailsWithoutACertificateOrPendingEnrollment(test *testing.T) {
 	stored := readStoredState(test, keyOnlyDirectory)
 	delete(stored, "token")
 	writeStoredState(test, keyOnlyDirectory, stored)
-	runError = Run(context.Background(), RunConfig{StateDirectory: keyOnlyDirectory, ListenAddress: "127.0.0.1:0"}, discardLogger())
+	runError = Run(context.Background(), RunConfig{StateDirectory: keyOnlyDirectory, ListenAddress: "127.0.0.1:0"}, discardLogger(), func() {})
 	if !errors.Is(runError, ErrInvalidState) || !strings.Contains(runError.Error(), "neither an enrollment token nor a certificate") {
 		test.Errorf("key alone: error = %v, want ErrInvalidState naming the problem", runError)
 	}

@@ -60,7 +60,7 @@ func TestEnrollStoresANewKeyWithThePinAndToken(test *testing.T) {
 	stateDirectory := filepath.Join(test.TempDir(), "nested", "state")
 	token, _ := newToken(test)
 
-	if enrollError := Enroll(EnrollConfig{StateDirectory: stateDirectory, HubPin: validPin, Token: token}); enrollError != nil {
+	if enrollError := Enroll(EnrollConfig{StateDirectory: stateDirectory, HubPin: validPin, Token: token}, discardLogger()); enrollError != nil {
 		test.Fatal(enrollError)
 	}
 
@@ -117,7 +117,7 @@ func TestEnrollReplacesAnEarlierKeyAndCertificate(test *testing.T) {
 	token, _ := newToken(test)
 	newPin := "sha256:" + fmt.Sprintf("%064x", 1)
 
-	if enrollError := Enroll(EnrollConfig{StateDirectory: stateDirectory, HubPin: newPin, Token: token}); enrollError != nil {
+	if enrollError := Enroll(EnrollConfig{StateDirectory: stateDirectory, HubPin: newPin, Token: token}, discardLogger()); enrollError != nil {
 		test.Fatal(enrollError)
 	}
 
@@ -148,7 +148,7 @@ func TestEnrollReplacesAnEarlierKeyAndCertificate(test *testing.T) {
 	}
 
 	secondToken, _ := newToken(test)
-	if enrollError := Enroll(EnrollConfig{StateDirectory: stateDirectory, HubPin: newPin, Token: secondToken}); enrollError != nil {
+	if enrollError := Enroll(EnrollConfig{StateDirectory: stateDirectory, HubPin: newPin, Token: secondToken}, discardLogger()); enrollError != nil {
 		test.Fatal(enrollError)
 	}
 	second, secondLoadError := LoadState(stateDirectory)

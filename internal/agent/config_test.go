@@ -288,6 +288,63 @@ func TestLoadRunConfigRefusesInvalidSettings(test *testing.T) {
 	}
 }
 
+// m1/install-bundles AC-5: run takes what to enroll with from
+// ELOHIM_AGENT_HUB_PIN and ELOHIM_AGENT_TOKEN, for its own state folder, and
+// has nothing to enroll with when neither is set. Empty counts as unset.
+func TestLoadRunConfigReadsTheEnrollmentFromVariables(test *testing.T) {
+	token, tokenText := newToken(test)
+	config, configError := LoadRunConfig([]string{"--state-dir", "/state"},
+		environment(map[string]string{"ELOHIM_AGENT_HUB_PIN": validPin, "ELOHIM_AGENT_TOKEN": tokenText}), &bytes.Buffer{})
+	if configError != nil {
+		test.Fatal(configError)
+	}
+	if config.Enrollment == nil || config.Enrollment.StateDirectory != "/state" || config.Enrollment.HubPin != validPin ||
+		!bytes.Equal(config.Enrollment.Token, token) {
+		test.Errorf("enrollment = %+v, want the variables' pin and token for /state", config.Enrollment)
+	}
+
+	config, configError = LoadRunConfig([]string{"--state-dir", "/state"},
+		environment(map[string]string{"ELOHIM_AGENT_HUB_PIN": "", "ELOHIM_AGENT_TOKEN": ""}), &bytes.Buffer{})
+	if configError != nil || config.Enrollment != nil {
+		test.Errorf("without the variables: enrollment %+v, error %v; want neither", config.Enrollment, configError)
+	}
+}
+
+// m1/install-bundles AC-5 (the table's last row, and variables only): one of
+// the two variables missing or malformed is an error that names the variable
+// and quotes neither value, also when they're swapped. run has no flag for
+// either.
+func TestLoadRunConfigRefusesAnIncompleteOrMalformedEnrollment(test *testing.T) {
+	token, tokenText := newToken(test)
+	malformedPin := validPin + "0"
+	cases := map[string]struct {
+		hubPin, tokenText string
+		arguments         []string
+		wantProblem       string
+	}{
+		"no pin":          {tokenText: tokenText, wantProblem: "ELOHIM_AGENT_HUB_PIN is missing"},
+		"no token":        {hubPin: validPin, wantProblem: "ELOHIM_AGENT_TOKEN is missing"},
+		"malformed pin":   {hubPin: malformedPin, tokenText: tokenText, wantProblem: "ELOHIM_AGENT_HUB_PIN: must be"},
+		"malformed token": {hubPin: validPin, tokenText: tokenText + "0", wantProblem: "ELOHIM_AGENT_TOKEN: must be"},
+		"swapped":         {hubPin: tokenText, tokenText: validPin, wantProblem: "ELOHIM_AGENT_HUB_PIN: must be"},
+		"token flag":      {arguments: []string{"--token", tokenText}, wantProblem: "unknown or incomplete flag"},
+		"pin flag":        {arguments: []string{"--hub-pin", validPin}, wantProblem: "unknown or incomplete flag"},
+	}
+	for name, testCase := range cases {
+		test.Run(name, func(test *testing.T) {
+			variables := map[string]string{"ELOHIM_AGENT_HUB_PIN": testCase.hubPin, "ELOHIM_AGENT_TOKEN": testCase.tokenText}
+			_, configError := LoadRunConfig(append([]string{"--state-dir", "state"}, testCase.arguments...), environment(variables), &bytes.Buffer{})
+			if configError == nil || !strings.Contains(configError.Error(), testCase.wantProblem) {
+				test.Fatalf("error = %v, want one saying %q", configError, testCase.wantProblem)
+			}
+			wantNoSecret(test, "the error", configError.Error(), token)
+			if strings.Contains(configError.Error(), validPin) {
+				test.Errorf("the error quotes the pin: %v", configError)
+			}
+		})
+	}
+}
+
 // AC-9: run -help prints the settings and returns flag.ErrHelp.
 func TestLoadRunConfigHelp(test *testing.T) {
 	usageOutput := &bytes.Buffer{}

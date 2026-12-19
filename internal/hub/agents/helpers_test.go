@@ -661,7 +661,7 @@ func enrollAgent(test *testing.T, stateDirectory, hubPin, tokenText string) {
 	if parseError != nil {
 		test.Fatal(parseError)
 	}
-	if enrollError := agent.Enroll(agent.EnrollConfig{StateDirectory: stateDirectory, HubPin: hubPin, Token: token}); enrollError != nil {
+	if enrollError := agent.Enroll(agent.EnrollConfig{StateDirectory: stateDirectory, HubPin: hubPin, Token: token}, slog.New(slog.DiscardHandler)); enrollError != nil {
 		test.Fatal(enrollError)
 	}
 }

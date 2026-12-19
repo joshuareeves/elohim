@@ -68,7 +68,7 @@ func startAgentWithMetrics(test *testing.T, listener net.Listener, issued enroll
 	if parseError != nil {
 		test.Fatal(parseError)
 	}
-	if enrollError := agent.Enroll(agent.EnrollConfig{StateDirectory: stateDirectory, HubPin: issued.Pin, Token: token}); enrollError != nil {
+	if enrollError := agent.Enroll(agent.EnrollConfig{StateDirectory: stateDirectory, HubPin: issued.Pin, Token: token}, slog.New(slog.DiscardHandler)); enrollError != nil {
 		test.Fatal(enrollError)
 	}
 	state, loadError := agent.LoadState(stateDirectory)

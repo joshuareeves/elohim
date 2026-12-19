@@ -272,17 +272,22 @@ func (server *Server) stop() {
 }
 
 // Run is the run command: it loads the agent's state from the state
-// folder, reads the machine's details for the connection report, listens on
+// folder, enrolling first when config.Enrollment calls for it, reads the
+// machine's details for the connection report, listens on
 // config.ListenAddress, and then serves the hub and collects metrics, enrolled
 // or not, until ctx is cancelled.
 //
+// notifyListening is called once, as soon as the listener is bound, and never
+// when Run fails before that: a Windows service reports then that it runs.
+//
 // It returns an error wrapping ErrNoState when the folder holds no
-// enrollment, and one wrapping ErrInvalidState when what it holds is
-// neither a pending enrollment nor a certificate.
-func Run(ctx context.Context, config RunConfig, logger *slog.Logger) error {
-	state, loadError := LoadState(config.StateDirectory)
-	if loadError != nil {
-		return loadError
+// enrollment and config has none, and one wrapping ErrInvalidState when what
+// the folder holds is neither a pending enrollment nor a certificate. It
+// returns nil only after ctx was cancelled.
+func Run(ctx context.Context, config RunConfig, logger *slog.Logger, notifyListening func()) error {
+	state, stateError := stateForRun(config, logger)
+	if stateError != nil {
+		return stateError
 	}
 	// One clock for all that stamps or judges the times the hub sees, as
 	// NewServer asks.
@@ -298,6 +303,7 @@ func Run(ctx context.Context, config RunConfig, logger *slog.Logger) error {
 	}
 	logger.Info("agent listening for the hub",
 		"address", listener.Addr().String(), "version", version.String(), "enrolled", state.Enrolled(), "hubPin", state.HubPin)
+	notifyListening()
 	stopCollecting := collector.Start(ctx, config.HostRoot, now, metricBuffer.Add, logger)
 	// Also when the server fails. A collection that ends after the server has
 	// stopped only goes to memory: the buffer has no stream left to wake.

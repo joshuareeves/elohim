@@ -183,7 +183,7 @@ func TestCompleteEnrollmentStoresTheCertificateAndPresentsIt(test *testing.T) {
 	agentCA := newTestAgentCA(test)
 	stateDirectory := test.TempDir()
 	token, _ := newToken(test)
-	if enrollError := Enroll(EnrollConfig{StateDirectory: stateDirectory, HubPin: hub.pin, Token: token}); enrollError != nil {
+	if enrollError := Enroll(EnrollConfig{StateDirectory: stateDirectory, HubPin: hub.pin, Token: token}, discardLogger()); enrollError != nil {
 		test.Fatal(enrollError)
 	}
 	pending, loadError := LoadState(stateDirectory)
