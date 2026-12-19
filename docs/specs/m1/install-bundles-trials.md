@@ -36,7 +36,8 @@ On a throwaway Windows first (Windows Sandbox). Note beforehand whether `C:\Prog
     - with `C:\Program Files\Elohim\state` replaced by a junction to a folder with files in it, the junction and the folder stay and are named;
     - after a half-finished install it removes what is there;
     - old entries in Event Viewer stay readable.
-17. With the state folder deleted and the service started, the agent doesn't create the folder again, and its log says to install it again.
+17. After `Set-StrictMode -Version Latest` in the same window, both blocks still work.
+18. With the state folder deleted and the service started, the agent doesn't create the folder again, and its log says to install it again.
 
 **Undo,** in Windows PowerShell as administrator, leaving out a folder that was there before. Then remove the machine in Elohim.
 
