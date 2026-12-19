@@ -36,7 +36,7 @@ What the Add host flow gives you to paste on a machine, and what that sets up th
   - **Linux:**
     - Root and systemd are required, as for installing. systemd ends the service's processes, after its usual timeout by force.
     - The installer's temporary files get the endings `.new.XXXXXX`, so the removal can't hit someone's `elohim-agent.backup`.
-    - A state folder that's a link isn't followed: the link goes, and where it pointed is printed. On a mount point only the contents go, never across into another file system.
+    - A state folder that's a link isn't followed (see below). On a mount point only the contents go, never across into another file system.
     - A drop-in folder `elohim-agent.service.d` isn't ours: it stays and is named.
   - **Windows:**
     - The installer's checks come first: language mode, Windows PowerShell, 64-bit, administrator.
@@ -48,6 +48,10 @@ What the Add host flow gives you to paste on a machine, and what that sets up th
   - **Not cleaned up, and in the docs:** a download left in the temporary folder by an install whose window was closed.
   - *Settled while building task f:*
     - **Something mounted inside the Linux state folder:** only the files directly in the folder go, the agent's key among them, because `rm` would also empty a folder of the same file system that's mounted there. The folder is listed as left until that's unmounted. If the state folder is itself a mount point, its contents go and the empty folder is listed as left.
+    - **A state folder that's a link to a folder with anything in it stays, on both systems,** and is listed as left: the agent's key is in there, and "removed" would be wrong. The message names the folder it leads to and says to delete that, then paste again. A link that leads nowhere or to an empty folder is removed. Both docs sections say so.
+    - **On Linux, a process that runs our binary outside the service** is listed as left with its process ID, and not ended. It's found by the exact path of its program.
+    - **Disabling removes every link to our unit,** also one that someone added, since it would lead nowhere. The docs say so.
+    - **A state folder someone moved by changing the service's command line isn't looked for.** The docs say to delete it yourself.
     - **What others added isn't a failure:** files in `C:\Program Files\Elohim` that aren't ours, and a drop-in folder on Linux, stay and are named.
     - **The Windows block reports a failure in warnings,** as the installer does, so the window stays open. The Linux one also ends with an error code.
     - **If Windows refuses to delete the service,** a process that won't stop is left running and listed, since Windows would start it again.

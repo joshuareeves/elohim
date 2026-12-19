@@ -29,6 +29,13 @@ On a throwaway Windows first (Windows Sandbox). Note beforehand whether `C:\Prog
     - the service, the process, the firewall rule, the event source and `C:\Program Files\Elohim` are gone, and still gone after a reboot;
     - the port is closed, and the hub shows the machine as down;
     - pasting a new bundle afterwards installs the agent again.
+16. The undo block in awkward cases:
+    - pasted a second time, it finds nothing to remove;
+    - with the Services window open, it says if the service is left, and a second paste after closing the window finishes;
+    - with `C:\Program Files\Elohim\state` replaced by a junction to a folder with files in it, the junction and the folder stay and are named;
+    - after a half-finished install it removes what is there;
+    - old entries in Event Viewer stay readable.
+17. With the state folder deleted and the service started, the agent doesn't create the folder again, and its log says to install it again.
 
 **Undo,** in Windows PowerShell as administrator, leaving out a folder that was there before. Then remove the machine in Elohim.
 
@@ -40,7 +47,12 @@ Remove-Item -Recurse 'HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Applicati
 Remove-Item -Recurse 'C:\Program Files\Elohim'
 ```
 
-### Results
+## TrueNAS
+
+1. The custom app accepts the compose text, its `name:` included, and the agent enrolls.
+2. Deleting the app with its images and volumes removes the container, the image and the volume `elohim-agent-state`. If not, `docs/removing-the-agent.md` needs another way.
+
+## Results
 
 **2026-12-19, Windows Sandbox (Windows 11, build 26100), first install, with the state still in `C:\ProgramData\Elohim\agent`:** steps 1, 3, 5, 6 and 8 as expected, and the hub showed the machine as up within five seconds of the download.
 
