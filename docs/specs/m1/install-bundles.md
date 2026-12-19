@@ -52,6 +52,7 @@ What the Add host flow gives you to paste on a machine, and what that sets up th
     - **On Linux, a process that runs our binary outside the service** is listed as left with its process ID, and not ended. It's found by the exact path of its program.
     - **Disabling removes every link to our unit,** also one that someone added, since it would lead nowhere. The docs say so.
     - **A state folder someone moved by changing the service's command line isn't looked for.** The docs say to delete it yourself.
+    - **The block also finishes a removal that someone began by hand** (added by the owner, 2026-12-19): say they deleted the service themselves, with the agent stopped or still running, and only later see in the hub that there's a block for this. It then removes the rest and says so; a missing service isn't a problem to report. For the later milestone: the hub offers the block for a machine that's down too, and says that it's also right for one where the service is gone already.
     - **What others added isn't a failure:** files in `C:\Program Files\Elohim` that aren't ours, and a drop-in folder on Linux, stay and are named.
     - **The Windows block reports a failure in warnings,** as the installer does, so the window stays open. The Linux one also ends with an error code.
     - **If Windows refuses to delete the service,** a process that won't stop is left running and listed, since Windows would start it again.

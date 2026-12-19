@@ -31,6 +31,7 @@ On a throwaway Windows first (Windows Sandbox). Note beforehand whether `C:\Prog
     - pasting a new bundle afterwards installs the agent again.
 16. The undo block in awkward cases:
     - pasted a second time, it finds nothing to remove;
+    - with the service already deleted by hand (`sc.exe delete elohim-agent`), once after stopping it and once with the agent running, it removes the rest and says so;
     - with the Services window open, it says if the service is left, and a second paste after closing the window finishes;
     - with `C:\Program Files\Elohim\state` replaced by a junction to a folder with files in it, the junction and the folder stay and are named;
     - after a half-finished install it removes what is there;
