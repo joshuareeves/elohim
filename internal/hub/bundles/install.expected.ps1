@@ -11,16 +11,9 @@
   $agentSha256 = 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
   # The name of the service, the firewall rule and the source of log entries.
   $agentName = 'elohim-agent'
-  $binaryFolder = "$env:ProgramFiles\Elohim"
-  $binary = "$binaryFolder\elohim-agent.exe"
-  $dataFolder = "$env:ProgramData\Elohim"
-  $stateFolder = "$dataFolder\agent"
-  # The path is in quotes because it has a space: Windows would otherwise try
-  # C:\Program.exe first.
-  $serviceCommand = '"{0}" run --state-dir "{1}" --listen :{2}' -f $binary, $stateFolder, $agentPort
   # Files that aren't in place yet, which are removed at the end.
   $downloadedFile = $null
-  $newBinary = "$binary.new"
+  $newBinary = $null
   # For a failure: the step under way with a hint for it, whether anything was
   # changed, and whether an agent that was running has to be started again.
   $install = @{ Step = 'starting'; Hint = ''; MachineChanged = $false; AgentStopped = $false }
@@ -67,16 +60,12 @@
       $request.Abort()
     }
   }
-  # Fails unless the folder is as this installer creates one, which is what an
-  # earlier install left. Someone else may have made any other and still hold
-  # it open with rights that outlast a change of its permissions, enough to
-  # turn it into a link to a folder of their own.
+  # Fails unless the folder has the permissions this installer creates one with,
+  # which is what an earlier install left: any other may let more accounts read
+  # the agent's key. The owner matters because it may change the permissions.
   function Assert-LockedFolder {
     param([string]$Path)
     $advice = 'Find out why, then move it somewhere else.'
-    if (((Get-Item -LiteralPath $Path -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
-      throw "$Path is a link. $advice"
-    }
     $permissions = Get-Acl -LiteralPath $Path
     # LocalSystem and the Administrators group.
     $allowedHolders = 'S-1-5-18', 'S-1-5-32-544'
@@ -118,6 +107,19 @@
     if (-not $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)) {
       throw 'This needs an administrator. Open Windows PowerShell with "Run as administrator" and paste it there.'
     }
+    # Not from $env:ProgramFiles and $env:SystemRoot: any program this
+    # administrator runs can override those for later sessions, elevated ones
+    # too, with a folder it can write to.
+    $programFiles = [System.Environment]::GetFolderPath('ProgramFiles')
+    if (-not $programFiles) { throw 'Windows did not say where its Program Files folder is.' }
+    $serviceController = "$([System.Environment]::SystemDirectory)\sc.exe"
+    $binaryFolder = "$programFiles\Elohim"
+    $binary = "$binaryFolder\elohim-agent.exe"
+    $newBinary = "$binary.new"
+    $stateFolder = "$binaryFolder\state"
+    # The path is in quotes because it has a space: Windows would otherwise try
+    # C:\Program.exe first.
+    $serviceCommand = '"{0}" run --state-dir "{1}" --listen :{2}' -f $binary, $stateFolder, $agentPort
     Enter-Step "downloading $agentUrl"
     # 0 leaves the choice to Windows, which has TLS 1.2 on. Older settings may
     # allow no more than TLS 1.0.
@@ -144,24 +146,22 @@
       Wait-Process -Id $service.ProcessId -Timeout 30 -ErrorAction SilentlyContinue
     }
     Enter-Step "preparing $stateFolder"
-    # Every user may create folders in ProgramData and could plant the state
-    # of an agent that obeys their hub. So the folders get their owner and
-    # permissions as they are created, and one that is there is never changed.
-    # Owned by Administrators (BA), nothing inherited (P), and full access for
-    # LocalSystem (SY) and Administrators only, also to what is in it.
-    $permissions = [System.Security.AccessControl.DirectorySecurity]::new()
-    $permissions.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', 'Owner, Access')
-    foreach ($folder in $dataFolder, $stateFolder) {
-      if (-not (Test-Path -LiteralPath $folder)) {
-        $install.MachineChanged = $true
-        # Says nothing if someone else made the folder just before; the check
-        # below refuses theirs.
-        [System.IO.Directory]::CreateDirectory($folder, $permissions) | Out-Null
-      }
-      Assert-LockedFolder -Path $folder
+    if (-not (Test-Path -LiteralPath $stateFolder)) {
+      $install.MachineChanged = $true
+      # The folder it goes in comes first, with the permissions it inherits:
+      # CreateDirectory would create a missing one with the state folder's.
+      New-Item -Path $binaryFolder -ItemType Directory -Force | Out-Null
+      # Everyone may read what is in Program Files, but must never be able to
+      # read the agent's key. So the state folder gets its owner and
+      # permissions as it is created, not afterwards.
+      # Owned by Administrators (BA), nothing inherited (P), and full access for
+      # LocalSystem (SY) and Administrators only, also to what is in it.
+      $permissions = [System.Security.AccessControl.DirectorySecurity]::new()
+      $permissions.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', 'Owner, Access')
+      [System.IO.Directory]::CreateDirectory($stateFolder, $permissions) | Out-Null
     }
+    Assert-LockedFolder -Path $stateFolder
     Enter-Step "copying the agent to $binaryFolder" $blockedHint
-    New-Item -Path $binaryFolder -ItemType Directory -Force | Out-Null
     # Copied, because a moved file keeps the permissions it had in the
     # temporary folder, where programs of this user may change it.
     Copy-Item -LiteralPath $downloadedFile -Destination $newBinary -Force
@@ -173,6 +173,7 @@
       throw "Its SHA-256 is $copiedSha256, but this release's is $agentSha256. Something on this machine changed the file after it was downloaded, so it was not installed."
     }
     Enter-Step "installing $binary" "The old file may still be in use. $blockedHint"
+    $install.MachineChanged = $true
     Move-Item -LiteralPath $newBinary -Destination $binary -Force
     Enter-Step 'setting up the service'
     if ($service) {
@@ -190,7 +191,7 @@
     }
     # Milliseconds; the last one is repeated. A day without a failure starts
     # over with the first.
-    $failureOutput = & "$env:SystemRoot\System32\sc.exe" failure $agentName reset= 86400 actions= restart/5000/restart/5000/restart/60000
+    $failureOutput = & $serviceController failure $agentName reset= 86400 actions= restart/5000/restart/5000/restart/60000
     if ($LASTEXITCODE -ne 0) { throw "sc.exe failure ended with exit code ${LASTEXITCODE}: $failureOutput" }
     # Windows' own EventCreate.exe has a message for the agent's event ID that
     # is just the event's text.

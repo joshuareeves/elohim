@@ -13,6 +13,8 @@ BeforeAll {
   $agentSha256 = 'c' * 64
   $agentUrl = 'https://example.com/releases/v0.3.0/elohim-agent-windows-amd64.exe'
   $binary = 'C:\Program Files\Elohim\elohim-agent.exe'
+  $binaryFolder = 'C:\Program Files\Elohim'
+  $stateFolder = 'C:\Program Files\Elohim\state'
 
   # The .NET types the installer uses that only work on Windows, or that would
   # reach the network.
@@ -70,11 +72,21 @@ BeforeAll {
       $call = "CreateDirectory $path"
       [FakeDirectory]::Machine.Calls.Add($call)
       if ([FakeDirectory]::Machine.FailingCall -and $call.StartsWith([FakeDirectory]::Machine.FailingCall)) { throw 'CreateDirectory failed' }
-      # One that is there stays as it is, without an error.
-      if (-not [FakeDirectory]::Machine.Folders.ContainsKey($path)) {
-        [FakeDirectory]::Machine.Folders[$path] = @{ IsLink = $false; Permissions = $permissions }
+      # One that is there stays as it is, without an error. A missing one it
+      # goes in is created too, with the same permissions.
+      foreach ($folder in $path.Substring(0, $path.LastIndexOf('\')), $path) {
+        if (-not [FakeDirectory]::Machine.Folders.ContainsKey($folder)) { [FakeDirectory]::Machine.Folders[$folder] = $permissions }
       }
       return 'the folder'
+    }
+  }
+  # Where Windows itself says its folders are.
+  class FakeEnvironment {
+    static [string] $ProgramFiles
+    static [string] $SystemDirectory = 'C:\Windows\System32'
+    static [string] GetFolderPath([System.Environment+SpecialFolder]$folder) {
+      if ($folder -ne 'ProgramFiles') { throw "no stand-in for the folder $folder" }
+      return [FakeEnvironment]::ProgramFiles
     }
   }
   # What the distribution point sends. It ends after 256 MiB, so that an
@@ -111,6 +123,7 @@ BeforeAll {
     'System.Security.Principal.WindowsIdentity' = [FakeIdentity]
     'System.Security.Principal.WindowsPrincipal' = [FakePrincipal]
     'System.Net.WebRequest' = [FakeRequest]
+    'System.Environment' = [FakeEnvironment]
     'System.IO.Directory' = [FakeDirectory]
     'System.Security.AccessControl.DirectorySecurity' = [FakePermissions]
   }
@@ -193,7 +206,7 @@ BeforeAll {
   function Test-Path {
     [CmdletBinding()] param([string]$LiteralPath)
     if ($LiteralPath -eq $machine.AppearingFolder) {
-      $machine.Folders[$LiteralPath] = @{ IsLink = $false; Permissions = $machine.AppearingPermissions }
+      $machine.Folders[$LiteralPath] = $machine.AppearingPermissions
       return $false
     }
     return $machine.Folders.ContainsKey($LiteralPath) -or $machine.Files.ContainsKey($LiteralPath) -or [System.IO.File]::Exists($LiteralPath)
@@ -201,6 +214,10 @@ BeforeAll {
   function New-Item {
     [CmdletBinding()] param([string]$Path, [string]$ItemType, [switch]$Force)
     Add-Call New-Item $PSBoundParameters
+    if ($ItemType -eq 'Directory') {
+      if (-not $machine.Folders.ContainsKey($Path)) { $machine.Folders[$Path] = New-InheritedPermissions }
+      elseif (-not $Force) { throw "$Path already exists" }
+    }
     return 'the new item'
   }
   function New-ItemProperty {
@@ -208,15 +225,9 @@ BeforeAll {
     Add-Call New-ItemProperty $PSBoundParameters
     return 'the new property'
   }
-  function Get-Item {
-    [CmdletBinding()] param([string]$LiteralPath, [switch]$Force)
-    $attributes = [System.IO.FileAttributes]::Directory
-    if ($machine.Folders[$LiteralPath].IsLink) { $attributes = $attributes -bor [System.IO.FileAttributes]::ReparsePoint }
-    return [pscustomobject]@{ Attributes = $attributes }
-  }
   function Get-Acl {
     [CmdletBinding()] param([string]$LiteralPath)
-    return $machine.Folders[$LiteralPath].Permissions
+    return $machine.Folders[$LiteralPath]
   }
   function Copy-Item {
     [CmdletBinding()] param([string]$LiteralPath, [string]$Destination, [switch]$Force)
@@ -262,7 +273,7 @@ BeforeAll {
   # Nothing below runs unless everything the installer uses is either one of
   # these or has a stand-in above.
   $harmlessCommands = 'Out-Null', 'New-Object', 'Write-Information', 'Write-Warning', 'Enter-Step', 'Save-Download', 'Assert-LockedFolder'
-  $harmlessTypes = 'string', 'int', 'Version', 'System.IO.File', 'System.IO.FileAttributes', 'System.Net.ServicePointManager',
+  $harmlessTypes = 'string', 'int', 'Version', 'System.IO.File', 'System.Net.ServicePointManager',
     'System.Net.SecurityProtocolType', 'System.Security.Principal.SecurityIdentifier', 'System.Security.Principal.WindowsBuiltInRole'
   $parseErrors = $null
   $syntaxTree = [System.Management.Automation.Language.Parser]::ParseInput($installer, [ref]$null, [ref]$parseErrors)
@@ -273,7 +284,7 @@ BeforeAll {
     if ($null -eq $name) {
       # The installer's own block, and the two programs, whose paths are
       # aliases of their stand-ins.
-      $hasStandIn = $command.Extent.StartOffset -eq 0 -or $callText -in '$binary', '"$env:SystemRoot\System32\sc.exe"'
+      $hasStandIn = $command.Extent.StartOffset -eq 0 -or $callText -in '$binary', '$serviceController'
     } else {
       $hasStandIn = $name -in $harmlessCommands -or (Get-Command -Name $name -CommandType Function -ErrorAction Ignore)
     }
@@ -305,20 +316,27 @@ BeforeAll {
     return , $lines
   }
 
-  # The folders as an earlier install left them: with the same permissions,
-  # which Windows may list in another order and, for the state folder, with
-  # LocalSystem as the owner.
-  function Add-LockedFolders {
-    $system, $administrators = 'S-1-5-18', 'S-1-5-32-544'
-    $machine.Folders['C:\ProgramData\Elohim'] = @{ IsLink = $false; Permissions = New-LockedPermissions -Owner $administrators -RuleOrder $system, $administrators }
-    $machine.Folders['C:\ProgramData\Elohim\agent'] = @{ IsLink = $false; Permissions = New-LockedPermissions -Owner $system -RuleOrder $administrators, $system }
-  }
-  function New-LockedPermissions {
-    param([string]$Owner, [string[]]$RuleOrder)
-    return [FakePermissions]@{
-      Owner = $Owner
+  # The folders as an earlier install left them. The state folder has the
+  # permissions it was created with, which Windows may list in another order,
+  # here with LocalSystem as the owner, which is accepted too.
+  function Add-InstalledFolders {
+    $machine.Folders[$binaryFolder] = New-InheritedPermissions
+    $machine.Folders[$stateFolder] = [FakePermissions]@{
+      Owner = 'S-1-5-18'
       AreAccessRulesProtected = $true
-      Rules = @(foreach ($holder in $RuleOrder) { [FakePermissions]::NewRule($holder, 'FullControl', $false) })
+      Rules = @(foreach ($holder in 'S-1-5-32-544', 'S-1-5-18') { [FakePermissions]::NewRule($holder, 'FullControl', $false) })
+    }
+  }
+  # What a folder in Program Files gets unless it's told otherwise: every user
+  # (the last one) may read it.
+  function New-InheritedPermissions {
+    return [FakePermissions]@{
+      Owner = 'S-1-5-32-544'
+      Rules = @(
+        [FakePermissions]::NewRule('S-1-5-18', 'FullControl', $true)
+        [FakePermissions]::NewRule('S-1-5-32-544', 'FullControl', $true)
+        [FakePermissions]::NewRule('S-1-5-32-545', 'ReadAndExecute', $true)
+      )
     }
   }
 
@@ -344,14 +362,15 @@ AfterAll {
 
 Describe 'the Windows installer' {
   BeforeEach {
-    $env:ProgramFiles = 'C:\Program Files'
-    $env:ProgramData = 'C:\ProgramData'
-    $env:SystemRoot = 'C:\Windows'
+    # Not set, so that an installer that used them would fail.
+    $env:ProgramFiles = $null
+    $env:SystemRoot = $null
     $env:PROCESSOR_ARCHITECTURE = 'AMD64'
     $env:ELOHIM_AGENT_HUB_PIN = $null
     $env:ELOHIM_AGENT_TOKEN = $null
     [System.Net.ServicePointManager]::SecurityProtocol = 0
     [FakeIdentity]::IsAdministrator = $true
+    [FakeEnvironment]::ProgramFiles = 'C:\Program Files'
     [FakeRequest]::Last = $null
     [FakeRequest]::ContentSize = 100000
     [FakeRequest]::Failure = ''
@@ -374,7 +393,7 @@ Describe 'the Windows installer' {
       ServiceChecks = 0
       # Which of the installer's checks finds the service stopped, 0 for none.
       FailingCheckNumber = 0
-      # By path: the folders in ProgramData.
+      # By path: the permissions of the folders in Program Files.
       Folders = @{}
       # A folder that someone makes just after the installer looked for it.
       AppearingFolder = ''
@@ -406,22 +425,21 @@ Describe 'the Windows installer' {
   It 'AC-10, AC-11: installs the agent on a machine without one' {
     $output = Invoke-Installer
 
-    # Both folders are there, and locked, before enroll writes a secret.
+    # The state folder is there, and locked, before enroll writes a secret.
     $machine.Calls | Should -Be (Get-ExpectedCalls ($callsUntilHash + @(
           "Get-CimInstance -ClassName <Win32_Service> -Filter <Name = 'elohim-agent'>"
-          'CreateDirectory C:\ProgramData\Elohim'
-          'CreateDirectory C:\ProgramData\Elohim\agent'
           'New-Item -Force -ItemType <Directory> -Path <C:\Program Files\Elohim>'
+          'CreateDirectory C:\Program Files\Elohim\state'
           "Copy-Item -Destination <$binary.new> -Force -LiteralPath <TEMPORARY>"
           "Get-FileHash -Algorithm <SHA256> -ErrorAction <Stop> -LiteralPath <$binary.new>"
           "Move-Item -Destination <$binary> -Force -LiteralPath <$binary.new>"
-          'New-Service -BinaryPathName <"C:\Program Files\Elohim\elohim-agent.exe" run --state-dir "C:\ProgramData\Elohim\agent" --listen :7475> -DisplayName <Elohim agent> -Name <elohim-agent> -StartupType <Automatic>'
+          'New-Service -BinaryPathName <"C:\Program Files\Elohim\elohim-agent.exe" run --state-dir "C:\Program Files\Elohim\state" --listen :7475> -DisplayName <Elohim agent> -Name <elohim-agent> -StartupType <Automatic>'
           'sc.exe failure elohim-agent reset= 86400 actions= restart/5000/restart/5000/restart/60000'
           'New-Item -Force -Path <HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\elohim-agent>'
           'New-ItemProperty -Force -LiteralPath <HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\elohim-agent> -Name <EventMessageFile> -PropertyType <ExpandString> -Value <%SystemRoot%\System32\EventCreate.exe>'
           'Remove-NetFirewallRule -ErrorAction <SilentlyContinue> -Name <elohim-agent>'
           'New-NetFirewallRule -Action <Allow> -Direction <Inbound> -DisplayName <Elohim agent> -ErrorAction <Stop> -LocalPort <7475> -Name <elohim-agent> -Profile <Any> -Protocol <TCP> -RemoteAddress <192.0.2.10>'
-          'elohim-agent.exe enroll --state-dir C:\ProgramData\Elohim\agent'
+          'elohim-agent.exe enroll --state-dir C:\Program Files\Elohim\state'
           'Restart-Service -Name <elohim-agent>'
           ('Start-Sleep -Seconds <1>', 'Get-Service -Name <elohim-agent>') * 5
           'Remove-Item -ErrorAction <Continue> -Force -LiteralPath <TEMPORARY>'
@@ -432,7 +450,7 @@ Describe 'the Windows installer' {
       'elohim: reading the downloaded file'
       'elohim: checking the downloaded file'
       'elohim: stopping the agent, if it is running'
-      'elohim: preparing C:\ProgramData\Elohim\agent'
+      'elohim: preparing C:\Program Files\Elohim\state'
       'elohim: copying the agent to C:\Program Files\Elohim'
       'elohim: checking the copied file'
       "elohim: installing $binary"
@@ -448,17 +466,18 @@ Describe 'the Windows installer' {
     [FakeRequest]::Last.Url | Should -Be $agentUrl
     $machine.HashedSize | Should -Be 100000
     Test-Path -LiteralPath $machine.DownloadedFile | Should -BeFalse
-    foreach ($folder in 'C:\ProgramData\Elohim', 'C:\ProgramData\Elohim\agent') {
-      $permissions = $machine.Folders[$folder].Permissions
-      $permissions.Owner | Should -Be 'S-1-5-32-544'
-      $permissions.AreAccessRulesProtected | Should -BeTrue
-      $permissions.Rules | ForEach-Object { '{0} {1}' -f $_.IdentityReference.Value, $_.FileSystemRights } | Should -Be 'S-1-5-18 FullControl', 'S-1-5-32-544 FullControl'
-    }
+    $permissions = $machine.Folders[$stateFolder]
+    $permissions.Owner | Should -Be 'S-1-5-32-544'
+    $permissions.AreAccessRulesProtected | Should -BeTrue
+    $permissions.Rules | ForEach-Object { '{0} {1}' -f $_.IdentityReference.Value, $_.FileSystemRights } | Should -Be 'S-1-5-18 FullControl', 'S-1-5-32-544 FullControl'
+    # The folder around it has only what it inherits.
+    $machine.Folders[$binaryFolder].AreAccessRulesProtected | Should -BeFalse
+    $machine.Folders[$binaryFolder].Rules | Where-Object { -not $_.IsInherited } | Should -BeNullOrEmpty
   }
 
   It 'AC-10, AC-11: replaces the binary, the service settings and the rule of an agent that is there' {
     $machine.Service = $runningService
-    Add-LockedFolders
+    Add-InstalledFolders
 
     $output = Invoke-Installer
 
@@ -466,17 +485,16 @@ Describe 'the Windows installer' {
           "Get-CimInstance -ClassName <Win32_Service> -Filter <Name = 'elohim-agent'>"
           'Stop-Service -Name <elohim-agent>'
           'Wait-Process -ErrorAction <SilentlyContinue> -Id <4321> -Timeout <30>'
-          'New-Item -Force -ItemType <Directory> -Path <C:\Program Files\Elohim>'
           "Copy-Item -Destination <$binary.new> -Force -LiteralPath <TEMPORARY>"
           "Get-FileHash -Algorithm <SHA256> -ErrorAction <Stop> -LiteralPath <$binary.new>"
           "Move-Item -Destination <$binary> -Force -LiteralPath <$binary.new>"
-          'Invoke-CimMethod -Arguments <DisplayName=<Elohim agent> PathName=<"C:\Program Files\Elohim\elohim-agent.exe" run --state-dir "C:\ProgramData\Elohim\agent" --listen :7475> StartMode=<Automatic> StartName=<LocalSystem> StartPassword=<>> -InputObject <elohim-agent> -MethodName <Change>'
+          'Invoke-CimMethod -Arguments <DisplayName=<Elohim agent> PathName=<"C:\Program Files\Elohim\elohim-agent.exe" run --state-dir "C:\Program Files\Elohim\state" --listen :7475> StartMode=<Automatic> StartName=<LocalSystem> StartPassword=<>> -InputObject <elohim-agent> -MethodName <Change>'
           'sc.exe failure elohim-agent reset= 86400 actions= restart/5000/restart/5000/restart/60000'
           'New-Item -Force -Path <HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\elohim-agent>'
           'New-ItemProperty -Force -LiteralPath <HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\elohim-agent> -Name <EventMessageFile> -PropertyType <ExpandString> -Value <%SystemRoot%\System32\EventCreate.exe>'
           'Remove-NetFirewallRule -ErrorAction <SilentlyContinue> -Name <elohim-agent>'
           'New-NetFirewallRule -Action <Allow> -Direction <Inbound> -DisplayName <Elohim agent> -ErrorAction <Stop> -LocalPort <7475> -Name <elohim-agent> -Profile <Any> -Protocol <TCP> -RemoteAddress <192.0.2.10>'
-          'elohim-agent.exe enroll --state-dir C:\ProgramData\Elohim\agent'
+          'elohim-agent.exe enroll --state-dir C:\Program Files\Elohim\state'
           'Restart-Service -Name <elohim-agent>'
           ('Start-Sleep -Seconds <1>', 'Get-Service -Name <elohim-agent>') * 5
           'Remove-Item -ErrorAction <Continue> -Force -LiteralPath <TEMPORARY>'
@@ -546,6 +564,7 @@ Describe 'the Windows installer' {
       @{ Name = 'an ARM processor'; Prepare = { $env:PROCESSOR_ARCHITECTURE = 'ARM64' }; Reason = 'This needs 64-bit PowerShell*' }
       @{ Name = 'Windows 8.1'; Prepare = { $machine.WindowsVersion = '6.3.9600' }; Reason = 'This needs Windows 10*' }
       @{ Name = 'a user without administrator rights'; Prepare = { [FakeIdentity]::IsAdministrator = $false }; Reason = 'This needs an administrator.*' }
+      @{ Name = 'a Windows that does not know its Program Files folder'; Prepare = { [FakeEnvironment]::ProgramFiles = '' }; Reason = 'Windows did not say where its Program Files folder is.' }
     ) {
       & $Prepare
 
@@ -573,59 +592,33 @@ Describe 'the Windows installer' {
     }
   }
 
-  Context 'AC-10: folders that are not as an earlier install left them' {
-    # Also one that only an administrator can have made: while it was open to
-    # others, they may have put something in it or opened it to change it later.
-    It 'refuses <Folder> when <Problem>, without changing it or enrolling' -ForEach @(
-      foreach ($folderName in 'C:\ProgramData\Elohim', 'C:\ProgramData\Elohim\agent') {
-        @{ Folder = $folderName; Problem = 'it is a link'; Reason = "$folderName is a link."; Prepare = { $state.IsLink = $true } }
-        @{ Folder = $folderName; Problem = 'an ordinary user owns it'; Reason = "The owner of $folderName is S-1-5-21-1-2-3-1002,*"; Prepare = {
-            $state.Permissions.Owner = 'S-1-5-21-1-2-3-1002'
-          }
-        }
-        @{ Folder = $folderName; Problem = 'the administrator who runs this owns it'; Reason = "The owner of $folderName is S-1-5-21-1-2-3-1001,*"; Prepare = {
-            $state.Permissions.Owner = 'S-1-5-21-1-2-3-1001'
-          }
-        }
-        @{ Folder = $folderName; Problem = 'it is not protected'; Reason = "$folderName inherits permissions *"; Prepare = { $state.Permissions.AreAccessRulesProtected = $false } }
-        @{ Folder = $folderName; Problem = 'it inherits a rule for users'; Reason = "$folderName inherits permissions *"; Prepare = {
-            $state.Permissions.AreAccessRulesProtected = $false
-            $state.Permissions.Rules += [FakePermissions]::NewRule('S-1-5-32-545', 'ReadAndExecute', $true)
-          }
-        }
-        @{ Folder = $folderName; Problem = 'it has a rule for users'; Reason = "The permissions of $folderName are not *Allow Write to S-1-5-32-545 *"; Prepare = {
-            $state.Permissions.Rules += [FakePermissions]::NewRule('S-1-5-32-545', 'Write', $false)
-          }
-        }
-        @{ Folder = $folderName; Problem = 'a rule for users takes the place of one of the two'; Reason = "The permissions of $folderName are not *"; Prepare = {
-            $state.Permissions.Rules = $state.Permissions.Rules[0], [FakePermissions]::NewRule('S-1-5-32-545', 'FullControl', $false)
-          }
-        }
-        @{ Folder = $folderName; Problem = 'LocalSystem may only read it'; Reason = "The permissions of $folderName are not *"; Prepare = {
-            $state.Permissions.Rules = [FakePermissions]::NewRule('S-1-5-18', 'Read', $false), [FakePermissions]::NewRule('S-1-5-32-544', 'FullControl', $false)
-          }
-        }
-        @{ Folder = $folderName; Problem = 'its rules are not for what is in it'; Reason = "The permissions of $folderName are not *"; Prepare = {
-            $state.Permissions.Rules[0].InheritanceFlags = [System.Security.AccessControl.InheritanceFlags]::None
-          }
-        }
-        @{ Folder = $folderName; Problem = 'its rules are only for what is in it'; Reason = "The permissions of $folderName are not *"; Prepare = {
-            $state.Permissions.Rules[0].PropagationFlags = [System.Security.AccessControl.PropagationFlags]::InheritOnly
-          }
-        }
-        @{ Folder = $folderName; Problem = 'a rule denies instead of allows'; Reason = "The permissions of $folderName are not *"; Prepare = {
-            $state.Permissions.Rules[0].AccessControlType = [System.Security.AccessControl.AccessControlType]::Deny
-          }
+  Context 'AC-10: a state folder that is there already' {
+    It 'is refused when <Problem>, without changing it or enrolling' -ForEach @(
+      @{ Problem = 'an ordinary user owns it'; Reason = 'The owner of C:\Program Files\Elohim\state is S-1-5-21-1-2-3-1002,*'; Prepare = { $permissions.Owner = 'S-1-5-21-1-2-3-1002' } }
+      @{ Problem = 'the administrator who runs this owns it'; Reason = 'The owner of C:\Program Files\Elohim\state is S-1-5-21-1-2-3-1001,*'; Prepare = { $permissions.Owner = 'S-1-5-21-1-2-3-1001' } }
+      @{ Problem = 'it is not protected'; Reason = 'C:\Program Files\Elohim\state inherits permissions *'; Prepare = { $permissions.AreAccessRulesProtected = $false } }
+      @{ Problem = 'it inherits a rule for users'; Reason = 'C:\Program Files\Elohim\state inherits permissions *'; Prepare = {
+          $permissions.AreAccessRulesProtected = $false
+          $permissions.Rules += [FakePermissions]::NewRule('S-1-5-32-545', 'ReadAndExecute', $true)
         }
       }
+      @{ Problem = 'it has a rule for users'; Reason = 'The permissions of C:\Program Files\Elohim\state are not *Allow Write to S-1-5-32-545 *'; Prepare = { $permissions.Rules += [FakePermissions]::NewRule('S-1-5-32-545', 'Write', $false) } }
+      @{ Problem = 'a rule for users takes the place of one of the two'; Reason = 'The permissions of C:\Program Files\Elohim\state are not *'; Prepare = { $permissions.Rules = $permissions.Rules[0], [FakePermissions]::NewRule('S-1-5-32-545', 'FullControl', $false) } }
+      @{ Problem = 'LocalSystem may only read it'; Reason = 'The permissions of C:\Program Files\Elohim\state are not *'; Prepare = {
+          $permissions.Rules = [FakePermissions]::NewRule('S-1-5-18', 'Read', $false), [FakePermissions]::NewRule('S-1-5-32-544', 'FullControl', $false)
+        }
+      }
+      @{ Problem = 'its rules are not for what is in it'; Reason = 'The permissions of C:\Program Files\Elohim\state are not *'; Prepare = { $permissions.Rules[0].InheritanceFlags = [System.Security.AccessControl.InheritanceFlags]::None } }
+      @{ Problem = 'its rules are only for what is in it'; Reason = 'The permissions of C:\Program Files\Elohim\state are not *'; Prepare = { $permissions.Rules[0].PropagationFlags = [System.Security.AccessControl.PropagationFlags]::InheritOnly } }
+      @{ Problem = 'a rule denies instead of allows'; Reason = 'The permissions of C:\Program Files\Elohim\state are not *'; Prepare = { $permissions.Rules[0].AccessControlType = [System.Security.AccessControl.AccessControlType]::Deny } }
     ) {
-      Add-LockedFolders
-      $state = $machine.Folders[$Folder]
+      Add-InstalledFolders
+      $permissions = $machine.Folders[$stateFolder]
       & $Prepare
 
       $output = Invoke-Installer
 
-      $output[6] | Should -BeLike "WARNING: elohim: FAILED while preparing C:\ProgramData\Elohim\agent. $Reason*Find out why, then move it somewhere else."
+      $output[6] | Should -BeLike "WARNING: elohim: FAILED while preparing $stateFolder. $Reason*Find out why, then move it somewhere else."
       $output[7] | Should -Be 'WARNING: elohim: nothing on this machine was changed.'
       $machine.Calls | Should -Be (Get-ExpectedCalls ($callsUntilHash + @(
             "Get-CimInstance -ClassName <Win32_Service> -Filter <Name = 'elohim-agent'>"
@@ -633,27 +626,39 @@ Describe 'the Windows installer' {
           )))
     }
 
-    It 'refuses <Folder> when someone makes it just before the installer does' -ForEach @(
-      @{ Folder = 'C:\ProgramData\Elohim' }
-      @{ Folder = 'C:\ProgramData\Elohim\agent' }
-    ) {
-      $machine.AppearingFolder = $Folder
+    It 'is refused, too, when another administrator makes it just before the installer does' {
+      $machine.AppearingFolder = $stateFolder
       $machine.AppearingPermissions = [FakePermissions]@{ Owner = 'S-1-5-21-1-2-3-1002'; AreAccessRulesProtected = $true }
 
       $output = Invoke-Installer
 
-      $output -join "`n" | Should -BeLike "*FAILED while preparing C:\ProgramData\Elohim\agent. The owner of $Folder is S-1-5-21-1-2-3-1002,*"
+      $output -join "`n" | Should -BeLike "*FAILED while preparing $stateFolder. The owner of $stateFolder is S-1-5-21-1-2-3-1002,*"
       $output -join "`n" | Should -Not -BeLike '*nothing on this machine was changed*' -Because 'the installer can not tell who made it'
-      $machine.Calls[-2] | Should -Be "CreateDirectory $Folder"
-      $machine.Folders[$Folder].Permissions.Owner | Should -Be 'S-1-5-21-1-2-3-1002'
+      $machine.Calls[-2] | Should -Be "CreateDirectory $stateFolder"
+      $machine.Folders[$stateFolder].Owner | Should -Be 'S-1-5-21-1-2-3-1002'
     }
+  }
 
-    It 'makes only the state folder when the data folder is there and locked' {
-      Add-LockedFolders
-      $machine.Folders.Remove('C:\ProgramData\Elohim\agent')
-      (Invoke-Installer)[-2] | Should -BeLike 'elohim: done.*'
-      $machine.Calls | Where-Object { $_.StartsWith('CreateDirectory') } | Should -Be 'CreateDirectory C:\ProgramData\Elohim\agent'
+  It 'AC-10: leaves C:\Program Files\Elohim as an administrator set it up, and makes the state folder in it' {
+    $administratorsPermissions = [FakePermissions]@{ Owner = 'S-1-5-21-1-2-3-1001'; AreAccessRulesProtected = $true }
+    $machine.Folders[$binaryFolder] = $administratorsPermissions
+
+    (Invoke-Installer)[-2] | Should -BeLike 'elohim: done.*'
+
+    $machine.Folders[$binaryFolder] | Should -Be $administratorsPermissions
+    $machine.Calls | Should -Contain "CreateDirectory $stateFolder"
+  }
+
+  It "AC-10: uses Windows' own folders when the environment names others" {
+    foreach ($variableName in 'ProgramFiles', 'ProgramW6432', 'SystemRoot', 'windir') {
+      Set-Item -LiteralPath "env:$variableName" -Value 'C:\Users\someone\planted'
     }
+    try { $output = Invoke-Installer }
+    finally { $env:ProgramW6432 = $env:windir = $null }
+
+    $output[-2] | Should -BeLike 'elohim: done.*'
+    ($machine.Calls + $output) -join "`n" | Should -Not -BeLike '*planted*'
+    $machine.Folders.Keys | Sort-Object | Should -Be $binaryFolder, $stateFolder
   }
 
   Context 'AC-10: the download' {
@@ -695,8 +700,8 @@ Describe 'the Windows installer' {
   Context 'AC-10, AC-11: a step that fails' {
     It 'stops at <Call>, says so and starts the old agent again' -ForEach @(
       @{ Call = 'Stop-Service'; Step = 'stopping the agent, if it is running' }
-      @{ Call = 'CreateDirectory'; Step = 'preparing C:\ProgramData\Elohim\agent' }
-      @{ Call = 'New-Item -Force -ItemType <Directory>'; Step = 'copying the agent to C:\Program Files\Elohim' }
+      @{ Call = 'New-Item -Force -ItemType <Directory>'; Step = 'preparing C:\Program Files\Elohim\state' }
+      @{ Call = 'CreateDirectory'; Step = 'preparing C:\Program Files\Elohim\state' }
       @{ Call = 'Copy-Item'; Step = 'copying the agent to C:\Program Files\Elohim' }
       @{ Call = 'Get-FileHash -Algorithm <SHA256> -ErrorAction <Stop> -LiteralPath <C:'; Step = 'copying the agent to C:\Program Files\Elohim' }
       @{ Call = 'Move-Item'; Step = 'installing C:\Program Files\Elohim\elohim-agent.exe' }
@@ -725,7 +730,7 @@ Describe 'the Windows installer' {
     It 'stops at <Call> on a machine without an agent' -ForEach @(
       @{ Call = 'New-TemporaryFile'; Step = "downloading $agentUrl" }
       @{ Call = 'Get-FileHash'; Step = 'reading the downloaded file' }
-      @{ Call = 'CreateDirectory'; Step = 'preparing C:\ProgramData\Elohim\agent' }
+      @{ Call = 'CreateDirectory'; Step = 'preparing C:\Program Files\Elohim\state' }
       @{ Call = 'New-Service'; Step = 'setting up the service' }
       @{ Call = 'Restart-Service'; Step = 'starting the service' }
     ) {
@@ -734,6 +739,21 @@ Describe 'the Windows installer' {
       $output -join "`n" | Should -BeLike "*WARNING: elohim: FAILED while $Step*. * failed*"
       $machine.Calls -join "`n" | Should -Not -BeLike "*`nStart-Service*"
       @($machine.Calls | Where-Object { -not $_.StartsWith('Remove-Item') })[-1] | Should -BeLike "$Call*"
+    }
+
+    It 'says whether anything was changed when it fails at <Call> over an agent that has stopped' -ForEach @(
+      @{ Call = 'Copy-Item'; NothingChanged = $true }
+      @{ Call = 'Invoke-CimMethod'; NothingChanged = $false }
+    ) {
+      $runningService.State = 'Stopped'
+      $machine.Service = $runningService
+      Add-InstalledFolders
+      $machine.FailingCall = $Call
+
+      $output = Invoke-Installer
+
+      $output -join "`n" | Should -BeLike "*$Call failed*"
+      $output -contains 'WARNING: elohim: nothing on this machine was changed.' | Should -Be $NothingChanged
     }
 
     It 'checks what <Name> answers' -ForEach @(
