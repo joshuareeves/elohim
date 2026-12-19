@@ -54,6 +54,10 @@ Updating agents to the hub's current verified release: the hub tells an agent to
     - It compares with the local branch `main`, and fails, never skips, when there is none. It works in a git worktree and in the pre-push hook.
     - On `main` itself it compares `main` with itself and can't fail: it counts on the branch before the merge. `docs/process/release.md` notes that the CI workflow has to fetch `main`.
     - A test task in `task check` proves that the check fails on a breaking edit and passes without one.
+  - *Settled while building task a:*
+    - "Once per answer" counts the major and the checked version, so another version of the same wrong major is audited too.
+    - A version that isn't valid UTF-8 makes the whole answer unreadable to protobuf: that's a failed attempt, like any other code.
+    - The names in the handshake are fixed from the merge on. The gate also fails on a branch that is behind a protocol change on `main`, until `main` is in it.
 - **Settled before building task b (ACs 3, 4 and 11)** *(pre-build question pass, 2026-12-19)*:
   - **Starting an update and reporting it are two things.** `StartUpdate` answers within 10 s, accepted or refused. The agent then works in the background, and every heartbeat's answer carries the state of its update. So a dropped connection, or the hub closing one after a renewal, costs nothing.
     - The hub gives each update an ID, which the agent's state repeats, so an old result can't be taken for a new one.
