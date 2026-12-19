@@ -4,23 +4,23 @@ What the tests can't show, because they use containers and stand-ins. Each run o
 
 ## Windows installer
 
-On a throwaway Windows first (Windows Sandbox). Note beforehand whether `C:\Program Files\Elohim` and `C:\ProgramData\Elohim` exist.
+On a throwaway Windows first (Windows Sandbox). Note beforehand whether `C:\Program Files\Elohim` exists.
 
 1. The whole paste runs in the Windows PowerShell 5.1 console, with no prompts and nothing run early.
 2. The download works with the machine's TLS and proxy settings. Defender or Smart App Control leaves the binary alone.
-3. After a first install, and again after a rerun, `(Get-Acl C:\ProgramData\Elohim).Sddl` and the same for `C:\ProgramData\Elohim\agent` show:
+3. After a first install, and again after a rerun, `(Get-Acl 'C:\Program Files\Elohim\state').Sddl` shows:
    - the owner `BA` or `SY`;
    - a `D:` part whose flags include `P` (`AI` beside it is fine);
    - exactly `(A;OICI;FA;;;SY)` and `(A;OICI;FA;;;BA)`, in either order. The group (`G:`) doesn't matter.
 
    With anything else, the installer refuses its own folder.
-4. `icacls C:\ProgramData` shows what ordinary users may do there. Look for other folders with exactly the permissions of step 3, which the accepted race needs.
+4. `icacls 'C:\Program Files\Elohim'` lets ordinary users read and run, and nothing more. Nothing is left in `C:\ProgramData`.
 5. `sc.exe qc elohim-agent` shows the quoted path, automatic start and LocalSystem; `sc.exe qfailure elohim-agent` shows 5 s, 5 s and 60 s.
 6. `Get-NetFirewallRule -Name elohim-agent`, with `Get-NetFirewallAddressFilter` and `Get-NetFirewallPortFilter`, shows one rule: the port, from the hub's address only.
 7. The hub shows the machine as up, and a third machine can't reach the port.
 8. `Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'elohim-agent' }` shows readable text.
 9. Pasting a new bundle leaves one service and one rule, and the agent enrolls again.
-10. With `C:\ProgramData\Elohim` made by hand on a clean machine, the installer refuses and leaves the folder as it was.
+10. With `C:\Program Files\Elohim\state` made by hand on a clean machine, the installer refuses and leaves the folder as it was.
 11. Windows restarts the agent after its process is killed. Also start the service with its port in use.
 12. Nothing changes when one digit of the hash is different, without administrator rights, or in PowerShell 7 with an agent running.
 13. The agent comes back after a reboot.
@@ -32,14 +32,14 @@ Stop-Service elohim-agent
 sc.exe delete elohim-agent
 Remove-NetFirewallRule -Name elohim-agent
 Remove-Item -Recurse 'HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\elohim-agent'
-Remove-Item -Recurse 'C:\Program Files\Elohim', 'C:\ProgramData\Elohim'
+Remove-Item -Recurse 'C:\Program Files\Elohim'
 ```
 
 ### Results
 
-**2026-12-19, Windows Sandbox (Windows 11, build 26100), first install:** steps 1, 3, 4, 5, 6 and 8 as expected, and the hub showed the machine as up within five seconds of the download.
+**2026-12-19, Windows Sandbox (Windows 11, build 26100), first install, with the state still in `C:\ProgramData\Elohim\agent`:** steps 1, 3, 5, 6 and 8 as expected, and the hub showed the machine as up within five seconds of the download.
 
 - Both folders got exactly `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)` with the owner `BA`.
 - Ordinary users may create folders in `C:\ProgramData` and get write access to them, as the security review assumed.
-- **Step 4 found what the accepted race needs:** Windows comes with folders that have exactly these permissions, such as `C:\PerfLogs\Admin` and `C:\Windows\SystemTemp`.
+- Windows comes with folders that have exactly these permissions, such as `C:\PerfLogs\Admin` and `C:\Windows\SystemTemp`. A race that the spec had accepted needed one, so the state moved to `C:\Program Files` afterwards.
 - Not shown here: whether Microsoft Defender or Smart App Control leaves the binary alone (step 2), and steps 7 and 9 to 13.
