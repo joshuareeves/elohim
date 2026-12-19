@@ -1,6 +1,6 @@
 # Spec m1/agent-update
 
-**Status:** Agreed · **Milestone:** M1 · **Depends on:** [m1/agent-enrollment](agent-enrollment.md), [m1/release-manifest](release-manifest.md) · [M1 index](README.md)
+**Status:** In build · **Milestone:** M1 · **Depends on:** [m1/agent-enrollment](agent-enrollment.md), [m1/release-manifest](release-manifest.md) · [M1 index](README.md)
 
 Updating agents to the hub's current verified release: the hub tells an agent to update, and the agent pulls the artifact from the distribution point, checks it, and swaps and restarts.
 
@@ -30,6 +30,7 @@ Updating agents to the hub's current verified release: the hub tells an agent to
 - **The compose file stays pinned to the install-time digest.** Re-running `docker compose up` in that folder later puts the agent back on the old version. That's harmless and visible: the agent keeps working, the machine list shows it behind the current release, and it's updated again. The docs say so.
   - **Why not tags, as Watchtower, Beszel and others use:** their images live on Docker Hub or GHCR. Ours live on the distribution point, a DMZ host (ARCHITECTURE §5's primary threat). Trusting a tag there would let whoever compromises it run code as root on every host that installs or updates. Digests from the signed manifest keep it to failed installs and updates.
   - **Not done:** a local tag that updates move, which keeps re-runs current but makes the Docker bundle a command instead of a file, so it wouldn't install as a TrueNAS custom app; and the helper editing `compose.yaml` on the host.
+- **Build order** *(2026-12-19)*: task a (ACs 1–2), then b (ACs 3, 4 and 11: the request, the protocol, the agent's checks of the manifest, and the status), then c (ACs 5–7, native) and d (ACs 8–10, container), which can run in parallel. AC 12's docs, and what the removal has to know, go with the task that makes them necessary: c for Linux and Windows, d for Docker. Until c and d, an agent refuses an update its packaging can't do yet, with a reason.
 
 ## Acceptance criteria
 
