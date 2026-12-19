@@ -170,7 +170,7 @@ The hub ↔ agent connection: registering a machine, enrolling its agent, and ke
 
 18. At two-thirds of a certificate's lifetime, the hub has the agent renew: the agent generates a new key and sends a CSR, the hub issues the certificate, and the agent stores the new key and certificate atomically and uses them from the next connection. A failed renewal is retried with backoff, logged and audited.
 19. Renewal survives interruption. Until the agent first connects with the new certificate, the hub accepts both the current and the newly issued one. Once the new one is used it becomes current, and the old one is no longer accepted. Tests interrupt renewal at each step.
-20. With an expired current certificate, the hub connects only to renew. It calls no other RPC and accepts no other data until the agent reconnects with the new certificate. An expired certificate that isn't current is rejected like any other.
+20. With an expired current certificate, the hub connects only to renew. It calls no other RPC and accepts no other data until the agent reconnects with the new certificate. (Amended by [m1/agent-update](agent-update.md) AC 1: the version handshake comes first on this connection too.) An expired certificate that isn't current is rejected like any other.
 21. Every issued certificate writes an audit entry with the machine ID and name, serial number, expiry, and reason (enrollment, renewal or renewal after expiry).
 
 ## Out of scope

@@ -31,6 +31,29 @@ Updating agents to the hub's current verified release: the hub tells an agent to
   - **Why not tags, as Watchtower, Beszel and others use:** their images live on Docker Hub or GHCR. Ours live on the distribution point, a DMZ host (ARCHITECTURE §5's primary threat). Trusting a tag there would let whoever compromises it run code as root on every host that installs or updates. Digests from the signed manifest keep it to failed installs and updates.
   - **Not done:** a local tag that updates move, which keeps re-runs current but makes the Docker bundle a command instead of a file, so it wouldn't install as a TrueNAS custom app; and the helper editing `compose.yaml` on the host.
 - **Build order** *(2026-12-19)*: task a (ACs 1–2), then b (ACs 3, 4 and 11: the request, the protocol, the agent's checks of the manifest, and the status), then c (ACs 5–7, native) and d (ACs 8–10, container), which can run in parallel. AC 12's docs, and what the removal has to know, go with the task that makes them necessary: c for Linux and Windows, d for Docker. Until c and d, an agent refuses an update its packaging can't do yet, with a reason.
+- **Settled before building task a (ACs 1–2)** *(pre-build question pass, 2026-12-19)*:
+  - **The handshake is the first call on every kind of connection:** enrollment pending, current certificate, and expired certificate (renewal only), because only the major tells which package's calls to make. This amends `m1/agent-enrollment` AC 20: on an expired certificate the hub calls the handshake and the two renewal RPCs, and nothing else. Both allowlists list it for every kind, and the tests that count calls change with it.
+  - **It comes after the certificate bookkeeping** (a renewed certificate becomes the current one, a first presentation is recorded), which records what TLS proved, whatever the protocol.
+  - **What it holds:** the protocol major and the agent's build version, as in the connection report. Task a checks both and uses them for the state, the log and the audit entry; storing and returning them is AC 11 (task b).
+  - **How an answer is judged:**
+
+    | The call ends with | Result |
+    |---|---|
+    | a major the hub speaks (in M1 only 1) | the connection goes on |
+    | any other major, 0 included | incompatible |
+    | `Unimplemented` (an agent built before the handshake; none was released) | incompatible |
+    | a timeout (10 s), a drop, any other code | a failed attempt with backoff, shown as down: the code is logged, nothing is audited, and no other call is made |
+
+    A malformed version doesn't change the result: it's left out of the audit entry.
+  - **Incompatible:** the hub closes the connection and dials again with the usual backoff, so an agent that was replaced is noticed within a minute. The state stays until a later attempt says otherwise, as `certificateRejected` does. It's shown in place of `certificateExpired`; for a machine that isn't enrolled, an expired or rejected token is shown first.
+  - **Audited once per answer,** as rejected certificates are: again only when the answer changes or after a compatible one. Written before the state is set.
+  - **The generated code gets a Go package of its own,** outside the v1 package, since a later v2 can't share that one. `generate-check` then covers every generated protocol file.
+  - **The breaking check** (AC 2):
+    - It compares everything under `api/proto`, so a package is frozen from the commit that adds it: "released" isn't told apart, which would need a list to maintain. An exception is a commented entry in `buf.yaml`.
+    - buf's default category `FILE`, the strictest, which also refuses a removed RPC.
+    - It compares with the local branch `main`, and fails, never skips, when there is none. It works in a git worktree and in the pre-push hook.
+    - On `main` itself it compares `main` with itself and can't fail: it counts on the branch before the merge. `docs/process/release.md` notes that the CI workflow has to fetch `main`.
+    - A test task in `task check` proves that the check fails on a breaking edit and passes without one.
 
 ## Acceptance criteria
 
