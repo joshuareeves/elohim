@@ -59,6 +59,11 @@ On a machine with systemd and Docker, with a trial hub, download server and imag
 1. The custom app accepts the compose text, its `name:` included, and the agent enrolls.
 2. Deleting the app with its images and volumes removes the container, the image and the volume `elohim-agent-state`. If not, `docs/removing-the-agent.md` needs another way.
 
+From TrueNAS's source, read on 2026-12-19 and not tried:
+
+- Versions 25.10.10 and 27.0.1 take any text that `docker compose config` accepts. They start it under their own project name, `ix-` and the app's name. Deleting the app always deletes its volumes, and its images only if that is chosen.
+- **Version 28 will refuse the app on a machine with an SMB or NFS share:** it checks an app's host paths against the shares ([truenas/middleware#20298](https://github.com/truenas/middleware/pull/20298)), and ours is `/`. It can be overridden, so far only through the API; a way in the UI is planned. An app that is already installed gets an alert.
+
 ## Results
 
 **2026-12-19, Windows Sandbox (Windows 11, build 26100), first install, with the state still in `C:\ProgramData\Elohim\agent`:** steps 1, 3, 5, 6 and 8 as expected, and the hub showed the machine as up within five seconds of the download.
