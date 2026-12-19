@@ -149,7 +149,7 @@ The hub ↔ agent connection: registering a machine, enrolling its agent, and ke
 
 ### Agent
 
-8. `elohim-agent enroll --hub-pin <pin> --token <token>` validates both formats, generates a new Ed25519 key, and stores key, pin and token in the state folder (`ELOHIM_AGENT_STATE_DIR` / `--state-dir`), replacing any earlier key and certificate. On Linux the files are mode `0600`.
+8. `elohim-agent enroll --hub-pin <pin> --token <token>` validates both formats, generates a new Ed25519 key, and stores key, pin and token in the state folder (`ELOHIM_AGENT_STATE_DIR` / `--state-dir`), replacing any earlier key and certificate, unless the token is the one the agent already used (amended by `m1/install-bundles`, 2026-12-19). On Linux the files are mode `0600`.
 9. `elohim-agent run` listens on `ELOHIM_AGENT_LISTEN` / `--listen` (default all interfaces, port 7475). It exits with an error if the state folder holds neither a certificate nor a pending enrollment.
 10. The agent completes a handshake only with a peer whose key matches the pin. Any other peer is disconnected before any RPC, tested with a wrong key, a certificate from the agent CA, and no certificate.
 11. More than 10 connection attempts a minute from one source address, or 60 a minute overall, are closed before the TLS handshake starts.

@@ -45,6 +45,7 @@ What the Add host flow gives you to paste on a machine, and what that sets up th
     | invalid or unreadable | any | exits with today's error, never overwritten |
     | any | one missing, or one malformed | configuration error that quotes no value |
 
+  - **`elohim-agent enroll` with the token the agent already used changes nothing** (ruled by the owner, 2026-12-19; amends `m1/agent-enrollment` AC 8): it says so and succeeds, so pasting the same bundle twice is harmless and the rest of the installer runs as usual. The same goes for a pending enrollment with the same pin and token. Any other token still replaces the old identity at once. Unlike `run`, `enroll` also replaces a state that is invalid or has no recorded token hash: it's the way to repair one.
   - **Never overwriting an invalid state** matters after an old compose file puts an older agent back: it would read a newer state file as invalid and wipe a good identity.
   - **Known limit:** starting an *older* bundle's compose file after a later re-enrollment re-enrolls with its spent token and takes the machine offline until a new token is issued. One stored hash can't tell older from newer.
   - **Variables only:** `run` gets no `--hub-pin` or `--token` flag.
