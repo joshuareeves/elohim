@@ -26,6 +26,26 @@ What the Add host flow gives you to paste on a machine, and what that sets up th
   - **Log entries stay** (the journal, the Application log): they belong to the machine's history.
   - **The texts live beside the installers** (`internal/hub/bundles`), where the same checks run on them, and are shown in [removing-the-agent.md](../../removing-the-agent.md); a test keeps the two the same. A later UI shows the same files.
   - **On Windows the agent doesn't create a missing state folder** (from the review of task e's follow-up, built with task f): Go ignores a folder's mode there, so after someone deletes the folder the agent would make one that every user can read, and store its key in it. It fails with a message that says to install it again.
+- **Settled before building task f (ACs 13–15)** *(pre-build question pass, 2026-12-19)*:
+  - **Compose file:** it gets the project name `elohim-agent`. Compose otherwise names the project after the folder, and from a moved or renamed folder `down` misses the container or leaves the volume with the agent's key, without failing. The docs add: delete `compose.yaml` yourself; on TrueNAS delete the app with its images and volumes (checked in the trial there); installing again needs a new token.
+  - **Both scripts:**
+    - They're one block, so half a paste does nothing. The Linux one has its own heredoc word, so that it can't end a half-pasted installer.
+    - A step that fails doesn't stop the rest. At the end the script looks at everything again, lists what's left and why, and fails if anything is. "Removed", "wasn't there" and "couldn't be looked up" are told apart.
+    - If nothing was there, it says so, and that an agent in Docker is removed with the Compose command. It doesn't look for Docker itself.
+    - Nothing is ended by name, only by service or by the exact path of our program.
+  - **Linux:**
+    - Root and systemd are required, as for installing. systemd ends the service's processes, after its usual timeout by force.
+    - The installer's temporary files get the endings `.new.XXXXXX`, so the removal can't hit someone's `elohim-agent.backup`.
+    - A state folder that's a link isn't followed: the link goes, and where it pointed is printed. On a mount point only the contents go, never across into another file system.
+    - A drop-in folder `elohim-agent.service.d` isn't ours: it stays and is named.
+  - **Windows:**
+    - The installer's checks come first: language mode, Windows PowerShell, 64-bit, administrator.
+    - The stop is requested without waiting (`-NoWait`), then the process gets 30 seconds. The installer does the same from now on, because `Stop-Service` can wait forever.
+    - The service is deleted before a process that's still there is ended, or Windows would start it again. Only a process running from exactly our path is ended.
+    - A service that Windows keeps until a window closes is listed as left, with the advice to close Services or restart.
+    - The state folder is deleted without going through links; the outer folder only if it's empty. Of files there, only `elohim-agent.exe`, `.exe.new` and `.exe.old` (the planned update's) are ours. Deleting is tried again for a few seconds, since scanners hold files briefly.
+    - The event source goes too, so Event Viewer shows the old entries with a note that it has no description for them. The docs say so.
+  - **Not cleaned up, and in the docs:** a download left in the temporary folder by an install whose window was closed.
 - **Known gap: no real Windows install is tested.** CI is Linux, so the PowerShell installer is tested by static analysis and with Windows cmdlets mocked. Its first real run is on a real Windows host. Windows Sandbox (built into Windows 11 Pro) is a possible later check that needs no VM. Raise this before the first Windows deployment.
 - **Build order** *(2026-12-18)*: task a (ACs 5–6), b (ACs 1–4, with the compose text), c (AC 7), d (ACs 8–9) and e (ACs 10–12). a and b run in parallel; d follows b and builds the container harness; c and e follow a, and c reuses that harness. Task f (ACs 13–15) follows e. Task b's API knows only the platform `docker`; d adds `linux` and e adds `windows`, each with its part of ACs 1, 3 and 4, so no unfinished installer is ever on `main`.
 - **Settled before building, for every task** *(pre-build question passes, 2026-12-18)*:
@@ -73,7 +93,7 @@ What the Add host flow gives you to paste on a machine, and what that sets up th
   - **No artifact for the platform** can't happen with a manifest that parses, so it's tested on the generator with a release built by hand. A Linux bundle needs both architectures.
 - **Settled before building task c (AC 7)** *(2026-12-18)*:
   - **Hosts with systemd only in M1** (Debian, Ubuntu, Raspberry Pi OS, TrueNAS): Docker refuses `rslave` when `/` isn't a shared mount, which systemd makes it. The file's header comment says so.
-  - **The file:** Compose v2, long mount syntax, `create_host_path: false` so a missing socket fails instead of leaving a folder on the host; sockets at their usual paths; the host root at `/host`; `restart: unless-stopped`; a volume with the fixed name `elohim-agent-state`, so moving the file doesn't lose the identity; no project or container name; every value double-quoted.
+  - **The file:** Compose v2, long mount syntax, `create_host_path: false` so a missing socket fails instead of leaving a folder on the host; sockets at their usual paths; the host root at `/host`; `restart: unless-stopped`; a volume with the fixed name `elohim-agent-state`, so moving the file doesn't lose the identity; no container name (the project got the fixed name `elohim-agent` with task f, see below); every value double-quoted.
   - **No `security_opt` or capabilities:** M1 needs none. For M7's Services module: AppArmor on Ubuntu may refuse D-Bus calls from the container.
   - **Known limits:** before kernel 5.12 Docker can't make the filesystems below `/` read-only too, and on any kernel a filesystem the host mounts later is writable through the agent's mount (accepted: the agent is root and holds the Docker socket, so read-only guards against mistakes, not against the agent); rootless Docker, Podman and hosts enforcing SELinux are unsupported.
   - **This task creates `deploy/agent.Dockerfile`:** `scratch` plus the release's own binary, copied rather than compiled in the image, so the image holds the bytes the manifest hashes. `docs/process/release.md` changes to match. The image sets the command and the state folder, mode `0700`.
