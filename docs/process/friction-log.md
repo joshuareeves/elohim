@@ -372,3 +372,10 @@ Review entries:
 - **Impact:** two fix rounds. The script has never run on Windows.
 - **Triage:** no action
 - **Action:** the checklist for the first real run is in `docs/specs/m1/install-bundles-trials.md`.
+
+### 2026-12-19: the first real Windows install overturned an accepted risk
+- **Spec:** m1/install-bundles
+- **What happened:** the orchestrator had accepted a race in the Windows installer, partly because it needed another folder with exactly the installer's permissions. The first run in Windows Sandbox showed that Windows comes with several. Looking again, the timing wasn't as hard as written either: an attacker can swap the folder back and forth all the time. The owner ruled to move the state to Program Files, where the whole class of problem is gone. Review of the move: security 0 blocking / 2 warnings (folders looked up through environment variables; pre-existing: the agent recreates a missing state folder unlocked, built with task f) / 1 question; spec 1 warning / 1 question; quality 1 question. Verification: clean.
+- **Impact:** one more task and review on merged code.
+- **Triage:** review later
+- **Action:** the orchestrator no longer accepts a security risk alone: it goes to the owner as a yes or no with a recommendation.
