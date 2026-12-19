@@ -55,7 +55,7 @@ Updating agents to the hub's current verified release: the hub tells an agent to
     - On `main` itself it compares `main` with itself and can't fail: it counts on the branch before the merge. `docs/process/release.md` notes that the CI workflow has to fetch `main`.
     - A test task in `task check` proves that the check fails on a breaking edit and passes without one.
   - *Settled while building task a:*
-    - "Once per answer" counts the major and the checked version, so another version of the same wrong major is audited too.
+    - "Once per answer" counts the major and the checked version, so another version of the same wrong major is audited too. But there is at most one such entry per machine in 24 hours, by the hub's clock (from the security review): the agent chooses its answers, and a hostile one, or whatever answers at the address of a machine that isn't enrolled, could otherwise fill the audit log, which is kept for good. An answer that came too early for an entry is logged, and audited at the first attempt after the 24 hours if it's still the answer then.
     - A version that isn't valid UTF-8 makes the whole answer unreadable to protobuf: that's a failed attempt, like any other code.
     - The names in the handshake are fixed from the merge on. The gate also fails on a branch that is behind a protocol change on `main`, until `main` is in it.
 - **Settled before building task b (ACs 3, 4 and 11)** *(pre-build question pass, 2026-12-19)*:
