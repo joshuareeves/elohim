@@ -19,8 +19,14 @@ What the Add host flow gives you to paste on a machine, and what that sets up th
   - **Windows:** binary under `C:\Program Files\Elohim`, state `C:\Program Files\Elohim\state` (SYSTEM and Administrators only; moved out of `C:\ProgramData` after the first real install, ruled by the owner, 2026-12-19, see task e below), a Windows service running as LocalSystem.
   - **Docker:** state in a named volume.
 - **Amended after agreement (2026-12-16):** the single distribution point URL became two settings, owned by `m1/release-manifest`, because Forgejo serves files and images at different addresses. AC 1 changed to match. AC 8's systemd unit now restarts the agent on failure, which agent updates rely on (`m1/agent-update`).
+- **Removing the agent from a machine is part of this spec** (added by the owner, 2026-12-19; ACs 13–15). Doing it from Elohim's UI, and deleting the machine in the hub, come in a later milestone; until then a removed machine stays in the hub as down.
+  - **Linux and Windows: one fixed block to paste,** the same for every machine and release: no token, no address, nothing from the hub, and nothing is downloaded. So it works when the hub or the agent is broken or gone. Not a command of the agent, which couldn't do that, and which can't delete its own running program on Windows.
+  - **Docker: one documented command,** since Compose knows what belongs to the agent.
+  - **It removes only what the installers create,** by its exact names, and prints each thing it removes. What isn't there is skipped, so it can be pasted twice and cleans up after a failed install. A folder shared with anything else is removed only if it's empty.
+  - **Log entries stay** (the journal, the Application log): they belong to the machine's history.
+  - **The texts live beside the installers** (`internal/hub/bundles`), where the same checks run on them, and are shown in [removing-the-agent.md](../../removing-the-agent.md); a test keeps the two the same. A later UI shows the same files.
 - **Known gap: no real Windows install is tested.** CI is Linux, so the PowerShell installer is tested by static analysis and with Windows cmdlets mocked. Its first real run is on a real Windows host. Windows Sandbox (built into Windows 11 Pro) is a possible later check that needs no VM. Raise this before the first Windows deployment.
-- **Build order** *(2026-12-18)*: task a (ACs 5–6), b (ACs 1–4, with the compose text), c (AC 7), d (ACs 8–9) and e (ACs 10–12). a and b run in parallel; d follows b and builds the container harness; c and e follow a, and c reuses that harness. Task b's API knows only the platform `docker`; d adds `linux` and e adds `windows`, each with its part of ACs 1, 3 and 4, so no unfinished installer is ever on `main`.
+- **Build order** *(2026-12-18)*: task a (ACs 5–6), b (ACs 1–4, with the compose text), c (AC 7), d (ACs 8–9) and e (ACs 10–12). a and b run in parallel; d follows b and builds the container harness; c and e follow a, and c reuses that harness. Task f (ACs 13–15) follows e. Task b's API knows only the platform `docker`; d adds `linux` and e adds `windows`, each with its part of ACs 1, 3 and 4, so no unfinished installer is ever on `main`.
 - **Settled before building, for every task** *(pre-build question passes, 2026-12-18)*:
   - **Writing values into a bundle** is the one place where values go into executable text, against `security.md`'s general rule, on these terms: the generator checks every value itself against an allowlist without characters that mean something to a shell, PowerShell or YAML, and never trusts what's stored; each value is a quoted literal, in the scripts assigned once in a block at the top; the rest is fixed text. A hostile value for each is tested to be refused.
   - **Values:** pin, token, hashes, image digest, image repository, download URLs (release files URL, `v<version>`, the manifest's file name), the machine's registered agent port (always written, 7475 included) and, for Windows, the hub address. Never the machine's ID, address or name, or a time.
@@ -137,9 +143,15 @@ What the Add host flow gives you to paste on a machine, and what that sets up th
 11. It creates or updates one inbound firewall rule: TCP on the agent port, from the hub address only. Running it again replaces the binary, re-enrolls and updates the rule rather than adding a second one.
 12. The installer passes PSScriptAnalyzer with no errors, and Pester tests with Windows cmdlets mocked check every step and its arguments, including the hash mismatch. Both run in `task check` on Linux (`pwsh`).
 
+### Removal
+
+13. `docker compose down --volumes --rmi all`, run beside the `compose.yaml`, removes the agent's container, its state volume and its image. The documentation gives the command, and the integration test of AC 7 ends with it.
+14. The Linux removal block is POSIX `sh`, passes `shellcheck` and requires root. It stops and disables the service and removes the unit, the binary and the state folder. Tests in the Debian container cover removal after an install, a second paste, removal after an install that failed halfway, and a new install afterwards.
+15. The Windows removal block runs on Windows PowerShell 5.1 and requires Administrator. It stops the service and waits for its process to end, then removes the service, the firewall rule, the event source, the state folder and the binary, and `C:\Program Files\Elohim` if nothing else is in it. If something can't be removed it goes on with the rest, and says at the end what is left. It passes PSScriptAnalyzer, and Pester tests with stand-ins cover a full removal, a second paste, a half-finished install and a step that fails.
+
 ## Out of scope
 
-- Uninstall commands, Linux firewall rules, and macOS/FreeBSD.
+- Removing an agent from the UI, deleting a machine in the hub, Linux firewall rules, and macOS/FreeBSD.
 - The Add host UI itself (`m1/host-screens`).
 - Updating installed agents ([m1/agent-update](agent-update.md)).
 - A real Windows install in CI (see the known gap).
