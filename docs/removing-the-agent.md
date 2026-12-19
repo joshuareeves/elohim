@@ -16,7 +16,7 @@ docker compose down --volumes --rmi all
 
 This removes the container, the volume with the agent's key, and the image. Then delete `compose.yaml` yourself.
 
-On TrueNAS, delete the app instead, together with its images and volumes. This hasn't been tried on a real TrueNAS yet.
+On TrueNAS, delete the app instead, and choose to delete its images too. Its volume, with the agent's key, always goes with it.
 
 ## Linux
 

@@ -91,3 +91,11 @@ From TrueNAS's source, read on 2026-12-19 and not tried:
 - The Pi's own containers kept running during the trial and came back after the restart.
 - A first try stopped at step 6, because of the trial's own image registry: Docker falls back to a connection without TLS only if the answer looks like HTTP, and Python 3.13's server answers with a bare page. With TLS in the registry it worked. The bundle wasn't involved.
 - **Not shown:** a hub, download or image on another machine, a firewall on the machine, and amd64 outside of containers.
+
+**2026-12-19, a TrueNAS 25.10.8 in daily use, with a stand-in for the agent:** the compose text of a bundle, with a public busybox image in place of the agent's, which isn't published yet.
+
+- The custom app accepted the text unchanged, its `name:` included.
+- The container saw the host's processes and host name, read the host's disk without being able to write to it, found both sockets, and could write to its volume.
+- Deleting the app with its images left no container, image or volume.
+- TrueNAS names itself Debian 12 in `/etc/os-release`, so the hub will show it as that.
+- **Not shown:** the agent itself enrolling and sending metrics from TrueNAS. That comes with the first published image.
