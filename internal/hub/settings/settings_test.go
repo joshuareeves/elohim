@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"reflect"
@@ -112,7 +113,8 @@ func TestReleaseFilesURLAcceptsHTTPSURLs(test *testing.T) {
 		{"https://releases.lab.internal", "https://releases.lab.internal"},
 		{"https://127.0.0.1:8443/releases", "https://127.0.0.1:8443/releases"},
 		{"https://[::1]/releases", "https://[::1]/releases"},
-		{"https://localhost/a%20b", "https://localhost/a%20b"},
+		{"https://example.com/A-Za.z_0~9", "https://example.com/A-Za.z_0~9"},
+		{"https://my_registry:8443/releases", "https://my_registry:8443/releases"},
 		{"https://example.com/" + strings.Repeat("a", 2048-len("https://example.com/")), "https://example.com/" + strings.Repeat("a", 2048-len("https://example.com/"))},
 	} {
 		normalized, detail := normalizeReleaseFilesURL(accepted.input)
@@ -144,10 +146,105 @@ func TestReleaseFilesURLRefusesOtherValues(test *testing.T) {
 		"https://example.com/é",
 		"https://example.com:port/releases",
 		"https://example.com/%zz",
+		"https://[:::]/releases",
 		"https://example.com/" + strings.Repeat("a", 2049-len("https://example.com/")),
 	} {
 		if _, detail := normalizeReleaseFilesURL(refused); detail == "" {
 			test.Errorf("%q was accepted", refused)
+		}
+	}
+}
+
+// Spec m1/install-bundles, AC-4: a release files URL can't hold a character
+// that means something to a shell or to PowerShell, in its host or its path:
+// install scripts have it in their text.
+func TestReleaseFilesURLRefusesCharactersOfScripts(test *testing.T) {
+	for _, character := range "%$`'\"\\(){}<>&|;,!*+=@^[] \t\n\r" {
+		for _, refused := range []string{
+			fmt.Sprintf("https://example.com/a%cb", character),
+			fmt.Sprintf("https://exam%cple.com/a", character),
+		} {
+			if _, detail := normalizeReleaseFilesURL(refused); detail == "" {
+				test.Errorf("%q was accepted", refused)
+			}
+		}
+	}
+}
+
+// Spec m1/install-bundles, AC-4: a stored release files URL that today's
+// rules refuse counts as no value, for readers and in an update's result, and
+// clearing it is still audited with what was stored.
+func TestAStoredReleaseFilesURLOutsideTheRulesIsMissing(test *testing.T) {
+	const refusedURL = "https://example.com/$(reboot)"
+	store := newTestStore(test)
+	if _, storeError := store.mainDatabase.ExecContext(context.Background(), "UPDATE settings SET release_files_url = ?", refusedURL); storeError != nil {
+		test.Fatal(storeError)
+	}
+	if values := store.mustGet(test); values != DefaultValues() {
+		test.Errorf("Get returned %+v, want no release files URL", values)
+	}
+	if updated := store.mustUpdate(test, Update{HubAddress: set("192.0.2.10")}); updated.ReleaseFilesURL != "" {
+		test.Errorf("Update returned the release files URL %q, want none", updated.ReleaseFilesURL)
+	}
+
+	store.mustUpdate(test, Update{ReleaseFilesURL: &Change{ClearsValue: true}})
+	records := store.auditRecords(test)
+	if len(records) != 2 || records[1].TargetID != "releaseFilesUrl" || records[1].Details["old"] != refusedURL || records[1].Details["new"] != nil {
+		test.Errorf("audited %+v, want the hub address and then the cleared release files URL", records)
+	}
+}
+
+// Spec m1/install-bundles, AC-1: the hub address is one IP address, stored in
+// canonical form.
+func TestHubAddressRules(test *testing.T) {
+	for input, wantStored := range map[string]string{
+		"192.168.1.10":         "192.168.1.10",
+		"127.0.0.1":            "127.0.0.1",
+		"::1":                  "::1",
+		"2001:DB8:0:0:0:0:0:1": "2001:db8::1",
+		"fe80::1":              "fe80::1",
+		"::ffff:192.168.1.10":  "192.168.1.10",
+	} {
+		if normalized, detail := normalizeHubAddress(input); detail != "" || normalized != wantStored {
+			test.Errorf("%q gives %q with detail %q, want %q", input, normalized, detail, wantStored)
+		}
+	}
+	for _, refused := range []string{
+		"", "hub.example.com", "localhost", "192.168.1", "192.168.1.010", "192.168.1.10:8080", "[::1]", "192.168.1.0/24", " 192.168.1.10",
+		"192.168.1.10,192.168.1.11", "0.0.0.0", "::", "::ffff:0.0.0.0", "224.0.0.1", "ff02::1", "fe80::1%eth0", "::ffff:192.168.1.10%eth0",
+	} {
+		if _, detail := normalizeHubAddress(refused); detail != hubAddressDetail {
+			test.Errorf("%q gives detail %q, want it refused", refused, detail)
+		}
+	}
+}
+
+// Spec m1/install-bundles, AC-1: the hub address is stored, cleared and
+// audited like the other settings, and an invalid one changes nothing.
+func TestUpdateStoresAndAuditsTheHubAddress(test *testing.T) {
+	store := newTestStore(test)
+	want := DefaultValues()
+	want.HubAddress = "2001:db8::1"
+	if updated := store.mustUpdate(test, Update{HubAddress: set("2001:DB8::1")}); updated != want || store.mustGet(test) != want {
+		test.Errorf("Update returned %+v and Get %+v, want %+v", updated, store.mustGet(test), want)
+	}
+	_, updateError := store.Update(context.Background(), Update{HubAddress: set("hub.example.com")}, testSourceIP)
+	invalid, isInvalid := errors.AsType[*InvalidUpdateError](updateError)
+	if !isInvalid || len(invalid.Fields) != 1 || invalid.Fields[0].Name != NameHubAddress || store.mustGet(test) != want {
+		test.Errorf("Update to a name returned %v and left %+v, want the hub address refused and unchanged", updateError, store.mustGet(test))
+	}
+	if cleared := store.mustUpdate(test, Update{HubAddress: &Change{ClearsValue: true}}); cleared != DefaultValues() {
+		test.Errorf("after a clear, Update returned %+v, want no hub address", cleared)
+	}
+
+	records := store.auditRecords(test)
+	if len(records) != 2 {
+		test.Fatalf("%d audit entries, want 2", len(records))
+	}
+	for recordIndex, wantDetails := range []map[string]any{{"old": nil, "new": "2001:db8::1"}, {"old": "2001:db8::1", "new": nil}} {
+		record := records[recordIndex]
+		if record.Action != "setting.changed" || record.TargetID != "hubAddress" || !reflect.DeepEqual(record.Details, wantDetails) {
+			test.Errorf("audit entry %d is %+v, want setting.changed on hubAddress with %v", recordIndex, record, wantDetails)
 		}
 	}
 }

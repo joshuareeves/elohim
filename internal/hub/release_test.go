@@ -88,14 +88,10 @@ func waitForReleaseStatus(test *testing.T, address, want string, within time.Dur
 	}
 }
 
-// AC-8, AC-9: a hub with a release version, started before the release
-// files URL is set, verifies its release from a loopback HTTPS distribution
-// point as soon as the URL is set. Started again, it has the stored copy
-// verified before it serves, without fetching.
-func TestRunVerifiesItsReleaseAndLoadsItBeforeServingOnRestart(test *testing.T) {
-	signer := releasetest.NewSigner(test)
-	manifestFile := releasetest.Manifest(test, "0.3.0")
-	signatureFile := signer.Sign(manifestFile)
+// startDistributionPoint serves the files of release 0.3.0 under /releases
+// on a loopback HTTPS server until the test ends, and counts the requests.
+func startDistributionPoint(test *testing.T, manifestFile, signatureFile []byte) (*httptest.Server, *atomic.Int64) {
+	test.Helper()
 	var requestCount atomic.Int64
 	distributionPoint := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		requestCount.Add(1)
@@ -108,7 +104,19 @@ func TestRunVerifiesItsReleaseAndLoadsItBeforeServingOnRestart(test *testing.T) 
 			http.NotFound(writer, request)
 		}
 	}))
-	defer distributionPoint.Close()
+	test.Cleanup(distributionPoint.Close)
+	return distributionPoint, &requestCount
+}
+
+// AC-8, AC-9: a hub with a release version, started before the release
+// files URL is set, verifies its release from a loopback HTTPS distribution
+// point as soon as the URL is set. Started again, it has the stored copy
+// verified before it serves, without fetching.
+func TestRunVerifiesItsReleaseAndLoadsItBeforeServingOnRestart(test *testing.T) {
+	signer := releasetest.NewSigner(test)
+	manifestFile := releasetest.Manifest(test, "0.3.0")
+	signatureFile := signer.Sign(manifestFile)
+	distributionPoint, requestCount := startDistributionPoint(test, manifestFile, signatureFile)
 	dataDirectory := ownerOnlyDirectory(test)
 	source := releaseSource{
 		buildVersion: "v0.3.0", trustedKeys: []release.TrustedKey{signer.TrustedKey(test)}, httpClient: distributionPoint.Client(),

@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"elohim/internal/hub/audit"
 	"elohim/internal/hub/hubrelease"
 	"elohim/internal/hub/settings"
 	"elohim/internal/shared/release"
@@ -19,13 +21,21 @@ import (
 
 var storedFetchTime = time.Date(2026, 12, 17, 9, 30, 0, 0, time.UTC)
 
-// releaseAPI returns the operations with a release fetcher for buildVersion
-// that has loaded manifestFile and signatureFile from storage, as a
-// restarted hub does; with no manifest file, nothing is stored. It never
-// fetches: Run isn't called.
+// releaseAPI returns the operations with a release fetcher from
+// loadedFetcher.
 func releaseAPI(test *testing.T, buildVersion string, signer releasetest.Signer, manifestFile, signatureFile []byte) operations {
 	test.Helper()
 	mainDatabase, auditLog := migratedDatabases(test)
+	return operations{release: loadedFetcher(test, mainDatabase, auditLog, buildVersion, signer, manifestFile, signatureFile)}
+}
+
+// loadedFetcher returns a release fetcher for buildVersion that has loaded
+// manifestFile and signatureFile from storage, as a restarted hub does; with
+// no manifest file, nothing is stored. It never fetches: Run isn't called.
+func loadedFetcher(
+	test *testing.T, mainDatabase *sql.DB, auditLog *audit.Log, buildVersion string, signer releasetest.Signer, manifestFile, signatureFile []byte,
+) *hubrelease.Fetcher {
+	test.Helper()
 	if manifestFile != nil {
 		_, insertError := mainDatabase.ExecContext(context.Background(),
 			"INSERT INTO releases (version, manifest, signature, key_id, fetched_at) VALUES ('0.3.0', ?, ?, 'stored', ?)",
@@ -42,7 +52,7 @@ func releaseAPI(test *testing.T, buildVersion string, signer releasetest.Signer,
 	if loadError := fetcher.LoadStored(context.Background()); loadError != nil {
 		test.Fatal(loadError)
 	}
-	return operations{release: fetcher}
+	return fetcher
 }
 
 // getRelease returns the release status body, checking it's a 200 JSON

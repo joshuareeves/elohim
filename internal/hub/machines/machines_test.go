@@ -108,7 +108,7 @@ func openDatabase(test *testing.T, path string) *sql.DB {
 
 func (registry testRegistry) mustRegister(test *testing.T, address string, port int, displayName string) IssuedToken {
 	test.Helper()
-	issued, registerError := registry.Register(context.Background(), Registration{Address: address, Port: port, DisplayName: displayName}, testSourceIP)
+	issued, registerError := registry.Register(context.Background(), Registration{Address: address, Port: port, DisplayName: displayName, Platform: PlatformDocker}, testSourceIP)
 	if registerError != nil {
 		test.Fatalf("Register(%q, %d, %q): %v", address, port, displayName, registerError)
 	}
@@ -200,7 +200,7 @@ func hostnameOfLength(length int) string {
 // AC-4: input that breaks the address, port or display-name rules is refused
 // with the fields at fault, and nothing is stored or audited.
 func TestRegisterRejectsInvalidInput(test *testing.T) {
-	valid := Registration{Address: "nas.example.com", Port: 7475, DisplayName: "NAS"}
+	valid := Registration{Address: "nas.example.com", Port: 7475, DisplayName: "NAS", Platform: PlatformDocker}
 	withAddress := func(address string) Registration {
 		registration := valid
 		registration.Address = address
@@ -276,16 +276,16 @@ func TestRegisterRejectsInvalidInput(test *testing.T) {
 		"replacement character":      {withDisplayName("NAS\ufffd"), []Field{FieldDisplayName}},
 		"byte order mark":            {withDisplayName("\ufeffNAS"), []Field{FieldDisplayName}},
 		"invalid UTF-8":              {withDisplayName("NAS\xff"), []Field{FieldDisplayName}},
-		"everything wrong, in order": {Registration{Address: "", Port: 0, DisplayName: ""}, []Field{FieldAddress, FieldPort, FieldDisplayName}},
+		"everything wrong, in order": {Registration{Address: "", Port: 0, DisplayName: "", Platform: ""}, []Field{FieldAddress, FieldPort, FieldDisplayName, FieldPlatform}},
 	}
 	for name, testCase := range cases {
 		test.Run(name, func(test *testing.T) {
 			registry := newTestRegistry(test)
 			_, registerError := registry.Register(context.Background(), testCase.registration, testSourceIP)
 
-			invalid, isInvalid := errors.AsType[*InvalidRegistrationError](registerError)
+			invalid, isInvalid := errors.AsType[*InvalidInputError](registerError)
 			if !isInvalid {
-				test.Fatalf("Register returned %v, want an *InvalidRegistrationError", registerError)
+				test.Fatalf("Register returned %v, want an *InvalidInputError", registerError)
 			}
 			gotFields := make([]Field, 0, len(invalid.Fields))
 			for _, field := range invalid.Fields {
@@ -340,7 +340,7 @@ func TestRegisterRefusesASecondMachineAtTheSameAddressAndPort(test *testing.T) {
 	recordsBefore := len(registry.auditRecords(test))
 
 	for _, address := range []string{"nas.example.com", "NAS.Example.Com", "10.0.0.5", "::ffff:10.0.0.5"} {
-		_, registerError := registry.Register(context.Background(), Registration{Address: address, Port: 7475, DisplayName: "Other"}, testSourceIP)
+		_, registerError := registry.Register(context.Background(), Registration{Address: address, Port: 7475, DisplayName: "Other", Platform: PlatformDocker}, testSourceIP)
 		if !errors.Is(registerError, ErrAddressTaken) {
 			test.Errorf("Register(%q) a second time returned %v, want ErrAddressTaken", address, registerError)
 		}
@@ -473,7 +473,7 @@ func TestIssueTokenReplacesTheOldToken(test *testing.T) {
 	for _, step := range steps {
 		name := step.name
 		step.prepare()
-		issued, issueError := registry.IssueToken(context.Background(), registered.MachineID, testSourceIP)
+		issued, issueError := registry.IssueToken(context.Background(), registered.MachineID, PlatformDocker, testSourceIP)
 		if issueError != nil {
 			test.Fatalf("%s: IssueToken: %v", name, issueError)
 		}
@@ -515,7 +515,7 @@ func TestIssueTokenForAnUnknownMachine(test *testing.T) {
 		strings.Repeat("a", 26), "", "nas", strings.ToUpper(registered.MachineID), registered.MachineID + "a", "' OR 1=1 --", strings.Repeat("a", 5000),
 	}
 	for _, unknownID := range unknownIDs {
-		if _, issueError := registry.IssueToken(context.Background(), unknownID, testSourceIP); !errors.Is(issueError, ErrNotFound) {
+		if _, issueError := registry.IssueToken(context.Background(), unknownID, PlatformDocker, testSourceIP); !errors.Is(issueError, ErrNotFound) {
 			test.Errorf("IssueToken(%.40q) returned %v, want ErrNotFound", unknownID, issueError)
 		}
 	}
@@ -549,7 +549,7 @@ func TestListComputesTheStateFromTheTokenExpiry(test *testing.T) {
 	registry.clock.advance(24 * time.Hour)
 	checkState("a day later", StateTokenExpired)
 
-	if _, issueError := registry.IssueToken(context.Background(), registered.MachineID, testSourceIP); issueError != nil {
+	if _, issueError := registry.IssueToken(context.Background(), registered.MachineID, PlatformDocker, testSourceIP); issueError != nil {
 		test.Fatal(issueError)
 	}
 	checkState("after a new token", StateAwaitingEnrollment)
@@ -648,16 +648,16 @@ func TestListCarriesTheClockOffsetAndFlagsALargeOne(test *testing.T) {
 
 // AC-7: registering a machine and issuing a token each write an audit entry
 // with the anonymous actor, the machine as target, the source IP, and the
-// address, port and token expiry, and never the token or its hash.
+// address, port, platform and token expiry, and never the token or its hash.
 func TestRegisterAndIssueTokenAreAudited(test *testing.T) {
 	registry := newTestRegistry(test)
 	registered := registry.mustRegister(test, "NAS.example.com", 7480, "Büro NAS")
 	registry.clock.advance(time.Minute)
-	reissuedWhileUsable, firstIssueError := registry.IssueToken(context.Background(), registered.MachineID, "2001:db8::7")
+	reissuedWhileUsable, firstIssueError := registry.IssueToken(context.Background(), registered.MachineID, PlatformDocker, "2001:db8::7")
 	registry.clock.advance(time.Hour)
-	reissuedAfterExpiry, secondIssueError := registry.IssueToken(context.Background(), registered.MachineID, testSourceIP)
+	reissuedAfterExpiry, secondIssueError := registry.IssueToken(context.Background(), registered.MachineID, PlatformDocker, testSourceIP)
 	registry.execute(test, "UPDATE machines SET token_used_at = ? WHERE id = ?", registry.clock.current.UnixMilli(), registered.MachineID)
-	reissuedAfterUse, thirdIssueError := registry.IssueToken(context.Background(), registered.MachineID, testSourceIP)
+	reissuedAfterUse, thirdIssueError := registry.IssueToken(context.Background(), registered.MachineID, PlatformDocker, testSourceIP)
 	if issueError := errors.Join(firstIssueError, secondIssueError, thirdIssueError); issueError != nil {
 		test.Fatal(issueError)
 	}
@@ -689,7 +689,7 @@ func TestRegisterAndIssueTokenAreAudited(test *testing.T) {
 			test.Errorf("entry %d is %+v, want %+v", recordIndex, gotEntry, wantEntry)
 		}
 		wantDetails := map[string]any{
-			"address": "nas.example.com", "port": float64(7480), "tokenExpiresAt": float64(want.issued.ExpiresAt.UnixMilli()),
+			"address": "nas.example.com", "port": float64(7480), "platform": "docker", "tokenExpiresAt": float64(want.issued.ExpiresAt.UnixMilli()),
 		}
 		if want.replacedToken != nil {
 			wantDetails["replacedUsableToken"] = want.replacedToken
@@ -743,7 +743,7 @@ func TestNothingIsStoredWithoutItsAuditEntry(test *testing.T) {
 	}
 	registry.clock.advance(time.Minute)
 
-	_, registerError := registry.Register(context.Background(), Registration{Address: "pi.example.com", Port: 7475, DisplayName: "Pi"}, testSourceIP)
+	_, registerError := registry.Register(context.Background(), Registration{Address: "pi.example.com", Port: 7475, DisplayName: "Pi", Platform: PlatformDocker}, testSourceIP)
 	if registerError == nil || errors.Is(registerError, ErrAddressTaken) {
 		test.Errorf("Register without an audit log returned %v, want the audit failure", registerError)
 	}
@@ -751,7 +751,7 @@ func TestNothingIsStoredWithoutItsAuditEntry(test *testing.T) {
 		test.Errorf("%d machines, want 1: the unaudited registration must not be stored", len(listed))
 	}
 
-	if _, issueError := registry.IssueToken(context.Background(), registered.MachineID, testSourceIP); issueError == nil {
+	if _, issueError := registry.IssueToken(context.Background(), registered.MachineID, PlatformDocker, testSourceIP); issueError == nil {
 		test.Error("IssueToken without an audit log succeeded")
 	}
 	hashAfter, expiresAfter, _ := registry.storedToken(test, registered.MachineID)
@@ -834,7 +834,7 @@ func TestListComputesTheStateFromTheCertificateRejectionAndConnection(test *test
 
 	registry.execute(test, "UPDATE machines SET token_rejected_at = 1 WHERE id = ?", registered.MachineID)
 	checkState("with a stored rejection", StateTokenRejected)
-	if _, issueError := registry.IssueToken(context.Background(), registered.MachineID, testSourceIP); issueError != nil {
+	if _, issueError := registry.IssueToken(context.Background(), registered.MachineID, PlatformDocker, testSourceIP); issueError != nil {
 		test.Fatal(issueError)
 	}
 	checkState("after a new token", StateAwaitingEnrollment)
@@ -934,15 +934,15 @@ func TestRegistryWakesTheDialerAfterACommit(test *testing.T) {
 	if woken := registry.dialer.woken; len(woken) != 1 || woken[0] != registered.MachineID {
 		test.Fatalf("woken after a registration: %v, want the new machine", woken)
 	}
-	if _, issueError := registry.IssueToken(context.Background(), registered.MachineID, testSourceIP); issueError != nil {
+	if _, issueError := registry.IssueToken(context.Background(), registered.MachineID, PlatformDocker, testSourceIP); issueError != nil {
 		test.Fatal(issueError)
 	}
 	if woken := registry.dialer.woken; len(woken) != 2 || woken[1] != registered.MachineID {
 		test.Fatalf("woken after a new token: %v, want the machine again", woken)
 	}
 
-	_, duplicateError := registry.Register(context.Background(), Registration{Address: "nas.example.com", Port: 7475, DisplayName: "NAS"}, testSourceIP)
-	_, unknownError := registry.IssueToken(context.Background(), strings.Repeat("a", 26), testSourceIP)
+	_, duplicateError := registry.Register(context.Background(), Registration{Address: "nas.example.com", Port: 7475, DisplayName: "NAS", Platform: PlatformDocker}, testSourceIP)
+	_, unknownError := registry.IssueToken(context.Background(), strings.Repeat("a", 26), PlatformDocker, testSourceIP)
 	if duplicateError == nil || unknownError == nil {
 		test.Fatalf("a duplicate registration returned %v and a token for an unknown machine %v, want errors", duplicateError, unknownError)
 	}
@@ -971,17 +971,61 @@ func TestIssueTokenKeepsThePreviousTokensHash(test *testing.T) {
 		test.Errorf("previous token hash after registration = %x, want none", hash)
 	}
 	firstHash, _, _ := registry.storedToken(test, registered.MachineID)
-	if _, issueError := registry.IssueToken(context.Background(), registered.MachineID, testSourceIP); issueError != nil {
+	if _, issueError := registry.IssueToken(context.Background(), registered.MachineID, PlatformDocker, testSourceIP); issueError != nil {
 		test.Fatal(issueError)
 	}
 	if hash := previousHash(); !bytes.Equal(hash, firstHash) {
 		test.Error("the first token's hash wasn't kept as the previous one")
 	}
 	secondHash, _, _ := registry.storedToken(test, registered.MachineID)
-	if _, issueError := registry.IssueToken(context.Background(), registered.MachineID, testSourceIP); issueError != nil {
+	if _, issueError := registry.IssueToken(context.Background(), registered.MachineID, PlatformDocker, testSourceIP); issueError != nil {
 		test.Fatal(issueError)
 	}
 	if hash := previousHash(); !bytes.Equal(hash, secondHash) {
 		test.Error("the second token's hash didn't replace the first as the previous one")
+	}
+}
+
+// Spec m1/install-bundles, AC-2: a machine keeps the platform its newest
+// token was issued for, and one from before platforms were kept has none. A
+// token comes with the port the machine is registered with, for its bundle.
+func TestMachinesKeepThePlatformOfTheirNewestToken(test *testing.T) {
+	registry := newTestRegistry(test)
+	registered := registry.mustRegister(test, "nas.example.com", 7480, "NAS")
+	if listed := registry.mustList(test); listed[0].Platform != PlatformDocker || registered.Port != 7480 {
+		test.Errorf("registered with port %d and listed %+v, want port 7480 and platform docker", registered.Port, listed[0])
+	}
+
+	registry.execute(test, "UPDATE machines SET platform = NULL")
+	if listed := registry.mustList(test); listed[0].Platform != "" {
+		test.Errorf("listed platform %q, want none", listed[0].Platform)
+	}
+	issued, issueError := registry.IssueToken(context.Background(), registered.MachineID, PlatformDocker, testSourceIP)
+	if issueError != nil {
+		test.Fatal(issueError)
+	}
+	if listed := registry.mustList(test); listed[0].Platform != PlatformDocker || issued.Port != 7480 {
+		test.Errorf("issued with port %d and listed %+v, want port 7480 and platform docker", issued.Port, listed[0])
+	}
+}
+
+// Spec m1/install-bundles, AC-2: a token for an unknown platform is refused,
+// and the machine's token stays the one it had.
+func TestIssueTokenRefusesAnUnknownPlatform(test *testing.T) {
+	registry := newTestRegistry(test)
+	registered := registry.mustRegister(test, "nas.example.com", 7475, "NAS")
+	hashBefore, _, _ := registry.storedToken(test, registered.MachineID)
+	for _, platform := range []Platform{"", "Docker", "plan9"} {
+		_, issueError := registry.IssueToken(context.Background(), registered.MachineID, platform, testSourceIP)
+		invalid, isInvalid := errors.AsType[*InvalidInputError](issueError)
+		if !isInvalid || len(invalid.Fields) != 1 || invalid.Fields[0].Field != FieldPlatform || invalid.Fields[0].Detail == "" {
+			test.Errorf("IssueToken for platform %q returned %v, want an *InvalidInputError naming the platform", platform, issueError)
+		}
+	}
+	if hashAfter, _, _ := registry.storedToken(test, registered.MachineID); !bytes.Equal(hashAfter, hashBefore) {
+		test.Error("a refused request replaced the token")
+	}
+	if records := registry.auditRecords(test); len(records) != 1 {
+		test.Errorf("%d audit entries, want only the registration's", len(records))
 	}
 }

@@ -289,9 +289,6 @@ func (harness *harness) checkFailed(test *testing.T, wantReason Reason) {
 	if status.State != StateFailed || status.Reason != wantReason || status.Verified != nil {
 		test.Errorf("status %+v, want failed with %s", status, wantReason)
 	}
-	if _, found := harness.fetcher.Current(); found {
-		test.Error("Current returned a release after a failure")
-	}
 }
 
 func (harness *harness) storedVersions(test *testing.T) []string {
@@ -348,17 +345,15 @@ func TestFetchesVerifiesAndStoresItsOwnRelease(test *testing.T) {
 	if requests := testHarness.point.requests(); strings.Join(requests, " ") != manifestPath+" "+signaturePath {
 		test.Errorf("requested %v, want the manifest and then its signature", requests)
 	}
-	current, found := testHarness.fetcher.Current()
-	if !found {
-		test.Fatalf("no current release; status %+v", testHarness.fetcher.Status())
+	status := testHarness.fetcher.Status()
+	if status.State != StateVerified || status.Reason != "" || status.Verified == nil {
+		test.Fatalf("status %+v, want verified with no reason", status)
 	}
+	current := *status.Verified
 	trustedKeyID := testHarness.signer.TrustedKey(test).KeyID
 	if current.Manifest.Version != testReleaseVersion || !bytes.Equal(current.ManifestFile, manifestFile) ||
 		current.KeyID != trustedKeyID || !current.FetchedAt.Equal(testFetchTime) || len(current.Manifest.Artifacts) != 5 {
 		test.Errorf("current release %+v, want version %s signed by %s, fetched at %v", current, testReleaseVersion, trustedKeyID, testFetchTime)
-	}
-	if status := testHarness.fetcher.Status(); status.State != StateVerified || status.Reason != "" || status.Verified == nil {
-		test.Errorf("status %+v, want verified with no reason", status)
 	}
 	if stored := testHarness.storedVersions(test); strings.Join(stored, " ") != testReleaseVersion {
 		test.Errorf("stored versions %v, want %s", stored, testReleaseVersion)
@@ -762,9 +757,9 @@ func TestAStoredReleaseIsVerifiedInsteadOfFetched(test *testing.T) {
 	if requests := testHarness.point.requests(); len(requests) != fetched {
 		test.Errorf("requested %v after the restart, want nothing more", requests[fetched:])
 	}
-	current, found := testHarness.fetcher.Current()
-	if !found || current.Manifest.Version != testReleaseVersion || !current.FetchedAt.Equal(testFetchTime) {
-		test.Errorf("current release %+v (found %t), want the stored %s with its fetch time", current, found, testReleaseVersion)
+	current := testHarness.fetcher.Status().Verified
+	if current == nil || current.Manifest.Version != testReleaseVersion || !current.FetchedAt.Equal(testFetchTime) {
+		test.Errorf("current release %+v, want the stored %s with its fetch time", current, testReleaseVersion)
 	}
 	if records := testHarness.auditRecords(test); len(records) != 1 {
 		test.Errorf("release audit entries %+v, want only the first import", records)
@@ -790,15 +785,15 @@ func TestAStoredReleaseThatFailsIsFetchedAgain(test *testing.T) {
 	testHarness.checkFailed(test, ReasonSignature)
 	testHarness.runToCompletion(test)
 
-	current, found := testHarness.fetcher.Current()
-	if !found || !bytes.Equal(current.ManifestFile, releasetest.Manifest(test, testReleaseVersion)) {
+	current := testHarness.fetcher.Status().Verified
+	if current == nil || !bytes.Equal(current.ManifestFile, releasetest.Manifest(test, testReleaseVersion)) {
 		test.Fatalf("no verified release after fetching again; status %+v", testHarness.fetcher.Status())
 	}
 	reloaded := testHarness.newFetcher(test, testBuildVersion, []release.TrustedKey{testHarness.signer.TrustedKey(test)})
 	if loadError := reloaded.LoadStored(context.Background()); loadError != nil {
 		test.Fatal(loadError)
 	}
-	if _, reloadedFound := reloaded.Current(); !reloadedFound {
+	if reloaded.Status().Verified == nil {
 		test.Error("the stored copy wasn't replaced by the fetched one")
 	}
 
@@ -823,11 +818,12 @@ func TestStatusIsSafeDuringARun(test *testing.T) {
 	defer stop()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, found := testHarness.fetcher.Current(); found {
+		// Read concurrently with Run, for the race detector.
+		status := testHarness.fetcher.Status()
+		if status.Verified != nil {
 			return
 		}
-		// Read concurrently with Run, for the race detector.
-		if status := testHarness.fetcher.Status(); status.State == StateFailed {
+		if status.State == StateFailed {
 			test.Fatalf("status %+v, want the release verified", status)
 		}
 	}

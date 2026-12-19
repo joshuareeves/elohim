@@ -24,38 +24,49 @@ const (
 	displayNameLengthDetail   = "Must be 1 to 64 characters."
 	displayNameContentDetail  = "Must not contain control or format characters, line separators or the replacement character."
 	displayNameTrimmingDetail = "Must not start or end with whitespace."
+	platformDetail            = "Must be docker."
 )
 
-// Field names a part of a Registration, by its name in the API.
+// Platform is what a machine's agent is installed on, which decides the form
+// of its install bundle, with the values of the API's Platform.
+type Platform string
+
+// PlatformDocker is a Docker host, where the agent runs as a container.
+const PlatformDocker Platform = "docker"
+
+// Field names a part of what Register and IssueToken are given, by its name
+// in the API.
 type Field string
 
-// The fields of a Registration.
+// The fields of a Registration, of which IssueToken takes the platform.
 const (
 	FieldAddress     Field = "address"
 	FieldPort        Field = "port"
 	FieldDisplayName Field = "displayName"
+	FieldPlatform    Field = "platform"
 )
 
-// InvalidField is one field of a registration that broke a rule. Detail is
+// InvalidField is one field that broke a rule. Detail is
 // written for the API's client and never quotes the input.
 type InvalidField struct {
 	Field  Field
 	Detail string
 }
 
-// InvalidRegistrationError is returned by Register for input that breaks the
-// address, port or display-name rules. Fields has at least one entry, in the
-// order address, port, display name.
-type InvalidRegistrationError struct {
+// InvalidInputError is returned by Register for input that breaks the
+// address, port, display-name or platform rules, and by IssueToken for an
+// unknown platform. Fields has at least one entry, in the order address, port,
+// display name, platform.
+type InvalidInputError struct {
 	Fields []InvalidField
 }
 
-func (registrationError *InvalidRegistrationError) Error() string {
-	names := make([]string, 0, len(registrationError.Fields))
-	for _, field := range registrationError.Fields {
+func (inputError *InvalidInputError) Error() string {
+	names := make([]string, 0, len(inputError.Fields))
+	for _, field := range inputError.Fields {
 		names = append(names, string(field.Field))
 	}
-	return fmt.Sprintf("invalid registration: %s", strings.Join(names, ", "))
+	return fmt.Sprintf("invalid input: %s", strings.Join(names, ", "))
 }
 
 // normalizeAddress returns the form of address that is stored and compared
@@ -159,8 +170,16 @@ func checkDisplayName(displayName string) (detail string) {
 	return ""
 }
 
+// checkPlatform returns why platform isn't acceptable, or "" if it is.
+func checkPlatform(platform Platform) (detail string) {
+	if platform != PlatformDocker {
+		return platformDetail
+	}
+	return ""
+}
+
 // normalize checks registration against every rule and returns it with its
-// address in stored form, or an *InvalidRegistrationError naming each field
+// address in stored form, or an *InvalidInputError naming each field
 // that failed.
 func (registration Registration) normalize() (Registration, error) {
 	var invalidFields []InvalidField
@@ -174,8 +193,13 @@ func (registration Registration) normalize() (Registration, error) {
 	if displayNameDetail := checkDisplayName(registration.DisplayName); displayNameDetail != "" {
 		invalidFields = append(invalidFields, InvalidField{Field: FieldDisplayName, Detail: displayNameDetail})
 	}
-	if len(invalidFields) > 0 {
-		return Registration{}, &InvalidRegistrationError{Fields: invalidFields}
+	if detail := checkPlatform(registration.Platform); detail != "" {
+		invalidFields = append(invalidFields, InvalidField{Field: FieldPlatform, Detail: detail})
 	}
-	return Registration{Address: address, Port: registration.Port, DisplayName: registration.DisplayName}, nil
+	if len(invalidFields) > 0 {
+		return Registration{}, &InvalidInputError{Fields: invalidFields}
+	}
+	return Registration{
+		Address: address, Port: registration.Port, DisplayName: registration.DisplayName, Platform: registration.Platform,
+	}, nil
 }

@@ -18,6 +18,27 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for BundleProblemCode.
+const (
+	ArtifactMissing   BundleProblemCode = "artifactMissing"
+	NoVerifiedRelease BundleProblemCode = "noVerifiedRelease"
+	SettingMissing    BundleProblemCode = "settingMissing"
+)
+
+// Valid indicates whether the value is a known member of the BundleProblemCode enum.
+func (e BundleProblemCode) Valid() bool {
+	switch e {
+	case ArtifactMissing:
+		return true
+	case NoVerifiedRelease:
+		return true
+	case SettingMissing:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MachineState.
 const (
 	AwaitingEnrollment  MachineState = "awaitingEnrollment"
@@ -129,6 +150,21 @@ func (e MetricRejectionReason) Valid() bool {
 	}
 }
 
+// Defines values for Platform.
+const (
+	Docker Platform = "docker"
+)
+
+// Valid indicates whether the value is a known member of the Platform enum.
+func (e Platform) Valid() bool {
+	switch e {
+	case Docker:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ReleaseArtifactComponent.
 const (
 	Agent ReleaseArtifactComponent = "agent"
@@ -165,20 +201,20 @@ func (e ReleaseArtifactKind) Valid() bool {
 	}
 }
 
-// Defines values for ReleaseStatusReason.
+// Defines values for ReleaseReason.
 const (
-	DevelopmentBuild ReleaseStatusReason = "developmentBuild"
-	NotConfigured    ReleaseStatusReason = "notConfigured"
-	NotFound         ReleaseStatusReason = "notFound"
-	Parse            ReleaseStatusReason = "parse"
-	Signature        ReleaseStatusReason = "signature"
-	TooLarge         ReleaseStatusReason = "tooLarge"
-	Unreachable      ReleaseStatusReason = "unreachable"
-	VersionMismatch  ReleaseStatusReason = "versionMismatch"
+	DevelopmentBuild ReleaseReason = "developmentBuild"
+	NotConfigured    ReleaseReason = "notConfigured"
+	NotFound         ReleaseReason = "notFound"
+	Parse            ReleaseReason = "parse"
+	Signature        ReleaseReason = "signature"
+	TooLarge         ReleaseReason = "tooLarge"
+	Unreachable      ReleaseReason = "unreachable"
+	VersionMismatch  ReleaseReason = "versionMismatch"
 )
 
-// Valid indicates whether the value is a known member of the ReleaseStatusReason enum.
-func (e ReleaseStatusReason) Valid() bool {
+// Valid indicates whether the value is a known member of the ReleaseReason enum.
+func (e ReleaseReason) Valid() bool {
 	switch e {
 	case DevelopmentBuild:
 		return true
@@ -244,6 +280,25 @@ type AgentReport struct {
 	Version   string  `json:"version"`
 }
 
+// BundleProblem Why there is no install bundle, as RFC 9457 problem details with status 409. The machine and its token aren't affected: once the cause is gone, issuing a new token gives a bundle.
+type BundleProblem struct {
+	// Code The first of these that applies. settingMissing: the bundle needs settings that have no value; missingSettings names them. noVerifiedRelease: the hub has no verified manifest of its release; releaseReason says why. artifactMissing: its release has no agent for the platform.
+	Code   BundleProblemCode `json:"code"`
+	Detail string            `json:"detail"`
+
+	// MissingSettings Every missing setting, by its name in Settings; only with settingMissing.
+	MissingSettings *[]string `json:"missingSettings,omitempty"`
+
+	// ReleaseReason Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
+	ReleaseReason *ReleaseReason `json:"releaseReason,omitempty"`
+	Status        int            `json:"status"`
+	Title         string         `json:"title"`
+	Type          string         `json:"type"`
+}
+
+// BundleProblemCode The first of these that applies. settingMissing: the bundle needs settings that have no value; missingSettings names them. noVerifiedRelease: the hub has no verified manifest of its release; releaseReason says why. artifactMissing: its release has no agent for the platform.
+type BundleProblemCode string
+
 // DemoHotSpot defines model for DemoHotSpot.
 type DemoHotSpot = demo.HotSpot
 
@@ -261,9 +316,14 @@ type DroppedSampleCount struct {
 	Reason MetricDropReason `json:"reason"`
 }
 
-// EnrollmentCredentials What the agent on a machine is started with to enroll. The token is returned here and never again.
+// EnrollmentCredentials What the agent on a machine is started with to enroll. It holds either bundle or bundleProblem. The token, and the bundle with it, is returned here and never again.
 type EnrollmentCredentials struct {
-	MachineId string `json:"machineId"`
+	// Bundle The install bundle to use on the machine, complete as it is. It holds the token. For docker, the text of a compose.yaml.
+	Bundle *string `json:"bundle,omitempty"`
+
+	// BundleProblem Why there is no install bundle, as RFC 9457 problem details with status 409. The machine and its token aren't affected: once the cause is gone, issuing a new token gives a bundle.
+	BundleProblem *BundleProblem `json:"bundleProblem,omitempty"`
+	MachineId     string         `json:"machineId"`
 
 	// Pin The hub's public key pin.
 	Pin string `json:"pin"`
@@ -299,7 +359,7 @@ type LatestMetrics struct {
 	Samples []LatestMetricSample `json:"samples"`
 }
 
-// Machine defines model for Machine.
+// Machine A registered machine. Its platform is the one its newest token was issued for, absent if the hub didn't keep it then.
 type Machine struct {
 	Address string `json:"address"`
 
@@ -319,7 +379,10 @@ type Machine struct {
 
 	// LastSeenAt When the agent last answered, in Unix milliseconds; absent until it has.
 	LastSeenAt *int64 `json:"lastSeenAt,omitempty"`
-	Port       int    `json:"port"`
+
+	// Platform What the agent is installed on, which decides the form of the install bundle. docker: a compose.yaml for a Docker host with systemd.
+	Platform *Platform `json:"platform,omitempty"`
+	Port     int       `json:"port"`
 
 	// RejectedBatches The batches of metric samples the hub has rejected since it started, by reason, ordered by it. Only reasons that happened are listed.
 	RejectedBatches []RejectedBatchCount `json:"rejectedBatches"`
@@ -372,6 +435,9 @@ type MetricSeries struct {
 	Points [][]float64 `json:"points"`
 }
 
+// Platform What the agent is installed on, which decides the form of the install bundle. docker: a compose.yaml for a Docker host with systemd.
+type Platform string
+
 // Problem RFC 9457 problem details. With type "about:blank", title is the HTTP status text. Detail never contains internal error text.
 type Problem struct {
 	Detail *string `json:"detail,omitempty"`
@@ -415,6 +481,9 @@ type ReleaseArtifactComponent string
 // ReleaseArtifactKind defines model for ReleaseArtifact.Kind.
 type ReleaseArtifactKind string
 
+// ReleaseReason Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
+type ReleaseReason string
+
 // ReleaseStatus defines model for ReleaseStatus.
 type ReleaseStatus struct {
 	// Artifacts The verified release's artifacts of the components and kinds this hub knows; empty unless verified.
@@ -423,8 +492,8 @@ type ReleaseStatus struct {
 	// FetchedAt When the verified manifest was fetched, in Unix milliseconds; only when verified.
 	FetchedAt *int64 `json:"fetchedAt,omitempty"`
 
-	// Reason Why there's no verified manifest. With none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
-	Reason *ReleaseStatusReason `json:"reason,omitempty"`
+	// Reason Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
+	Reason *ReleaseReason `json:"reason,omitempty"`
 
 	// Status none: the hub has no verified manifest and isn't failing to get one (the reason says why). verified: it has its release's manifest, verified. failed: its last attempt to get one failed (the reason says how); it keeps retrying.
 	Status ReleaseStatusStatus `json:"status"`
@@ -432,9 +501,6 @@ type ReleaseStatus struct {
 	// Version The hub's version, as GET /api/v1/version reports it.
 	Version string `json:"version"`
 }
-
-// ReleaseStatusReason Why there's no verified manifest. With none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
-type ReleaseStatusReason string
 
 // ReleaseStatusStatus none: the hub has no verified manifest and isn't failing to get one (the reason says why). verified: it has its release's manifest, verified. failed: its last attempt to get one failed (the reason says how); it keeps retrying.
 type ReleaseStatusStatus string
@@ -446,6 +512,9 @@ type Screen = any
 type Settings struct {
 	// AgentImageRepository The agent image's repository, with its registry host and no tag or digest (the digest comes from the release manifest), e.g. ghcr.io/owner/elohim-agent.
 	AgentImageRepository *string `json:"agentImageRepository,omitempty"`
+
+	// HubAddress The hub's IP address as agents see it, in canonical form. It's for the Windows install bundle, which isn't offered yet: its firewall rule will let in this address only, so changing the setting later won't change the rule on a machine already installed, which needs a new bundle for that.
+	HubAddress *string `json:"hubAddress,omitempty"`
 
 	// MetricsOneMinuteRetentionHours How long one-minute rollups of metrics are kept, in hours.
 	MetricsOneMinuteRetentionHours int `json:"metricsOneMinuteRetentionHours"`
@@ -462,6 +531,9 @@ type Settings struct {
 
 // SettingsChange The settings to change. An absent field is left as it is; null clears the setting, or sets its default again if it has one. Raw samples can't be kept longer than one-minute rollups, nor those longer than ten-minute rollups. A shorter time deletes the older history within minutes.
 type SettingsChange = json.RawMessage
+
+// TokenRequest defines model for TokenRequest.
+type TokenRequest = json.RawMessage
 
 // Version defines model for Version.
 type Version struct {
@@ -498,6 +570,9 @@ type GetLatestMetricsParams struct {
 // RegisterMachineJSONRequestBody defines body for RegisterMachine for application/json ContentType.
 type RegisterMachineJSONRequestBody = MachineRegistration
 
+// IssueMachineTokenJSONRequestBody defines body for IssueMachineToken for application/json ContentType.
+type IssueMachineTokenJSONRequestBody = TokenRequest
+
 // UpdateSettingsJSONRequestBody defines body for UpdateSettings for application/json ContentType.
 type UpdateSettingsJSONRequestBody = SettingsChange
 
@@ -509,7 +584,7 @@ type ServerInterface interface {
 	// ListMachines Every registered machine, with its connection state.
 	// (GET /api/v1/machines)
 	ListMachines(w http.ResponseWriter, r *http.Request)
-	// RegisterMachine Register a machine and create its one-time enrollment token.
+	// RegisterMachine Register a machine and create its one-time enrollment token and install bundle.
 	// (POST /api/v1/machines)
 	RegisterMachine(w http.ResponseWriter, r *http.Request)
 	// GetMachineMetrics One metric's history on a machine, downsampled for a chart.
@@ -1225,7 +1300,8 @@ func (response GetMachineMetricsdefaultApplicationProblemPlusJSONResponse) Visit
 }
 
 type IssueMachineTokenRequestObject struct {
-	Id string `json:"id"`
+	Id   string `json:"id"`
+	Body *IssueMachineTokenJSONRequestBody
 }
 
 type IssueMachineTokenResponseObject interface {
@@ -1255,14 +1331,28 @@ func (response IssueMachineToken200JSONResponse) VisitIssueMachineTokenResponse(
 	return err
 }
 
-type IssueMachineToken404ApplicationProblemPlusJSONResponse struct {
+type IssueMachineToken400ApplicationProblemPlusJSONResponse struct {
 	ProblemApplicationProblemPlusJSONResponse
 }
+
+func (response IssueMachineToken400ApplicationProblemPlusJSONResponse) VisitIssueMachineTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IssueMachineToken404ApplicationProblemPlusJSONResponse Problem
 
 func (response IssueMachineToken404ApplicationProblemPlusJSONResponse) VisitIssueMachineTokenResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
@@ -1591,7 +1681,7 @@ type StrictServerInterface interface {
 	// ListMachines Every registered machine, with its connection state.
 	// (GET /api/v1/machines)
 	ListMachines(ctx context.Context, request ListMachinesRequestObject) (ListMachinesResponseObject, error)
-	// RegisterMachine Register a machine and create its one-time enrollment token.
+	// RegisterMachine Register a machine and create its one-time enrollment token and install bundle.
 	// (POST /api/v1/machines)
 	RegisterMachine(ctx context.Context, request RegisterMachineRequestObject) (RegisterMachineResponseObject, error)
 	// GetMachineMetrics One metric's history on a machine, downsampled for a chart.
@@ -1773,6 +1863,13 @@ func (sh *strictHandler) IssueMachineToken(w http.ResponseWriter, r *http.Reques
 	var request IssueMachineTokenRequestObject
 
 	request.Id = id
+
+	var body IssueMachineTokenJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.IssueMachineToken(ctx, request.(IssueMachineTokenRequestObject))

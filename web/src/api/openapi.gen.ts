@@ -55,8 +55,8 @@ export interface paths {
         get: operations["listMachines"];
         put?: never;
         /**
-         * Register a machine and create its one-time enrollment token.
-         * @description The response is the only time the token is returned: the hub keeps only its hash. A body with an unknown field or a repeated name is refused.
+         * Register a machine and create its one-time enrollment token and install bundle.
+         * @description The response is the only time the token and the bundle that holds it are returned: the hub keeps only the token's hash. A bundle that can't be made doesn't undo the registration: the response then says why in bundleProblem. A body with an unknown field or a repeated name is refused.
          */
         post: operations["registerMachine"];
         delete?: never;
@@ -76,7 +76,7 @@ export interface paths {
         put?: never;
         /**
          * Issue a new enrollment token for a machine, replacing its old one.
-         * @description Works in any state. An enrolled machine keeps its certificate and connection until an agent enrolls with the new token.
+         * @description Works in any state. An enrolled machine keeps its certificate and connection until an agent enrolls with the new token. The token comes with a new install bundle, or the reason there is none, as at registration. The platform may differ from the machine's last one, which it replaces. A body with an unknown field or a repeated name is refused.
          */
         post: operations["issueMachineToken"];
         delete?: never;
@@ -203,8 +203,17 @@ export interface components {
             port: number;
             /** @description 1 to 64 characters, with no control or format characters and no leading or trailing whitespace. Needn't be unique. */
             displayName: string;
+            platform: components["schemas"]["Platform"];
         };
-        /** @description What the agent on a machine is started with to enroll. The token is returned here and never again. */
+        TokenRequest: {
+            platform: components["schemas"]["Platform"];
+        };
+        /**
+         * @description What the agent is installed on, which decides the form of the install bundle. docker: a compose.yaml for a Docker host with systemd.
+         * @enum {string}
+         */
+        Platform: "docker";
+        /** @description What the agent on a machine is started with to enroll. It holds either bundle or bundleProblem. The token, and the bundle with it, is returned here and never again. */
         EnrollmentCredentials: {
             machineId: string;
             /** @description The hub's public key pin. */
@@ -216,15 +225,36 @@ export interface components {
              * @description Unix milliseconds.
              */
             tokenExpiresAt: number;
+            /** @description The install bundle to use on the machine, complete as it is. It holds the token. For docker, the text of a compose.yaml. */
+            bundle?: string;
+            bundleProblem?: components["schemas"]["BundleProblem"];
+        };
+        /** @description Why there is no install bundle, as RFC 9457 problem details with status 409. The machine and its token aren't affected: once the cause is gone, issuing a new token gives a bundle. */
+        BundleProblem: {
+            /** Format: uri-reference */
+            type: string;
+            title: string;
+            status: number;
+            detail: string;
+            /**
+             * @description The first of these that applies. settingMissing: the bundle needs settings that have no value; missingSettings names them. noVerifiedRelease: the hub has no verified manifest of its release; releaseReason says why. artifactMissing: its release has no agent for the platform.
+             * @enum {string}
+             */
+            code: "settingMissing" | "noVerifiedRelease" | "artifactMissing";
+            /** @description Every missing setting, by its name in Settings; only with settingMissing. */
+            missingSettings?: string[];
+            releaseReason?: components["schemas"]["ReleaseReason"];
         };
         MachineList: {
             machines: components["schemas"]["Machine"][];
         };
+        /** @description A registered machine. Its platform is the one its newest token was issued for, absent if the hub didn't keep it then. */
         Machine: {
             id: string;
             displayName: string;
             address: string;
             port: number;
+            platform?: components["schemas"]["Platform"];
             state: components["schemas"]["MachineState"];
             /**
              * Format: int64
@@ -338,6 +368,8 @@ export interface components {
         Settings: {
             /** @description Where release files are fetched from: each release's files are under v<version>/ beneath it. An HTTPS URL with no user info, query or fragment, and no trailing slash. */
             releaseFilesUrl?: string;
+            /** @description The hub's IP address as agents see it, in canonical form. It's for the Windows install bundle, which isn't offered yet: its firewall rule will let in this address only, so changing the setting later won't change the rule on a machine already installed, which needs a new bundle for that. */
+            hubAddress?: string;
             /** @description The agent image's repository, with its registry host and no tag or digest (the digest comes from the release manifest), e.g. ghcr.io/owner/elohim-agent. */
             agentImageRepository?: string;
             /** @description How long raw metric samples are kept, in hours. */
@@ -349,8 +381,10 @@ export interface components {
         };
         /** @description The settings to change. An absent field is left as it is; null clears the setting, or sets its default again if it has one. Raw samples can't be kept longer than one-minute rollups, nor those longer than ten-minute rollups. A shorter time deletes the older history within minutes. */
         SettingsChange: {
-            /** @description An https:// URL of at most 2048 characters, with no user info, query or fragment. Trailing slashes are removed. Any host is allowed, private and loopback ones included. */
+            /** @description An https:// URL of at most 2048 characters: a host (letters, digits, dots, hyphens and underscores, or an IPv6 address in brackets), optionally a port, and a path of only letters, digits and . _ ~ - /. Trailing slashes are removed. Any host is allowed, private and loopback ones included. */
             releaseFilesUrl?: string | null;
+            /** @description One IPv4 or IPv6 address, stored in canonical form. Loopback is allowed; a name, an unspecified or multicast address and one with a zone are refused. */
+            hubAddress?: string | null;
             /** @description A registry host (a name with a dot, localhost, or either with a port) followed by lower-case repository path components, with no tag or digest. */
             agentImageRepository?: string | null;
             /** @description Whole hours, written without a fraction or an exponent. The default is 24. */
@@ -368,11 +402,7 @@ export interface components {
             status: "none" | "verified" | "failed";
             /** @description The hub's version, as GET /api/v1/version reports it. */
             version: string;
-            /**
-             * @description Why there's no verified manifest. With none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
-             * @enum {string}
-             */
-            reason?: "developmentBuild" | "notConfigured" | "notFound" | "unreachable" | "tooLarge" | "signature" | "versionMismatch" | "parse";
+            reason?: components["schemas"]["ReleaseReason"];
             /**
              * Format: int64
              * @description When the verified manifest was fetched, in Unix milliseconds; only when verified.
@@ -381,6 +411,11 @@ export interface components {
             /** @description The verified release's artifacts of the components and kinds this hub knows; empty unless verified. */
             artifacts: components["schemas"]["ReleaseArtifact"][];
         };
+        /**
+         * @description Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
+         * @enum {string}
+         */
+        ReleaseReason: "developmentBuild" | "notConfigured" | "notFound" | "unreachable" | "tooLarge" | "signature" | "versionMismatch" | "parse";
         /** @description One artifact of the release. A binary has os, architecture and sha256; an image has digest. */
         ReleaseArtifact: {
             /** @enum {string} */
@@ -619,9 +654,14 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TokenRequest"];
+            };
+        };
         responses: {
             200: components["responses"]["EnrollmentCredentials"];
+            400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };

@@ -44,7 +44,7 @@ func newMetricAPI(test *testing.T) metricAPI {
 		}
 	})
 	api.operations.metrics = store
-	return metricAPI{machineAPI: api, machineID: api.register(test, `{"address": "nas.example.com", "displayName": "NAS"}`).MachineID, store: store}
+	return metricAPI{machineAPI: api, machineID: api.register(test, `{"address": "nas.example.com", "displayName": "NAS", "platform": "docker"}`).MachineID, store: store}
 }
 
 // storeDiskSample stores one sample of core.disk_used_bytes, taken age ago.

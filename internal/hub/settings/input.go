@@ -2,6 +2,7 @@ package settings
 
 import (
 	"fmt"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -12,17 +13,29 @@ const (
 	maximumReleaseFilesURLLength      = 2048
 	maximumAgentImageRepositoryLength = 255
 	maximumPort                       = 65535
+
+	hubAddressDetail = "Must be one IPv4 or IPv6 address, not a name, an unspecified or multicast address, or an address with a zone."
 )
 
 var (
 	releaseFilesURLDetail = fmt.Sprintf(
-		"Must be an https:// URL of at most %d characters, in printable ASCII, with a host and no user info, query or fragment.",
+		"Must be an https:// URL of at most %d characters: a host, optionally a port, "+
+			"and a path of only letters, digits and . _ ~ - /, with no user info, query or fragment.",
 		maximumReleaseFilesURLLength)
 	agentImageRepositoryDetail = fmt.Sprintf(
 		"Must be a registry host (a name with a dot, localhost, or either with a port from 1 to %d) "+
 			"and a repository path in lower case, such as ghcr.io/owner/elohim-agent, with no tag or digest, at most %d characters.",
 		maximumPort, maximumAgentImageRepositoryLength)
 )
+
+// releaseFilesURLPattern is the whole of a release files URL: a host of
+// letters, digits, ".", "_" and "-" or an IPv6 address in brackets, an
+// optional port, and a path of letters, digits and five other characters. The
+// install scripts for Linux and Windows will have this URL in their text, in
+// quotes, and run as root (spec m1/install-bundles), so nothing that could
+// end the quotes or mean something inside them is allowed.
+var releaseFilesURLPattern = regexp.MustCompile(
+	`^https://(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]+)?(?:/[A-Za-z0-9._~/-]*)?$`)
 
 // agentImageRepositoryPattern is an image name as the Docker reference
 // grammar reads one, with its registry host required: a host of DNS-style
@@ -40,23 +53,33 @@ var agentImageRepositoryPattern = regexp.MustCompile(
 // detail. Any host is allowed, private and loopback ones included: a lab may
 // run its own distribution point (ARCHITECTURE.md §4).
 func normalizeReleaseFilesURL(releaseFilesURL string) (normalized string, detail string) {
-	if len(releaseFilesURL) > maximumReleaseFilesURLLength || !strings.HasPrefix(releaseFilesURL, "https://") {
+	if len(releaseFilesURL) > maximumReleaseFilesURLLength || !releaseFilesURLPattern.MatchString(releaseFilesURL) {
 		return "", releaseFilesURLDetail
 	}
-	// Printable ASCII only, so the stored value is exactly what's requested:
-	// net/url would accept a space in the path and escape it on the way out.
-	// A literal "?" or "#" always starts a query or fragment, even an empty
-	// one that url.Parse wouldn't report.
-	for _, character := range []byte(releaseFilesURL) {
-		if character <= ' ' || character > '~' || character == '?' || character == '#' {
-			return "", releaseFilesURLDetail
-		}
-	}
-	parsed, parseError := url.Parse(releaseFilesURL)
-	if parseError != nil || parsed.User != nil || parsed.Hostname() == "" {
+	// The pattern takes any run of hex digits, dots and colons in brackets;
+	// this refuses those that aren't an IPv6 address.
+	if _, parseError := url.Parse(releaseFilesURL); parseError != nil {
 		return "", releaseFilesURLDetail
 	}
 	return strings.TrimRight(releaseFilesURL, "/"), ""
+}
+
+// normalizeHubAddress returns the stored form of the hub address, which is
+// the canonical text of one IP address with an IPv4-mapped IPv6 address
+// unmapped, or the reason it isn't acceptable as detail. Names are refused
+// because a Windows Firewall rule, which the address is for, takes only
+// addresses.
+func normalizeHubAddress(hubAddress string) (normalized string, detail string) {
+	address, parseError := netip.ParseAddr(hubAddress)
+	// The zone is checked before unmapping, which drops it.
+	if parseError != nil || address.Zone() != "" {
+		return "", hubAddressDetail
+	}
+	address = address.Unmap()
+	if address.IsUnspecified() || address.IsMulticast() {
+		return "", hubAddressDetail
+	}
+	return address.String(), ""
 }
 
 // checkAgentImageRepository returns why repository isn't an acceptable agent

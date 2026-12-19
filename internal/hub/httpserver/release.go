@@ -17,7 +17,7 @@ func (operations operations) GetRelease(context.Context, GetReleaseRequestObject
 		Artifacts: []ReleaseArtifact{},
 	}
 	if status.Reason != "" {
-		reason := ReleaseStatusReason(status.Reason)
+		reason := ReleaseReason(status.Reason)
 		response.Reason = &reason
 	}
 	if status.Verified != nil {

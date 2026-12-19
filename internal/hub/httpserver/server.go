@@ -34,7 +34,8 @@ const (
 // ELOHIM_DEMO). machineRegistry backs the machine operations, which hand out
 // hubPin, the hub identity's pin, with each enrollment token. settingsStore
 // backs the settings operations, metricsStore the metric operations, and
-// releaseFetcher reports the release status. boundAddress is the
+// releaseFetcher reports the release status; the machine operations make
+// install bundles from the settings and the release. boundAddress is the
 // listener's address: on loopback, requests must name it (or localhost) as
 // their Host, which blocks DNS rebinding.
 //

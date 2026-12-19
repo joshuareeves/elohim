@@ -49,6 +49,7 @@ func settingsResponse(values settings.Values) Settings {
 	return Settings{
 		ReleaseFilesUrl:                unlessEmpty(values.ReleaseFilesURL),
 		AgentImageRepository:           unlessEmpty(values.AgentImageRepository),
+		HubAddress:                     unlessEmpty(values.HubAddress),
 		MetricsRawRetentionHours:       values.MetricsRawRetentionHours,
 		MetricsOneMinuteRetentionHours: values.MetricsOneMinuteRetentionHours,
 		MetricsTenMinuteRetentionHours: values.MetricsTenMinuteRetentionHours,
@@ -59,6 +60,7 @@ func settingsResponse(values settings.Values) Settings {
 var knownSettings = map[settings.Name]struct{}{
 	settings.NameReleaseFilesURL:                {},
 	settings.NameAgentImageRepository:           {},
+	settings.NameHubAddress:                     {},
 	settings.NameMetricsRawRetentionHours:       {},
 	settings.NameMetricsOneMinuteRetentionHours: {},
 	settings.NameMetricsTenMinuteRetentionHours: {},
@@ -94,6 +96,7 @@ func decodeSettingsChange(body json.RawMessage) (settings.Update, *Problem) {
 	var fieldErrors []FieldError
 	update.ReleaseFilesURL, fieldErrors = optionalChange(fields, settings.NameReleaseFilesURL, fieldErrors)
 	update.AgentImageRepository, fieldErrors = optionalChange(fields, settings.NameAgentImageRepository, fieldErrors)
+	update.HubAddress, fieldErrors = optionalChange(fields, settings.NameHubAddress, fieldErrors)
 	update.MetricsRawRetentionHours, fieldErrors = optionalHoursChange(fields, settings.NameMetricsRawRetentionHours, fieldErrors)
 	update.MetricsOneMinuteRetentionHours, fieldErrors = optionalHoursChange(fields, settings.NameMetricsOneMinuteRetentionHours, fieldErrors)
 	update.MetricsTenMinuteRetentionHours, fieldErrors = optionalHoursChange(fields, settings.NameMetricsTenMinuteRetentionHours, fieldErrors)

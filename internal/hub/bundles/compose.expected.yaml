@@ -1,0 +1,42 @@
+# Elohim agent. Save this as compose.yaml on the machine, then start it with
+#   docker compose up -d
+#
+# For hosts with systemd only (Debian, Ubuntu, Raspberry Pi OS, TrueNAS).
+# Docker refuses the "rslave" mount of the host's root below unless / is a
+# shared mount, which systemd makes it.
+services:
+  elohim-agent:
+    image: "ghcr.io/owner/elohim-agent@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    restart: "unless-stopped"
+    network_mode: "host"
+    pid: "host"
+    environment:
+      ELOHIM_AGENT_HUB_PIN: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ELOHIM_AGENT_TOKEN: "1111111111111111111111111111111111111111111111111111111111111111"
+      ELOHIM_AGENT_LISTEN: ":7475"
+      ELOHIM_AGENT_HOST_ROOT: "/host"
+    volumes:
+      - type: "volume"
+        source: "elohim-agent-state"
+        target: "/var/lib/elohim-agent"
+      - type: "bind"
+        source: "/"
+        target: "/host"
+        read_only: true
+        bind:
+          propagation: "rslave"
+          create_host_path: false
+      - type: "bind"
+        source: "/var/run/docker.sock"
+        target: "/var/run/docker.sock"
+        bind:
+          create_host_path: false
+      - type: "bind"
+        source: "/var/run/dbus/system_bus_socket"
+        target: "/var/run/dbus/system_bus_socket"
+        bind:
+          create_host_path: false
+
+volumes:
+  elohim-agent-state:
+    name: "elohim-agent-state"

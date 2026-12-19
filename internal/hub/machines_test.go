@@ -20,7 +20,7 @@ func TestRunRegistersAndListsMachines(test *testing.T) {
 	pin := loggedField(test, hub.logs.String(), "hub identity ready", "pin")
 
 	request, requestError := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://"+hub.address+"/api/v1/machines",
-		strings.NewReader(`{"address": "nas.example.com", "displayName": "NAS"}`))
+		strings.NewReader(`{"address": "nas.example.com", "displayName": "NAS", "platform": "docker"}`))
 	if requestError != nil {
 		test.Fatal(requestError)
 	}

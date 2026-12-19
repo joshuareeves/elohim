@@ -18,7 +18,9 @@ import (
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
 	"elohim/internal/hub/machines"
+	"elohim/internal/hub/settings"
 	"elohim/internal/shared/agentprotocol"
+	"elohim/internal/shared/release/releasetest"
 )
 
 // Tests for spec m1/agent-enrollment; AC numbers refer to it.
@@ -28,7 +30,8 @@ const fixturePin = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef01234
 var tokenForm = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // machineAPI is the real operations over a registry in a fresh, migrated
-// elohim.db and audit.db, with a clock the test moves.
+// elohim.db and audit.db, with a clock the test moves. The hub is a
+// development build with no settings, so it has no install bundle to give.
 type machineAPI struct {
 	operations   operations
 	current      time.Time
@@ -68,7 +71,10 @@ func newMachineAPI(test *testing.T) *machineAPI {
 	}
 	api := &machineAPI{current: time.Date(2026, 12, 17, 9, 30, 0, 0, time.UTC), mainDatabase: mainDatabase, auditLog: audit.New(auditDatabase)}
 	registry := machines.NewRegistry(mainDatabase, api.auditLog, func() time.Time { return api.current }, notDialing{api: api})
-	api.operations = operations{machines: registry, hubPin: fixturePin}
+	api.operations = operations{
+		machines: registry, hubPin: fixturePin, settings: settings.NewStore(mainDatabase, api.auditLog, make(chan struct{}, 1)),
+		release: loadedFetcher(test, mainDatabase, api.auditLog, "dev", releasetest.NewSigner(test), nil, nil),
+	}
 	return api
 }
 
@@ -99,11 +105,14 @@ type credentials struct {
 	Pin            string `json:"pin"`
 	Token          string `json:"token"`
 	TokenExpiresAt int64  `json:"tokenExpiresAt"`
+	// Exactly one of these is set.
+	Bundle        *string         `json:"bundle"`
+	BundleProblem json.RawMessage `json:"bundleProblem"`
 }
 
 // checkCredentials asserts a response that carries a new token: the status,
-// exactly the four fields, the hub's pin, a well-formed token expiring in 15
-// minutes, and no caching.
+// exactly the five fields, the hub's pin, a well-formed token expiring in 15
+// minutes, a bundle or the reason there is none, and no caching.
 func (api *machineAPI) checkCredentials(test *testing.T, response *httptest.ResponseRecorder, wantStatus int) credentials {
 	test.Helper()
 	if response.Code != wantStatus || response.Header().Get("Content-Type") != "application/json" {
@@ -120,12 +129,15 @@ func (api *machineAPI) checkCredentials(test *testing.T, response *httptest.Resp
 	if decodeError := json.Unmarshal(response.Body.Bytes(), &fields); decodeError != nil {
 		test.Fatal(decodeError)
 	}
-	if len(fields) != 4 {
-		test.Errorf("body %s, want exactly machineId, pin, token and tokenExpiresAt", response.Body.String())
+	if len(fields) != 5 {
+		test.Errorf("body %s, want exactly machineId, pin, token, tokenExpiresAt and either bundle or bundleProblem", response.Body.String())
 	}
 	var issued credentials
 	if decodeError := json.Unmarshal(response.Body.Bytes(), &issued); decodeError != nil {
 		test.Fatal(decodeError)
+	}
+	if (issued.Bundle != nil) == (issued.BundleProblem != nil) {
+		test.Errorf("body %s, want either bundle or bundleProblem", response.Body.String())
 	}
 	if issued.Pin != fixturePin {
 		test.Errorf("pin %q, want the hub's %q", issued.Pin, fixturePin)
@@ -150,6 +162,7 @@ type listed struct {
 	DisplayName    string           `json:"displayName"`
 	Address        string           `json:"address"`
 	Port           int              `json:"port"`
+	Platform       string           `json:"platform"`
 	State          string           `json:"state"`
 	TokenExpiresAt int64            `json:"tokenExpiresAt"`
 	LastSeenAt     *int64           `json:"lastSeenAt"`
@@ -189,14 +202,14 @@ func (api *machineAPI) auditRecords(test *testing.T) []audit.Record {
 // normalised address.
 func TestRegisterMachineReturnsTheIDPinAndToken(test *testing.T) {
 	api := newMachineAPI(test)
-	issued := api.register(test, `{"address": "NAS.Example.com", "port": 7480, "displayName": "Büro NAS"}`)
+	issued := api.register(test, `{"address": "NAS.Example.com", "port": 7480, "displayName": "Büro NAS", "platform": "docker"}`)
 
 	if !regexp.MustCompile(`^[a-z2-7]{26}$`).MatchString(issued.MachineID) {
 		test.Errorf("machineId %q isn't a lower-cased rand.Text", issued.MachineID)
 	}
 	_, machines := api.list(test)
 	want := listed{
-		ID: issued.MachineID, DisplayName: "Büro NAS", Address: "nas.example.com", Port: 7480,
+		ID: issued.MachineID, DisplayName: "Büro NAS", Address: "nas.example.com", Port: 7480, Platform: "docker",
 		State: "awaitingEnrollment", TokenExpiresAt: issued.TokenExpiresAt,
 	}
 	if len(machines) != 1 || machines[0] != want {
@@ -207,7 +220,7 @@ func TestRegisterMachineReturnsTheIDPinAndToken(test *testing.T) {
 // AC-4: an omitted port is 7475.
 func TestRegisterMachineDefaultsThePort(test *testing.T) {
 	api := newMachineAPI(test)
-	api.register(test, `{"address": "10.0.0.5", "displayName": "Pi"}`)
+	api.register(test, `{"address": "10.0.0.5", "displayName": "Pi", "platform": "docker"}`)
 	if _, machines := api.list(test); len(machines) != 1 || machines[0].Port != 7475 {
 		test.Errorf("listed %+v, want port 7475", machines)
 	}
@@ -216,8 +229,8 @@ func TestRegisterMachineDefaultsThePort(test *testing.T) {
 // AC-4: the lowest and highest ports are accepted.
 func TestRegisterMachineAcceptsThePortLimits(test *testing.T) {
 	api := newMachineAPI(test)
-	api.register(test, `{"address": "nas.example", "port": 1, "displayName": "lowest"}`)
-	api.register(test, `{"address": "nas.example", "port": 65535, "displayName": "highest"}`)
+	api.register(test, `{"address": "nas.example", "port": 1, "displayName": "lowest", "platform": "docker"}`)
+	api.register(test, `{"address": "nas.example", "port": 65535, "displayName": "highest", "platform": "docker"}`)
 	if _, machines := api.list(test); len(machines) != 2 || machines[0].Port != 65535 || machines[1].Port != 1 {
 		test.Errorf("listed %+v, want ports 65535 and 1", machines)
 	}
@@ -230,46 +243,50 @@ func TestRegisterMachineRejectsInvalidInput(test *testing.T) {
 		body         string
 		wantPointers []string
 	}{
-		"invalid address":         {`{"address": "nas_1.example", "displayName": "NAS"}`, []string{"/address"}},
-		"trailing dot":            {`{"address": "nas.example.", "displayName": "NAS"}`, []string{"/address"}},
-		"IP with a zone":          {`{"address": "fe80::1%eth0", "displayName": "NAS"}`, []string{"/address"}},
-		"port 0":                  {`{"address": "nas.example", "port": 0, "displayName": "NAS"}`, []string{"/port"}},
-		"port over 32 bits":       {`{"address": "nas.example", "port": 99999999999999999999, "displayName": "NAS"}`, []string{"/port"}},
-		"port with an exponent":   {`{"address": "nas.example", "port": 7e3, "displayName": "NAS"}`, []string{"/port"}},
-		"whole port as a decimal": {`{"address": "nas.example", "port": 7475.0, "displayName": "NAS"}`, []string{"/port"}},
-		"port 65536":              {`{"address": "nas.example", "port": 65536, "displayName": "NAS"}`, []string{"/port"}},
-		"fractional port":         {`{"address": "nas.example", "port": 7475.5, "displayName": "NAS"}`, []string{"/port"}},
-		"port as text":            {`{"address": "nas.example", "port": "7475", "displayName": "NAS"}`, []string{"/port"}},
-		"null port":               {`{"address": "nas.example", "port": null, "displayName": "NAS"}`, []string{"/port"}},
-		"huge port":               {`{"address": "nas.example", "port": 1e400, "displayName": "NAS"}`, nil},
-		"empty display name":      {`{"address": "nas.example", "displayName": ""}`, []string{"/displayName"}},
-		"long display name":       {`{"address": "nas.example", "displayName": "` + strings.Repeat("n", 65) + `"}`, []string{"/displayName"}},
-		"control character":       {`{"address": "nas.example", "displayName": "NAS\u0007"}`, []string{"/displayName"}},
-		"format character":        {`{"address": "nas.example", "displayName": "NAS\u202e"}`, []string{"/displayName"}},
-		"line separator":          {`{"address": "nas.example", "displayName": "NAS\u2028"}`, []string{"/displayName"}},
-		"paragraph separator":     {`{"address": "nas.example", "displayName": "NAS\u2029"}`, []string{"/displayName"}},
-		"escaped lone surrogate":  {`{"address": "nas.example", "displayName": "NAS\ud800"}`, []string{"/displayName"}},
-		"padded display name":     {`{"address": "nas.example", "displayName": " NAS"}`, []string{"/displayName"}},
-		"numeric display name":    {`{"address": "nas.example", "displayName": 5}`, []string{"/displayName"}},
-		"null address":            {`{"address": null, "displayName": "NAS"}`, []string{"/address"}},
-		"address as a list":       {`{"address": ["nas.example"], "displayName": "NAS"}`, []string{"/address"}},
-		"missing address":         {`{"displayName": "NAS"}`, []string{"/address"}},
-		"missing display name":    {`{"address": "nas.example"}`, []string{"/displayName"}},
-		"empty object":            {`{}`, []string{"/address", "/displayName"}},
-		"everything invalid":      {`{"address": "", "port": -1, "displayName": ""}`, []string{"/address", "/port", "/displayName"}},
-		"unknown field":           {`{"address": "nas.example", "displayName": "NAS", "zone": "dmz"}`, []string{"/zone"}},
-		"unknown fields, escaped": {`{"address": "nas.example", "displayName": "NAS", "b/c": 1, "a~b": 2}`, []string{"/a~0b", "/b~1c"}},
-		"field in the wrong case": {`{"Address": "nas.example", "displayName": "NAS"}`, []string{"/address", "/Address"}},
-		"repeated name":           {`{"address": "nas.example", "displayName": "NAS", "address": "other.example"}`, nil},
-		"repeated name, escaped":  {`{"address": "nas.example", "displayName": "NAS", "\u0061ddress": "other.example"}`, nil},
-		"repeated unknown name":   {`{"address": "nas.example", "displayName": "NAS", "x": 1, "x": 2}`, nil},
-		"a list":                  {`[{"address": "nas.example", "displayName": "NAS"}]`, nil},
+		"invalid address":         {`{"address": "nas_1.example", "displayName": "NAS", "platform": "docker"}`, []string{"/address"}},
+		"trailing dot":            {`{"address": "nas.example.", "displayName": "NAS", "platform": "docker"}`, []string{"/address"}},
+		"IP with a zone":          {`{"address": "fe80::1%eth0", "displayName": "NAS", "platform": "docker"}`, []string{"/address"}},
+		"port 0":                  {`{"address": "nas.example", "port": 0, "displayName": "NAS", "platform": "docker"}`, []string{"/port"}},
+		"port over 32 bits":       {`{"address": "nas.example", "port": 99999999999999999999, "displayName": "NAS", "platform": "docker"}`, []string{"/port"}},
+		"port with an exponent":   {`{"address": "nas.example", "port": 7e3, "displayName": "NAS", "platform": "docker"}`, []string{"/port"}},
+		"whole port as a decimal": {`{"address": "nas.example", "port": 7475.0, "displayName": "NAS", "platform": "docker"}`, []string{"/port"}},
+		"port 65536":              {`{"address": "nas.example", "port": 65536, "displayName": "NAS", "platform": "docker"}`, []string{"/port"}},
+		"fractional port":         {`{"address": "nas.example", "port": 7475.5, "displayName": "NAS", "platform": "docker"}`, []string{"/port"}},
+		"port as text":            {`{"address": "nas.example", "port": "7475", "displayName": "NAS", "platform": "docker"}`, []string{"/port"}},
+		"null port":               {`{"address": "nas.example", "port": null, "displayName": "NAS", "platform": "docker"}`, []string{"/port"}},
+		"huge port":               {`{"address": "nas.example", "port": 1e400, "displayName": "NAS", "platform": "docker"}`, nil},
+		"empty display name":      {`{"address": "nas.example", "displayName": "", "platform": "docker"}`, []string{"/displayName"}},
+		"long display name":       {`{"address": "nas.example", "displayName": "` + strings.Repeat("n", 65) + `", "platform": "docker"}`, []string{"/displayName"}},
+		"control character":       {`{"address": "nas.example", "displayName": "NAS\u0007", "platform": "docker"}`, []string{"/displayName"}},
+		"format character":        {`{"address": "nas.example", "displayName": "NAS\u202e", "platform": "docker"}`, []string{"/displayName"}},
+		"line separator":          {`{"address": "nas.example", "displayName": "NAS\u2028", "platform": "docker"}`, []string{"/displayName"}},
+		"paragraph separator":     {`{"address": "nas.example", "displayName": "NAS\u2029", "platform": "docker"}`, []string{"/displayName"}},
+		"escaped lone surrogate":  {`{"address": "nas.example", "displayName": "NAS\ud800", "platform": "docker"}`, []string{"/displayName"}},
+		"padded display name":     {`{"address": "nas.example", "displayName": " NAS", "platform": "docker"}`, []string{"/displayName"}},
+		"numeric display name":    {`{"address": "nas.example", "displayName": 5, "platform": "docker"}`, []string{"/displayName"}},
+		"null address":            {`{"address": null, "displayName": "NAS", "platform": "docker"}`, []string{"/address"}},
+		"address as a list":       {`{"address": ["nas.example"], "displayName": "NAS", "platform": "docker"}`, []string{"/address"}},
+		"missing address":         {`{"displayName": "NAS", "platform": "docker"}`, []string{"/address"}},
+		"missing display name":    {`{"address": "nas.example", "platform": "docker"}`, []string{"/displayName"}},
+		"missing platform":        {`{"address": "nas.example", "displayName": "NAS"}`, []string{"/platform"}},
+		"null platform":           {`{"address": "nas.example", "displayName": "NAS", "platform": null}`, []string{"/platform"}},
+		"unknown platform":        {`{"address": "nas.example", "displayName": "NAS", "platform": "plan9"}`, []string{"/platform"}},
+		"platform in upper case":  {`{"address": "nas.example", "displayName": "NAS", "platform": "Docker"}`, []string{"/platform"}},
+		"empty object":            {`{}`, []string{"/address", "/displayName", "/platform"}},
+		"everything invalid":      {`{"address": "", "port": -1, "displayName": "", "platform": "plan9"}`, []string{"/address", "/port", "/displayName", "/platform"}},
+		"unknown field":           {`{"address": "nas.example", "displayName": "NAS", "zone": "dmz", "platform": "docker"}`, []string{"/zone"}},
+		"unknown fields, escaped": {`{"address": "nas.example", "displayName": "NAS", "b/c": 1, "a~b": 2, "platform": "docker"}`, []string{"/a~0b", "/b~1c"}},
+		"field in the wrong case": {`{"Address": "nas.example", "displayName": "NAS", "platform": "docker"}`, []string{"/address", "/Address"}},
+		"repeated name":           {`{"address": "nas.example", "displayName": "NAS", "address": "other.example", "platform": "docker"}`, nil},
+		"repeated name, escaped":  {`{"address": "nas.example", "displayName": "NAS", "\u0061ddress": "other.example", "platform": "docker"}`, nil},
+		"repeated unknown name":   {`{"address": "nas.example", "displayName": "NAS", "x": 1, "x": 2, "platform": "docker"}`, nil},
+		"a list":                  {`[{"address": "nas.example", "displayName": "NAS", "platform": "docker"}]`, nil},
 		"a string":                {`"nas.example"`, nil},
 		"null":                    {`null`, nil},
 		"not JSON":                {`address=nas.example`, nil},
 		"truncated":               {`{"address": "nas.example"`, nil},
 		"empty body":              {``, nil},
-		"invalid UTF-8":           {"{\"address\": \"nas.example\", \"displayName\": \"NAS\xff\"}", nil},
+		"invalid UTF-8":           {"{\"address\": \"nas.example\", \"displayName\": \"NAS\xff\", \"platform\": \"docker\"}", nil},
 	}
 	for name, testCase := range cases {
 		test.Run(name, func(test *testing.T) {
@@ -306,11 +323,11 @@ func TestRegisterMachineRejectsInvalidInput(test *testing.T) {
 // AC-4: a second registration of the same address and port is a 409 problem.
 func TestRegisterMachineTwiceIsA409Problem(test *testing.T) {
 	api := newMachineAPI(test)
-	first := api.register(test, `{"address": "nas.example.com", "displayName": "NAS"}`)
+	first := api.register(test, `{"address": "nas.example.com", "displayName": "NAS", "platform": "docker"}`)
 
 	for _, body := range []string{
-		`{"address": "nas.example.com", "displayName": "NAS again"}`,
-		`{"address": "NAS.EXAMPLE.COM", "port": 7475, "displayName": "NAS"}`,
+		`{"address": "nas.example.com", "displayName": "NAS again", "platform": "docker"}`,
+		`{"address": "NAS.EXAMPLE.COM", "port": 7475, "displayName": "NAS", "platform": "docker"}`,
 	} {
 		response := api.post("/api/v1/machines", body)
 		checkProblem(test, response, http.StatusConflict)
@@ -322,7 +339,7 @@ func TestRegisterMachineTwiceIsA409Problem(test *testing.T) {
 		test.Errorf("%d machines, want 1", len(machines))
 	}
 	// Another port on the same address is another agent.
-	api.register(test, `{"address": "nas.example.com", "port": 7476, "displayName": "NAS"}`)
+	api.register(test, `{"address": "nas.example.com", "port": 7476, "displayName": "NAS", "platform": "docker"}`)
 }
 
 // AC-5: POST /machines/{id}/token returns a new token in the registration's
@@ -330,13 +347,13 @@ func TestRegisterMachineTwiceIsA409Problem(test *testing.T) {
 // gone. It works for an expired token too.
 func TestIssueMachineTokenReplacesTheToken(test *testing.T) {
 	api := newMachineAPI(test)
-	registered := api.register(test, `{"address": "nas.example.com", "displayName": "NAS"}`)
+	registered := api.register(test, `{"address": "nas.example.com", "displayName": "NAS", "platform": "docker"}`)
 
 	api.current = api.current.Add(time.Hour)
 	if _, machines := api.list(test); machines[0].State != "tokenExpired" {
 		test.Fatalf("state %s an hour after registration, want tokenExpired", machines[0].State)
 	}
-	reissued := api.checkCredentials(test, api.post("/api/v1/machines/"+registered.MachineID+"/token", ""), http.StatusOK)
+	reissued := api.checkCredentials(test, api.post("/api/v1/machines/"+registered.MachineID+"/token", `{"platform": "docker"}`), http.StatusOK)
 	if reissued.MachineID != registered.MachineID || reissued.Token == registered.Token {
 		test.Errorf("reissued machine %q, want %q with a new token", reissued.MachineID, registered.MachineID)
 	}
@@ -370,9 +387,9 @@ func tokenHashText(test *testing.T, token string) string {
 // AC-5: a token for an ID no machine has is a 404 problem.
 func TestIssueMachineTokenForAnUnknownIDIsA404Problem(test *testing.T) {
 	api := newMachineAPI(test)
-	api.register(test, `{"address": "nas.example.com", "displayName": "NAS"}`)
+	api.register(test, `{"address": "nas.example.com", "displayName": "NAS", "platform": "docker"}`)
 	for _, unknownID := range []string{strings.Repeat("a", 26), "nas", "..%2F..%2Fversion", "%27%20OR%201=1"} {
-		response := api.post("/api/v1/machines/"+unknownID+"/token", "")
+		response := api.post("/api/v1/machines/"+unknownID+"/token", `{"platform": "docker"}`)
 		if detail := checkProblem(test, response, http.StatusNotFound); detail != "No machine has this ID." {
 			test.Errorf("ID %q: detail %q", unknownID, detail)
 		}
@@ -391,9 +408,9 @@ func TestListMachines(test *testing.T) {
 		test.Errorf("empty list is %s, want {\"machines\":[]}", body)
 	}
 
-	raspberry := api.register(test, `{"address": "10.0.0.5", "displayName": "pi"}`)
-	nas := api.register(test, `{"address": "nas.example.com", "displayName": "NAS"}`)
-	reissued := api.checkCredentials(test, api.post("/api/v1/machines/"+nas.MachineID+"/token", ""), http.StatusOK)
+	raspberry := api.register(test, `{"address": "10.0.0.5", "displayName": "pi", "platform": "docker"}`)
+	nas := api.register(test, `{"address": "nas.example.com", "displayName": "NAS", "platform": "docker"}`)
+	reissued := api.checkCredentials(test, api.post("/api/v1/machines/"+nas.MachineID+"/token", `{"platform": "docker"}`), http.StatusOK)
 	lastSeen := api.current.Add(-time.Minute).UnixMilli()
 	_, updateError := api.mainDatabase.ExecContext(context.Background(), `
 		UPDATE machines SET last_seen_at = ?, agent_version = 'v0.1.0', agent_os = 'linux', agent_os_version = '13',
@@ -434,7 +451,7 @@ func TestListMachines(test *testing.T) {
 // absent until it is measured, and always whether the clock is flagged.
 func TestListMachinesShowsTheClockOffset(test *testing.T) {
 	api := newMachineAPI(test)
-	registered := api.register(test, `{"address": "pi.example.com", "displayName": "pi"}`)
+	registered := api.register(test, `{"address": "pi.example.com", "displayName": "pi", "platform": "docker"}`)
 	body, machines := api.list(test)
 	if machines[0].ClockOffset != nil || !strings.Contains(body, `"clockSkewed":false`) {
 		test.Errorf("listed %s, want no offset and clockSkewed false before one is measured", body)
@@ -455,8 +472,8 @@ func TestListMachinesShowsTheClockOffset(test *testing.T) {
 // without any has empty lists, never null.
 func TestListMachinesShowsTheMetricCounts(test *testing.T) {
 	api := newMachineAPI(test)
-	flawedMachine := api.register(test, `{"address": "flawed.example.com", "displayName": "flawed"}`)
-	api.register(test, `{"address": "sound.example.com", "displayName": "sound"}`)
+	flawedMachine := api.register(test, `{"address": "flawed.example.com", "displayName": "flawed", "platform": "docker"}`)
+	api.register(test, `{"address": "sound.example.com", "displayName": "sound", "platform": "docker"}`)
 	api.metricCounts = map[string]machines.MetricCounts{flawedMachine.MachineID: {
 		RejectedBatches: map[machines.MetricRejectionReason]machines.MetricCount{
 			machines.RejectionTooManySamples:                                {Count: 1, LastAt: time.UnixMilli(1_797_552_001_000)},
@@ -529,7 +546,7 @@ func TestEveryMetricReasonIsDeclared(test *testing.T) {
 // AC-6: details the agent couldn't report are left out, not sent empty.
 func TestListMachinesOmitsUnreportedAgentDetails(test *testing.T) {
 	api := newMachineAPI(test)
-	registered := api.register(test, `{"address": "vm.example.com", "displayName": "VM"}`)
+	registered := api.register(test, `{"address": "vm.example.com", "displayName": "VM", "platform": "docker"}`)
 	_, updateError := api.mainDatabase.ExecContext(context.Background(), `
 		UPDATE machines SET agent_version = 'v0.1.0', agent_os = 'windows', agent_architecture = 'amd64', agent_hostname = 'vm'
 		WHERE id = ?`, registered.MachineID)
@@ -561,10 +578,10 @@ func TestMachineOperationsAreAuditedWithTheRemoteAddress(test *testing.T) {
 		}
 		return issued
 	}
-	registered := send("/api/v1/machines", `{"address": "nas.example.com", "displayName": "NAS"}`, "192.0.2.44:51000")
-	reissued := send("/api/v1/machines/"+registered.MachineID+"/token", "", "[::ffff:192.0.2.45]:51001")
-	api.post("/api/v1/machines", `{"address": "nas.example.com", "displayName": "NAS"}`)
-	api.post("/api/v1/machines", `{"address": "", "displayName": "NAS"}`)
+	registered := send("/api/v1/machines", `{"address": "nas.example.com", "displayName": "NAS", "platform": "docker"}`, "192.0.2.44:51000")
+	reissued := send("/api/v1/machines/"+registered.MachineID+"/token", `{"platform": "docker"}`, "[::ffff:192.0.2.45]:51001")
+	api.post("/api/v1/machines", `{"address": "nas.example.com", "displayName": "NAS", "platform": "docker"}`)
+	api.post("/api/v1/machines", `{"address": "", "displayName": "NAS", "platform": "docker"}`)
 
 	records := api.auditRecords(test)
 	if len(records) != 2 {
@@ -594,10 +611,10 @@ func TestMachineOperationsAreAuditedWithTheRemoteAddress(test *testing.T) {
 // token holds the token.
 func TestMachineOperationsNeverLogTheToken(test *testing.T) {
 	api := newMachineAPI(test)
-	request := newRequest(http.MethodPost, "/api/v1/machines", strings.NewReader(`{"address": "nas.example.com", "displayName": "NAS"}`))
+	request := newRequest(http.MethodPost, "/api/v1/machines", strings.NewReader(`{"address": "nas.example.com", "displayName": "NAS", "platform": "docker"}`))
 	response, registerLogs := serve(api.operations, request)
 	registered := api.checkCredentials(test, response, http.StatusCreated)
-	tokenResponse, tokenLogs := serve(api.operations, newRequest(http.MethodPost, "/api/v1/machines/"+registered.MachineID+"/token", nil))
+	tokenResponse, tokenLogs := serve(api.operations, newRequest(http.MethodPost, "/api/v1/machines/"+registered.MachineID+"/token", strings.NewReader(`{"platform": "docker"}`)))
 	reissued := api.checkCredentials(test, tokenResponse, http.StatusOK)
 
 	logs := registerLogs + tokenLogs

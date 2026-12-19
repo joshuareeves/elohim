@@ -124,12 +124,15 @@ type Registration struct {
 	// Port is the agent's port; pass DefaultAgentPort when none was given.
 	Port        int
 	DisplayName string
+	Platform    Platform
 }
 
 // IssuedToken is a new enrollment token, in the only place it exists in
 // clear: the hub stores its hash. Token must not be logged or stored.
 type IssuedToken struct {
 	MachineID string
+	// Port is the machine's agent port, which its install bundle needs.
+	Port int
 	// Token is 64 lower-case hex characters.
 	Token     string
 	ExpiresAt time.Time
@@ -157,8 +160,11 @@ type Machine struct {
 	ID          string
 	DisplayName string
 	// Address is in stored form: a lower-case hostname or a canonical IP.
-	Address        string
-	Port           int
+	Address string
+	Port    int
+	// Platform is what the newest token was issued for; "" if that was
+	// before the hub kept it.
+	Platform       Platform
 	State          State
 	TokenExpiresAt time.Time
 	// LastSeen is when the agent last answered a heartbeat, by the hub's
@@ -201,7 +207,7 @@ func NewRegistry(mainDatabase *sql.DB, auditLog *audit.Log, now func() time.Time
 // returns its first enrollment token, valid for 15 minutes. sourceIP is the
 // caller's address, for the audit entry ("" if unknown).
 //
-// It returns an *InvalidRegistrationError for input that breaks the rules,
+// It returns an *InvalidInputError for input that breaks the rules,
 // and an error wrapping ErrAddressTaken if the normalised address and port
 // are already registered. The audit entry is appended before the machine is
 // committed, so a machine is never stored unaudited. Once it is committed
@@ -215,16 +221,18 @@ func (registry *Registry) Register(ctx context.Context, registration Registratio
 	if tokenError != nil {
 		return IssuedToken{}, tokenError
 	}
-	issued := IssuedToken{MachineID: strings.ToLower(rand.Text()), Token: token, ExpiresAt: registry.now().Add(tokenLifetime)}
+	issued := IssuedToken{
+		MachineID: strings.ToLower(rand.Text()), Port: normalized.Port, Token: token, ExpiresAt: registry.now().Add(tokenLifetime),
+	}
 
 	registerError := database.InTransaction(ctx, registry.mainDatabase, func(transaction *sql.Tx) error {
 		// The conflict clause names the address and port only, so any other
 		// constraint failure is still an error.
 		inserted, insertError := transaction.ExecContext(ctx, `
-			INSERT INTO machines (id, display_name, address, port, token_hash, token_expires_at)
-			VALUES (?, ?, ?, ?, ?, ?)
+			INSERT INTO machines (id, display_name, address, port, platform, token_hash, token_expires_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (address, port) DO NOTHING`,
-			issued.MachineID, normalized.DisplayName, normalized.Address, normalized.Port, tokenHash, issued.ExpiresAt.UnixMilli())
+			issued.MachineID, normalized.DisplayName, normalized.Address, normalized.Port, string(normalized.Platform), tokenHash, issued.ExpiresAt.UnixMilli())
 		if insertError != nil {
 			return fmt.Errorf("storing the machine: %w", insertError)
 		}
@@ -244,7 +252,8 @@ func (registry *Registry) Register(ctx context.Context, registration Registratio
 			Result:     audit.ResultSuccess,
 			SourceIP:   sourceIP,
 			Details: map[string]any{
-				"address": normalized.Address, "port": normalized.Port, "tokenExpiresAt": issued.ExpiresAt.UnixMilli(),
+				"address": normalized.Address, "port": normalized.Port, "platform": string(normalized.Platform),
+				"tokenExpiresAt": issued.ExpiresAt.UnixMilli(),
 			},
 		})
 	})
@@ -261,14 +270,19 @@ func (registry *Registry) Register(ctx context.Context, registration Registratio
 // kept until the next issue, so the dialer can tell an agent that still
 // holds the old token from one that holds a wrong one. Nothing else about the
 // machine changes: an enrolled machine keeps its certificate until an agent
-// enrolls with the new token. sourceIP is the caller's address, for the
-// audit entry ("" if unknown). Once the token is committed the dialer is
-// woken, so a machine it had stopped dialing is dialed again.
+// enrolls with the new token. platform is what that agent will be installed
+// on, and replaces the one the machine had. sourceIP is the caller's address,
+// for the audit entry ("" if unknown). Once the token is committed the dialer
+// is woken, so a machine it had stopped dialing is dialed again.
 //
-// It returns an error wrapping ErrNotFound if no machine has this ID. The
-// audit entry, which says whether a still-usable token was replaced, is
-// appended before the new token is committed.
-func (registry *Registry) IssueToken(ctx context.Context, machineID string, sourceIP string) (IssuedToken, error) {
+// It returns an *InvalidInputError for an unknown platform, and an error
+// wrapping ErrNotFound if no machine has this ID. The audit entry, which says
+// whether a still-usable token was replaced, is appended before the new token
+// is committed.
+func (registry *Registry) IssueToken(ctx context.Context, machineID string, platform Platform, sourceIP string) (IssuedToken, error) {
+	if detail := checkPlatform(platform); detail != "" {
+		return IssuedToken{}, &InvalidInputError{Fields: []InvalidField{{Field: FieldPlatform, Detail: detail}}}
+	}
 	if !idPattern.MatchString(machineID) {
 		return IssuedToken{}, fmt.Errorf("issuing a token: %w", ErrNotFound)
 	}
@@ -281,7 +295,6 @@ func (registry *Registry) IssueToken(ctx context.Context, machineID string, sour
 
 	issueError := database.InTransaction(ctx, registry.mainDatabase, func(transaction *sql.Tx) error {
 		var displayName, address string
-		var port int
 		var replacedExpiresAt int64
 		var replacedUsedAt sql.NullInt64
 		// The transaction's first statement is a write, so it holds the write
@@ -292,7 +305,7 @@ func (registry *Registry) IssueToken(ctx context.Context, machineID string, sour
 			UPDATE machines SET previous_token_hash = token_hash, token_hash = ? WHERE id = ?
 			RETURNING display_name, address, port, token_expires_at, token_used_at`,
 			tokenHash, machineID).
-			Scan(&displayName, &address, &port, &replacedExpiresAt, &replacedUsedAt)
+			Scan(&displayName, &address, &issued.Port, &replacedExpiresAt, &replacedUsedAt)
 		if errors.Is(scanError, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -300,8 +313,8 @@ func (registry *Registry) IssueToken(ctx context.Context, machineID string, sour
 			return fmt.Errorf("replacing the token: %w", scanError)
 		}
 		_, updateError := transaction.ExecContext(ctx,
-			"UPDATE machines SET token_expires_at = ?, token_used_at = NULL, token_rejected_at = NULL WHERE id = ?",
-			issued.ExpiresAt.UnixMilli(), machineID)
+			"UPDATE machines SET platform = ?, token_expires_at = ?, token_used_at = NULL, token_rejected_at = NULL WHERE id = ?",
+			string(platform), issued.ExpiresAt.UnixMilli(), machineID)
 		if updateError != nil {
 			return fmt.Errorf("replacing the token: %w", updateError)
 		}
@@ -314,7 +327,7 @@ func (registry *Registry) IssueToken(ctx context.Context, machineID string, sour
 			Result:     audit.ResultSuccess,
 			SourceIP:   sourceIP,
 			Details: map[string]any{
-				"address": address, "port": port, "tokenExpiresAt": issued.ExpiresAt.UnixMilli(),
+				"address": address, "port": issued.Port, "platform": string(platform), "tokenExpiresAt": issued.ExpiresAt.UnixMilli(),
 				"replacedUsableToken": !replacedUsedAt.Valid && replacedExpiresAt > now.UnixMilli(),
 			},
 		})
@@ -355,7 +368,7 @@ func (registry *Registry) List(ctx context.Context) (_ []Machine, listError erro
 	metricCounts := registry.dialer.MetricCounts()
 	now := registry.now()
 	rows, queryError := registry.mainDatabase.QueryContext(ctx, `
-		SELECT id, display_name, address, port, token_expires_at, token_rejected_at, last_seen_at, clock_offset_milliseconds,
+		SELECT id, display_name, address, port, platform, token_expires_at, token_rejected_at, last_seen_at, clock_offset_milliseconds,
 			agent_version, agent_os, agent_os_version, agent_os_id, agent_architecture,
 			agent_hostname, agent_hardware_model, agent_cpu_model, agent_cpu_core_count,
 			EXISTS (SELECT 1 FROM agent_certificates
@@ -408,13 +421,14 @@ func scanMachine(rows *sql.Rows) (Machine, facts, error) {
 	var stored facts
 	var tokenExpiresAt int64
 	var tokenRejectedAt, lastSeenAt, clockOffset, cpuCoreCount sql.NullInt64
-	var version, operatingSystem, osVersion, osID, architecture, hostname, hardwareModel, cpuModel sql.NullString
-	scanError := rows.Scan(&machine.ID, &machine.DisplayName, &machine.Address, &machine.Port, &tokenExpiresAt, &tokenRejectedAt,
+	var platform, version, operatingSystem, osVersion, osID, architecture, hostname, hardwareModel, cpuModel sql.NullString
+	scanError := rows.Scan(&machine.ID, &machine.DisplayName, &machine.Address, &machine.Port, &platform, &tokenExpiresAt, &tokenRejectedAt,
 		&lastSeenAt, &clockOffset, &version, &operatingSystem, &osVersion, &osID, &architecture, &hostname, &hardwareModel, &cpuModel, &cpuCoreCount,
 		&stored.hasCertificate, &stored.certificatePresented)
 	if scanError != nil {
 		return Machine{}, facts{}, fmt.Errorf("listing machines: %w", scanError)
 	}
+	machine.Platform = Platform(platform.String)
 	machine.TokenExpiresAt = time.UnixMilli(tokenExpiresAt)
 	stored.tokenExpiresAt = machine.TokenExpiresAt
 	stored.tokenRejected = tokenRejectedAt.Valid

@@ -108,6 +108,21 @@ func TestSettingsCanBeSetAndCleared(test *testing.T) {
 	}
 }
 
+// Spec m1/install-bundles, AC-1: the hub address is set through the API, in
+// canonical form, and null clears it.
+func TestTheHubAddressCanBeSetAndCleared(test *testing.T) {
+	api := newSettingsAPI(test)
+	want := `{"hubAddress":"2001:db8::1",` + defaultRetention + `}`
+	response := api.patch(`{"hubAddress": "2001:DB8::1"}`)
+	if body := strings.TrimSpace(response.Body.String()); body != want || strings.TrimSpace(api.get(test)) != want {
+		test.Errorf("PATCH returned %s and GET %s, want %s", body, api.get(test), want)
+	}
+	checkSettingsResponse(test, api.patch(`{"hubAddress": null}`))
+	if body := strings.TrimSpace(api.get(test)); body != "{"+defaultRetention+"}" {
+		test.Errorf("after null, GET returned %s, want no hub address", body)
+	}
+}
+
 // AC-7: each changed setting is audited with its old and new values, as the
 // anonymous caller from the request's source address.
 func TestSettingsChangesAreAudited(test *testing.T) {
@@ -155,7 +170,10 @@ func TestSettingsRejectInvalidInput(test *testing.T) {
 		"one valid, one invalid":    {`{"releaseFilesUrl": "https://example.com/releases", "agentImageRepository": "x"}`, []string{"/agentImageRepository"}},
 		"URL as a number":           {`{"releaseFilesUrl": 5}`, []string{"/releaseFilesUrl"}},
 		"repository as a list":      {`{"agentImageRepository": ["ghcr.io/owner/elohim-agent"]}`, []string{"/agentImageRepository"}},
-		"unknown field":             {`{"hubAddress": "hub.example"}`, []string{"/hubAddress"}},
+		"unknown field":             {`{"hubPort": 1}`, []string{"/hubPort"}},
+		"hub address as a name":     {`{"hubAddress": "hub.example"}`, []string{"/hubAddress"}},
+		"hub address as a number":   {`{"hubAddress": 5}`, []string{"/hubAddress"}},
+		"escape in the URL's path":  {`{"releaseFilesUrl": "https://example.com/a%20b"}`, []string{"/releaseFilesUrl"}},
 		"field in the wrong case":   {`{"releaseFilesURL": "https://example.com/releases"}`, []string{"/releaseFilesURL"}},
 		"unknown fields, escaped":   {`{"b/c": 1, "a~b": 2}`, []string{"/a~0b", "/b~1c"}},
 		"repeated name":             {`{"releaseFilesUrl": "https://example.com/a", "releaseFilesUrl": "https://example.com/b"}`, nil},

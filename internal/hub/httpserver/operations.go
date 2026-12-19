@@ -14,6 +14,16 @@ import (
 	"elohim/internal/shared/version"
 )
 
+// releaseReporter is what the operations need of the release fetcher
+// (hubrelease.Fetcher).
+type releaseReporter interface {
+	// Status returns the release status as it is at one moment. It may
+	// change between two calls, so an operation calls it once.
+	Status() hubrelease.Status
+	// BuildVersion returns the hub version whose release it is.
+	BuildVersion() string
+}
+
 // operations implements the API operations of api/openapi.yaml. M1 endpoints
 // are unauthenticated (docs/specs/m1/hub-skeleton.md); permission checks
 // arrive with users and roles in M2.
@@ -25,12 +35,14 @@ type operations struct {
 	machines *machines.Registry
 	// hubPin is the hub identity's pin, which agents are started with.
 	hubPin string
-	// settings is the store behind the settings operations.
+	// settings is the store behind the settings operations, which install
+	// bundles are made with too.
 	settings *settings.Store
 	// metrics is the store behind the metric operations.
 	metrics history.MetricsStore
-	// release is the fetcher that reports the hub's release status.
-	release *hubrelease.Fetcher
+	// release is the fetcher that reports the hub's release status, and has
+	// the release that install bundles are made from.
+	release releaseReporter
 }
 
 func (operations) GetVersion(context.Context, GetVersionRequestObject) (GetVersionResponseObject, error) {

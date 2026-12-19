@@ -24,12 +24,16 @@ type enrollmentCredentials struct {
 	MachineID string `json:"machineId"`
 	Pin       string `json:"pin"`
 	Token     string `json:"token"`
+	// Bundle is the install bundle, or "" if BundleProblem says why there is
+	// none.
+	Bundle        string          `json:"bundle"`
+	BundleProblem json.RawMessage `json:"bundleProblem"`
 }
 
 // registerMachine registers a machine on a loopback port through the API.
 func registerMachine(test *testing.T, hubAddress string, port int) enrollmentCredentials {
 	test.Helper()
-	body := fmt.Sprintf(`{"address": "127.0.0.1", "port": %d, "displayName": "Agent on %d"}`, port, port)
+	body := fmt.Sprintf(`{"address": "127.0.0.1", "port": %d, "displayName": "Agent on %d", "platform": "docker"}`, port, port)
 	request, requestError := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://"+hubAddress+"/api/v1/machines", strings.NewReader(body))
 	if requestError != nil {
 		test.Fatal(requestError)

@@ -2,7 +2,7 @@
 // (spec m1/release-manifest): it fetches it from the distribution point,
 // verifies it, stores it in elohim.db and reports the outcome. Hub code that
 // needs the release's artifacts (install bundles, agent updates) gets them
-// from Fetcher.Current and nowhere else.
+// from Fetcher.Status and nowhere else.
 package hubrelease
 
 import (
@@ -136,8 +136,8 @@ type Config struct {
 }
 
 // Fetcher gets and keeps the hub's verified release. Call LoadStored once
-// before serving, then Run in the background; Status and Current are safe to
-// call concurrently from any goroutine at any time.
+// before serving, then Run in the background; Status is safe to call
+// concurrently from any goroutine at any time.
 type Fetcher struct {
 	mainDatabase           *sql.DB
 	auditLog               *audit.Log
@@ -198,18 +198,10 @@ func (fetcher *Fetcher) BuildVersion() string {
 	return fetcher.buildVersion
 }
 
-// Current returns the hub's verified release, or false if it has none. It's
-// the one way hub code gets the release it installs and updates agents to.
-func (fetcher *Fetcher) Current() (Verified, bool) {
-	fetcher.mutex.Lock()
-	defer fetcher.mutex.Unlock()
-	if fetcher.status.Verified == nil {
-		return Verified{}, false
-	}
-	return *fetcher.status.Verified, true
-}
-
-// Status returns the outcome so far, for the API.
+// Status returns the outcome so far, all at one moment. It's the one way hub
+// code gets the release it installs and updates agents to (Verified, nil if
+// there is none): take that and the reason for having none from the same
+// Status, since the next one may already differ.
 func (fetcher *Fetcher) Status() Status {
 	fetcher.mutex.Lock()
 	defer fetcher.mutex.Unlock()
@@ -266,7 +258,7 @@ func (fetcher *Fetcher) Run(ctx context.Context) {
 	if fetcher.releaseVersion == "" {
 		return
 	}
-	if _, verified := fetcher.Current(); verified {
+	if fetcher.Status().Verified != nil {
 		return
 	}
 	backoff := fetcher.initialBackoff

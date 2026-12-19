@@ -70,11 +70,13 @@ paths:
           $ref: "#/components/responses/Problem"
     post:
       operationId: registerMachine
-      summary: Register a machine and create its one-time enrollment token.
+      summary: Register a machine and create its one-time enrollment token and install bundle.
       description: >-
-        The response is the only time the token is returned: the hub keeps
-        only its hash. A body with an unknown field or a repeated name is
-        refused.
+        The response is the only time the token and the bundle that holds it
+        are returned: the hub keeps only the token's hash. A bundle that
+        can't be made doesn't undo the registration: the response then says
+        why in bundleProblem. A body with an unknown field or a repeated name
+        is refused.
       requestBody:
         required: true
         content:
@@ -96,7 +98,11 @@ paths:
       summary: Issue a new enrollment token for a machine, replacing its old one.
       description: >-
         Works in any state. An enrolled machine keeps its certificate and
-        connection until an agent enrolls with the new token.
+        connection until an agent enrolls with the new token. The token comes
+        with a new install bundle, or the reason there is none, as at
+        registration. The platform may differ from the machine's last one,
+        which it replaces. A body with an unknown field or a repeated name is
+        refused.
       parameters:
         - name: id
           in: path
@@ -104,9 +110,17 @@ paths:
           schema:
             type: string
             pattern: "^[a-z2-7]{26}$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TokenRequest"
       responses:
         "200":
           $ref: "#/components/responses/EnrollmentCredentials"
+        "400":
+          $ref: "#/components/responses/Problem"
         "404":
           $ref: "#/components/responses/Problem"
         default:
@@ -310,7 +324,7 @@ components:
     MachineRegistration:
       type: object
       additionalProperties: false
-      required: [address, displayName]
+      required: [address, displayName, platform]
       # The hub decodes this itself, strictly (unknown fields and repeated
       # names are refused, each wrong field is reported), which the generated
       # decoder can't do.
@@ -336,9 +350,27 @@ components:
           type: string
           minLength: 1
           maxLength: 64
+        platform:
+          $ref: "#/components/schemas/Platform"
+    TokenRequest:
+      type: object
+      additionalProperties: false
+      required: [platform]
+      # Decoded strictly by the hub, like MachineRegistration.
+      x-go-type: json.RawMessage
+      properties:
+        platform:
+          $ref: "#/components/schemas/Platform"
+    Platform:
+      description: >-
+        What the agent is installed on, which decides the form of the install
+        bundle. docker: a compose.yaml for a Docker host with systemd.
+      type: string
+      enum: [docker]
     EnrollmentCredentials:
       description: >-
-        What the agent on a machine is started with to enroll. The token is
+        What the agent on a machine is started with to enroll. It holds
+        either bundle or bundleProblem. The token, and the bundle with it, is
         returned here and never again.
       type: object
       required: [machineId, pin, token, tokenExpiresAt]
@@ -353,6 +385,43 @@ components:
           type: string
           pattern: "^[0-9a-f]{64}$"
         tokenExpiresAt: { type: integer, format: int64, description: Unix milliseconds. }
+        bundle:
+          description: >-
+            The install bundle to use on the machine, complete as it is. It
+            holds the token. For docker, the text of a compose.yaml.
+          type: string
+        bundleProblem:
+          $ref: "#/components/schemas/BundleProblem"
+    BundleProblem:
+      description: >-
+        Why there is no install bundle, as RFC 9457 problem details with
+        status 409. The machine and its token aren't affected: once the cause
+        is gone, issuing a new token gives a bundle.
+      type: object
+      required: [type, title, status, detail, code]
+      properties:
+        type: { type: string, format: uri-reference }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code:
+          description: >-
+            The first of these that applies. settingMissing: the bundle needs
+            settings that have no value; missingSettings names them.
+            noVerifiedRelease: the hub has no verified manifest of its
+            release; releaseReason says why. artifactMissing: its release has
+            no agent for the platform.
+          type: string
+          enum: [settingMissing, noVerifiedRelease, artifactMissing]
+        missingSettings:
+          description: >-
+            Every missing setting, by its name in Settings; only with
+            settingMissing.
+          type: array
+          minItems: 1
+          items: { type: string }
+        releaseReason:
+          $ref: "#/components/schemas/ReleaseReason"
     MachineList:
       type: object
       required: [machines]
@@ -362,6 +431,9 @@ components:
           items:
             $ref: "#/components/schemas/Machine"
     Machine:
+      description: >-
+        A registered machine. Its platform is the one its newest token was
+        issued for, absent if the hub didn't keep it then.
       type: object
       required: [id, displayName, address, port, state, tokenExpiresAt, clockSkewed, rejectedBatches, droppedSamples]
       properties:
@@ -369,6 +441,8 @@ components:
         displayName: { type: string }
         address: { type: string }
         port: { type: integer }
+        platform:
+          $ref: "#/components/schemas/Platform"
         state:
           $ref: "#/components/schemas/MachineState"
         tokenExpiresAt:
@@ -595,6 +669,14 @@ components:
             under v<version>/ beneath it. An HTTPS URL with no user info,
             query or fragment, and no trailing slash.
           type: string
+        hubAddress:
+          description: >-
+            The hub's IP address as agents see it, in canonical form. It's
+            for the Windows install bundle, which isn't offered yet: its
+            firewall rule will let in this address only, so changing the
+            setting later won't change the rule on a machine already
+            installed, which needs a new bundle for that.
+          type: string
         agentImageRepository:
           description: >-
             The agent image's repository, with its registry host and no tag
@@ -632,12 +714,22 @@ components:
       properties:
         releaseFilesUrl:
           description: >-
-            An https:// URL of at most 2048 characters, with no user info,
-            query or fragment. Trailing slashes are removed. Any host is
-            allowed, private and loopback ones included.
+            An https:// URL of at most 2048 characters: a host (letters,
+            digits, dots, hyphens and underscores, or an IPv6 address in
+            brackets), optionally a port, and a path of only letters, digits
+            and . _ ~ - /. Trailing slashes are removed. Any host is allowed,
+            private and loopback ones included.
           type: string
           nullable: true
           maxLength: 2048
+        hubAddress:
+          description: >-
+            One IPv4 or IPv6 address, stored in canonical form. Loopback is
+            allowed; a name, an unspecified or multicast address and one with
+            a zone are refused.
+          type: string
+          nullable: true
+          maxLength: 45
         agentImageRepository:
           description: >-
             A registry host (a name with a dot, localhost, or either with a
@@ -680,27 +772,7 @@ components:
           description: The hub's version, as GET /api/v1/version reports it.
           type: string
         reason:
-          description: >-
-            Why there's no verified manifest. With none: developmentBuild (a
-            build without a release version, which never fetches) or
-            notConfigured (no release files URL); absent while the first
-            fetch is under way. With failed: notFound (the distribution
-            point has no such file), unreachable (a network error or an
-            unexpected HTTP status), tooLarge (a file over its size limit),
-            signature (the signature doesn't verify against the keys built
-            into the hub), versionMismatch (a genuine manifest of another
-            version) or parse (a manifest that isn't valid). Absent when
-            verified.
-          type: string
-          enum:
-            - developmentBuild
-            - notConfigured
-            - notFound
-            - unreachable
-            - tooLarge
-            - signature
-            - versionMismatch
-            - parse
+          $ref: "#/components/schemas/ReleaseReason"
         fetchedAt:
           description: When the verified manifest was fetched, in Unix milliseconds; only when verified.
           type: integer
@@ -712,6 +784,27 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ReleaseArtifact"
+    ReleaseReason:
+      description: >-
+        Why there's no verified manifest. With status none: developmentBuild
+        (a build without a release version, which never fetches) or
+        notConfigured (no release files URL); absent while the first fetch is
+        under way. With failed: notFound (the distribution point has no such
+        file), unreachable (a network error or an unexpected HTTP status),
+        tooLarge (a file over its size limit), signature (the signature
+        doesn't verify against the keys built into the hub), versionMismatch
+        (a genuine manifest of another version) or parse (a manifest that
+        isn't valid). Absent when verified.
+      type: string
+      enum:
+        - developmentBuild
+        - notConfigured
+        - notFound
+        - unreachable
+        - tooLarge
+        - signature
+        - versionMismatch
+        - parse
     ReleaseArtifact:
       description: >-
         One artifact of the release. A binary has os, architecture and

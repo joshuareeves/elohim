@@ -5,13 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"elohim/internal/hub/bundles"
 	"elohim/internal/hub/machines"
+	"elohim/internal/hub/settings"
 	"elohim/internal/hub/strictjson"
 )
 
@@ -20,26 +23,33 @@ var registrationFields = map[string]struct{}{
 	string(machines.FieldAddress):     {},
 	string(machines.FieldPort):        {},
 	string(machines.FieldDisplayName): {},
+	string(machines.FieldPlatform):    {},
 }
+
+// tokenRequestFields are the names the body of a token request may hold.
+var tokenRequestFields = map[string]struct{}{string(machines.FieldPlatform): {}}
 
 // pointerEscaper escapes a name for use as a JSON Pointer token (RFC 6901).
 var pointerEscaper = strings.NewReplacer("~", "~0", "/", "~1")
 
-// RegisterMachine registers a machine and returns its ID, the hub's pin and
-// the machine's first enrollment token: the only response that ever holds it.
+// RegisterMachine registers a machine and returns its ID, the hub's pin, the
+// machine's first enrollment token and its install bundle: the only response
+// that ever holds either of the last two.
 func (operations operations) RegisterMachine(ctx context.Context, request RegisterMachineRequestObject) (RegisterMachineResponseObject, error) {
 	registration, problem := decodeRegistration(*request.Body)
 	if problem != nil {
 		return RegisterMachine400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse(*problem)}, nil
 	}
+	// Read before the machine is stored: from then on its token must reach
+	// the caller, so whatever can fail comes first.
+	currentSettings, settingsError := operations.settings.Get(ctx)
+	if settingsError != nil {
+		return nil, settingsError
+	}
 	issued, registerError := operations.machines.Register(ctx, registration, sourceIP(ctx))
-	if invalid, isInvalid := errors.AsType[*machines.InvalidRegistrationError](registerError); isInvalid {
-		fieldErrors := make([]FieldError, 0, len(invalid.Fields))
-		for _, field := range invalid.Fields {
-			fieldErrors = append(fieldErrors, FieldError{Pointer: "/" + string(field.Field), Detail: field.Detail})
-		}
+	if invalid, isInvalid := errors.AsType[*machines.InvalidInputError](registerError); isInvalid {
 		return RegisterMachine400ApplicationProblemPlusJSONResponse{
-			ProblemApplicationProblemPlusJSONResponse(newFieldsProblem(fieldErrors)),
+			ProblemApplicationProblemPlusJSONResponse(newInvalidInputProblem(invalid)),
 		}, nil
 	}
 	if errors.Is(registerError, machines.ErrAddressTaken) {
@@ -49,22 +59,52 @@ func (operations operations) RegisterMachine(ctx context.Context, request Regist
 	if registerError != nil {
 		return nil, registerError
 	}
-	return RegisterMachine201JSONResponse{operations.enrollmentCredentials(issued)}, nil
+	response, bundleError := operations.enrollmentCredentials(issued, registration.Platform, currentSettings)
+	if bundleError != nil {
+		return nil, bundleError
+	}
+	return RegisterMachine201JSONResponse{response}, nil
 }
 
 // IssueMachineToken replaces a machine's enrollment token and returns the
-// new one, in the same shape as registration.
+// new one with a new install bundle, in the same shape as registration.
 func (operations operations) IssueMachineToken(ctx context.Context, request IssueMachineTokenRequestObject) (IssueMachineTokenResponseObject, error) {
-	issued, issueError := operations.machines.IssueToken(ctx, request.Id, sourceIP(ctx))
-	if errors.Is(issueError, machines.ErrNotFound) {
-		return IssueMachineToken404ApplicationProblemPlusJSONResponse{
-			ProblemApplicationProblemPlusJSONResponse(newProblem(http.StatusNotFound, "No machine has this ID.")),
+	platform, problem := decodeTokenRequest(*request.Body)
+	if problem != nil {
+		return IssueMachineToken400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse(*problem)}, nil
+	}
+	// Read first for the same reason as in RegisterMachine.
+	currentSettings, settingsError := operations.settings.Get(ctx)
+	if settingsError != nil {
+		return nil, settingsError
+	}
+	issued, issueError := operations.machines.IssueToken(ctx, request.Id, platform, sourceIP(ctx))
+	if invalid, isInvalid := errors.AsType[*machines.InvalidInputError](issueError); isInvalid {
+		return IssueMachineToken400ApplicationProblemPlusJSONResponse{
+			ProblemApplicationProblemPlusJSONResponse(newInvalidInputProblem(invalid)),
 		}, nil
+	}
+	if errors.Is(issueError, machines.ErrNotFound) {
+		return IssueMachineToken404ApplicationProblemPlusJSONResponse(newProblem(http.StatusNotFound, "No machine has this ID.")), nil
 	}
 	if issueError != nil {
 		return nil, issueError
 	}
-	return IssueMachineToken200JSONResponse{operations.enrollmentCredentials(issued)}, nil
+	response, bundleError := operations.enrollmentCredentials(issued, platform, currentSettings)
+	if bundleError != nil {
+		return nil, bundleError
+	}
+	return IssueMachineToken200JSONResponse{response}, nil
+}
+
+// newInvalidInputProblem returns the 400 problem for input the registry
+// refused.
+func newInvalidInputProblem(invalid *machines.InvalidInputError) Problem {
+	fieldErrors := make([]FieldError, 0, len(invalid.Fields))
+	for _, field := range invalid.Fields {
+		fieldErrors = append(fieldErrors, FieldError{Pointer: "/" + string(field.Field), Detail: field.Detail})
+	}
+	return newFieldsProblem(fieldErrors)
 }
 
 // ListMachines lists the registered machines. The registry's Machine holds
@@ -87,6 +127,10 @@ func (operations operations) ListMachines(ctx context.Context, _ ListMachinesReq
 			ClockSkewed:             machine.ClockSkewed,
 			RejectedBatches:         rejectedBatchCounts(machine.MetricCounts.RejectedBatches),
 			DroppedSamples:          droppedSampleCounts(machine.MetricCounts.DroppedSamples),
+		}
+		if machine.Platform != "" {
+			platform := Platform(machine.Platform)
+			entry.Platform = &platform
 		}
 		if machine.LastSeen != nil {
 			lastSeenAt := machine.LastSeen.UnixMilli()
@@ -137,18 +181,68 @@ func droppedSampleCounts(counts map[machines.MetricDropReason]machines.MetricCou
 	return entries
 }
 
-// enrollmentCredentials is the response that carries a new token. It's
-// marked no-store, so no cache keeps the token.
-func (operations operations) enrollmentCredentials(issued machines.IssuedToken) EnrollmentCredentialsJSONResponse {
-	return EnrollmentCredentialsJSONResponse{
-		Body: EnrollmentCredentials{
-			MachineId:      issued.MachineID,
-			Pin:            operations.hubPin,
-			Token:          issued.Token,
-			TokenExpiresAt: issued.ExpiresAt.UnixMilli(),
-		},
-		Headers: EnrollmentCredentialsResponseHeaders{CacheControl: "no-store"},
+// enrollmentCredentials is the response that carries a new token, with the
+// install bundle for it or the problem that kept one from being made. It's
+// marked no-store, so no cache keeps the token. It returns an error only if a
+// value of the hub's own can't be written into a bundle, which is a defect.
+func (operations operations) enrollmentCredentials(
+	issued machines.IssuedToken, platform machines.Platform, currentSettings settings.Values,
+) (EnrollmentCredentialsJSONResponse, error) {
+	body := EnrollmentCredentials{
+		MachineId:      issued.MachineID,
+		Pin:            operations.hubPin,
+		Token:          issued.Token,
+		TokenExpiresAt: issued.ExpiresAt.UnixMilli(),
 	}
+	releaseStatus := operations.release.Status()
+	bundleRequest := bundles.Request{
+		Platform: platform, HubPin: operations.hubPin, Token: issued.Token, AgentPort: issued.Port, Settings: currentSettings,
+		NoReleaseReason: releaseStatus.Reason,
+	}
+	if releaseStatus.Verified != nil {
+		bundleRequest.Release = &releaseStatus.Verified.Manifest
+	}
+	bundle, bundleError := bundles.Generate(bundleRequest)
+	unavailable, isUnavailable := errors.AsType[*bundles.UnavailableError](bundleError)
+	if bundleError != nil && !isUnavailable {
+		return EnrollmentCredentialsJSONResponse{}, bundleError
+	}
+	if isUnavailable {
+		problem := newBundleProblem(unavailable)
+		body.BundleProblem = &problem
+	} else {
+		body.Bundle = &bundle
+	}
+	return EnrollmentCredentialsJSONResponse{Body: body, Headers: EnrollmentCredentialsResponseHeaders{CacheControl: "no-store"}}, nil
+}
+
+// newBundleProblem returns the problem details for a bundle that can't be
+// made.
+func newBundleProblem(unavailable *bundles.UnavailableError) BundleProblem {
+	problem := BundleProblem{
+		Type:   "about:blank",
+		Title:  http.StatusText(http.StatusConflict),
+		Status: http.StatusConflict,
+		Code:   BundleProblemCode(unavailable.Code),
+	}
+	switch unavailable.Code {
+	case bundles.ProblemSettingMissing:
+		missingSettings := make([]string, 0, len(unavailable.MissingSettings))
+		for _, name := range unavailable.MissingSettings {
+			missingSettings = append(missingSettings, string(name))
+		}
+		problem.MissingSettings = &missingSettings
+		problem.Detail = fmt.Sprintf("The install bundle needs settings that have no value: %s.", strings.Join(missingSettings, ", "))
+	case bundles.ProblemNoVerifiedRelease:
+		if unavailable.ReleaseReason != "" {
+			reason := ReleaseReason(unavailable.ReleaseReason)
+			problem.ReleaseReason = &reason
+		}
+		problem.Detail = "The hub has no verified release to install the agent from."
+	case bundles.ProblemArtifactMissing:
+		problem.Detail = "The hub's release has no agent for this platform."
+	}
+	return problem
 }
 
 // unlessEmpty returns nil for "", so the API omits a detail the agent
@@ -160,32 +254,15 @@ func unlessEmpty(text string) *string {
 	return &text
 }
 
-// decodeRegistration reads a registration body strictly: valid UTF-8, one
-// JSON object, no name twice, no unknown name, and each field of its type.
-// An omitted port is the default agent port. It returns a 400 problem, with
-// an entry per wrong field, for a body that fails; whether the values are
-// acceptable is for machines.Register to say.
-//
-// The generated decoder has already checked that body is one JSON value; it
-// would also accept unknown and repeated names, and turn invalid UTF-8 into
-// replacement characters.
+// decodeRegistration reads a registration body strictly (decodeObject), with
+// each field of its type. An omitted port is the default agent port. It
+// returns a 400 problem, with an entry per wrong field, for a body that
+// fails; whether the values are acceptable is for machines.Register to say.
 func decodeRegistration(body json.RawMessage) (machines.Registration, *Problem) {
-	if !utf8.Valid(body) {
-		problem := newProblem(http.StatusBadRequest, "The request body isn't valid UTF-8.")
-		return machines.Registration{}, &problem
+	fields, problem := decodeObject(body)
+	if problem != nil {
+		return machines.Registration{}, problem
 	}
-	document, parseError := strictjson.Parse(body)
-	if parseError != nil {
-		// The error's text may quote the body, so it isn't passed on.
-		problem := newProblem(http.StatusBadRequest, "The request body isn't valid JSON, or repeats a name within an object.")
-		return machines.Registration{}, &problem
-	}
-	fields, isObject := document.(map[string]any)
-	if !isObject {
-		problem := newProblem(http.StatusBadRequest, "The request body must be a JSON object.")
-		return machines.Registration{}, &problem
-	}
-
 	registration := machines.Registration{Port: machines.DefaultAgentPort}
 	var fieldErrors []FieldError
 	registration.Address, fieldErrors = requiredText(fields, machines.FieldAddress, fieldErrors)
@@ -201,10 +278,64 @@ func decodeRegistration(body json.RawMessage) (machines.Registration, *Problem) 
 		}
 	}
 	registration.DisplayName, fieldErrors = requiredText(fields, machines.FieldDisplayName, fieldErrors)
+	platform, fieldErrors := requiredText(fields, machines.FieldPlatform, fieldErrors)
+	registration.Platform = machines.Platform(platform)
+	fieldErrors = refuseUnknownFields(fields, registrationFields, fieldErrors)
+	if len(fieldErrors) > 0 {
+		fieldsProblem := newFieldsProblem(fieldErrors)
+		return machines.Registration{}, &fieldsProblem
+	}
+	return registration, nil
+}
 
+// decodeTokenRequest reads the body of a token request as strictly as
+// decodeRegistration does its own. Whether the platform is one the hub knows
+// is for machines.IssueToken to say.
+func decodeTokenRequest(body json.RawMessage) (machines.Platform, *Problem) {
+	fields, problem := decodeObject(body)
+	if problem != nil {
+		return "", problem
+	}
+	platform, fieldErrors := requiredText(fields, machines.FieldPlatform, nil)
+	fieldErrors = refuseUnknownFields(fields, tokenRequestFields, fieldErrors)
+	if len(fieldErrors) > 0 {
+		fieldsProblem := newFieldsProblem(fieldErrors)
+		return "", &fieldsProblem
+	}
+	return machines.Platform(platform), nil
+}
+
+// decodeObject reads a request body strictly: valid UTF-8, one JSON object,
+// no name twice. It returns a 400 problem for any other body.
+//
+// The generated decoder has already checked that body is one JSON value; it
+// would also accept unknown and repeated names, and turn invalid UTF-8 into
+// replacement characters.
+func decodeObject(body json.RawMessage) (map[string]any, *Problem) {
+	if !utf8.Valid(body) {
+		problem := newProblem(http.StatusBadRequest, "The request body isn't valid UTF-8.")
+		return nil, &problem
+	}
+	document, parseError := strictjson.Parse(body)
+	if parseError != nil {
+		// The error's text may quote the body, so it isn't passed on.
+		problem := newProblem(http.StatusBadRequest, "The request body isn't valid JSON, or repeats a name within an object.")
+		return nil, &problem
+	}
+	fields, isObject := document.(map[string]any)
+	if !isObject {
+		problem := newProblem(http.StatusBadRequest, "The request body must be a JSON object.")
+		return nil, &problem
+	}
+	return fields, nil
+}
+
+// refuseUnknownFields adds to fieldErrors each name in fields that isn't in
+// knownFields, in alphabetical order.
+func refuseUnknownFields(fields map[string]any, knownFields map[string]struct{}, fieldErrors []FieldError) []FieldError {
 	unknownNames := make([]string, 0, len(fields))
 	for name := range fields {
-		if _, known := registrationFields[name]; !known {
+		if _, known := knownFields[name]; !known {
 			unknownNames = append(unknownNames, name)
 		}
 	}
@@ -213,11 +344,7 @@ func decodeRegistration(body json.RawMessage) (machines.Registration, *Problem) 
 	for _, name := range unknownNames {
 		fieldErrors = append(fieldErrors, FieldError{Pointer: "/" + pointerEscaper.Replace(name), Detail: "Unknown field."})
 	}
-	if len(fieldErrors) > 0 {
-		problem := newFieldsProblem(fieldErrors)
-		return machines.Registration{}, &problem
-	}
-	return registration, nil
+	return fieldErrors
 }
 
 // requiredText returns the string in fields under field, adding to
