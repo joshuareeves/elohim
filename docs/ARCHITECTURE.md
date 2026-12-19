@@ -841,7 +841,7 @@ See §9.4.
 | Password hashing | argon2id (`x/crypto/argon2`) | Decided |
 | TOTP | `pquerna/otp` | Proposed |
 | Host stats | Linux: read from `/proc` and `/sys` directly, because `gopsutil` covers too little of what the core collector needs (trip points, unique sensor names, filtering; `m1/metrics-collection`). Windows: system calls directly | Decided |
-| Docker | Official Docker Go SDK | Decided |
+| Docker | Official Docker Go SDK for the Docker module. The agent's own update uses the Engine API through the standard library, because the SDK would drop container settings it doesn't know (`m1/agent-update`) | Decided |
 | Proxy engine | Caddy (stock build) | Decided (with v1 scope) |
 | Hub ↔ agent connection | The hub dials every agent (listen-only agents) | Decided |
 | Hub ↔ agent protocol | gRPC over mTLS on one long-lived connection: the hub calls agent RPCs; the agent streams metrics and events back | Decided |

@@ -177,7 +177,7 @@ What the Add host flow gives you to paste on a machine, and what that sets up th
 
 ### Removal
 
-13. `docker compose down --volumes --rmi all`, run beside the `compose.yaml`, removes the agent's container, its state volume and its image. The documentation gives the command, and the integration test of AC 7 ends with it.
+13. `docker compose down --volumes --rmi all`, run beside the `compose.yaml`, removes the agent's container, its state volume and its image. (Amended by [m1/agent-update](agent-update.md): a second command removes the images of an updated agent.) The documentation gives the command, and the integration test of AC 7 ends with it.
 14. The Linux removal block is POSIX `sh`, passes `shellcheck` and requires root. It stops and disables the service and removes the unit, the binary and the state folder. Tests in the Debian container cover removal after an install, a second paste, removal after an install that failed halfway, and a new install afterwards.
 15. The Windows removal block runs on Windows PowerShell 5.1 and requires Administrator. It stops the service and waits for its process to end, then removes the service, the firewall rule, the event source, the state folder and the binary, and `C:\Program Files\Elohim` if nothing else is in it. If something can't be removed it goes on with the rest, and says at the end what is left. It passes PSScriptAnalyzer, and Pester tests with stand-ins cover a full removal, a second paste, a half-finished install and a step that fails.
 

@@ -25,7 +25,7 @@ Updating agents to the hub's current verified release: the hub tells an agent to
   - **Rollback comes with auto-update in M7.** Rollback logic runs in the old agent, so the first update after the release that adds it is still unprotected.
 - **Updating the agent doesn't touch the host's workloads:** a native update restarts only the agent's service, a container update recreates only the agent container.
 
-- **Container update:** the agent has Docker pull `<agent image repository>@<digest>` with the digest from the verified manifest, so Docker enforces it. A short-lived helper container started from the agent's **current** image (code already proven on that host) reads the agent container's configuration, stops and renames the old container, creates the new one with the same configuration and labels (so Compose still treats it as its own) on the new image, starts it, and removes the old one.
+- **Container update:** the agent has Docker pull `<agent image repository>@<digest>` with the digest from the verified manifest, so Docker enforces it. A short-lived helper container started from the agent's **current** image (code already proven on that host) reads the agent container's configuration, renames the old container, creates the new one with the same configuration and labels (so Compose still treats it as its own) on the new image, stops the old one, starts the new one, and removes the old one.
 - **Removal has to know what an update leaves** (`m1/install-bundles` ACs 13–15, added 2026-12-19): new files get the installers' names (`elohim-agent.exe.new`, `elohim-agent.new.XXXXXX`), and a container update removes the image it replaced or the docs for removal change, since `docker compose down --rmi all` removes only the image that `compose.yaml` names. Before building, settle what happens when `down` runs during an update. The Windows removal ends only a process that runs from `elohim-agent.exe`: check what Windows reports for one whose file was renamed to `.old`.
 - **The compose file stays pinned to the install-time digest.** Re-running `docker compose up` in that folder later puts the agent back on the old version. That's harmless and visible: the agent keeps working, the machine list shows it behind the current release, and it's updated again. The docs say so.
   - **Why not tags, as Watchtower, Beszel and others use:** their images live on Docker Hub or GHCR. Ours live on the distribution point, a DMZ host (ARCHITECTURE §5's primary threat). Trusting a tag there would let whoever compromises it run code as root on every host that installs or updates. Digests from the signed manifest keep it to failed installs and updates.
@@ -54,6 +54,63 @@ Updating agents to the hub's current verified release: the hub tells an agent to
     - It compares with the local branch `main`, and fails, never skips, when there is none. It works in a git worktree and in the pre-push hook.
     - On `main` itself it compares `main` with itself and can't fail: it counts on the branch before the merge. `docs/process/release.md` notes that the CI workflow has to fetch `main`.
     - A test task in `task check` proves that the check fails on a breaking edit and passes without one.
+- **Settled before building task b (ACs 3, 4 and 11)** *(pre-build question pass, 2026-12-19)*:
+  - **Starting an update and reporting it are two things.** `StartUpdate` answers within 10 s, accepted or refused. The agent then works in the background, and every heartbeat's answer carries the state of its update. So a dropped connection, or the hub closing one after a renewal, costs nothing.
+    - The hub gives each update an ID, which the agent's state repeats, so an old result can't be taken for a new one.
+    - The state is: not reported (an older agent), none, running, or failed with a code. It may describe an update that ended before this process started: the container update needs that.
+    - The call is allowed only to an enrolled agent on its current certificate. It's sent beside the heartbeats, so a renewal doesn't hold it up, and sent once: an agent that doesn't know it (`PermissionDenied` or `Unimplemented`) is `unsupported`, any other failure or a connection that went away is `notDelivered`. The user asks again.
+    - A second update while one runs is refused by the agent, too.
+    - The stop of the agent's server ends the background work and waits for it. A lost connection to the hub doesn't end it.
+  - **Reasons are fixed codes, never text.** No text from the agent reaches the API, the audit log or the UI: the distribution point's answers would be in it. This is how `m1/release-manifest` does it, and it's AC 11's "validated": a code the hub doesn't know is shown as `other`. Details are in the agent's own log.
+  - **202 means recorded,** not accepted by the agent: the agent's refusal shows as `failed`. Of two requests at once, one wins, decided by one conditional write. "Up" is the state `up`, so every other state gives 409. An unknown machine gives 404.
+  - **One more 409:** the machine is up but has no stored report, so its version isn't known.
+  - **A version that isn't a release** (`dev`) differs from every release: `available`, and it can be updated.
+  - **Audited:** each 202, and each 409 as a failure with its cause; then one outcome per update. A 404 has no target and isn't audited.
+  - **A missing setting:** the hub doesn't know the packaging, so it sends what it has, and the agent refuses with a code for the one it needs. The agent checks the syntax of both addresses itself, by the hub's rules, which move to `internal/shared`.
+  - **Packaging:** the image sets `ELOHIM_AGENT_PACKAGING=container`. Unset is native; anything else is a configuration error.
+  - **Size:** the messages stay at 64 KiB. A manifest is under 2 KiB; one that doesn't fit fails with a code before anything is sent.
+  - **Stored, not in memory:** update ID, target version, start, end and code are on the machine's row, so a restarted hub knows what it was waiting for. The state in the list is worked out from them and the clock. The dialer's goroutine of the machine writes the outcome with its audit entry.
+  - **How an update ends:**
+
+    | What the hub sees | Result |
+    |---|---|
+    | a report with the recorded target version | succeeded, however the agent got there |
+    | the agent reports this update as failed | failed at once, with its code |
+    | the agent has no update, and another version than the target | failed at once, `interrupted`: it was restarted or replaced. Not judged while `StartUpdate` is still in flight |
+    | running, or not reported | goes on |
+    | 10 minutes since the request, by the hub's clock | failed, `timeout` |
+
+  - **The agent gives up before the hub does:** whatever hasn't reached the swap 5 minutes after `StartUpdate` fails.
+  - **What the list shows,** whether or not the machine is up: `updating`, else `failed`, else `available`, else nothing. `failed` goes away with a new request, when the agent runs the target version after all, or when the hub's release is no longer the recorded target. Without a verified release or a report there is no update state.
+  - **Protocol major:** stored at the handshake, and listed beside the agent's report. The version that counts here is the report's.
+  - **Nothing is published on the live channel,** and there is no progress beyond `updating` since when: that's for `m1/host-screens`.
+- **Settled before building task c (ACs 5–7, native)** *(pre-build question pass, 2026-12-19)*:
+  - **Download:** at most 200 MiB, as in the installers; 30 s until the answer begins; 5 minutes for everything. The hub's redirect policy (HTTPS only, at most 10) moves to `internal/shared` and serves both. AC 5 is about native updates; task d has its own list.
+  - **Temporary file,** beside the binary: `<binary>.new.update` on Linux, which the removal's pattern covers, and `<binary>.new` on Windows. A fixed name, removed first and created exclusively, so an agent that dies leaves one file at most. The agent deletes no other file of that kind: an installer may be writing one.
+  - **Before the swap** the file is synced and gets mode `0755` on Linux, and the folder is synced after the rename there. Without that, a power loss could leave an empty program.
+  - **Each with a test** that the binary is untouched, the file is gone and the code is right: a status other than 200, a redirect to HTTP, over the cap with and without a declared length, the time limit, a wrong hash, a write that fails, a file that can't be created, the agent being stopped.
+  - **The binary is the one that runs** (`os.Executable`), wherever it is.
+  - **An agent that nothing would start again refuses:** on Windows unless it runs as the service; on Linux unless systemd started it (`INVOCATION_ID`, and `SYSTEMD_EXEC_PID`, where it's set, naming this process).
+  - **Exit code 10.** systemd gives names to 2–7, which would mislead. A stop requested at the same moment wins: then it's a stop.
+  - **Accepted:** an update looks like a failed service in the journal and the System log, and counts as a failure for Windows' restart delays. The agent logs that it restarts for an update, and the docs say so.
+  - **Not done:** trying the new program before the swap. A new version that Windows blocks or that crashes leaves the machine down, as "No rollback in M1" says.
+  - **The Windows swap and removal** are settled after a run in Windows Sandbox.
+- **Settled before building task d (ACs 8–10, container)** *(pre-build question pass, 2026-12-19, checked against the sources of Docker, Compose and TrueNAS)*:
+  - **One label changes:** `com.docker.compose.image` gets the new image's ID, as Compose itself would write it. With every label copied, `docker compose up -d` would see no difference and leave the new version, against AC 10. All other labels are copied.
+  - **TrueNAS** recreates the container on every start of the app, so stopping and starting it there always goes back to the install-time version. The docs say so.
+  - **Order** (amends AC 9): rename the old container, create the new one under its name, stop the old one, start the new one, remove the old one. So a container that can't be created never stops the agent.
+  - **Between stopping the old one and starting the new one nothing brings the agent back** if the helper, Docker or the machine dies. It's seconds, part of "No rollback in M1"; the docs name the way out, `docker compose up -d`.
+  - **"Running" means that Docker started it.** A version that starts and then crashes isn't rolled back (M7).
+  - **The helper:** a command of the agent's own binary that isn't in its usage text; the image by ID; no network, no environment, no state volume; only the Docker socket, taken from where the agent's own mount has it; a fixed name, so there can't be two; no restart policy; no Compose labels; labels of its own, fixed from now on, with the update's ID.
+  - **The result is the helper's exit code.** It isn't removed automatically: the next agent to start, old or new, waits for it to end, reports its result if it's the old one, and removes it and then its image, without force. So the replaced image doesn't stay. What a helper that died left behind is cleaned up when the next update starts.
+  - **`docker compose down` during an update:** the helper looks again for the old container before each step. If it's gone, the helper removes what it made and ends. `down` may leave an image because the helper still uses it; the docs say to run the removal again.
+  - **The documented removal gets a second command.** `down --rmi all` removes only the image that `compose.yaml` names, never the one an updated agent runs. The image gets a label, and `docker image prune --all --force` with that label as its filter removes what's left, the same on every machine. Amends `m1/install-bundles` AC 13, with its test and the advice in both removal blocks.
+  - **What goes into the new container:** everything that inspecting the old one shows, unknown fields included, minus what came from the old image (its environment, command, entrypoint, labels, folder, user), which the new image has its own of, and minus the host name, which Docker fills in. An agent whose container isn't on the host's network refuses: the bundle always is.
+  - **Docker's API through the standard library,** not Docker's Go SDK: the SDK would drop the fields it doesn't know. ARCHITECTURE §14's SDK is for the Docker module (M4). The version is the daemon's, at most the highest one tested and at least 1.41 (Docker 20.10); below that the agent refuses.
+  - **Pull:** without credentials; 60 s of silence or the 5 minutes end it; every line of the answer is read, because Docker reports failures inside a 200. Then the image `repository@digest` has to list that digest. No size limit: Docker offers none.
+  - **An agent that can't find its own container refuses.** It has to be exactly one.
+  - **Tests:** the real update, in a test of its own, on both of Docker's image stores; a signed release whose image can't start, so the old agent comes back and the hub shows the reason; and a stand-in for Docker's API for a container that can't be created, containers that vanish at each step, and each way a pull fails.
+- **Docs** (AC 12): `docs/updating-agents.md`, made by whichever of c and d comes first, and extended by the other.
 
 ## Acceptance criteria
 
@@ -64,9 +121,9 @@ Updating agents to the hub's current verified release: the hub tells an agent to
 
 ### Update request
 
-3. `POST /api/v1/machines/{id}/update` asks the machine's agent to update to the hub's current verified release and returns 202. It returns 409 as problem details if the hub has no verified release, the machine isn't up, the agent already runs that version, or an update is in progress. Each request writes an audit entry.
+3. `POST /api/v1/machines/{id}/update` asks the machine's agent to update to the hub's current verified release and returns 202. It returns 409 as problem details if the hub has no verified release, the machine isn't up, its version isn't known, the agent already runs that version, or an update is in progress. Each request writes an audit entry.
 4. The hub sends the agent the manifest, its signature, the release files URL and the agent image repository. The agent verifies the signature with its compiled-in keys and parses the manifest (`m1/release-manifest` ACs 3–4), and picks the artifact for its packaging, OS and architecture. It accepts any signed release, older ones included, and never compares against the hub's version. A bad signature, a manifest that doesn't parse, or no matching artifact is refused with a reason, each with a test.
-5. Downloads use HTTPS only (redirects too), with a size cap and timeouts, into a temporary file next to the current binary. The SHA-256 is checked before anything changes. Any failure before the swap (download, hash, disk) leaves the agent unchanged, deletes the temporary file and reports the reason, tested for each case.
+5. Native downloads use HTTPS only (redirects too), with a size cap and timeouts, into a temporary file next to the current binary. The SHA-256 is checked before anything changes. Any failure before the swap (download, hash, disk) leaves the agent unchanged, deletes the temporary file and reports the reason, tested for each case.
 
 ### Native
 
@@ -76,12 +133,12 @@ Updating agents to the hub's current verified release: the hub tells an agent to
 ### Container
 
 8. The agent finds its own container through the Docker socket (the container whose process ID matches its own, which the host PID namespace makes visible), pulls `<agent image repository>@<digest>`, and checks that the pulled image has that digest.
-9. A helper container started from the agent's current image recreates the agent: same configuration, mounts, network and PID mode, restart policy and labels, on the new image. The old container is renamed, and removed once the new one is running. If the new container can't be created or started, the helper removes it and starts the old one again under its original name.
+9. A helper container started from the agent's current image recreates the agent: same configuration, mounts, network and PID mode, restart policy and labels (except the one that names the image, see Decisions), on the new image. The old container is renamed, and removed once the new one is running. If the new container can't be created or started, the helper removes it and starts the old one again under its original name.
 10. An integration test brings up the compose bundle from `m1/install-bundles` against a test hub and a test registry holding two releases, updates the agent, and sees it reconnect on the new version with its Compose labels intact. Re-running `docker compose up -d` afterwards returns it to the old version, and the hub shows an update available.
 
 ### Status
 
-11. `GET /api/v1/machines` shows each agent's version and protocol major, and an update state: `available` (its version differs from the current release, older or newer), `updating`, or `failed` with the reason. `updating` becomes `failed` if the agent hasn't reconnected on the target version within 10 minutes. Each outcome writes an audit entry. Reasons from the agent are length-limited and validated like other agent reports (`m1/agent-enrollment` AC 15).
+11. `GET /api/v1/machines` shows each agent's version and protocol major, and an update state: `available` (its version differs from the current release, older or newer), `updating`, or `failed` with the reason. `updating` becomes `failed` if the agent hasn't reconnected on the target version within 10 minutes. Each outcome writes an audit entry. Reasons are fixed codes; one from the agent that the hub doesn't know is shown as `other`.
 12. `docs/` describes updating an agent, and that re-running an old compose file puts the agent back on its install-time version.
 
 ## Out of scope
