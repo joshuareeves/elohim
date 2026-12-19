@@ -400,3 +400,17 @@ Review entries:
 - **Improvement for next spec:** only the user accepts a security risk, while one that should simply be fixed is fixed without asking. Now a rule in `CLAUDE.md` and `orchestration.md`. Suggested by the user, in place of the orchestrator's proposal (the Windows Sandbox script in the repository, with a pass required before merging).
 - **CLAUDE.md:** one rule added under **Never**.
 - **Left for the first published release:** the agent itself on TrueNAS, Microsoft Defender and Smart App Control, and the Windows firewall rule tried from a third machine (see `install-bundles-trials.md`).
+
+### 2026-12-19: m1/agent-update question passes and a Windows test before the build
+- **Spec:** m1/agent-update
+- **What happened:** four question passes ran in parallel before any build (16, 19, 22 and 20 questions). Nothing needed the owner's ruling beyond what the spec already said. They found that AC 9 and AC 10 contradicted each other (with every Compose label copied, `up -d` doesn't go back to the old version), that the documented Docker removal would leave an updated agent's image, and that Go's temporary file names don't fit the removal's pattern. The Windows facts that task c depends on were then tried in Windows Sandbox with a stand-in service, before the build: one double-click by the owner, no network, seven minutes.
+- **Impact:** the Windows swap is designed on what Windows does. Two assumptions were wrong: a process whose file was renamed still counts as ours, so the removal needs no change; and Windows gives up after one try if the file is missing.
+- **Triage:** review later
+- **Action:** none yet. A sandbox file with a mapped folder needs neither the hub nor the PC's forwarding setting, which had cost time in the last trials.
+
+### 2026-12-19: m1/agent-update task a merged
+- **Spec:** m1/agent-update
+- **What happened:** full review: security 0 blocking / 1 warning (a hostile agent could get an audit entry at every redial by changing its answer, which the orchestrator's ruling had allowed) / 1 pre-existing warning; spec 0 blocking / 1 warning (backoff not asserted); quality 2 blocking / 2 warnings, all in test code. Verification: clean, with 1 question (the limit needn't survive a hub restart).
+- **Impact:** one fix round.
+- **Triage:** review later
+- **Action:** pre-existing, to raise at the spec review: rejected certificates are audited once per certificate, so a peer that presents a new one each time gets an entry at every redial. Recommended: the same limit of one entry per machine in 24 hours. Also from the developer: Task runs the same `sh:` text once per run, so two tasks with `mktemp -d` get the same folder.
