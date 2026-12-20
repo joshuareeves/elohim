@@ -25,6 +25,14 @@ import (
 // address, connect and complete the TLS handshake.
 const connectTimeout = 10 * time.Second
 
+// rejectionAuditInterval is how long after an audit entry about a machine's
+// rejected certificate no other is written for the same reason. Whatever
+// answers at the machine's address chooses its certificate, and the audit log
+// is kept for good: without a limit, a new certificate every time would get an
+// entry at every redial. The limit is per reason, so that a throwaway
+// certificate can't keep one issued to another machine out of the audit log.
+const rejectionAuditInterval = 24 * time.Hour
+
 // attemptResult is how one attempt to reach a machine ended, which decides
 // when the next one is made.
 type attemptResult int
@@ -71,10 +79,10 @@ var errConnectionSpent = errors.New("this attempt's one connection was already m
 // the next, so that what repeats at every redial is audited and logged
 // once.
 type machineMemory struct {
-	// lastRejection is the last rejected certificate that was audited. Only
-	// a verified handshake clears it: not reaching the agent in between
-	// doesn't.
-	lastRejection auditedRejection
+	// rejections is what is remembered about the machine's rejected
+	// certificates. It is the dialer's, and outlives the goroutine
+	// (rejectionMemoriesOf).
+	rejections map[rejectionReason]rejectionMemory
 	// incompatible is what is remembered about the machine's incompatible
 	// answers to the version handshake. It is the dialer's, and outlives the
 	// goroutine (incompatibleMemoryOf).
@@ -91,12 +99,37 @@ type machineMemory struct {
 	update updateMemory
 }
 
-// auditedRejection identifies a rejected certificate for deduplication: one
-// audit entry is written when a machine's agent is first refused, and
-// another only when the certificate or the reason changes.
-type auditedRejection struct {
-	reason      rejectionReason
-	fingerprint string
+// rejectionMemory is what the dialer remembers of the certificates it rejected
+// for one reason at one machine, so that each is audited and logged once.
+type rejectionMemory struct {
+	// auditedFingerprint is the fingerprint of the certificate last audited,
+	// and loggedFingerprint that of the last one since then that was logged
+	// because it came too early to be audited. Either is empty when there is
+	// none. Only a verified handshake clears them: not reaching the agent in
+	// between doesn't.
+	auditedFingerprint string
+	loggedFingerprint  string
+	// auditedAt is when, by the hub's clock, the last entry was written; the
+	// zero time when there was none. Nothing clears it, not even a verified
+	// handshake: an address where the machine's own agent and another answer
+	// in turn would otherwise lift the limit.
+	auditedAt time.Time
+}
+
+// rejectionMemoriesOf returns what is remembered of a machine's rejected
+// certificates, by reason, for its goroutine to use and change. A reason with
+// no entry is one nothing was rejected for yet. It is the same map each time,
+// so the limit on audit entries also holds across a goroutine that stopped, as
+// when the machine's token expired, and the one a new token starts.
+func (dialer *Dialer) rejectionMemoriesOf(machineID string) map[rejectionReason]rejectionMemory {
+	dialer.mutex.Lock()
+	defer dialer.mutex.Unlock()
+	memories, found := dialer.rejectionMemories[machineID]
+	if !found {
+		memories = map[rejectionReason]rejectionMemory{}
+		dialer.rejectionMemories[machineID] = memories
+	}
+	return memories
 }
 
 // connectionAttempt is one attempt to reach a machine, and the one
@@ -251,13 +284,15 @@ func (dialer *Dialer) attempt(ctx context.Context, machine machineFacts, memory 
 	}()
 
 	if !waitUntilReady(ctx, connection) {
-		dialer.recordFailure(ctx, machine, thisAttempt.currentVerdict(), &memory.lastRejection)
+		dialer.recordFailure(ctx, machine, thisAttempt.currentVerdict(), memory.rejections)
 		return attemptFailed
 	}
 	// The handshake completed, so the agent holds the key of the
 	// certificate the verdict accepted.
 	verdict := thisAttempt.currentVerdict()
-	memory.lastRejection = auditedRejection{}
+	for reason, rejection := range memory.rejections {
+		memory.rejections[reason] = rejectionMemory{auditedAt: rejection.auditedAt}
+	}
 	switch verdict.kind {
 	case kindEnrollment:
 		if !dialer.agreeOnProtocol(ctx, connection, machine, verdict.certificate, memory, logger) {
@@ -368,15 +403,32 @@ func watchConnection(ctx context.Context, connection *grpc.ClientConn) (connecti
 // recordFailure records why an attempt made no usable connection. A refused
 // certificate shows the machine as certificate rejected and is audited,
 // once per certificate and reason; anything else is an agent that wasn't
-// reached.
-func (dialer *Dialer) recordFailure(ctx context.Context, machine machineFacts, verdict peerVerdict, lastRejection *auditedRejection) {
+// reached. A rejection within rejectionAuditInterval of the machine's last
+// entry for the same reason is only logged, and audited at the first attempt
+// after that if the agent still presents that certificate.
+//
+// rejections is what is remembered of the machine's rejections, which
+// recordFailure updates.
+func (dialer *Dialer) recordFailure(
+	ctx context.Context, machine machineFacts, verdict peerVerdict, rejections map[rejectionReason]rejectionMemory,
+) {
 	logger := dialer.logger.With("machine", machine.id)
 	switch {
 	case verdict.rejection != "":
 		dialer.setConnection(machine.id, machines.ConnectionCertificateRejected)
-		rejection := auditedRejection{reason: verdict.rejection, fingerprint: fingerprint(verdict.certificate.Raw)}
-		if rejection == *lastRejection {
-			logger.Debug("the agent's certificate was rejected again", "reason", string(rejection.reason))
+		reason, rejectedFingerprint := verdict.rejection, fingerprint(verdict.certificate.Raw)
+		memory := rejections[reason]
+		now := dialer.now()
+		isTooEarly := !memory.auditedAt.IsZero() && now.Sub(memory.auditedAt) < rejectionAuditInterval
+		if rejectedFingerprint == memory.auditedFingerprint || isTooEarly && rejectedFingerprint == memory.loggedFingerprint {
+			logger.Debug("the agent's certificate was rejected again", "reason", string(reason))
+			return
+		}
+		if isTooEarly {
+			memory.loggedFingerprint = rejectedFingerprint
+			rejections[reason] = memory
+			logger.Warn("the agent's certificate was rejected, too soon after the last audit entry to be audited",
+				"reason", string(reason), "fingerprint", rejectedFingerprint)
 			return
 		}
 		appendError := dialer.auditLog.Append(ctx, audit.Entry{
@@ -387,7 +439,7 @@ func (dialer *Dialer) recordFailure(ctx context.Context, machine machineFacts, v
 			TargetName: machine.displayName,
 			Result:     audit.ResultFailure,
 			Details: map[string]any{
-				"reason": string(rejection.reason), "fingerprint": rejection.fingerprint, "address": machine.address, "port": machine.port,
+				"reason": string(reason), "fingerprint": rejectedFingerprint, "address": machine.address, "port": machine.port,
 			},
 		})
 		if appendError != nil {
@@ -395,8 +447,8 @@ func (dialer *Dialer) recordFailure(ctx context.Context, machine machineFacts, v
 			logger.Error("auditing a rejected certificate failed", "error", appendError)
 			return
 		}
-		*lastRejection = rejection
-		logger.Warn("the agent's certificate was rejected", "reason", string(rejection.reason), "fingerprint", rejection.fingerprint)
+		rejections[reason] = rejectionMemory{auditedFingerprint: rejectedFingerprint, auditedAt: now}
+		logger.Warn("the agent's certificate was rejected", "reason", string(reason), "fingerprint", rejectedFingerprint)
 	default:
 		dialer.setConnection(machine.id, machines.ConnectionNone)
 		logger.Debug("the agent wasn't reached")

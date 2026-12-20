@@ -113,12 +113,16 @@ type Dialer struct {
 	// signal at most, so sending never blocks.
 	wakeSignal chan struct{}
 
-	mutex sync.Mutex // guards pendingWakes, connections, incompatibleMemories and updateMailboxes
+	mutex sync.Mutex // guards pendingWakes, connections, rejectionMemories, incompatibleMemories and updateMailboxes
 	// pendingWakes are the machines woken since Run last looked.
 	pendingWakes map[string]struct{}
 	// connections is what the dialer last saw of each machine it dials. A
 	// machine it doesn't dial has no entry.
 	connections map[string]machines.ConnectionStatus
+	// rejectionMemories is what is remembered of each machine's rejected
+	// certificates, by machine ID and then by reason. A machine's own map is
+	// used only by its one goroutine, without the lock.
+	rejectionMemories map[string]map[rejectionReason]rejectionMemory
 	// incompatibleMemories is what is remembered of each machine's
 	// incompatible answers, by machine ID. What an entry points to is used
 	// only by the machine's one goroutine, without the lock.
@@ -152,6 +156,7 @@ func NewDialer(config Config) (*Dialer, error) {
 		wakeSignal:           make(chan struct{}, 1),
 		pendingWakes:         map[string]struct{}{},
 		connections:          map[string]machines.ConnectionStatus{},
+		rejectionMemories:    map[string]map[rejectionReason]rejectionMemory{},
 		incompatibleMemories: map[string]*incompatibleMemory{},
 		updateMailboxes:      map[string]*updateMailbox{},
 	}, nil
@@ -306,7 +311,9 @@ func (dialer *Dialer) dialMachine(ctx context.Context, machineID string, wake <-
 	// Whatever this goroutine saw is forgotten when it stops dialing.
 	defer dialer.setConnection(machineID, machines.ConnectionNone)
 	backoff := initialBackoff
-	memory := machineMemory{metrics: newMetricMemory(), incompatible: dialer.incompatibleMemoryOf(machineID)}
+	memory := machineMemory{
+		metrics: newMetricMemory(), rejections: dialer.rejectionMemoriesOf(machineID), incompatible: dialer.incompatibleMemoryOf(machineID),
+	}
 	mailbox := dialer.updateMailboxOf(machineID)
 	for ctx.Err() == nil {
 		dialer.prepareUpdate(ctx, machineID, &memory.update, logger)

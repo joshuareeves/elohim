@@ -43,7 +43,7 @@ const (
 
 // incompatibleAnswer is what an incompatible agent answered, and what its
 // audit entry holds of it. It identifies the answer for deduplication, as
-// auditedRejection does a rejected certificate.
+// the fingerprint does a rejected certificate.
 type incompatibleAnswer struct {
 	reason incompatibleReason
 	// protocolMajor is 0 also when the agent doesn't serve the handshake.

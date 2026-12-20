@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"net/url"
 	"strings"
@@ -123,7 +124,8 @@ func TestHubRejectsACertificateThatIsNotTheMachinesCurrentOne(test *testing.T) {
 // AC-14 (settled: deduplication): a rejection is audited once when the
 // machine's agent is first refused, again when the certificate or the
 // reason changes, and again after the machine's own agent was accepted in
-// between. Redials with the same certificate add nothing.
+// between, each a day after the one before for the same reason. Redials with
+// the same certificate add nothing.
 func TestRejectionsAreAuditedOncePerCertificateAndReason(test *testing.T) {
 	hub := startTestHub(test)
 	enrolled := hub.enrollRealAgent(test)
@@ -146,12 +148,14 @@ func TestRejectionsAreAuditedOncePerCertificateAndReason(test *testing.T) {
 	first := selfSigned(test, newKey(test))
 	stop := serveRejected(first, 1)
 	stop()
+	hub.clock.advance(rejectionAuditInterval)
 	// Another certificate, refused for the same reason.
 	stop = serveRejected(selfSigned(test, newKey(test)), 2)
 	stop()
 	// Another reason.
 	stop = serveRejected(hub.issueFromCA(test, enrolled.machineID, newKey(test), nil), 3)
 	stop()
+	hub.clock.advance(rejectionAuditInterval)
 	// Not reaching the agent in between isn't leaving the rejected state.
 	hub.eventually(test, "the hub fails to reach the stopped agent", func() bool {
 		return hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionNone
@@ -168,6 +172,279 @@ func TestRejectionsAreAuditedOncePerCertificateAndReason(test *testing.T) {
 	})
 	accepted.stop()
 	serveRejected(first, 5)
+}
+
+const unauditedRejectionMessage = "the agent's certificate was rejected, too soon after the last audit entry to be audited"
+
+// rejectionsOf returns the audit entries of the machine's rejected
+// certificates, oldest first.
+func (hub *testHub) rejectionsOf(test *testing.T, machineID string) []audit.Record {
+	test.Helper()
+	var rejections []audit.Record
+	for _, record := range hub.auditRecords(test, "machine.certificate_rejected") {
+		if record.TargetID == machineID {
+			rejections = append(rejections, record)
+		}
+	}
+	return rejections
+}
+
+// wantRejections waits until the machine's fake agent has presented its
+// certificate at several redials, so that the first of them has been dealt
+// with, and fails the test unless the machine then shows certificate rejected
+// and want rejections have been audited for it.
+func (hub *testHub) wantRejections(test *testing.T, machine reachableMachine, when string, want int) {
+	test.Helper()
+	handshakesBefore := machine.fake.handshakeCount()
+	hub.eventually(test, fmt.Sprintf("the certificate was rejected at several redials: %s", when), func() bool {
+		return machine.fake.handshakeCount() >= handshakesBefore+4 &&
+			hub.dialer.Connections()[machine.id] == machines.ConnectionCertificateRejected
+	})
+	if rejections := hub.rejectionsOf(test, machine.id); len(rejections) != want {
+		test.Fatalf("%s: %d rejections audited, want %d", when, len(rejections), want)
+	}
+}
+
+// changingCertificateListener has the fake agent present another certificate
+// at every connection: each of certificates in turn, and then the first again.
+type changingCertificateListener struct {
+	net.Listener
+	fake         *fakeAgent
+	certificates []*tls.Certificate
+	// acceptedConnections counts them; only Accept uses it.
+	acceptedConnections int
+}
+
+func (listener *changingCertificateListener) Accept() (net.Conn, error) {
+	connection, acceptError := listener.Listener.Accept()
+	if acceptError != nil {
+		return nil, acceptError
+	}
+	listener.fake.present(listener.certificates[listener.acceptedConnections%len(listener.certificates)])
+	listener.acceptedConnections++
+	return connection, nil
+}
+
+// AC-14 (settled: at most one entry per machine and reason in 24 hours): an
+// agent that presents another certificate at every redial, refused for the same
+// reason, gets one audit entry, and the next one when the 24 hours have passed.
+func TestNewCertificateAtEveryRedialIsAuditedAtMostOnceADay(test *testing.T) {
+	if rejectionAuditInterval != 24*time.Hour {
+		test.Errorf("the interval between audit entries is %v, want 24 hours", rejectionAuditInterval)
+	}
+	hub := startTestHub(test)
+	machine := hub.leaveEnrolled(test)
+	const certificateCount = 8
+	certificates := make([]*tls.Certificate, 0, certificateCount)
+	for range certificateCount {
+		certificates = append(certificates, selfSigned(test, newKey(test)))
+	}
+	serveFakeAgent(test, machine.fake, &changingCertificateListener{Listener: machine.listener, fake: machine.fake, certificates: certificates})
+
+	hub.wantRejections(test, machine, "on the first day", 1)
+	hub.clock.advance(rejectionAuditInterval - time.Second)
+	hub.wantRejections(test, machine, "a second before the day is over", 1)
+	hub.clock.advance(time.Second)
+	hub.wantRejections(test, machine, "when the day is over", 2)
+	hub.wantRejections(test, machine, "on the second day", 2)
+}
+
+// AC-14 (settled: at most one entry per machine and reason in 24 hours): a
+// rejection that was audited isn't audited again however long it stays. One that
+// came too early for an entry is logged once, and audited when the 24 hours have
+// passed if it is still the answer then; one that isn't any more never is.
+func TestRejectionThatCameTooEarlyIsAuditedAfterTheDay(test *testing.T) {
+	hub := startTestHub(test)
+	machine := hub.leaveEnrolled(test)
+	first, second := selfSigned(test, newKey(test)), selfSigned(test, newKey(test))
+	machine.fake.present(first)
+	serveFakeAgent(test, machine.fake, machine.listener)
+	hub.wantRejections(test, machine, "at first", 1)
+
+	machine.fake.present(second)
+	hub.wantRejections(test, machine, "with another certificate on the same day", 1)
+	if loggedTimes := hub.loggedTimes(machine.id, unauditedRejectionMessage); loggedTimes != 1 {
+		test.Errorf("the rejection that came too early was logged %d times, want once", loggedTimes)
+	}
+	hub.clock.advance(rejectionAuditInterval - time.Second)
+	hub.wantRejections(test, machine, "a second before the day is over", 1)
+	hub.clock.advance(time.Second)
+	hub.wantRejections(test, machine, "when the day is over", 2)
+	if details := hub.rejectionsOf(test, machine.id)[1].Details; details["fingerprint"] != fingerprint(second.Certificate[0]) {
+		test.Errorf("the second entry has details %v, want the certificate still presented then", details)
+	}
+
+	machine.fake.present(first)
+	hub.wantRejections(test, machine, "with a certificate that doesn't stay", 2)
+	machine.fake.present(second)
+	hub.wantRejections(test, machine, "with the audited certificate again", 2)
+	hub.clock.advance(rejectionAuditInterval)
+	hub.wantRejections(test, machine, "with the audited certificate still, after the day", 2)
+}
+
+// AC-14 (settled: at most one entry per machine and reason in 24 hours): a
+// verified handshake doesn't lift the limit. A certificate that is rejected
+// after the machine's own agent was accepted shows at once, and is audited when
+// the 24 hours have passed.
+func TestVerifiedHandshakeDoesNotLiftTheLimitOnRejections(test *testing.T) {
+	hub := startTestHub(test)
+	machine := hub.leaveEnrolled(test)
+	accepted, rejected := machine.fake.presented, selfSigned(test, newKey(test))
+	listener := &droppingListener{Listener: machine.listener}
+	machine.fake.present(rejected)
+	serveFakeAgent(test, machine.fake, listener)
+	hub.wantRejections(test, machine, "at first", 1)
+
+	machine.fake.present(accepted)
+	hub.eventually(test, "the machine is up", func() bool { return hub.state(test, machine.id) == machines.StateUp })
+	machine.fake.present(rejected)
+	listener.dropConnections()
+	hub.wantRejections(test, machine, "after a verified handshake", 1)
+	if state := hub.state(test, machine.id); state != machines.StateCertificateRejected {
+		test.Errorf("state = %s, want certificateRejected at once", state)
+	}
+	hub.clock.advance(rejectionAuditInterval - time.Second)
+	hub.wantRejections(test, machine, "a second before the day is over", 1)
+	hub.clock.advance(time.Second)
+	hub.wantRejections(test, machine, "when the day is over", 2)
+}
+
+// AC-14 (settled: at most one entry per machine and reason in 24 hours): the
+// limit is the machine's, not one spell of dialing's. It still holds when the hub
+// stopped dialing, because the machine's token expired, and dials again for a
+// new one.
+func TestNewTokenDoesNotLiftTheLimitOnRejections(test *testing.T) {
+	hub := startTestHub(test)
+	machine := connectionsOfEveryKind["enrollment pending"](test, hub)
+	machine.fake.present(hub.issueFromCA(test, machine.id, newKey(test), nil))
+	serveFakeAgent(test, machine.fake, machine.listener)
+	hub.wantRejections(test, machine, "with the first token", 1)
+
+	hub.clock.advance(time.Hour)
+	hub.eventually(test, "the hub stops dialing", func() bool {
+		return hub.loggedFor(machine.id, "not dialing: the machine has no certificate and no usable token, or isn't registered")
+	})
+	machine.fake.present(hub.issueFromCA(test, machine.id, newKey(test), nil))
+	hub.issueToken(test, machine.id)
+	hub.wantRejections(test, machine, "with a new token", 1)
+	if !hub.loggedFor(machine.id, unauditedRejectionMessage) {
+		test.Error("the rejection after the new token wasn't logged as too early to be audited")
+	}
+}
+
+// AC-14 (settled: at most one entry per machine and reason in 24 hours): each
+// machine has its own limit, also for the same certificate.
+func TestEachMachineHasItsOwnLimitOnRejections(test *testing.T) {
+	hub := startTestHub(test)
+	first, second := hub.leaveEnrolled(test), hub.leaveEnrolled(test)
+	rejected := selfSigned(test, newKey(test))
+	first.fake.present(rejected)
+	serveFakeAgent(test, first.fake, first.listener)
+	hub.wantRejections(test, first, "the first machine", 1)
+
+	second.fake.present(rejected)
+	serveFakeAgent(test, second.fake, second.listener)
+	hub.wantRejections(test, second, "the second machine", 1)
+	second.fake.present(selfSigned(test, newKey(test)))
+	hub.wantRejections(test, second, "the second machine, with another certificate", 1)
+	hub.wantRejections(test, first, "the first machine still", 1)
+}
+
+// AC-14 (settled: at most one entry per machine and reason in 24 hours): a
+// throwaway certificate doesn't use up the entry of one issued to another
+// machine. A rejection for another reason is audited at once, and lifts the
+// limit of neither reason; what came too early is logged once for each, also
+// when the two reasons alternate.
+func TestEachReasonHasItsOwnLimitOnRejections(test *testing.T) {
+	hub := startTestHub(test)
+	machine := hub.leaveEnrolled(test)
+	issuedToAnother := hub.issueFromCA(test, "another", newKey(test), nil)
+	machine.fake.present(selfSigned(test, newKey(test)))
+	serveFakeAgent(test, machine.fake, machine.listener)
+	hub.wantRejections(test, machine, "a throwaway certificate", 1)
+
+	machine.fake.present(issuedToAnother)
+	hub.wantRejections(test, machine, "another machine's certificate on the same day", 2)
+	if details := hub.rejectionsOf(test, machine.id)[1].Details; details["reason"] != string(rejectionWrongMachine) ||
+		details["fingerprint"] != fingerprint(issuedToAnother.Certificate[0]) {
+		test.Errorf("the second entry has details %v, want the other machine's certificate", details)
+	}
+
+	certificatesTooEarly := []*tls.Certificate{selfSigned(test, newKey(test)), hub.issueFromCA(test, "another", newKey(test), nil)}
+	for range 2 {
+		for _, certificate := range certificatesTooEarly {
+			machine.fake.present(certificate)
+			hub.wantRejections(test, machine, "another certificate for a reason already audited that day", 2)
+		}
+	}
+	if loggedTimes := hub.loggedTimes(machine.id, unauditedRejectionMessage); loggedTimes != len(certificatesTooEarly) {
+		test.Errorf("%d rejections logged as too early, want each of %d once", loggedTimes, len(certificatesTooEarly))
+	}
+}
+
+// AC-14 (settled: at most one entry per machine and reason in 24 hours): an
+// agent that is refused for one reason and another in turn gets one entry for
+// each. The same two certificates aren't audited again after the day; when
+// every certificate is another, each reason gets its next entry then.
+func TestAlternatingReasonsAreAuditedOnceEachADay(test *testing.T) {
+	cases := map[string]struct {
+		certificatesPerReason int
+		wantAfterTheDay       int
+	}{
+		"the same two certificates":          {certificatesPerReason: 1, wantAfterTheDay: 2},
+		"both certificates change each time": {certificatesPerReason: 8, wantAfterTheDay: 4},
+	}
+	for name, alternating := range cases {
+		test.Run(name, func(test *testing.T) {
+			hub := startTestHub(test)
+			machine := hub.leaveEnrolled(test)
+			certificates := make([]*tls.Certificate, 0, 2*alternating.certificatesPerReason)
+			for range alternating.certificatesPerReason {
+				certificates = append(certificates, selfSigned(test, newKey(test)), hub.issueFromCA(test, "another", newKey(test), nil))
+			}
+			serveFakeAgent(test, machine.fake, &changingCertificateListener{Listener: machine.listener, fake: machine.fake, certificates: certificates})
+			wantEntries := func(when string, want int) {
+				test.Helper()
+				hub.eventually(test, fmt.Sprintf("the rejections are audited: %s", when), func() bool {
+					return len(hub.rejectionsOf(test, machine.id)) >= want
+				})
+				hub.wantRejections(test, machine, when, want)
+				entriesByReason := map[any]int{}
+				for _, rejection := range hub.rejectionsOf(test, machine.id) {
+					entriesByReason[rejection.Details["reason"]]++
+				}
+				for _, reason := range []rejectionReason{rejectionNotFromAgentCA, rejectionWrongMachine} {
+					if entriesByReason[string(reason)] != want/2 {
+						test.Errorf("%s: %d entries for %s, want %d", when, entriesByReason[string(reason)], reason, want/2)
+					}
+				}
+			}
+			wantEntries("on the first day", 2)
+			hub.clock.advance(rejectionAuditInterval - time.Second)
+			wantEntries("a second before the day is over", 2)
+			hub.clock.advance(time.Second)
+			wantEntries("when the day is over", alternating.wantAfterTheDay)
+		})
+	}
+}
+
+// AC-14: an entry that couldn't be written is written at a later attempt: the
+// rejection counts as audited, and the 24 hours begin, only once it is. The
+// machine shows certificate rejected all the same.
+func TestRejectionIsAuditedOnceTheAuditLogWorks(test *testing.T) {
+	hub := startTestHub(test)
+	machine := hub.leaveEnrolled(test)
+	hub.executeOnAudit(test, `
+		CREATE TRIGGER refuse_rejection BEFORE INSERT ON audit_entries WHEN NEW.action = 'machine.certificate_rejected'
+		BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`)
+	machine.fake.present(selfSigned(test, newKey(test)))
+	serveFakeAgent(test, machine.fake, machine.listener)
+	hub.eventually(test, "auditing failed, and the machine shows certificate rejected all the same", func() bool {
+		return hub.loggedTimes(machine.id, "auditing a rejected certificate failed") >= 2 &&
+			hub.state(test, machine.id) == machines.StateCertificateRejected
+	})
+	hub.executeOnAudit(test, "DROP TRIGGER refuse_rejection")
+	hub.wantRejections(test, machine, "once the audit log works", 1)
 }
 
 // AC-12, AC-14 (settled: a certificate from the agent CA on a machine
