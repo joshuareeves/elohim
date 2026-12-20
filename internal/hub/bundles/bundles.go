@@ -37,7 +37,11 @@ var (
 	// characters those settings need and no others. Whether the value is a
 	// sensible one is the settings' own rule.
 	agentImageRepositoryPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$`)
-	releaseFilesURLPattern      = regexp.MustCompile(`^https://[A-Za-z0-9._~:/\[\]-]+$`)
+	releaseFilesURLPattern      = regexp.MustCompile(`^https://[A-Za-z0-9._~:\[\]-]+(?P<path>/[A-Za-z0-9._~:/\[\]-]*)?$`)
+	// allowedServerPattern is the form of a server that the scripts follow a
+	// redirect to: a host or an IPv6 address in brackets, with an optional
+	// port.
+	allowedServerPattern = regexp.MustCompile(`^(?:[a-z0-9._-]+|\[[0-9a-f:.]+\])(?::[0-9]+)?$`)
 )
 
 // Request is what a bundle is made from. It has no place for the machine's

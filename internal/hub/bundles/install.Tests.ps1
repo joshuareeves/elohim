@@ -82,22 +82,46 @@ BeforeAll {
       return $returnedSize
     }
   }
+  # Also its own answer, and that answer's headers.
   class FakeRequest {
     static [object] $Last
+    static [System.Collections.Generic.List[object]] $All
+    # By URL: the Location headers that it's redirected with, and the status
+    # code, which is 302 unless the URL has one here.
+    static [hashtable] $Redirects
+    static [hashtable] $StatusCodes
     static [long] $ContentSize
     static [string] $Failure
+    # How long each answer takes.
+    static [timespan] $AnswerTime
     [string] $Url
     [int] $Timeout
     [int] $ReadWriteTimeout
+    [bool] $AllowAutoRedirect = $true
+    [System.Net.HttpStatusCode] $StatusCode = 'OK'
+    [object] $Headers = $this
     [bool] $IsAborted
+    [bool] $IsClosed
     static [object] Create([string]$address) {
       [FakeRequest]::Last = [FakeRequest]@{ Url = $address }
+      [FakeRequest]::All.Add([FakeRequest]::Last)
       return [FakeRequest]::Last
     }
     [object] GetResponse() {
       if ([FakeRequest]::Failure) { throw [FakeRequest]::Failure }
+      [FakeDirectory]::Machine.Now += [FakeRequest]::AnswerTime
+      if ($this.AllowAutoRedirect) { throw 'this would follow any redirect' }
+      if ([FakeRequest]::Redirects.ContainsKey($this.Url)) {
+        $this.StatusCode = if ([FakeRequest]::StatusCodes.ContainsKey($this.Url)) { [FakeRequest]::StatusCodes[$this.Url] } else { 302 }
+      }
       return $this
     }
+    # Null if there is none, as .NET's.
+    [string[]] GetValues([string]$name) {
+      if ($name -ne 'Location') { throw "no stand-in for the header $name" }
+      return [FakeRequest]::Redirects[$this.Url]
+    }
+    [void] Close() { $this.IsClosed = $true }
     [object] GetResponseStream() { return [FakeContent]::new([FakeRequest]::ContentSize) }
     [void] Abort() { $this.IsAborted = $true }
   }
@@ -227,8 +251,8 @@ BeforeAll {
 
   # Nothing below runs unless everything the installer uses is either one of
   # these or has a stand-in above.
-  $harmlessCommands = 'Out-Null', 'New-Object', 'Write-Information', 'Write-Warning', 'Enter-Step', 'Save-Download', 'Assert-LockedFolder'
-  $harmlessTypes = 'string', 'int', 'Version', 'System.IO.File', 'System.Net.ServicePointManager',
+  $harmlessCommands = 'Out-Null', 'New-Object', 'Write-Information', 'Write-Warning', 'Enter-Step', 'Get-AllowedServer', 'Save-Download', 'Save-Content', 'Assert-LockedFolder'
+  $harmlessTypes = 'string', 'int', 'Version', 'System.DateTime', 'System.StringComparison', 'System.IO.File', 'System.IO.Stream', 'System.Net.ServicePointManager',
     'System.Net.SecurityProtocolType', 'System.Security.Principal.SecurityIdentifier', 'System.Security.Principal.WindowsBuiltInRole'
   Assert-StandIn -Script $installer -HarmlessCommands $harmlessCommands -HarmlessTypes $harmlessTypes -StandInTypes $fakeTypes `
     -CalledVariables '$binary', '$serviceController'
@@ -291,8 +315,12 @@ Describe 'the Windows installer' {
     [FakeIdentity]::IsAdministrator = $true
     [FakeEnvironment]::ProgramFiles = 'C:\Program Files'
     [FakeRequest]::Last = $null
+    [FakeRequest]::All = [System.Collections.Generic.List[object]]::new()
+    [FakeRequest]::Redirects = @{}
+    [FakeRequest]::StatusCodes = @{}
     [FakeRequest]::ContentSize = 100000
     [FakeRequest]::Failure = ''
+    [FakeRequest]::AnswerTime = [timespan]::Zero
     # A supported machine that never had an agent, and how it answers.
     $machine = @{
       Calls = [System.Collections.Generic.List[string]]::new()
@@ -604,6 +632,113 @@ Describe 'the Windows installer' {
       [System.Net.ServicePointManager]::SecurityProtocol = $AllowedProtocols
       [void](Invoke-Installer)
       [System.Net.ServicePointManager]::SecurityProtocol | Should -Be $ExpectedProtocols
+    }
+  }
+
+  # The expected bundle allows example.com and release-assets.githubusercontent.com.
+  Context 'AC-14 of m1/agent-update: a redirect' {
+    It 'is followed <Name>' -ForEach @(
+      @{ Name = 'to a listed server'; Locations = @('https://release-assets.githubusercontent.com/file?sig=secret') }
+      @{ Name = 'to a path on the same server'; Locations = @('/assets/file'); FollowedUrls = @('https://example.com/assets/file') }
+      @{ Name = 'to a path on the server that sent it'; Locations = 'https://release-assets.githubusercontent.com/first', '/second'
+        FollowedUrls = 'https://release-assets.githubusercontent.com/first', 'https://release-assets.githubusercontent.com/second'
+      }
+      @{ Name = 'ten times'; Locations = 1..10 | ForEach-Object { "https://example.com/$_" } }
+    ) {
+      if (-not $_.ContainsKey('FollowedUrls')) { $FollowedUrls = $Locations }
+      $url = $agentUrl
+      foreach ($index in 0..($Locations.Count - 1)) {
+        [FakeRequest]::Redirects[$url] = @($Locations[$index])
+        $url = $FollowedUrls[$index]
+      }
+
+      (Invoke-Installer)[-2] | Should -BeLike 'elohim: done.*'
+
+      [FakeRequest]::All.Url | Should -Be (@($agentUrl) + $FollowedUrls)
+      $machine.HashedSize | Should -Be 100000
+      # .NET allows two open ones to a server.
+      [FakeRequest]::All | Where-Object { -not $_.IsAborted -or -not $_.IsClosed } | Should -BeNullOrEmpty
+    }
+
+    It 'is followed with the status code <_>' -ForEach 301, 302, 303, 307, 308 {
+      [FakeRequest]::Redirects[$agentUrl] = @('https://example.com/file')
+      [FakeRequest]::StatusCodes[$agentUrl] = $_
+      (Invoke-Installer)[-2] | Should -BeLike 'elohim: done.*'
+      [FakeRequest]::Last.Url | Should -Be 'https://example.com/file'
+    }
+
+    It 'is refused <Name>, before anything is sent there' -ForEach @(
+      @{ Name = 'to another host'; Location = 'https://nas.example.com/file?sig=secret'; Server = 'nas.example.com' }
+      @{ Name = 'to another port'; Location = 'https://example.com:8443/secret'; Server = 'example.com:8443' }
+      @{ Name = 'to a name that begins like an allowed one'; Location = 'https://example.com.evil.example/secret'; Server = 'example.com.evil.example' }
+      @{ Name = 'to a name that ends like an allowed one'; Location = 'https://evil-example.com/secret'; Server = 'evil-example.com' }
+      @{ Name = 'to an allowed name in other case'; Location = 'https://Example.com/secret'; Server = 'Example.com' }
+      @{ Name = 'to an allowed server with port 443'; Location = 'https://example.com:443/secret'; Server = 'example.com:443' }
+      @{ Name = 'to an allowed name in the path'; Location = 'https://nas.example.com/https://example.com/secret'; Server = 'nas.example.com' }
+      @{ Name = 'to HTTP'; Location = 'http://example.com/secret'; Server = 'example.com' }
+      @{ Name = 'to a server without a scheme'; Location = '//nas.example.com/secret'; Server = 'nas.example.com' }
+      @{ Name = 'to an IPv6 address'; Location = 'https://[2001:db8::1]:8443/secret'; Server = '[2001:db8::1]:8443' }
+      @{ Name = 'with a user name'; Location = 'https://example.com@nas.example.com/secret' }
+      @{ Name = 'with a user name for an allowed server'; Location = 'https://secret@example.com/file' }
+      @{ Name = 'to a file'; Location = 'file:///C:/secret' }
+      @{ Name = 'to a file on another machine'; Location = 'file://nas.example.com/secret' }
+      @{ Name = 'to a path without a slash'; Location = 'secret/file' }
+      @{ Name = 'with a control character in the path'; Location = "https://example.com/$([char]27)[31msecret"; Server = 'example.com' }
+      @{ Name = 'with a control character in the name'; Location = "https://nas$([char]27)[31m.example.com/secret" }
+      @{ Name = 'with a newline at the end'; Location = "https://example.com/secret`n"; Server = 'example.com' }
+      @{ Name = 'with a space'; Location = 'https://example.com/secret file'; Server = 'example.com' }
+      # An ASCII k to a comparison that ignores case.
+      @{ Name = 'with a Kelvin sign'; Location = "https://example.com/$([char]0x212a)secret"; Server = 'example.com' }
+      @{ Name = 'with an invisible character in the name'; Location = "https://exam$([char]0x200d)ple.com/secret" }
+    ) {
+      [FakeRequest]::Redirects[$agentUrl] = @($Location)
+      if (-not $_.ContainsKey('Server')) { $Server = 'a URL without a proper server name' }
+
+      $output = Invoke-Installer
+
+      $output[2] | Should -BeExactly "WARNING: elohim: FAILED while downloading $agentUrl. Refused a redirect to $Server. Only HTTPS to the servers that Elohim allows is followed. If it is the right one, add it to the hub's setting releaseRedirectServers and get a new bundle."
+      $output[3] | Should -Be 'WARNING: elohim: nothing on this machine was changed.'
+      $output -join "`n" | Should -Not -BeLike '*secret*'
+      [FakeRequest]::All.Url | Should -Be @($agentUrl)
+      [System.IO.File]::Exists($machine.DownloadedFile) | Should -BeFalse
+    }
+
+    It 'is refused when the second one leaves the list' {
+      [FakeRequest]::Redirects[$agentUrl] = @('https://release-assets.githubusercontent.com/file')
+      [FakeRequest]::Redirects['https://release-assets.githubusercontent.com/file'] = @('https://nas.example.com/file')
+      (Invoke-Installer)[2] | Should -BeLike '* Refused a redirect to nas.example.com. *'
+      [FakeRequest]::All.Url | Should -Be $agentUrl, 'https://release-assets.githubusercontent.com/file'
+    }
+
+    It 'is refused to any other server when the list is empty' {
+      [FakeRequest]::Redirects[$agentUrl] = @('https://release-assets.githubusercontent.com/file')
+      $installerWithoutList = $installer.Replace("'example.com release-assets.githubusercontent.com'", "'example.com'")
+      $installerWithoutList | Should -Not -Be $installer
+      (Invoke-Script -Script $installerWithoutList)[2] | Should -BeLike '* Refused a redirect to release-assets.githubusercontent.com. *'
+      [FakeRequest]::All | Should -HaveCount 1
+    }
+
+    It 'is an ordinary failure <Name>' -ForEach @(
+      @{ Name = 'without a Location'; Locations = $null }
+      @{ Name = 'with an empty Location'; Locations = @('') }
+      @{ Name = 'with two Locations'; Locations = 'https://example.com/file', 'https://nas.example.com/file' }
+    ) {
+      [FakeRequest]::Redirects[$agentUrl] = $Locations
+      (Invoke-Installer)[2] | Should -Be "WARNING: elohim: FAILED while downloading $agentUrl. The server redirected the download, but not to exactly one URL."
+      [FakeRequest]::All | Should -HaveCount 1
+    }
+
+    It 'is an ordinary failure the eleventh time' {
+      [FakeRequest]::Redirects[$agentUrl] = @('https://example.com/1')
+      foreach ($number in 1..11) { [FakeRequest]::Redirects["https://example.com/$number"] = @("https://example.com/$($number + 1)") }
+      (Invoke-Installer)[2] | Should -Be "WARNING: elohim: FAILED while downloading $agentUrl. The server redirected the download more than 10 times."
+      [FakeRequest]::Last.Url | Should -Be 'https://example.com/10'
+    }
+
+    It 'shares the one time limit with the download' {
+      [FakeRequest]::AnswerTime = [timespan]::FromMinutes(6)
+      [FakeRequest]::Redirects[$agentUrl] = @('https://example.com/file')
+      (Invoke-Installer)[2] | Should -BeLike '* It took longer than 10 minutes.'
     }
   }
 

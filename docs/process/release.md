@@ -132,7 +132,7 @@ A hub has two settings for where releases live, and one for where their files ma
 | Agent image repository (no tag, no digest) | `ghcr.io/<owner>/elohim-agent` |
 | Redirect servers, `releaseRedirectServers` (at most 10, each a host with an optional port) | `release-assets.githubusercontent.com`, the default |
 
-The hub and native agents follow a redirect of a release file only to the server of the release files URL or to a redirect server. If GitHub moves its files to another server, fetches fail with the reason `redirectRefused` until that one is on the list.
+The hub, native agents and the install commands for Linux and Windows follow a redirect of a release file only to the server of the release files URL or to a redirect server. If GitHub moves its files to another server, fetches fail with the reason `redirectRefused` until that one is on the list. An install command has the list as it was when it was made.
 
 `gh release create` in step 5 produces exactly this layout. Any HTTPS server and OCI registry that serve the same paths work, such as a lab's own.
 

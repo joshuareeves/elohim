@@ -28,7 +28,9 @@ func windowsRequest(test *testing.T) Request {
 	test.Helper()
 	request := dockerRequest(test)
 	request.Platform = machines.PlatformWindows
-	request.Settings = settings.Values{ReleaseFilesURL: "https://example.com/releases", HubAddress: "192.0.2.10"}
+	request.Settings = settings.Values{
+		ReleaseFilesURL: "https://example.com/releases", ReleaseRedirectServers: []string{"release-assets.githubusercontent.com"}, HubAddress: "192.0.2.10",
+	}
 	return request
 }
 

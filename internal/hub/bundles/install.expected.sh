@@ -7,6 +7,8 @@ elohimInstall() {
   hubPin='sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
   token='1111111111111111111111111111111111111111111111111111111111111111'
   agentPort='7475'
+  # The servers that the download may be redirected to.
+  allowedServers='example.com release-assets.githubusercontent.com'
   amd64Url='https://example.com/releases/v0.3.0/elohim-agent-linux-amd64'
   amd64Sha256='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
   arm64Url='https://example.com/releases/v0.3.0/elohim-agent-linux-arm64'
@@ -51,19 +53,8 @@ elohimInstall() {
   begin "downloading $url"
   # Beside the binary, so that moving it into place later is one rename.
   newBinary=$(mktemp "$binary.new.XXXXXX")
-  (
-    # At most 200 MiB, whatever the server sends.
-    ulimit -f 409600
-    # Both stop after 30 seconds without a connection or without data; curl
-    # also when there is next to none, which wget can't tell.
-    if [ "$downloader" = 'curl' ]; then
-      # --proto holds for redirects too.
-      curl --fail --silent --show-error --globoff --location --proto '=https' \
-        --connect-timeout 30 --speed-limit 1000 --speed-time 30 --output "$newBinary" "$url"
-    else
-      wget --no-verbose --timeout=30 --tries=1 --output-document="$newBinary" "$url"
-    fi
-  )
+  # In a shell of its own, which is all that its limits are for.
+  (saveDownload)
 
   begin 'checking the downloaded file'
   downloadedSha256=$(sha256sum "$newBinary")
@@ -129,6 +120,97 @@ Unit
   done
   printf '%s\n' 'elohim: done. The agent is running. Elohim connects to it within about a minute and enrolls it.' \
     "elohim: if this machine has a firewall, it must let Elohim in on TCP port $agentPort."
+}
+
+# saveDownload fetches $url into $newBinary.
+saveDownload() {
+  # At most 200 MiB, whatever the server sends.
+  ulimit -f 409600
+  # An IPv6 address in allowedServers is not a pattern for file names.
+  set -f
+  redirectCount=0
+  location=$url
+  while [ -n "$location" ]; do
+    [ "$redirectCount" -le 10 ] || fail 'The server redirected the download more than 10 times.'
+    checkLocation
+    requestFile
+    redirectCount=$((redirectCount + 1))
+  done
+}
+
+# checkLocation makes $location the $url to ask next, if that's allowed. No
+# tool can limit redirects to a list of servers, so they're followed here.
+checkLocation() {
+  case $location in
+    //*) url=$location ;;
+    # A path on the server that sent it.
+    /*) url="https://$sendingServer$location" ;;
+    *) url=$location ;;
+  esac
+  # Printable ASCII without the backslash, with which wget writes the rest.
+  if consistsOf '\041-\133\135-\176' "$url"; then
+    for server in $allowedServers; do
+      case $url in
+        "https://$server/"*)
+          # For the next redirect, which may be only a path.
+          sendingServer=$server
+          return 0
+          ;;
+      esac
+    done
+  fi
+  # Only the server is named: the rest can hold a credential.
+  refusedServer=''
+  case $url in
+    http://* | https://* | //*)
+      refusedServer=${url#*//}
+      refusedServer=${refusedServer%%/*}
+      ;;
+  esac
+  consistsOf 'A-Za-z0-9._:[]-' "$refusedServer" || refusedServer=''
+  fail "Refused a redirect to ${refusedServer:-a URL without a proper server name}. Only HTTPS to the servers that Elohim allows is followed. If it is the right one, add it to the hub's setting releaseRedirectServers and get a new bundle."
+}
+
+# consistsOf says whether a text has only the characters of a set for tr,
+# which has to include the underscore.
+consistsOf() {
+  [ "$(printf '%s' "$2" | LC_ALL=C tr -c "$1" '_')" = "$2" ]
+}
+
+# requestFile asks for $url once, into $newBinary. Where a redirect leads is in
+# $location then, and after any other answer that is empty.
+requestFile() {
+  downloaded='yes'
+  # Both stop after 30 seconds without a connection or without data; curl
+  # also when there is next to none, which wget can't tell.
+  if [ "$downloader" = 'curl' ]; then
+    # It has a path in a redirect made into a whole URL already.
+    answer=$(curl --fail --silent --show-error --globoff --no-location --proto '=https' \
+      --connect-timeout 30 --speed-limit 1000 --speed-time 30 \
+      --write-out '%{http_code} %{redirect_url}' --output "$newBinary" "$url")
+    statusCode=${answer%% *}
+    location=${answer#* }
+  else
+    # The answer's headers have two spaces before them, wget's own words don't.
+    answer=$(LC_ALL=C wget --no-verbose --max-redirect=0 --server-response \
+      --timeout=30 --tries=1 --output-document="$newBinary" "$url" 2>&1) || downloaded='no'
+    statusCode=$(printf '%s\n' "$answer" | sed -n 's|^  HTTP/[0-9.]* \([0-9]*\).*|\1|p' | tail -n 1)
+    location=$(printf '%s\n' "$answer" | sed -n 's/^  [Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]: *//p')
+    [ "$(printf '%s\n' "$answer" | grep -c -i '^  location:')" -eq 1 ] || location=''
+  fi
+  case $statusCode in
+    301 | 302 | 303 | 307 | 308)
+      [ -n "$location" ] || fail 'The server redirected the download, but not to exactly one URL.'
+      ;;
+    *)
+      location=''
+      # Without the line that has the URL, which can hold a credential.
+      [ "$downloaded" = 'yes' ] || printf '%s\n' "$answer" | sed -e '/^  /d' -e '/^https:/d' >&2
+      [ -n "$statusCode" ] ||
+        fail 'There was no answer that can be read here. If wget gives no reason above, it is not GNU wget: install curl and paste this again.'
+      [ "$downloaded" = 'yes' ] || exit 1
+      ;;
+  esac
 }
 
 # begin names the step that starts now.

@@ -9,6 +9,8 @@
   $hubAddress = '192.0.2.10'
   $agentUrl = 'https://example.com/releases/v0.3.0/elohim-agent-windows-amd64.exe'
   $agentSha256 = 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
+  # The servers that the download may be redirected to.
+  $allowedServers = 'example.com release-assets.githubusercontent.com'
   # The name of the service, the firewall rule and the source of log entries.
   $agentName = 'elohim-agent'
   # Files that aren't in place yet, which are removed at the end.
@@ -31,33 +33,70 @@
     $install.Hint = $Hint
     Write-Information "elohim: $Name" -InformationAction Continue
   }
+  # Returns the server of a URL that may be asked. Windows can't limit redirects
+  # to a list of servers, so they're followed here.
+  function Get-AllowedServer {
+    param([string]$Url)
+    if ($Url -cnotmatch '[^!-~]') {
+      foreach ($server in $allowedServers.Split(' ')) {
+        if ($Url.StartsWith("https://$server/", [System.StringComparison]::Ordinal)) { return $server }
+      }
+    }
+    # Only the server is named: the rest can hold a credential.
+    $refusedServer = 'a URL without a proper server name'
+    if ($Url -cmatch '^(https?:)?//(?<server>[A-Za-z0-9._:\[\]-]+)(/|$)') { $refusedServer = $Matches['server'] }
+    throw "Refused a redirect to $refusedServer. Only HTTPS to the servers that Elohim allows is followed. If it is the right one, add it to the hub's setting releaseRedirectServers and get a new bundle."
+  }
   # Invoke-WebRequest isn't used because it can't limit how large a download
   # gets, nor how long it takes once it has begun: a hostile server could fill
   # the disk or hang the install.
   function Save-Download {
     param([string]$Url, [string]$Path)
     $deadline = (Get-Date).AddMinutes(10)
-    $request = [System.Net.WebRequest]::Create($Url)
-    # Milliseconds: until the answer begins, and for each read of it.
-    $request.Timeout = 30000
-    $request.ReadWriteTimeout = 30000
     $file = [System.IO.File]::Create($Path)
     try {
-      $content = $request.GetResponse().GetResponseStream()
-      $buffer = New-Object -TypeName byte[] -ArgumentList 65536
-      $totalSize = 0
-      while ($true) {
-        $readSize = $content.Read($buffer, 0, $buffer.Length)
-        if ($readSize -eq 0) { break }
-        $totalSize += $readSize
-        if ($totalSize -gt 200MB) { throw 'It is larger than 200 MiB, far more than the agent is.' }
-        if ((Get-Date) -gt $deadline) { throw 'It took longer than 10 minutes.' }
-        $file.Write($buffer, 0, $readSize)
+      for ($redirectCount = 0; $redirectCount -le 10; $redirectCount++) {
+        $server = Get-AllowedServer -Url $Url
+        $request = [System.Net.WebRequest]::Create($Url)
+        $request.AllowAutoRedirect = $false
+        # Milliseconds: until the answer begins, and for each read of it.
+        $request.Timeout = 30000
+        $request.ReadWriteTimeout = 30000
+        $response = $null
+        try {
+          $response = $request.GetResponse()
+          if ([int]$response.StatusCode -notin 301, 302, 303, 307, 308) {
+            Save-Content -Content $response.GetResponseStream() -File $file -Deadline $deadline
+            return
+          }
+          $locations = @(foreach ($location in $response.Headers.GetValues('Location')) { $location })
+        } finally {
+          # Ends the connection, also with data still to come. One that stays
+          # open counts towards the two that .NET allows to a server.
+          $request.Abort()
+          if ($response) { $response.Close() }
+        }
+        if ($locations.Count -ne 1 -or -not $locations[0]) { throw 'The server redirected the download, but not to exactly one URL.' }
+        $Url = $locations[0]
+        # A path on the server that sent it.
+        if ($Url -cmatch '^/(?!/)') { $Url = "https://$server$Url" }
       }
+      throw 'The server redirected the download more than 10 times.'
     } finally {
       $file.Dispose()
-      # Ends the connection, also with data still to come.
-      $request.Abort()
+    }
+  }
+  function Save-Content {
+    param([System.IO.Stream]$Content, [System.IO.Stream]$File, [System.DateTime]$Deadline)
+    $buffer = New-Object -TypeName byte[] -ArgumentList 65536
+    $totalSize = 0
+    while ($true) {
+      $readSize = $Content.Read($buffer, 0, $buffer.Length)
+      if ($readSize -eq 0) { break }
+      $totalSize += $readSize
+      if ($totalSize -gt 200MB) { throw 'It is larger than 200 MiB, far more than the agent is.' }
+      if ((Get-Date) -gt $Deadline) { throw 'It took longer than 10 minutes.' }
+      $File.Write($buffer, 0, $readSize)
     }
   }
   # Fails unless the folder has the permissions this installer creates one with,

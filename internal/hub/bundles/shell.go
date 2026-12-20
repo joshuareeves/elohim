@@ -7,6 +7,7 @@ import (
 	"text/template"
 
 	"elohim/internal/hub/settings"
+	"elohim/internal/shared/distribution"
 	"elohim/internal/shared/release"
 )
 
@@ -21,8 +22,10 @@ type shellValues struct {
 	HubPin    string
 	Token     string
 	AgentPort int
-	AMD64     download
-	ARM64     download
+	// AllowedServers are those of a downloadSource.
+	AllowedServers string
+	AMD64          download
+	ARM64          download
 }
 
 // download is a file the script fetches from the distribution point.
@@ -36,7 +39,8 @@ type download struct {
 // architecture. Unlike a compose file it holds the release files URL, so it
 // needs that setting to be in its format with a verified release too.
 func shellScript(request Request) (string, error) {
-	if !releaseFilesURLPattern.MatchString(request.Settings.ReleaseFilesURL) {
+	source, found := request.downloadSource()
+	if !found {
 		return "", &UnavailableError{Code: ProblemSettingMissing, MissingSettings: []settings.Name{settings.NameReleaseFilesURL}}
 	}
 	if request.Release == nil {
@@ -50,11 +54,11 @@ func shellScript(request Request) (string, error) {
 		return "", &UnavailableError{Code: ProblemArtifactMissing}
 	}
 
-	amd64Download, amd64DownloadError := request.downloadOf(amd64Binary)
+	amd64Download, amd64DownloadError := request.downloadOf(source, amd64Binary)
 	if amd64DownloadError != nil {
 		return "", amd64DownloadError
 	}
-	arm64Download, arm64DownloadError := request.downloadOf(arm64Binary)
+	arm64Download, arm64DownloadError := request.downloadOf(source, arm64Binary)
 	if arm64DownloadError != nil {
 		return "", arm64DownloadError
 	}
@@ -63,7 +67,8 @@ func shellScript(request Request) (string, error) {
 	}
 	var text strings.Builder
 	executeError := shellTemplate.Execute(&text, shellValues{
-		HubPin: request.HubPin, Token: request.Token, AgentPort: request.AgentPort, AMD64: amd64Download, ARM64: arm64Download,
+		HubPin: request.HubPin, Token: request.Token, AgentPort: request.AgentPort,
+		AllowedServers: source.allowedServers, AMD64: amd64Download, ARM64: arm64Download,
 	})
 	if executeError != nil {
 		return "", fmt.Errorf("writing the shell script: %w", executeError)
@@ -83,10 +88,41 @@ func agentBinary(manifest release.Manifest, operatingSystem, architecture string
 	return release.Artifact{}, false
 }
 
-// downloadOf returns where binary is at the distribution point and its hash.
-// It checks the parts from the release; the release files URL is for the
-// caller to have checked.
-func (request Request) downloadOf(binary release.Artifact) (download, error) {
+// downloadSource is where a script fetches its files, checked and ready to be
+// written into it.
+type downloadSource struct {
+	releaseFilesURL string
+	// allowedServers are the servers that a redirect may lead to, with spaces
+	// between them (spec m1/agent-update, AC 14).
+	allowedServers string
+}
+
+// downloadSource returns the request's source. found is false if the release
+// files URL isn't set, or isn't in its format. The URL gets its server in the
+// form of allowedServers: the scripts compare the two character by character,
+// also after a redirect that names only a path.
+func (request Request) downloadSource() (source downloadSource, found bool) {
+	match := releaseFilesURLPattern.FindStringSubmatch(request.Settings.ReleaseFilesURL)
+	servers := distribution.AllowedServers(request.Settings.ReleaseFilesURL, request.Settings.ReleaseRedirectServers)
+	if match == nil || len(servers) == 0 || !allowedServerPattern.MatchString(servers[0]) {
+		return downloadSource{}, false
+	}
+	allowedServers := make([]string, 0, len(servers))
+	for _, server := range servers {
+		// One that isn't in the format is left out, as by the agents.
+		if allowedServerPattern.MatchString(server) {
+			allowedServers = append(allowedServers, server)
+		}
+	}
+	return downloadSource{
+		releaseFilesURL: fmt.Sprintf("https://%s%s", servers[0], match[releaseFilesURLPattern.SubexpIndex("path")]),
+		allowedServers:  strings.Join(allowedServers, " "),
+	}, true
+}
+
+// downloadOf returns where binary is at source and its hash. It checks the
+// parts from the release.
+func (request Request) downloadOf(source downloadSource, binary release.Artifact) (download, error) {
 	if !releaseVersionPattern.MatchString(request.Release.Version) {
 		return download{}, malformedValue("release version")
 	}
@@ -96,6 +132,6 @@ func (request Request) downloadOf(binary release.Artifact) (download, error) {
 	if !sha256Pattern.MatchString(binary.SHA256) {
 		return download{}, malformedValue("binary hash")
 	}
-	url := fmt.Sprintf("%s/v%s/%s", request.Settings.ReleaseFilesURL, request.Release.Version, binary.FileName)
+	url := fmt.Sprintf("%s/v%s/%s", source.releaseFilesURL, request.Release.Version, binary.FileName)
 	return download{URL: url, SHA256: binary.SHA256}, nil
 }

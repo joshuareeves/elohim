@@ -739,7 +739,7 @@ type Settings struct {
 	// ReleaseFilesUrl Where release files are fetched from: each release's files are under v<version>/ beneath it. An HTTPS URL with no user info, query or fragment, and no trailing slash.
 	ReleaseFilesUrl *string `json:"releaseFilesUrl,omitempty"`
 
-	// ReleaseRedirectServers The servers that the hub and native agents follow a redirect to when they fetch release files, besides the server of releaseFilesUrl: each a host in lower case, with a port unless it's 443. Any other redirect is refused. Docker's image pulls aren't covered.
+	// ReleaseRedirectServers The servers that the hub, native agents and the install bundles for Linux and Windows follow a redirect to when they fetch release files, besides the server of releaseFilesUrl: each a host in lower case, with a port unless it's 443. Any other redirect is refused. A bundle holds the list as it was when it was made. Docker's image pulls aren't covered.
 	ReleaseRedirectServers []string `json:"releaseRedirectServers"`
 }
 

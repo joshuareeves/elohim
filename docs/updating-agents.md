@@ -73,6 +73,8 @@ curl --request PATCH --header 'Content-Type: application/json' \
 
 With `[]` no other server is allowed, and `null` brings the first list back. Redirects to anything but HTTPS are always refused.
 
+The commands that install an agent on Linux and Windows follow the same rule, with the list as it was when Elohim made the command. If one of them refuses a redirect, it names the server: put that one on the list if it's right, and get a new command. Even for a server on the list, they refuse a redirect that writes it with capital letters, with `:443` or with a user name.
+
 ## If the agent doesn't come back
 
 Get a new token for the machine in Elohim and paste the new bundle on the machine, as for the first install. It installs the version that Elohim runs, over whatever is there. For an agent in Docker, save the new bundle over its `compose.yaml` and run [these two commands](#if-an-update-fails); with the old `compose.yaml`, they bring back the version that you installed first. On TrueNAS, edit the custom app instead, put the new bundle in place of its configuration, and save it.

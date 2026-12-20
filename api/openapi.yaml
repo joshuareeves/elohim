@@ -826,11 +826,12 @@ components:
           type: string
         releaseRedirectServers:
           description: >-
-            The servers that the hub and native agents follow a redirect to
-            when they fetch release files, besides the server of
-            releaseFilesUrl: each a host in lower case, with a port unless
-            it's 443. Any other redirect is refused. Docker's image pulls
-            aren't covered.
+            The servers that the hub, native agents and the install bundles
+            for Linux and Windows follow a redirect to when they fetch
+            release files, besides the server of releaseFilesUrl: each a host
+            in lower case, with a port unless it's 443. Any other redirect is
+            refused. A bundle holds the list as it was when it was made.
+            Docker's image pulls aren't covered.
           type: array
           items:
             type: string

@@ -43,8 +43,7 @@ func (refusedError *RedirectRefusedError) Error() string {
 // server of that URL or one of redirectServers. Otherwise whoever controls the
 // distribution point could send the hub or an agent to any server that it
 // reaches. Servers are compared by name and port, not by address: a name that
-// is pointed elsewhere fails at its certificate. An entry of redirectServers
-// that breaks the rules of NormalizeRedirectServer matches nothing.
+// is pointed elsewhere fails at its certificate. AllowedServers has the list.
 //
 // Set the policy as the CheckRedirect of the http.Client that fetches the
 // files, which asks it before it sends a request. The client asks only about
@@ -52,15 +51,8 @@ func (refusedError *RedirectRefusedError) Error() string {
 // that isn't allowed, or no HTTPS, the error is a *RedirectRefusedError.
 func RedirectPolicy(releaseFilesURL string, redirectServers []string) func(request *http.Request, previous []*http.Request) error {
 	allowedServers := make(map[string]struct{}, len(redirectServers)+1)
-	// An error isn't passed on: without a server of its own the policy allows
-	// less, not more. Nor is a URL without a host, which has no server.
-	if address, parseError := url.Parse(releaseFilesURL); parseError == nil && address.Hostname() != "" {
-		allowedServers[serverOf(address)] = struct{}{}
-	}
-	for _, redirectServer := range redirectServers {
-		if server, isValid := NormalizeRedirectServer(redirectServer); isValid {
-			allowedServers[server] = struct{}{}
-		}
+	for _, server := range AllowedServers(releaseFilesURL, redirectServers) {
+		allowedServers[server] = struct{}{}
 	}
 	return func(request *http.Request, previous []*http.Request) error {
 		if len(previous) > maximumRedirects {
@@ -77,6 +69,26 @@ func RedirectPolicy(releaseFilesURL string, redirectServers []string) func(reque
 		}
 		return nil
 	}
+}
+
+// AllowedServers returns the servers that a redirect may lead to, in the form
+// of NormalizeRedirectServer: first that of releaseFilesURL, then those of
+// redirectServers without the entries that break the rules. It's empty if
+// releaseFilesURL has no server, since nothing can be fetched from there. Use
+// it where RedirectPolicy can't be, as in the install scripts, which get the
+// list as text.
+func AllowedServers(releaseFilesURL string, redirectServers []string) []string {
+	address, parseError := url.Parse(releaseFilesURL)
+	if parseError != nil || address.Hostname() == "" {
+		return nil
+	}
+	servers := append(make([]string, 0, len(redirectServers)+1), serverOf(address))
+	for _, redirectServer := range redirectServers {
+		if server, isValid := NormalizeRedirectServer(redirectServer); isValid {
+			servers = append(servers, server)
+		}
+	}
+	return servers
 }
 
 // NormalizeRedirectServer returns the stored form of an entry of the list of

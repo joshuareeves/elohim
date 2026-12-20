@@ -28,7 +28,9 @@ func linuxRequest(test *testing.T) Request {
 	test.Helper()
 	request := dockerRequest(test)
 	request.Platform = machines.PlatformLinux
-	request.Settings = settings.Values{ReleaseFilesURL: "https://example.com/releases"}
+	request.Settings = settings.Values{
+		ReleaseFilesURL: "https://example.com/releases", ReleaseRedirectServers: []string{"release-assets.githubusercontent.com"},
+	}
 	return request
 }
 
@@ -66,6 +68,65 @@ func TestGenerateWritesTheRegisteredPortIntoTheShellScript(test *testing.T) {
 		request.AgentPort = port
 		if script, want := mustGenerate(test, request), fmt.Sprintf("\n  agentPort='%d'\n", port); !strings.Contains(script, want) {
 			test.Errorf("for port %d the shell script is\n%s\nwant it to hold %s", port, script, want)
+		}
+	}
+}
+
+// AC-14 of m1/agent-update: both scripts hold the servers that a redirect may
+// lead to, that of the release files URL first and written as in that URL, and
+// none that is malformed or hostile.
+func TestGenerateWritesTheAllowedServersIntoTheScripts(test *testing.T) {
+	hostileServers := withHostileTexts("files.example.com", "", "https://files.example.com", "files.example.com/")
+	for _, testCase := range []struct {
+		releaseFilesURL string
+		redirectServers []string
+		wantURL         string
+		wantServers     string
+	}{
+		{"https://example.com/releases", []string{}, "https://example.com/releases/v0.3.0/", "example.com"},
+		{
+			"https://example.com/releases", []string{"files.example.com:8443", "[2001:db8::1]"},
+			"https://example.com/releases/v0.3.0/", "example.com files.example.com:8443 [2001:db8::1]",
+		},
+		{"https://example.com", append(hostileServers, "good.example.com"), "https://example.com/v0.3.0/", "example.com good.example.com"},
+		{"https://Example.COM:443/Releases", nil, "https://example.com/Releases/v0.3.0/", "example.com"},
+		{"https://example.com:08443/releases", nil, "https://example.com:8443/releases/v0.3.0/", "example.com:8443"},
+		{"https://[2001:DB8::1]:8443/releases", nil, "https://[2001:db8::1]:8443/releases/v0.3.0/", "[2001:db8::1]:8443"},
+	} {
+		requestForLinux, requestForWindows := linuxRequest(test), windowsRequest(test)
+		for _, request := range []*Request{&requestForLinux, &requestForWindows} {
+			request.Settings.ReleaseFilesURL, request.Settings.ReleaseRedirectServers = testCase.releaseFilesURL, testCase.redirectServers
+		}
+		for script, wantLines := range map[string][]string{
+			mustGenerate(test, requestForLinux): {
+				fmt.Sprintf("\n  allowedServers='%s'\n", testCase.wantServers),
+				fmt.Sprintf("\n  amd64Url='%selohim-agent-linux-amd64'\n", testCase.wantURL), fmt.Sprintf("\n  arm64Url='%selohim-agent-linux-arm64'\n", testCase.wantURL),
+			},
+			mustGenerate(test, requestForWindows): {
+				fmt.Sprintf("\n  $allowedServers = '%s'\n", testCase.wantServers), fmt.Sprintf("\n  $agentUrl = '%selohim-agent-windows-amd64.exe'\n", testCase.wantURL),
+			},
+		} {
+			for _, want := range wantLines {
+				if !strings.Contains(script, want) {
+					test.Errorf("for %s and the redirect servers %q the script is\n%s\nwant it to hold %s", testCase.releaseFilesURL, testCase.redirectServers, script, want)
+				}
+			}
+		}
+	}
+}
+
+// AC-14 of m1/agent-update: the generator's own check of a server, whatever
+// it got from the shared rule, lets nothing through that could end the quotes
+// or be read as two servers.
+func TestAllowedServerPattern(test *testing.T) {
+	for _, accepted := range []string{"example.com", "my_registry:8443", "192.0.2.10", "[2001:db8::1]", "[2001:db8::1]:8443"} {
+		if !allowedServerPattern.MatchString(accepted) {
+			test.Errorf("%q is refused", accepted)
+		}
+	}
+	for _, refused := range withHostileTexts("example.com", "", "Example.com", "example.com/", "example.com:", "user@example.com", "2001:db8::1", "[example.com]") {
+		if allowedServerPattern.MatchString(refused) {
+			test.Errorf("%q is accepted", refused)
 		}
 	}
 }
@@ -143,7 +204,8 @@ func agentArtifact(test *testing.T, request *Request, operatingSystem, architect
 func TestGenerateReportsWhatTheShellScriptLacks(test *testing.T) {
 	verifiedRelease := linuxRequest(test).Release
 	urlMissing := UnavailableError{Code: ProblemSettingMissing, MissingSettings: []settings.Name{settings.NameReleaseFilesURL}}
-	refusedURLs := withHostileTexts("https://example.com/releases", "", "http://example.com/releases", "https://")
+	refusedURLs := withHostileTexts("https://example.com/releases",
+		"", "http://example.com/releases", "https://", "https:///releases", "https://[/releases", "https://a~b.example.com/releases")
 	for _, releaseFilesURL := range refusedURLs {
 		for _, state := range []struct {
 			release *release.Manifest

@@ -23,7 +23,9 @@ type powerShellValues struct {
 	Token      string
 	AgentPort  int
 	HubAddress string
-	Agent      download
+	// AllowedServers are those of a downloadSource.
+	AllowedServers string
+	Agent          download
 }
 
 // powerShellScript returns the bundle for a Windows machine: a PowerShell
@@ -32,7 +34,8 @@ type powerShellValues struct {
 // URL to be in its format with a verified release too.
 func powerShellScript(request Request) (string, error) {
 	var missingSettings []settings.Name
-	if !releaseFilesURLPattern.MatchString(request.Settings.ReleaseFilesURL) {
+	source, found := request.downloadSource()
+	if !found {
 		missingSettings = append(missingSettings, settings.NameReleaseFilesURL)
 	}
 	if !isCanonicalHubAddress(request.Settings.HubAddress) {
@@ -44,12 +47,12 @@ func powerShellScript(request Request) (string, error) {
 	if request.Release == nil {
 		return "", request.noVerifiedRelease()
 	}
-	binary, found := agentBinary(*request.Release, "windows", "amd64")
-	if !found {
+	binary, hasBinary := agentBinary(*request.Release, "windows", "amd64")
+	if !hasBinary {
 		return "", &UnavailableError{Code: ProblemArtifactMissing}
 	}
 
-	agentDownload, downloadError := request.downloadOf(binary)
+	agentDownload, downloadError := request.downloadOf(source, binary)
 	if downloadError != nil {
 		return "", downloadError
 	}
@@ -58,7 +61,8 @@ func powerShellScript(request Request) (string, error) {
 	}
 	var text strings.Builder
 	executeError := powerShellTemplate.Execute(&text, powerShellValues{
-		HubPin: request.HubPin, Token: request.Token, AgentPort: request.AgentPort, HubAddress: request.Settings.HubAddress, Agent: agentDownload,
+		HubPin: request.HubPin, Token: request.Token, AgentPort: request.AgentPort, HubAddress: request.Settings.HubAddress,
+		AllowedServers: source.allowedServers, Agent: agentDownload,
 	})
 	if executeError != nil {
 		return "", fmt.Errorf("writing the PowerShell script: %w", executeError)

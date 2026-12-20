@@ -103,6 +103,22 @@ func TestRedirectPolicyReadsThePortOfTheReleaseFilesURL(test *testing.T) {
 	}
 }
 
+// AC-14: the list for the install scripts is that of the policy, in the form
+// it compares, with the server of the release files URL first.
+func TestAllowedServers(test *testing.T) {
+	redirectServers := []string{"Assets.example.com:443", "*.example.com", "", "[2001:DB8::1]:8443"}
+	want := []string{"releases.example.com:8443", "assets.example.com", "[2001:db8::1]:8443"}
+	if servers := AllowedServers("https://Releases.example.com:08443/elohim", redirectServers); !slices.Equal(servers, want) {
+		test.Errorf("the allowed servers are %q, want %q", servers, want)
+	}
+	// Without a first server there is nothing that a redirect could come from.
+	for _, releaseFilesURL := range []string{"", "https://", "https://["} {
+		if servers := AllowedServers(releaseFilesURL, redirectServers); len(servers) != 0 {
+			test.Errorf("for the release files URL %q the allowed servers are %q, want none", releaseFilesURL, servers)
+		}
+	}
+}
+
 // AC-13: a refusal shows letters that look like others by their number.
 func TestRedirectRefusedErrorIsASCII(test *testing.T) {
 	for _, isInsecure := range []bool{false, true} {
