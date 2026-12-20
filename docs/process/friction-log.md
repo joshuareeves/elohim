@@ -12,7 +12,7 @@ Mistakes, friction and surprises in the development process: what agents got wro
    - **Tooling:** a linter, Semgrep rule, test or check can catch it. Fix it there instead of writing a lesson.
    - **Review later:** everything else waits for the spec review.
 3. **Spec review, on completion of each spec,** with the user:
-   - **A short reflection:** what went well, what didn't, and **one process improvement** for the next spec.
+   - **A short reflection:** what went well, what didn't, and **at most one process improvement** for the next spec. None is a valid outcome: change the process for a deficiency that recurs, not because the review asks for one. A candidate seen once stays open in the log.
    - **`CLAUDE.md` pass:** add, summarize, or retire lessons. A lesson is retired once tooling enforces it, or once it hasn't been needed in a while.
    - A closing `Review` entry records the outcome.
 
@@ -33,7 +33,7 @@ Review entries:
 ### YYYY-MM-DD: Review: <spec id>
 - **Went well:** …
 - **Didn't:** …
-- **Improvement for next spec:** <exactly one>
+- **Improvement for next spec:** <one, or none with any candidate kept open>
 - **CLAUDE.md:** added … / summarized … / retired …
 ```
 
