@@ -239,6 +239,9 @@ func (dialer *Dialer) storeBatches(
 				}
 				return streamStoreFailed
 			}
+			if drops.Count() < len(batch.samples) {
+				dialer.recordStoredSample(machineID)
+			}
 		}
 		if sendError := intake.agentStream.Send(&agentprotocol.BatchAcknowledgement{BatchNumber: batch.number, Result: result}); sendError != nil {
 			// The stream has ended. Its status, which says why, is what

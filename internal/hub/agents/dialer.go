@@ -68,8 +68,8 @@ type Config struct {
 // once.
 //
 // It is the machines.Dialer the registry is given: Wake, Connections,
-// MetricCounts and SendUpdate are safe to call from any goroutine at any time,
-// and never block.
+// MetricCounts, MetricTimes and SendUpdate are safe to call from any goroutine
+// at any time, and never block.
 type Dialer struct {
 	mainDatabase   *sql.DB
 	auditLog       *audit.Log
@@ -113,12 +113,17 @@ type Dialer struct {
 	// signal at most, so sending never blocks.
 	wakeSignal chan struct{}
 
-	mutex sync.Mutex // guards pendingWakes, connections, rejectionMemories, incompatibleMemories and updateMailboxes
+	// mutex guards pendingWakes, connections, metricTimes, rejectionMemories,
+	// incompatibleMemories and updateMailboxes.
+	mutex sync.Mutex
 	// pendingWakes are the machines woken since Run last looked.
 	pendingWakes map[string]struct{}
 	// connections is what the dialer last saw of each machine it dials. A
 	// machine it doesn't dial has no entry.
 	connections map[string]machines.ConnectionStatus
+	// metricTimes has an entry for each machine that came up since the dialer
+	// was made.
+	metricTimes map[string]machines.MetricTimes
 	// rejectionMemories is what is remembered of each machine's rejected
 	// certificates, by machine ID and then by reason. A machine's own map is
 	// used only by its one goroutine, without the lock.
@@ -156,6 +161,7 @@ func NewDialer(config Config) (*Dialer, error) {
 		wakeSignal:           make(chan struct{}, 1),
 		pendingWakes:         map[string]struct{}{},
 		connections:          map[string]machines.ConnectionStatus{},
+		metricTimes:          map[string]machines.MetricTimes{},
 		rejectionMemories:    map[string]map[rejectionReason]rejectionMemory{},
 		incompatibleMemories: map[string]*incompatibleMemory{},
 		updateMailboxes:      map[string]*updateMailbox{},
@@ -198,7 +204,9 @@ func (dialer *Dialer) WakeAll(ctx context.Context) error {
 // isn't in it. The map is a copy, the caller's to keep. Each status is set
 // only after the writes of the rows that lead to it, so rows read after the
 // snapshot hold everything its statuses claim, except a report or last
-// seen that wasn't stored (logged): the machine comes up without it.
+// seen that wasn't stored (logged): the machine comes up without it. The one
+// exception is ConnectionEstablished at a certificate's first presentation,
+// which is set before that is stored (attempt).
 func (dialer *Dialer) Connections() map[string]machines.ConnectionStatus {
 	dialer.mutex.Lock()
 	defer dialer.mutex.Unlock()
@@ -212,15 +220,46 @@ func (dialer *Dialer) MetricCounts() map[string]machines.MetricCounts {
 	return dialer.metricCounters.snapshot()
 }
 
-// setConnection records what the dialer saw of a machine. Call it only
+// MetricTimes returns since when every machine is up on the connection the
+// dialer holds, and when the dialer last stored metrics of it, as one snapshot.
+// A machine that never came up isn't in it. The map is a copy, the caller's to
+// keep.
+func (dialer *Dialer) MetricTimes() map[string]machines.MetricTimes {
+	dialer.mutex.Lock()
+	defer dialer.mutex.Unlock()
+	return maps.Clone(dialer.metricTimes)
+}
+
+// recordStoredSample records that a sample of the machine was stored just now.
+func (dialer *Dialer) recordStoredSample(machineID string) {
+	storedAt := dialer.now()
+	dialer.mutex.Lock()
+	defer dialer.mutex.Unlock()
+	times := dialer.metricTimes[machineID]
+	times.SampleStoredAt = storedAt
+	dialer.metricTimes[machineID] = times
+}
+
+// setConnection records what the dialer saw of a machine, and with
+// ConnectionUp that it came up just now. Call it only
 // after the writes of the rows that lead to the status (the report, last
 // seen, the certificate presented or promoted, a token rejected), so a
 // listing never shows a status before them (machines.Registry.List). The
 // rule is about order: a report or last seen that wasn't stored is logged
-// and doesn't hold the status back.
+// and doesn't hold the status back. The one exception is
+// ConnectionEstablished at a certificate's first presentation (attempt): it
+// counts for nothing until that is stored.
 func (dialer *Dialer) setConnection(machineID string, connection machines.ConnectionStatus) {
+	var upSince time.Time
+	if connection == machines.ConnectionUp {
+		upSince = dialer.now()
+	}
 	dialer.mutex.Lock()
 	defer dialer.mutex.Unlock()
+	if times, found := dialer.metricTimes[machineID]; found || !upSince.IsZero() {
+		times.UpSince = upSince
+		dialer.metricTimes[machineID] = times
+	}
 	if connection == machines.ConnectionNone {
 		delete(dialer.connections, machineID)
 		return

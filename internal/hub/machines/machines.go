@@ -1,8 +1,9 @@
 // Package machines is the hub's record of registered machines (spec
 // m1/agent-enrollment): registering one, issuing its one-time enrollment
-// token, listing them with their connection state, and requesting updates of
+// token, listing them with their connection state and their health, changing
+// how they are shown (both spec m1/host-screens), and requesting updates of
 // their agents (spec m1/agent-update). It owns the rules for
-// a machine's address and display name, and audits what it changes.
+// what a user enters about a machine, and audits what it changes.
 package machines
 
 import (
@@ -124,6 +125,10 @@ type Dialer interface {
 	// metrics since it started. A machine missing from it has had nothing
 	// rejected or dropped. The map and those in it are the caller's.
 	MetricCounts() map[string]MetricCounts
+	// MetricTimes returns since when every machine is up, and when the hub
+	// last stored metrics of it. A machine missing from it isn't up and had
+	// none stored. The map is the caller's.
+	MetricTimes() map[string]MetricTimes
 	// SendUpdate has the dialer tell the machine's agent to update, once, on
 	// the connection it holds, and record what becomes of it (EndUpdate). The
 	// registry calls it after the update is committed.
@@ -138,6 +143,8 @@ type Registration struct {
 	Port        int
 	DisplayName string
 	Platform    Platform
+	// ChipColor is nil for the least-used one (LeastUsedChipColor).
+	ChipColor *ChipColor
 }
 
 // IssuedToken is a new enrollment token, in the only place it exists in
@@ -177,8 +184,16 @@ type Machine struct {
 	Port    int
 	// Platform is what the newest token was issued for; "" if that was
 	// before the hub kept it.
-	Platform       Platform
-	State          State
+	Platform  Platform
+	ChipColor ChipColor
+	// Icon is the one to show: IconOverride, or the hub's guess if that is "".
+	Icon         Icon
+	IconOverride Icon
+	State        State
+	// Health is the severity of the worst of Conditions, which come worst
+	// first and are never nil (healthOf).
+	Health         Health
+	Conditions     []Condition
 	TokenExpiresAt time.Time
 	// LastSeen is when the agent last answered a heartbeat, by the hub's
 	// clock; nil until it has answered one.
@@ -245,13 +260,22 @@ func (registry *Registry) Register(ctx context.Context, registration Registratio
 	}
 
 	registerError := database.InTransaction(ctx, registry.mainDatabase, func(transaction *sql.Tx) error {
+		chipColor := normalized.ChipColor
+		if chipColor == nil {
+			leastUsed, colorError := leastUsedStoredChipColor(ctx, transaction)
+			if colorError != nil {
+				return colorError
+			}
+			chipColor = &leastUsed
+		}
 		// The conflict clause names the address and port only, so any other
 		// constraint failure is still an error.
 		inserted, insertError := transaction.ExecContext(ctx, `
-			INSERT INTO machines (id, display_name, address, port, platform, token_hash, token_expires_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO machines (id, display_name, address, port, platform, chip_color, token_hash, token_expires_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (address, port) DO NOTHING`,
-			issued.MachineID, normalized.DisplayName, normalized.Address, normalized.Port, string(normalized.Platform), tokenHash, issued.ExpiresAt.UnixMilli())
+			issued.MachineID, normalized.DisplayName, normalized.Address, normalized.Port, string(normalized.Platform), string(*chipColor),
+			tokenHash, issued.ExpiresAt.UnixMilli())
 		if insertError != nil {
 			return fmt.Errorf("storing the machine: %w", insertError)
 		}
@@ -374,60 +398,10 @@ func (registry *Registry) Exists(ctx context.Context, machineID string) (bool, e
 // display name without regard to case, then by ID. The result is never nil.
 // releaseVersion is the version of the hub's verified release, without a "v",
 // which each agent's version is compared with, or "" if there is none.
-func (registry *Registry) List(ctx context.Context, releaseVersion string) (_ []Machine, listError error) {
-	// The statuses first, then the time, then the rows. This is about write
-	// order: the hub writes a machine's rows before it sets the connection
-	// status they lead to, so every status in the snapshot already has its
-	// rows stored, and a machine listed up has its last seen and its agent's
-	// report, unless that report or last seen wasn't stored (logged): the
-	// machine still comes up without it. The reverse order could pair rows
-	// read before a heartbeat was answered with the up it led to. Rows newer
-	// than a status, such as a last seen written just before the machine
-	// went down, are only a moment's lag. A machine registered after the
-	// snapshot isn't in it, and has no connection yet.
-	connections := registry.dialer.Connections()
-	metricCounts := registry.dialer.MetricCounts()
-	now := registry.now()
-	rows, queryError := registry.mainDatabase.QueryContext(ctx, `
-		SELECT id, display_name, address, port, platform, token_expires_at, token_rejected_at, last_seen_at, clock_offset_milliseconds,
-			agent_version, agent_os, agent_os_version, agent_os_id, agent_architecture,
-			agent_hostname, agent_hardware_model, agent_cpu_model, agent_cpu_core_count,
-			agent_protocol_major, update_id, update_target_version, update_requested_at, update_ended_at, update_failure,
-			EXISTS (SELECT 1 FROM agent_certificates
-				WHERE agent_certificates.machine_id = machines.id AND agent_certificates.role = 'current'),
-			EXISTS (SELECT 1 FROM agent_certificates
-				WHERE agent_certificates.machine_id = machines.id AND agent_certificates.role = 'current'
-					AND agent_certificates.first_presented_at IS NOT NULL)
-		FROM machines`)
-	if queryError != nil {
-		return nil, fmt.Errorf("listing machines: %w", queryError)
-	}
-	defer func() {
-		if closeError := rows.Close(); closeError != nil {
-			listError = errors.Join(listError, fmt.Errorf("listing machines: %w", closeError))
-		}
-	}()
-
-	listed := []Machine{}
-	for rows.Next() {
-		machine, stored, scanError := scanMachine(rows)
-		if scanError != nil {
-			return nil, scanError
-		}
-		stored.connection = connections[machine.ID]
-		machine.State = stateOf(stored, now)
-		if machine.Agent != nil {
-			machine.Update = updateStatusOf(stored.lastUpdate, machine.Agent.Version, releaseVersion, now)
-		}
-		counts, hasCounts := metricCounts[machine.ID]
-		if !hasCounts {
-			counts = MetricCounts{RejectedBatches: map[MetricRejectionReason]MetricCount{}, DroppedSamples: map[MetricDropReason]MetricCount{}}
-		}
-		machine.MetricCounts = counts
-		listed = append(listed, machine)
-	}
-	if rowsError := rows.Err(); rowsError != nil {
-		return nil, fmt.Errorf("listing machines: %w", rowsError)
+func (registry *Registry) List(ctx context.Context, releaseVersion string) ([]Machine, error) {
+	listed, readError := registry.read(ctx, releaseVersion, selectMachines)
+	if readError != nil {
+		return nil, readError
 	}
 	// Sorted here, not in SQL: SQLite's NOCASE folds only ASCII letters.
 	slices.SortFunc(listed, func(first, second Machine) int {
@@ -439,26 +413,110 @@ func (registry *Registry) List(ctx context.Context, releaseVersion string) (_ []
 	return listed, nil
 }
 
-// scanMachine reads one row of List's query: the machine without its state,
-// and the stored facts its state and its update's are decided from.
+// Get returns the one machine with machineID, which may be any text, as List
+// has it. It returns an error wrapping ErrNotFound if there is none.
+func (registry *Registry) Get(ctx context.Context, machineID, releaseVersion string) (Machine, error) {
+	matching, readError := registry.read(ctx, releaseVersion, selectMachines+" WHERE machines.id = ?", machineID)
+	if readError != nil {
+		return Machine{}, readError
+	}
+	if len(matching) == 0 {
+		return Machine{}, fmt.Errorf("reading a machine: %w", ErrNotFound)
+	}
+	return matching[0], nil
+}
+
+// selectMachines reads the columns that scanMachine scans, of every machine.
+const selectMachines = `
+	SELECT machines.id, display_name, address, port, platform, chip_color, icon_override,
+		token_expires_at, token_used_at, token_rejected_at, last_seen_at, clock_offset_milliseconds,
+		agent_version, agent_os, agent_os_version, agent_os_id, agent_architecture,
+		agent_hostname, agent_hardware_model, agent_cpu_model, agent_cpu_core_count,
+		agent_protocol_major, update_id, update_target_version, update_requested_at, update_ended_at, update_failure,
+		current_certificate.not_after, current_certificate.first_presented_at
+	FROM machines LEFT JOIN agent_certificates AS current_certificate
+		ON current_certificate.machine_id = machines.id AND current_certificate.role = 'current'`
+
+// read returns the machines that query selects, which is selectMachines with
+// or without a condition, each as it is now. The result is never nil.
+func (registry *Registry) read(ctx context.Context, releaseVersion, query string, arguments ...any) (_ []Machine, readError error) {
+	// The statuses first, then the time, then the rows. This is about write
+	// order: the hub writes a machine's rows before it sets the connection
+	// status they lead to, so every status in the snapshot already has its
+	// rows stored, and a machine listed up has its last seen and its agent's
+	// report, unless that report or last seen wasn't stored (logged): the
+	// machine still comes up without it. The reverse order could pair rows
+	// read before a heartbeat was answered with the up it led to. Rows newer
+	// than a status, such as a last seen written just before the machine
+	// went down, are only a moment's lag. A machine registered after the
+	// snapshot isn't in it, and has no connection yet. The one status set
+	// before its row is ConnectionEstablished at a certificate's first
+	// presentation (agents.Dialer.attempt), which counts for nothing without it.
+	connections := registry.dialer.Connections()
+	metricCounts := registry.dialer.MetricCounts()
+	metricTimes := registry.dialer.MetricTimes()
+	now := registry.now()
+	rows, queryError := registry.mainDatabase.QueryContext(ctx, query, arguments...)
+	if queryError != nil {
+		return nil, fmt.Errorf("reading machines: %w", queryError)
+	}
+	defer func() {
+		if closeError := rows.Close(); closeError != nil {
+			readError = errors.Join(readError, fmt.Errorf("reading machines: %w", closeError))
+		}
+	}()
+
+	selected := []Machine{}
+	for rows.Next() {
+		machine, stored, scanError := scanMachine(rows)
+		if scanError != nil {
+			return nil, scanError
+		}
+		counts, hasCounts := metricCounts[machine.ID]
+		if !hasCounts {
+			counts = MetricCounts{RejectedBatches: map[MetricRejectionReason]MetricCount{}, DroppedSamples: map[MetricDropReason]MetricCount{}}
+		}
+		machine.MetricCounts = counts
+		stored.connection, stored.metricCounts, stored.metricTimes = connections[machine.ID], counts, metricTimes[machine.ID]
+		machine.State = stateOf(stored, now)
+		machine.Update = updateStatusOf(stored.lastUpdate, stored.agentVersion, releaseVersion, now)
+		machine.Health, machine.Conditions = healthOf(stored, releaseVersion, now)
+		selected = append(selected, machine)
+	}
+	if rowsError := rows.Err(); rowsError != nil {
+		return nil, fmt.Errorf("reading machines: %w", rowsError)
+	}
+	return selected, nil
+}
+
+// scanMachine reads one row of selectMachines: the machine without its state
+// and health, and the stored facts that those and its update's are decided from.
 func scanMachine(rows *sql.Rows) (Machine, facts, error) {
 	var machine Machine
 	var stored facts
 	var tokenExpiresAt int64
-	var tokenRejectedAt, lastSeenAt, clockOffset, cpuCoreCount, protocolMajor sql.NullInt64
+	var tokenUsedAt, tokenRejectedAt, lastSeenAt, clockOffset, cpuCoreCount, protocolMajor sql.NullInt64
+	var certificateExpiresAt, certificatePresentedAt sql.NullInt64
+	var chipColor string
 	lastUpdate := &stored.lastUpdate
-	var platform, version, operatingSystem, osVersion, osID, architecture, hostname, hardwareModel, cpuModel sql.NullString
-	scanError := rows.Scan(&machine.ID, &machine.DisplayName, &machine.Address, &machine.Port, &platform, &tokenExpiresAt, &tokenRejectedAt,
-		&lastSeenAt, &clockOffset, &version, &operatingSystem, &osVersion, &osID, &architecture, &hostname, &hardwareModel, &cpuModel, &cpuCoreCount,
+	var platform, iconOverride, version, operatingSystem, osVersion, osID, architecture, hostname, hardwareModel, cpuModel sql.NullString
+	scanError := rows.Scan(&machine.ID, &machine.DisplayName, &machine.Address, &machine.Port, &platform, &chipColor, &iconOverride,
+		&tokenExpiresAt, &tokenUsedAt, &tokenRejectedAt, &lastSeenAt, &clockOffset,
+		&version, &operatingSystem, &osVersion, &osID, &architecture, &hostname, &hardwareModel, &cpuModel, &cpuCoreCount,
 		&protocolMajor, &lastUpdate.id, &lastUpdate.targetVersion, &lastUpdate.requestedAt, &lastUpdate.endedAt, &lastUpdate.failure,
-		&stored.hasCertificate, &stored.certificatePresented)
+		&certificateExpiresAt, &certificatePresentedAt)
 	if scanError != nil {
-		return Machine{}, facts{}, fmt.Errorf("listing machines: %w", scanError)
+		return Machine{}, facts{}, fmt.Errorf("reading machines: %w", scanError)
 	}
 	machine.Platform = Platform(platform.String)
 	machine.TokenExpiresAt = time.UnixMilli(tokenExpiresAt)
 	stored.tokenExpiresAt = machine.TokenExpiresAt
-	stored.tokenRejected = tokenRejectedAt.Valid
+	stored.tokenUsed = tokenUsedAt.Valid
+	stored.tokenRejected, stored.tokenRejectedAt = tokenRejectedAt.Valid, time.UnixMilli(tokenRejectedAt.Int64)
+	stored.hasCertificate, stored.certificateExpiresAt = certificateExpiresAt.Valid, time.UnixMilli(certificateExpiresAt.Int64)
+	stored.certificatePresented = certificatePresentedAt.Valid
+	stored.hasBeenSeen = lastSeenAt.Valid
+	stored.agentVersion = version.String
 	if lastSeenAt.Valid {
 		lastSeen := time.UnixMilli(lastSeenAt.Int64)
 		machine.LastSeen = &lastSeen
@@ -466,6 +524,7 @@ func scanMachine(rows *sql.Rows) (Machine, facts, error) {
 	if clockOffset.Valid {
 		machine.ClockOffsetMilliseconds = &clockOffset.Int64
 		machine.ClockSkewed = clockOffset.Int64 > maximumClockOffsetMilliseconds || clockOffset.Int64 < -maximumClockOffsetMilliseconds
+		stored.clockSkewed = machine.ClockSkewed
 	}
 	if protocolMajor.Valid {
 		machine.AgentProtocolMajor = &protocolMajor.Int64
@@ -479,11 +538,16 @@ func scanMachine(rows *sql.Rows) (Machine, facts, error) {
 			CPUModel: cpuModel.String, CPUCoreCount: int(cpuCoreCount.Int64),
 		}
 	}
+	machine.ChipColor, machine.IconOverride = ChipColor(chipColor), Icon(iconOverride.String)
+	machine.Icon = machine.IconOverride
+	if machine.Icon == "" {
+		machine.Icon = guessIcon(machine.Agent, machine.Platform)
+	}
 	return machine, stored, nil
 }
 
-// facts are what a machine's state is decided from: what is stored about
-// it, and what the dialer last saw.
+// facts are what a machine's state (stateOf) and health (healthOf) are decided
+// from: what is stored about it, and what the dialer last saw.
 type facts struct {
 	// hasCertificate says the hub has issued the machine a certificate.
 	hasCertificate bool
@@ -493,15 +557,34 @@ type facts struct {
 	// after an interrupted enrollment, and the machine is judged by its
 	// token.
 	certificatePresented bool
+	// certificateExpiresAt means nothing without a certificate.
+	certificateExpiresAt time.Time
 	tokenExpiresAt       time.Time
+	// tokenUsed says an agent enrolled with the machine's token, or was
+	// refused on a machine that was enrolled already. It doesn't count for
+	// the state.
+	tokenUsed bool
 	// tokenRejected says an enrollment with the machine's token was refused
 	// and no new token was issued since. It is only ever stored for a
 	// machine that isn't enrolled.
 	tokenRejected bool
-	connection    ConnectionStatus
-	// lastUpdate is the machine's last requested update. It doesn't count for
-	// the machine's state, only for its update's (updateStatusOf).
+	// tokenRejectedAt means nothing unless tokenRejected.
+	tokenRejectedAt time.Time
+	connection      ConnectionStatus
+
+	// The rest doesn't count for the state, only for the health and, the next
+	// two, the state of the machine's update (updateStatusOf).
+
+	// lastUpdate is the machine's last requested update.
 	lastUpdate storedUpdate
+	// agentVersion is the one in the agent's report; "" without one.
+	agentVersion string
+	// hasBeenSeen says the agent has answered a heartbeat, ever.
+	hasBeenSeen bool
+	// clockSkewed is Machine.ClockSkewed.
+	clockSkewed  bool
+	metricCounts MetricCounts
+	metricTimes  MetricTimes
 }
 
 // stateOf is the one place a machine's state is decided, from stored facts,

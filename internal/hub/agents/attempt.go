@@ -318,6 +318,13 @@ func (dialer *Dialer) attempt(ctx context.Context, machine machineFacts, memory 
 			// The agent holds the certificate: the machine is enrolled from
 			// here on. Unless that is recorded the machine isn't listed as
 			// enrolled, so the connection isn't kept as if it were.
+			//
+			// The status comes before the row here: a machine that is enrolled
+			// and not connected is down, and a new one must not be for the time
+			// the version handshake takes. Later attempts keep the status of
+			// the one before until theirs is known, so that an incompatible
+			// machine doesn't alternate.
+			dialer.setConnection(machine.id, machines.ConnectionEstablished)
 			presented := storedCertificate{role: verdict.matchedRole, certificate: verdict.certificate}
 			if markError := markPresented(ctx, dialer.mainDatabase, machine.id, presented, dialer.now()); markError != nil {
 				logger.Error("recording the certificate's first presentation failed", "error", markError)

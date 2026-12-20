@@ -25,6 +25,8 @@ const (
 	displayNameContentDetail  = "Must not contain control or format characters, line separators or the replacement character."
 	displayNameTrimmingDetail = "Must not start or end with whitespace."
 	platformDetail            = "Must be docker, linux or windows."
+	chipColorDetail           = "Must be aqua, violet, pink, teal, orchid, mint, magenta or periwinkle."
+	iconOverrideDetail        = "Must be raspberryPi, linuxServer, windows, nas or null."
 )
 
 // Platform is what a machine's agent is installed on, which decides the form
@@ -41,16 +43,19 @@ const (
 	PlatformWindows Platform = "windows"
 )
 
-// Field names a part of what Register and IssueToken are given, by its name
-// in the API.
+// Field names a part of what Register, IssueToken and Change are given, by its
+// name in the API.
 type Field string
 
-// The fields of a Registration, of which IssueToken takes the platform.
+// The fields of a Registration, of which IssueToken takes the platform, and of
+// a Change.
 const (
-	FieldAddress     Field = "address"
-	FieldPort        Field = "port"
-	FieldDisplayName Field = "displayName"
-	FieldPlatform    Field = "platform"
+	FieldAddress      Field = "address"
+	FieldPort         Field = "port"
+	FieldDisplayName  Field = "displayName"
+	FieldPlatform     Field = "platform"
+	FieldChipColor    Field = "chipColor"
+	FieldIconOverride Field = "iconOverride"
 )
 
 // InvalidField is one field that broke a rule. Detail is
@@ -60,10 +65,9 @@ type InvalidField struct {
 	Detail string
 }
 
-// InvalidInputError is returned by Register for input that breaks the
-// address, port, display-name or platform rules, and by IssueToken for an
-// unknown platform. Fields has at least one entry, in the order address, port,
-// display name, platform.
+// InvalidInputError is returned by Register and Change for input that breaks a
+// field's rules, and by IssueToken for an unknown platform. Fields has at least
+// one entry, in the order of the Field constants.
 type InvalidInputError struct {
 	Fields []InvalidField
 }
@@ -203,10 +207,12 @@ func (registration Registration) normalize() (Registration, error) {
 	if detail := checkPlatform(registration.Platform); detail != "" {
 		invalidFields = append(invalidFields, InvalidField{Field: FieldPlatform, Detail: detail})
 	}
+	if registration.ChipColor != nil && !isChipColor(*registration.ChipColor) {
+		invalidFields = append(invalidFields, InvalidField{Field: FieldChipColor, Detail: chipColorDetail})
+	}
 	if len(invalidFields) > 0 {
 		return Registration{}, &InvalidInputError{Fields: invalidFields}
 	}
-	return Registration{
-		Address: address, Port: registration.Port, DisplayName: registration.DisplayName, Platform: registration.Platform,
-	}, nil
+	registration.Address = address
+	return registration, nil
 }

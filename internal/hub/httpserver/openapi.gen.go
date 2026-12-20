@@ -39,36 +39,201 @@ func (e BundleProblemCode) Valid() bool {
 	}
 }
 
+// Defines values for ChipColor.
+const (
+	Aqua       ChipColor = "aqua"
+	Magenta    ChipColor = "magenta"
+	Mint       ChipColor = "mint"
+	Orchid     ChipColor = "orchid"
+	Periwinkle ChipColor = "periwinkle"
+	Pink       ChipColor = "pink"
+	Teal       ChipColor = "teal"
+	Violet     ChipColor = "violet"
+)
+
+// Valid indicates whether the value is a known member of the ChipColor enum.
+func (e ChipColor) Valid() bool {
+	switch e {
+	case Aqua:
+		return true
+	case Magenta:
+		return true
+	case Mint:
+		return true
+	case Orchid:
+		return true
+	case Periwinkle:
+		return true
+	case Pink:
+		return true
+	case Teal:
+		return true
+	case Violet:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MachineConditionCode.
+const (
+	MachineConditionCodeCertificateExpired  MachineConditionCode = "certificateExpired"
+	MachineConditionCodeCertificateRejected MachineConditionCode = "certificateRejected"
+	MachineConditionCodeClockSkewed         MachineConditionCode = "clockSkewed"
+	MachineConditionCodeDown                MachineConditionCode = "down"
+	MachineConditionCodeEnrolled            MachineConditionCode = "enrolled"
+	MachineConditionCodeIncompatible        MachineConditionCode = "incompatible"
+	MachineConditionCodeMetricsDropped      MachineConditionCode = "metricsDropped"
+	MachineConditionCodeNoMetrics           MachineConditionCode = "noMetrics"
+	MachineConditionCodeTokenExpired        MachineConditionCode = "tokenExpired"
+	MachineConditionCodeTokenRejected       MachineConditionCode = "tokenRejected"
+	MachineConditionCodeUpdateAvailable     MachineConditionCode = "updateAvailable"
+	MachineConditionCodeUpdateFailed        MachineConditionCode = "updateFailed"
+	MachineConditionCodeUpdating            MachineConditionCode = "updating"
+	MachineConditionCodeWaitingForAgent     MachineConditionCode = "waitingForAgent"
+)
+
+// Valid indicates whether the value is a known member of the MachineConditionCode enum.
+func (e MachineConditionCode) Valid() bool {
+	switch e {
+	case MachineConditionCodeCertificateExpired:
+		return true
+	case MachineConditionCodeCertificateRejected:
+		return true
+	case MachineConditionCodeClockSkewed:
+		return true
+	case MachineConditionCodeDown:
+		return true
+	case MachineConditionCodeEnrolled:
+		return true
+	case MachineConditionCodeIncompatible:
+		return true
+	case MachineConditionCodeMetricsDropped:
+		return true
+	case MachineConditionCodeNoMetrics:
+		return true
+	case MachineConditionCodeTokenExpired:
+		return true
+	case MachineConditionCodeTokenRejected:
+		return true
+	case MachineConditionCodeUpdateAvailable:
+		return true
+	case MachineConditionCodeUpdateFailed:
+		return true
+	case MachineConditionCodeUpdating:
+		return true
+	case MachineConditionCodeWaitingForAgent:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MachineConditionSeverity.
+const (
+	MachineConditionSeverityCritical      MachineConditionSeverity = "critical"
+	MachineConditionSeverityDown          MachineConditionSeverity = "down"
+	MachineConditionSeverityInformational MachineConditionSeverity = "informational"
+	MachineConditionSeverityWarning       MachineConditionSeverity = "warning"
+)
+
+// Valid indicates whether the value is a known member of the MachineConditionSeverity enum.
+func (e MachineConditionSeverity) Valid() bool {
+	switch e {
+	case MachineConditionSeverityCritical:
+		return true
+	case MachineConditionSeverityDown:
+		return true
+	case MachineConditionSeverityInformational:
+		return true
+	case MachineConditionSeverityWarning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MachineHealth.
+const (
+	MachineHealthCritical      MachineHealth = "critical"
+	MachineHealthDown          MachineHealth = "down"
+	MachineHealthHealthy       MachineHealth = "healthy"
+	MachineHealthInformational MachineHealth = "informational"
+	MachineHealthWarning       MachineHealth = "warning"
+)
+
+// Valid indicates whether the value is a known member of the MachineHealth enum.
+func (e MachineHealth) Valid() bool {
+	switch e {
+	case MachineHealthCritical:
+		return true
+	case MachineHealthDown:
+		return true
+	case MachineHealthHealthy:
+		return true
+	case MachineHealthInformational:
+		return true
+	case MachineHealthWarning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MachineIcon.
+const (
+	MachineIconLinuxServer MachineIcon = "linuxServer"
+	MachineIconNas         MachineIcon = "nas"
+	MachineIconRaspberryPi MachineIcon = "raspberryPi"
+	MachineIconWindows     MachineIcon = "windows"
+)
+
+// Valid indicates whether the value is a known member of the MachineIcon enum.
+func (e MachineIcon) Valid() bool {
+	switch e {
+	case MachineIconLinuxServer:
+		return true
+	case MachineIconNas:
+		return true
+	case MachineIconRaspberryPi:
+		return true
+	case MachineIconWindows:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MachineState.
 const (
-	AwaitingEnrollment  MachineState = "awaitingEnrollment"
-	CertificateExpired  MachineState = "certificateExpired"
-	CertificateRejected MachineState = "certificateRejected"
-	Down                MachineState = "down"
-	Incompatible        MachineState = "incompatible"
-	TokenExpired        MachineState = "tokenExpired"
-	TokenRejected       MachineState = "tokenRejected"
-	Up                  MachineState = "up"
+	MachineStateAwaitingEnrollment  MachineState = "awaitingEnrollment"
+	MachineStateCertificateExpired  MachineState = "certificateExpired"
+	MachineStateCertificateRejected MachineState = "certificateRejected"
+	MachineStateDown                MachineState = "down"
+	MachineStateIncompatible        MachineState = "incompatible"
+	MachineStateTokenExpired        MachineState = "tokenExpired"
+	MachineStateTokenRejected       MachineState = "tokenRejected"
+	MachineStateUp                  MachineState = "up"
 )
 
 // Valid indicates whether the value is a known member of the MachineState enum.
 func (e MachineState) Valid() bool {
 	switch e {
-	case AwaitingEnrollment:
+	case MachineStateAwaitingEnrollment:
 		return true
-	case CertificateExpired:
+	case MachineStateCertificateExpired:
 		return true
-	case CertificateRejected:
+	case MachineStateCertificateRejected:
 		return true
-	case Down:
+	case MachineStateDown:
 		return true
-	case Incompatible:
+	case MachineStateIncompatible:
 		return true
-	case TokenExpired:
+	case MachineStateTokenExpired:
 		return true
-	case TokenRejected:
+	case MachineStateTokenRejected:
 		return true
-	case Up:
+	case MachineStateUp:
 		return true
 	default:
 		return false
@@ -176,19 +341,19 @@ func (e MetricRejectionReason) Valid() bool {
 
 // Defines values for Platform.
 const (
-	Docker  Platform = "docker"
-	Linux   Platform = "linux"
-	Windows Platform = "windows"
+	PlatformDocker  Platform = "docker"
+	PlatformLinux   Platform = "linux"
+	PlatformWindows Platform = "windows"
 )
 
 // Valid indicates whether the value is a known member of the Platform enum.
 func (e Platform) Valid() bool {
 	switch e {
-	case Docker:
+	case PlatformDocker:
 		return true
-	case Linux:
+	case PlatformLinux:
 		return true
-	case Windows:
+	case PlatformWindows:
 		return true
 	default:
 		return false
@@ -446,6 +611,9 @@ type BundleProblem struct {
 // BundleProblemCode The first of these that applies. settingMissing: the bundle needs settings that have no value; missingSettings names them. noVerifiedRelease: the hub has no verified manifest of its release; releaseReason says why. artifactMissing: its release has no agent for the platform.
 type BundleProblemCode string
 
+// ChipColor The color of the machine's reference chip, one of the identity palette, here in its default order.
+type ChipColor string
+
 // DemoHotSpot defines model for DemoHotSpot.
 type DemoHotSpot = demo.HotSpot
 
@@ -516,16 +684,31 @@ type Machine struct {
 	// AgentProtocolMajor The major version of the agent protocol that the machine's agent last said it speaks; absent until it has.
 	AgentProtocolMajor *int64 `json:"agentProtocolMajor,omitempty"`
 
+	// ChipColor The color of the machine's reference chip, one of the identity palette, here in its default order.
+	ChipColor ChipColor `json:"chipColor"`
+
 	// ClockOffsetMilliseconds How far the agent's clock was ahead of the hub's at lastSeenAt, in milliseconds; negative when it was behind. Kept while the machine is down. Absent when the agent hasn't reported its time.
 	ClockOffsetMilliseconds *int64 `json:"clockOffsetMilliseconds,omitempty"`
 
 	// ClockSkewed Whether clockOffsetMilliseconds is more than 30,000 either way; false when it is absent.
-	ClockSkewed bool   `json:"clockSkewed"`
-	DisplayName string `json:"displayName"`
+	ClockSkewed bool `json:"clockSkewed"`
+
+	// Conditions Everything there is to know about the machine now, worst first and then in the order of MachineConditionCode.
+	Conditions  []MachineCondition `json:"conditions"`
+	DisplayName string             `json:"displayName"`
 
 	// DroppedSamples The single metric samples the hub has dropped since it started, from batches it accepted, by reason, ordered by it. Only reasons that happened are listed.
 	DroppedSamples []DroppedSampleCount `json:"droppedSamples"`
-	Id             string               `json:"id"`
+
+	// Health How the machine is doing, by its worst condition: down, critical or warning. Informational conditions don't count while the machine is up, so one without a worse condition is healthy then. informational: it isn't up, and nothing is wrong, since the hub waits for its agent or the agent is being updated.
+	Health MachineHealth `json:"health"`
+
+	// Icon The icon to show: iconOverride, or without one the hub's guess from the agent's report, and from the platform before there is one.
+	Icon MachineIcon `json:"icon"`
+
+	// IconOverride The icon that was chosen in place of the hub's guess; absent if none was.
+	IconOverride *MachineIcon `json:"iconOverride,omitempty"`
+	Id           string       `json:"id"`
 
 	// LastSeenAt When the agent last answered, in Unix milliseconds; absent until it has.
 	LastSeenAt *int64 `json:"lastSeenAt,omitempty"`
@@ -547,9 +730,74 @@ type Machine struct {
 	Update *MachineUpdate `json:"update,omitempty"`
 }
 
+// MachineChange What to change of a machine. An absent field is left as it is.
+type MachineChange = json.RawMessage
+
+// MachineCondition defines model for MachineCondition.
+type MachineCondition struct {
+	// Code Severity down:
+	// - down: enrolled, and its agent isn't connected or hasn't answered a heartbeat yet.
+	// - certificateRejected, tokenExpired, tokenRejected: as in MachineState.
+	//
+	// Severity critical:
+	// - incompatible, certificateExpired: as in MachineState.
+	// - noMetrics: up for 2 minutes, and the hub stored no metric sample in the last 2.
+	//
+	// Severity warning:
+	// - clockSkewed: up, and clockSkewed is true.
+	// - metricsDropped: up, and in the last 5 minutes the hub rejected a batch of metrics, or dropped samples as overSeriesLimit, tooFrequent or tooFarAhead. The last doesn't count beside clockSkewed, which has the same cause.
+	// - updateFailed: the last update failed, as update has it.
+	//
+	// Severity informational:
+	// - waitingForAgent: not up, with a token that an agent can still enroll with.
+	// - enrolled: the agent's certificate was issued and the agent hasn't presented it yet, or it has, is connected, and is about to answer its first heartbeat ever.
+	// - updating: an update goes on. An agent that is away meanwhile isn't down.
+	// - updateAvailable: the agent's version differs from the hub's release.
+	Code MachineConditionCode `json:"code"`
+
+	// Reason The condition as a sentence of the hub's, for the user. It never holds text from the agent.
+	Reason   string                   `json:"reason"`
+	Severity MachineConditionSeverity `json:"severity"`
+
+	// Since Since when, in Unix milliseconds; absent where the hub doesn't know. For down, lastSeenAt is the nearest there is.
+	Since *int64 `json:"since,omitempty"`
+}
+
+// MachineConditionCode Severity down:
+// - down: enrolled, and its agent isn't connected or hasn't answered a heartbeat yet.
+// - certificateRejected, tokenExpired, tokenRejected: as in MachineState.
+//
+// Severity critical:
+// - incompatible, certificateExpired: as in MachineState.
+// - noMetrics: up for 2 minutes, and the hub stored no metric sample in the last 2.
+//
+// Severity warning:
+// - clockSkewed: up, and clockSkewed is true.
+// - metricsDropped: up, and in the last 5 minutes the hub rejected a batch of metrics, or dropped samples as overSeriesLimit, tooFrequent or tooFarAhead. The last doesn't count beside clockSkewed, which has the same cause.
+// - updateFailed: the last update failed, as update has it.
+//
+// Severity informational:
+// - waitingForAgent: not up, with a token that an agent can still enroll with.
+// - enrolled: the agent's certificate was issued and the agent hasn't presented it yet, or it has, is connected, and is about to answer its first heartbeat ever.
+// - updating: an update goes on. An agent that is away meanwhile isn't down.
+// - updateAvailable: the agent's version differs from the hub's release.
+type MachineConditionCode string
+
+// MachineConditionSeverity defines model for MachineConditionSeverity.
+type MachineConditionSeverity string
+
+// MachineHealth How the machine is doing, by its worst condition: down, critical or warning. Informational conditions don't count while the machine is up, so one without a worse condition is healthy then. informational: it isn't up, and nothing is wrong, since the hub waits for its agent or the agent is being updated.
+type MachineHealth string
+
+// MachineIcon The kind of machine that its icon shows.
+type MachineIcon string
+
 // MachineList defines model for MachineList.
 type MachineList struct {
 	Machines []Machine `json:"machines"`
+
+	// NextChipColor The chip color that a machine registered now gets, unless its registration names one.
+	NextChipColor ChipColor `json:"nextChipColor"`
 }
 
 // MachineRegistration defines model for MachineRegistration.
@@ -827,6 +1075,9 @@ type GetLatestMetricsParams struct {
 // RegisterMachineJSONRequestBody defines body for RegisterMachine for application/json ContentType.
 type RegisterMachineJSONRequestBody = MachineRegistration
 
+// ChangeMachineJSONRequestBody defines body for ChangeMachine for application/json ContentType.
+type ChangeMachineJSONRequestBody = MachineChange
+
 // IssueMachineTokenJSONRequestBody defines body for IssueMachineToken for application/json ContentType.
 type IssueMachineTokenJSONRequestBody = TokenRequest
 
@@ -844,6 +1095,12 @@ type ServerInterface interface {
 	// RegisterMachine Register a machine and create its one-time enrollment token and install bundle.
 	// (POST /api/v1/machines)
 	RegisterMachine(w http.ResponseWriter, r *http.Request)
+	// GetMachine One registered machine, as the machine list has it.
+	// (GET /api/v1/machines/{id})
+	GetMachine(w http.ResponseWriter, r *http.Request, id string)
+	// ChangeMachine Change how a machine is shown.
+	// (PATCH /api/v1/machines/{id})
+	ChangeMachine(w http.ResponseWriter, r *http.Request, id string)
 	// GetMachineMetrics One metric's history on a machine, downsampled for a chart.
 	// (GET /api/v1/machines/{id}/metrics)
 	GetMachineMetrics(w http.ResponseWriter, r *http.Request, id string, params GetMachineMetricsParams)
@@ -915,6 +1172,58 @@ func (siw *ServerInterfaceWrapper) RegisterMachine(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RegisterMachine(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMachine operation middleware
+func (siw *ServerInterfaceWrapper) GetMachine(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMachine(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ChangeMachine operation middleware
+func (siw *ServerInterfaceWrapper) ChangeMachine(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ChangeMachine(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1309,6 +1618,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/screens/{id}", wrapper.GetScreen)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/machines", wrapper.ListMachines)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/machines", wrapper.RegisterMachine)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/machines/{id}", wrapper.GetMachine)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/machines/{id}", wrapper.ChangeMachine)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/machines/{id}/token", wrapper.IssueMachineToken)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/machines/{id}/update", wrapper.RequestMachineUpdate)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/machines/{id}/metrics", wrapper.GetMachineMetrics)
@@ -1491,6 +1802,131 @@ type RegisterMachinedefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response RegisterMachinedefaultApplicationProblemPlusJSONResponse) VisitRegisterMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMachineRequestObject struct {
+	Id string `json:"id"`
+}
+
+type GetMachineResponseObject interface {
+	VisitGetMachineResponse(w http.ResponseWriter) error
+}
+
+type GetMachine200JSONResponse Machine
+
+func (response GetMachine200JSONResponse) VisitGetMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMachine404ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response GetMachine404ApplicationProblemPlusJSONResponse) VisitGetMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMachinedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetMachinedefaultApplicationProblemPlusJSONResponse) VisitGetMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeMachineRequestObject struct {
+	Id   string `json:"id"`
+	Body *ChangeMachineJSONRequestBody
+}
+
+type ChangeMachineResponseObject interface {
+	VisitChangeMachineResponse(w http.ResponseWriter) error
+}
+
+type ChangeMachine200JSONResponse Machine
+
+func (response ChangeMachine200JSONResponse) VisitChangeMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeMachine400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response ChangeMachine400ApplicationProblemPlusJSONResponse) VisitChangeMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeMachine404ApplicationProblemPlusJSONResponse Problem
+
+func (response ChangeMachine404ApplicationProblemPlusJSONResponse) VisitChangeMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeMachinedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ChangeMachinedefaultApplicationProblemPlusJSONResponse) VisitChangeMachineResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -2034,6 +2470,12 @@ type StrictServerInterface interface {
 	// RegisterMachine Register a machine and create its one-time enrollment token and install bundle.
 	// (POST /api/v1/machines)
 	RegisterMachine(ctx context.Context, request RegisterMachineRequestObject) (RegisterMachineResponseObject, error)
+	// GetMachine One registered machine, as the machine list has it.
+	// (GET /api/v1/machines/{id})
+	GetMachine(ctx context.Context, request GetMachineRequestObject) (GetMachineResponseObject, error)
+	// ChangeMachine Change how a machine is shown.
+	// (PATCH /api/v1/machines/{id})
+	ChangeMachine(ctx context.Context, request ChangeMachineRequestObject) (ChangeMachineResponseObject, error)
 	// GetMachineMetrics One metric's history on a machine, downsampled for a chart.
 	// (GET /api/v1/machines/{id}/metrics)
 	GetMachineMetrics(ctx context.Context, request GetMachineMetricsRequestObject) (GetMachineMetricsResponseObject, error)
@@ -2177,6 +2619,65 @@ func (sh *strictHandler) RegisterMachine(w http.ResponseWriter, r *http.Request)
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RegisterMachineResponseObject); ok {
 		if err := validResponse.VisitRegisterMachineResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMachine operation middleware
+func (sh *strictHandler) GetMachine(w http.ResponseWriter, r *http.Request, id string) {
+	var request GetMachineRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetMachine(ctx, request.(GetMachineRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMachine")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMachineResponseObject); ok {
+		if err := validResponse.VisitGetMachineResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ChangeMachine operation middleware
+func (sh *strictHandler) ChangeMachine(w http.ResponseWriter, r *http.Request, id string) {
+	var request ChangeMachineRequestObject
+
+	request.Id = id
+
+	var body ChangeMachineJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ChangeMachine(ctx, request.(ChangeMachineRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ChangeMachine")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ChangeMachineResponseObject); ok {
+		if err := validResponse.VisitChangeMachineResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

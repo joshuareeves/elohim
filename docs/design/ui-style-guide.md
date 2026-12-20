@@ -86,7 +86,7 @@ Diffs use greyed-down versions of red and green, not the status colors: a diff i
 
 ### Identity palette
 
-Eight pastels, alternating two lightness levels so neighbors stay apart. They sit in the two hue ranges that no status color or blue uses: teal to aqua, and violet to pink. Listed in default order.
+Eight pastels, alternating two lightness levels so neighbors stay apart. They sit in the two hue ranges that no status color or blue uses: teal to aqua, and violet to pink. The default order goes down the left column, then the right one.
 
 | Name | Value | | Name | Value |
 |---|---|---|---|---|

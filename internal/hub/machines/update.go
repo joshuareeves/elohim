@@ -215,9 +215,29 @@ func (update storedUpdate) goesOn() bool {
 	return update.id.Valid && !update.endedAt.Valid
 }
 
+// requestTime is when the update was requested. There must be one.
+func (update storedUpdate) requestTime() time.Time {
+	return time.UnixMilli(update.requestedAt.Int64)
+}
+
 // isOverdue reports whether the update has had its time at now.
 func (update storedUpdate) isOverdue(now time.Time) bool {
-	return IsUpdateOverdue(time.UnixMilli(update.requestedAt.Int64), now)
+	return IsUpdateOverdue(update.requestTime(), now)
+}
+
+// isRunning reports whether there is an update that still has time at now and
+// whose target an agent of agentVersion doesn't run.
+func (update storedUpdate) isRunning(agentVersion string, now time.Time) bool {
+	return update.goesOn() && !update.isOverdue(now) && !RunsRelease(agentVersion, update.targetVersion.String)
+}
+
+// failedAt is when an update that failed did, also if the dialer hasn't
+// recorded yet that its time is over.
+func (update storedUpdate) failedAt() time.Time {
+	if update.endedAt.Valid {
+		return time.UnixMilli(update.endedAt.Int64)
+	}
+	return update.requestTime().Add(UpdateTimeout)
 }
 
 // IsUpdateOverdue reports whether an update requested at requestedAt has had
@@ -267,7 +287,7 @@ func updateStatusOf(last storedUpdate, agentVersion, releaseVersion string, now 
 		return nil
 	}
 	if last.id.Valid && !RunsRelease(agentVersion, last.targetVersion.String) {
-		status := UpdateStatus{State: UpdateRunning, TargetVersion: last.targetVersion.String, RequestedAt: time.UnixMilli(last.requestedAt.Int64)}
+		status := UpdateStatus{State: UpdateRunning, TargetVersion: last.targetVersion.String, RequestedAt: last.requestTime()}
 		failure := knownUpdateFailure(last.failure.String)
 		if last.goesOn() {
 			if !last.isOverdue(now) {

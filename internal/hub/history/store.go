@@ -129,3 +129,8 @@ type Drops struct {
 	// second of Unix time.
 	TooFrequentCount int
 }
+
+// Count returns how many samples weren't stored, for whatever reason.
+func (drops Drops) Count() int {
+	return drops.TooOldCount + drops.TooFarAheadCount + drops.OverSeriesLimitCount + drops.RepeatedCount + drops.TooFrequentCount
+}

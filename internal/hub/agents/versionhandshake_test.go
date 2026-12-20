@@ -3,6 +3,7 @@ package agents
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"maps"
 	"math"
@@ -677,6 +678,66 @@ func TestIncompatibleAgentsCertificateIsStillRecorded(test *testing.T) {
 			test.Error("the renewed certificate didn't become the machine's current one")
 		}
 	})
+}
+
+// AC-1 of m1/host-screens (settled): a new machine is never down between its
+// enrollment and its first heartbeat, also not while the version handshake of
+// its first connection takes its time. If that fails, the machine is down.
+func TestNewMachineIsNotDownDuringItsFirstVersionHandshake(test *testing.T) {
+	hub := newTestHub(test)
+	hub.dialer.versionCallTimeout = 10 * testTimeout
+	hub.start(test)
+	listener, port := listenLoopback(test)
+	issued := hub.register(test, "127.0.0.1", port)
+	fake, key := pendingFake(test, tokenBytes(test, issued.Token))
+	// Enrolled, the agent presents its certificate on the hub's next
+	// connection, which follows at once.
+	var hasEnrolled atomic.Bool
+	fake.onComplete = func() {
+		row, _ := hub.currentCertificate(test, issued.MachineID)
+		fake.present(&tls.Certificate{Certificate: [][]byte{row.certificate}, PrivateKey: key})
+		hasEnrolled.Store(true)
+	}
+	answerHeld, failSignal := make(chan struct{}, 1), make(chan struct{})
+	fake.protocolVersion = func(ctx context.Context) (*agenthandshake.GetProtocolVersionResponse, error) {
+		if !hasEnrolled.Load() {
+			return &agenthandshake.GetProtocolVersionResponse{ProtocolMajor: 1, AgentVersion: "v0.3.0"}, nil
+		}
+		select {
+		case answerHeld <- struct{}{}:
+		default:
+		}
+		select {
+		case <-failSignal:
+		case <-ctx.Done():
+		}
+		return nil, status.Error(codes.Internal, "refused by the test")
+	}
+	wantOnly := func(when string, wantHealth machines.Health, wantCode machines.ConditionCode) {
+		test.Helper()
+		listed := hub.listed(test, issued.MachineID)
+		if listed.Health != wantHealth || len(listed.Conditions) != 1 || listed.Conditions[0].Code != wantCode {
+			test.Errorf("%s: %s with %+v, want %s with only %s", when, listed.Health, listed.Conditions, wantHealth, wantCode)
+		}
+	}
+
+	serveFakeAgent(test, fake, listener)
+	select {
+	case <-answerHeld:
+	case <-time.After(testTimeout):
+		test.Fatalf("the enrolled agent wasn't asked for its protocol version; the end of the hub's log:\n%s", hub.logTail())
+	}
+	if presentedAt := hub.firstPresentedAt(test, issued.MachineID); !presentedAt.Valid {
+		test.Error("the certificate's first presentation wasn't recorded before the version handshake")
+	}
+	wantOnly("while the agent holds back its answer", machines.HealthInformational, machines.ConditionEnrolled)
+
+	close(failSignal)
+	hub.eventually(test, "the version handshake failed", func() bool {
+		return hub.loggedFor(issued.MachineID, "the version handshake with the agent failed") &&
+			hub.dialer.Connections()[issued.MachineID] == machines.ConnectionNone
+	})
+	wantOnly("after the version handshake failed", machines.HealthDown, machines.ConditionDown)
 }
 
 // AC-1 (settled): the audit entry is written before the machine shows

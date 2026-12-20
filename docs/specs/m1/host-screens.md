@@ -58,7 +58,8 @@ The M1 screens, built on [m1/ui-shell](ui-shell.md): the Overview landing page, 
   - **The hub closes its connection and dials the new address at once.** Nothing else about the host changes: an enrolled one keeps its certificate, and the hub accepts only an agent that presents it, so a wrong address shows as down or certificate rejected and never as another machine's data.
   - **Changing the port here doesn't change the agent:** it's the port the hub dials. The field says so. While a host waits for its agent, a changed port makes the bundle already shown wrong, since the port is in it; the page says so, with **Issue new token**.
 - **Tasks** *(2026-12-20)*, in this order except where noted:
-  - a = the hub's contract: state and conditions, reading one machine, changing one, chip color, icon guess (ACs 1, 2);
+  - a1 = the hub's contract: state and conditions, reading one machine, changing its name, color and icon, chip color, icon guess (ACs 1, 2);
+  - a2 = changing the address and port, and the hub's connection following them (AC 2);
   - b = thresholds, the current values of each host, and the Overview's data (AC 3 and what ACs 5 and 6 need from the hub);
   - c = the agent's four totals, beside a;
   - d = what changes reaches the live channel, after a;
@@ -67,6 +68,41 @@ The M1 screens, built on [m1/ui-shell](ui-shell.md): the Overview landing page, 
   - g = the host page's header, banners, Update agent and Settings (ACs 7, 8, 11);
   - h = Add host and the bundle (AC 12);
   - i = the end-to-end tests and screenshot baselines (AC 13).
+- **Settled before building tasks a1 and a2 (ACs 1, 2)** *(pre-build question pass, 2026-12-20)*:
+  - **In the API, the host's state is `health`** (`down`, `critical`, `warning`, `informational`, `healthy`), beside the `state` that is already there, which stays what it is: the state of the hub's connection. So do `clockSkewed`, `rejectedBatches`, `droppedSamples` and `update`.
+  - **A condition** has a `code`, a `severity` (one of the first four), a one-line `reason` and, where the hub knows it, `since` in Unix milliseconds. The UI picks banners and fixes by the code. Reasons are fixed English sentences, with no time and no text from the agent in them. Worst first, then in the order of this table:
+
+    | Code | Severity | When |
+    |---|---|---|
+    | `down` | down | enrolled, and not connected or no heartbeat answered yet, unless one of the next rows or `enrolled` or `updating` says it better |
+    | `certificateRejected` | down | the last attempt met a certificate the hub doesn't accept |
+    | `tokenExpired`, `tokenRejected` | down | not enrolled, as `state` has it |
+    | `incompatible`, `certificateExpired` | critical | as `state` has it |
+    | `noMetrics` | critical | up for 2 minutes, no sample stored in the last 2 |
+    | `clockSkewed`, `metricsDropped` | warning | only while up |
+    | `updateFailed` | warning | whether or not the host is connected |
+    | `waitingForAgent` | informational | not enrolled, with a token that can still be used; also an enrolled host that isn't up and has such a token |
+    | `enrolled` | informational | the certificate was issued but not presented yet, and nothing above says why (a rejected certificate or token, a protocol the hub doesn't speak), or presented by an agent never heard from that is connected now |
+    | `updating` | informational | an update goes on |
+    | `updateAvailable` | informational | whether or not the host is connected |
+
+  - **Healthy is a state and never a condition:** a healthy host lists its informational conditions or nothing.
+  - **`updating` replaces `down`,** and only that: while an update goes on, a certificate that is rejected or a protocol the hub doesn't speak still shows at once. Whether one goes on is read from the stored update and its 10 minutes, so it also holds right after the hub restarts, before it has verified its release. If the agent is gone for good, the host is down after the 10 minutes; `updateFailed` is listed beside it as long as the update's target is still the hub's release.
+  - **An enrolled host with a new token** keeps the state its certificate gives it: down stays down until an agent enrolls. The informational `waitingForAgent` beside it gives the page its banner and time left. An expired token adds nothing on an enrolled host.
+  - **Red for a moment, accepted:** every host until its first heartbeat after the hub restarts (a second or two, up to ten for one that doesn't answer), and one host for about a second when its certificate is renewed, its address changes, or its update has ended and the new agent's first heartbeat is on its way. A new host doesn't show red between enrolling and its first heartbeat, except in a read that falls between the hub's two writes at that moment; the next read is right again. Nothing notifies anyone yet; M3's rules decide how long a host has to be down before it counts.
+  - **`noMetrics`** needs two times the dialer keeps in memory for each host: when the current connection came up, and when a batch last stored at least one sample.
+  - **The icon** is the override, or else the guess: `raspberryPi`, `windows`, `nas`, `linuxServer`, tried in that order. The API has both the icon to show and the override. Before the first report the platform decides. OS IDs are compared without regard to case. **TrueNAS needs the override in M1:** it calls itself Debian ([trials](install-bundles-trials.md)), and Elohim can't tell yet.
+  - **Chip colors** are the eight names in lower case; the default order is the one the UI has: aqua, violet, pink, teal, orchid, mint, magenta, periwinkle. Registration takes an optional `chipColor`, and without one the hub assigns the least-used in the transaction that stores the host. The machine list says which one is next, for Add host's preset. Hosts from before get theirs in the migration, by the same rule, in the order they were stored.
+  - **`PATCH`** is strict, like the settings': absent leaves a field as it is, `null` is allowed for the icon override only, all or nothing, every wrong field is named, and it answers with the machine. One audit entry names each changed field with its old and new value; a change that changes nothing has none. Platform can't be changed.
+  - **`GET /api/v1/machines/{id}`** has the shape of a list entry, and 404 for an ID that is unknown or malformed.
+  - **The address change (a2):**
+    - Compared in stored form, so another spelling of the same address is no change. A host's own address is no conflict. Invalid input is reported before a conflict.
+    - **The host's own goroutine ends its connection,** through the normal end of a connection and never through the hub's stop: it's woken, reads the record, and goes on if address and port are still the ones it dialed. It then dials at once, with the backoff started over.
+    - **A dial in progress is given up,** and nothing an attempt at the old address finds out is kept, or one machine with two addresses would count as up at the wrong one.
+    - **An enrollment exchange, a renewal and an update's answer are finished first** (20 s at most), since stopping between their steps would cost the token or lose the update's outcome.
+    - Until the new address has answered, the host is down, whatever the old address last said. Last seen, the agent's report, counts and history stay, as does an update that goes on.
+    - A host the hub isn't dialing, because its token expired, just stores the change.
+    - **The limit on audit entries for rejected certificates starts over,** so a certificate rejected at the new address is audited even if the old address used up the day's entry. Each such start needs a change that is audited itself.
 - **Later:** fleet graphs and recent events on the Overview (with alerts, M3).
 
 ## Acceptance criteria

@@ -92,6 +92,62 @@ paths:
           $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /api/v1/machines/{id}:
+    get:
+      operationId: getMachine
+      summary: One registered machine, as the machine list has it.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[a-z2-7]{26}$"
+      responses:
+        "200":
+          description: The machine.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Machine"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    patch:
+      operationId: changeMachine
+      summary: Change how a machine is shown.
+      description: >-
+        A field that's absent is left as it is. If any field is invalid
+        nothing changes, and the 400 problem points at each wrong field. A
+        body with an unknown field or a repeated name is refused. A change is
+        audited, unless every field already has the value given.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[a-z2-7]{26}$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MachineChange"
+      responses:
+        "200":
+          description: The machine after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Machine"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /api/v1/machines/{id}/token:
     post:
       operationId: issueMachineToken
@@ -378,6 +434,31 @@ components:
           maxLength: 64
         platform:
           $ref: "#/components/schemas/Platform"
+        chipColor:
+          description: >-
+            Absent for the color that the fewest machines have, the first in
+            ChipColor's order on a tie.
+          allOf:
+            - $ref: "#/components/schemas/ChipColor"
+    MachineChange:
+      description: What to change of a machine. An absent field is left as it is.
+      type: object
+      additionalProperties: false
+      # Decoded strictly by the hub, like MachineRegistration.
+      x-go-type: json.RawMessage
+      properties:
+        displayName:
+          description: Under the rules of MachineRegistration's.
+          type: string
+          minLength: 1
+          maxLength: 64
+        chipColor:
+          $ref: "#/components/schemas/ChipColor"
+        iconOverride:
+          description: The icon to show, or null for the hub's guess.
+          type: string
+          nullable: true
+          enum: [raspberryPi, linuxServer, windows, nas, null]
     TokenRequest:
       type: object
       additionalProperties: false
@@ -454,8 +535,12 @@ components:
           $ref: "#/components/schemas/ReleaseReason"
     MachineList:
       type: object
-      required: [machines]
+      required: [machines, nextChipColor]
       properties:
+        nextChipColor:
+          description: The chip color that a machine registered now gets, unless its registration names one.
+          allOf:
+            - $ref: "#/components/schemas/ChipColor"
         machines:
           type: array
           items:
@@ -465,7 +550,20 @@ components:
         A registered machine. Its platform is the one its newest token was
         issued for, absent if the hub didn't keep it then.
       type: object
-      required: [id, displayName, address, port, state, tokenExpiresAt, clockSkewed, rejectedBatches, droppedSamples]
+      required:
+        - id
+        - displayName
+        - address
+        - port
+        - chipColor
+        - icon
+        - state
+        - health
+        - conditions
+        - tokenExpiresAt
+        - clockSkewed
+        - rejectedBatches
+        - droppedSamples
       properties:
         id: { type: string }
         displayName: { type: string }
@@ -473,8 +571,30 @@ components:
         port: { type: integer }
         platform:
           $ref: "#/components/schemas/Platform"
+        chipColor:
+          $ref: "#/components/schemas/ChipColor"
+        icon:
+          description: >-
+            The icon to show: iconOverride, or without one the hub's guess
+            from the agent's report, and from the platform before there is
+            one.
+          allOf:
+            - $ref: "#/components/schemas/MachineIcon"
+        iconOverride:
+          description: The icon that was chosen in place of the hub's guess; absent if none was.
+          allOf:
+            - $ref: "#/components/schemas/MachineIcon"
         state:
           $ref: "#/components/schemas/MachineState"
+        health:
+          $ref: "#/components/schemas/MachineHealth"
+        conditions:
+          description: >-
+            Everything there is to know about the machine now, worst first
+            and then in the order of MachineConditionCode.
+          type: array
+          items:
+            $ref: "#/components/schemas/MachineCondition"
         tokenExpiresAt:
           description: When the machine's newest token expires or expired, in Unix milliseconds.
           type: integer
@@ -525,6 +645,81 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/DroppedSampleCount"
+    ChipColor:
+      description: >-
+        The color of the machine's reference chip, one of the identity
+        palette, here in its default order.
+      type: string
+      enum: [aqua, violet, pink, teal, orchid, mint, magenta, periwinkle]
+    MachineIcon:
+      description: The kind of machine that its icon shows.
+      type: string
+      enum: [raspberryPi, linuxServer, windows, nas]
+    MachineHealth:
+      description: >-
+        How the machine is doing, by its worst condition: down, critical or
+        warning. Informational conditions don't count while the machine is
+        up, so one without a worse condition is healthy then. informational:
+        it isn't up, and nothing is wrong, since the hub waits for its agent
+        or the agent is being updated.
+      type: string
+      enum: [down, critical, warning, informational, healthy]
+    MachineCondition:
+      type: object
+      required: [code, severity, reason]
+      properties:
+        code:
+          $ref: "#/components/schemas/MachineConditionCode"
+        severity:
+          $ref: "#/components/schemas/MachineConditionSeverity"
+        reason:
+          description: The condition as a sentence of the hub's, for the user. It never holds text from the agent.
+          type: string
+        since:
+          description: >-
+            Since when, in Unix milliseconds; absent where the hub doesn't
+            know. For down, lastSeenAt is the nearest there is.
+          type: integer
+          format: int64
+    MachineConditionSeverity:
+      type: string
+      enum: [down, critical, warning, informational]
+    MachineConditionCode:
+      description: |
+        Severity down:
+        - down: enrolled, and its agent isn't connected or hasn't answered a heartbeat yet.
+        - certificateRejected, tokenExpired, tokenRejected: as in MachineState.
+
+        Severity critical:
+        - incompatible, certificateExpired: as in MachineState.
+        - noMetrics: up for 2 minutes, and the hub stored no metric sample in the last 2.
+
+        Severity warning:
+        - clockSkewed: up, and clockSkewed is true.
+        - metricsDropped: up, and in the last 5 minutes the hub rejected a batch of metrics, or dropped samples as overSeriesLimit, tooFrequent or tooFarAhead. The last doesn't count beside clockSkewed, which has the same cause.
+        - updateFailed: the last update failed, as update has it.
+
+        Severity informational:
+        - waitingForAgent: not up, with a token that an agent can still enroll with.
+        - enrolled: the agent's certificate was issued and the agent hasn't presented it yet, or it has, is connected, and is about to answer its first heartbeat ever.
+        - updating: an update goes on. An agent that is away meanwhile isn't down.
+        - updateAvailable: the agent's version differs from the hub's release.
+      type: string
+      enum:
+        - down
+        - certificateRejected
+        - tokenExpired
+        - tokenRejected
+        - incompatible
+        - certificateExpired
+        - noMetrics
+        - clockSkewed
+        - metricsDropped
+        - updateFailed
+        - waitingForAgent
+        - enrolled
+        - updating
+        - updateAvailable
     RejectedBatchCount:
       type: object
       required: [reason, count, lastAt]

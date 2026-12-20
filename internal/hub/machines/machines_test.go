@@ -40,6 +40,9 @@ type fakeDialer struct {
 	woken       []string
 	connections map[string]ConnectionStatus
 	orders      sentOrders
+	// metricCounts and metricTimes are what it says of the machines' metrics.
+	metricCounts map[string]MetricCounts
+	metricTimes  map[string]MetricTimes
 	// beforeSnapshot and afterSnapshot, if set, run each time the statuses
 	// are asked for, just before and just after they are taken: what the
 	// hub does meanwhile.
@@ -53,7 +56,9 @@ func (dialer *fakeDialer) SendUpdate(machineID string, order UpdateOrder) {
 	dialer.orders.add(machineID, order)
 }
 
-func (*fakeDialer) MetricCounts() map[string]MetricCounts { return nil }
+func (dialer *fakeDialer) MetricCounts() map[string]MetricCounts { return dialer.metricCounts }
+
+func (dialer *fakeDialer) MetricTimes() map[string]MetricTimes { return dialer.metricTimes }
 
 func (dialer *fakeDialer) Connections() map[string]ConnectionStatus {
 	if dialer.beforeSnapshot != nil {
@@ -626,6 +631,13 @@ func TestListCarriesTheAgentReportAndLastSeen(test *testing.T) {
 	}
 	if listed[2].Agent != nil || listed[2].LastSeen != nil {
 		test.Errorf("a machine with no report listed with %+v, last seen %v", listed[2].Agent, listed[2].LastSeen)
+	}
+	// AC-2 of m1/host-screens: the icon follows the report over the platform,
+	// which is docker for all three.
+	for machineIndex, wantIcon := range []Icon{IconRaspberryPi, IconWindows, IconLinuxServer} {
+		if listed[machineIndex].Icon != wantIcon {
+			test.Errorf("%s is listed with the icon %s, want %s", listed[machineIndex].DisplayName, listed[machineIndex].Icon, wantIcon)
+		}
 	}
 }
 

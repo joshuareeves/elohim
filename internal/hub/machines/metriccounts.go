@@ -51,3 +51,15 @@ type MetricCount struct {
 	// LastAt is when it happened last, by the hub's clock.
 	LastAt time.Time
 }
+
+// MetricTimes are the two moments that say whether a machine's metrics flow,
+// by the hub's clock.
+type MetricTimes struct {
+	// UpSince is when the machine came up on the connection the hub holds now;
+	// the zero time while it isn't up.
+	UpSince time.Time
+	// SampleStoredAt is when the hub last stored a batch of which it kept at
+	// least one sample, whatever the sample's own time and on whichever
+	// connection; the zero time if it hasn't since it started.
+	SampleStoredAt time.Time
+}

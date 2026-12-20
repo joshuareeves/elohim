@@ -24,6 +24,14 @@ var registrationFields = map[string]struct{}{
 	string(machines.FieldPort):        {},
 	string(machines.FieldDisplayName): {},
 	string(machines.FieldPlatform):    {},
+	string(machines.FieldChipColor):   {},
+}
+
+// machineChangeFields are the names a machine change may hold.
+var machineChangeFields = map[string]struct{}{
+	string(machines.FieldDisplayName):  {},
+	string(machines.FieldChipColor):    {},
+	string(machines.FieldIconOverride): {},
 }
 
 // tokenRequestFields are the names the body of a token request may hold.
@@ -100,66 +108,147 @@ func (operations operations) IssueMachineToken(ctx context.Context, request Issu
 // newInvalidInputProblem returns the 400 problem for input the registry
 // refused.
 func newInvalidInputProblem(invalid *machines.InvalidInputError) Problem {
-	fieldErrors := make([]FieldError, 0, len(invalid.Fields))
-	for _, field := range invalid.Fields {
-		fieldErrors = append(fieldErrors, FieldError{Pointer: "/" + string(field.Field), Detail: field.Detail})
-	}
-	return newFieldsProblem(fieldErrors)
+	return newFieldsProblem(appendInvalidFields(make([]FieldError, 0, len(invalid.Fields)), invalid.Fields))
 }
 
-// ListMachines lists the registered machines. The registry's Machine holds
-// no token or hash, so none can reach the response.
-func (operations operations) ListMachines(ctx context.Context, _ ListMachinesRequestObject) (ListMachinesResponseObject, error) {
-	releaseVersion := ""
-	if verified := operations.release.Status().Verified; verified != nil {
-		releaseVersion = verified.Manifest.Version
+// appendInvalidFields adds to fieldErrors each of invalidFields.
+func appendInvalidFields(fieldErrors []FieldError, invalidFields []machines.InvalidField) []FieldError {
+	for _, field := range invalidFields {
+		fieldErrors = append(fieldErrors, FieldError{Pointer: "/" + string(field.Field), Detail: field.Detail})
 	}
-	registered, listError := operations.machines.List(ctx, releaseVersion)
+	return fieldErrors
+}
+
+// releaseVersion returns the version of the hub's verified release, without a
+// "v", or "" if there is none.
+func (operations operations) releaseVersion() string {
+	if verified := operations.release.Status().Verified; verified != nil {
+		return verified.Manifest.Version
+	}
+	return ""
+}
+
+// ListMachines lists the registered machines, and the chip color that the next
+// one gets.
+func (operations operations) ListMachines(ctx context.Context, _ ListMachinesRequestObject) (ListMachinesResponseObject, error) {
+	registered, listError := operations.machines.List(ctx, operations.releaseVersion())
 	if listError != nil {
 		return nil, listError
 	}
 	listed := make([]Machine, 0, len(registered))
+	chipColorsInUse := make([]machines.ChipColor, 0, len(registered))
 	for _, machine := range registered {
-		entry := Machine{
-			Id:                      machine.ID,
-			DisplayName:             machine.DisplayName,
-			Address:                 machine.Address,
-			Port:                    machine.Port,
-			State:                   MachineState(machine.State),
-			TokenExpiresAt:          machine.TokenExpiresAt.UnixMilli(),
-			ClockOffsetMilliseconds: machine.ClockOffsetMilliseconds,
-			ClockSkewed:             machine.ClockSkewed,
-			AgentProtocolMajor:      machine.AgentProtocolMajor,
-			Update:                  machineUpdate(machine.Update),
-			RejectedBatches:         rejectedBatchCounts(machine.MetricCounts.RejectedBatches),
-			DroppedSamples:          droppedSampleCounts(machine.MetricCounts.DroppedSamples),
-		}
-		if machine.Platform != "" {
-			platform := Platform(machine.Platform)
-			entry.Platform = &platform
-		}
-		if machine.LastSeen != nil {
-			lastSeenAt := machine.LastSeen.UnixMilli()
-			entry.LastSeenAt = &lastSeenAt
-		}
-		if machine.Agent != nil {
-			entry.Agent = &AgentReport{
-				Version:       machine.Agent.Version,
-				Os:            machine.Agent.OS,
-				OsVersion:     unlessEmpty(machine.Agent.OSVersion),
-				OsId:          unlessEmpty(machine.Agent.OSID),
-				Architecture:  machine.Agent.Architecture,
-				Hostname:      machine.Agent.Hostname,
-				HardwareModel: unlessEmpty(machine.Agent.HardwareModel),
-				CpuModel:      unlessEmpty(machine.Agent.CPUModel),
-			}
-			if machine.Agent.CPUCoreCount != 0 {
-				entry.Agent.CpuCoreCount = &machine.Agent.CPUCoreCount
-			}
-		}
-		listed = append(listed, entry)
+		listed = append(listed, machineEntry(machine))
+		chipColorsInUse = append(chipColorsInUse, machine.ChipColor)
 	}
-	return ListMachines200JSONResponse{Machines: listed}, nil
+	return ListMachines200JSONResponse{Machines: listed, NextChipColor: ChipColor(machines.LeastUsedChipColor(chipColorsInUse))}, nil
+}
+
+// GetMachine returns one machine as the list has it.
+func (operations operations) GetMachine(ctx context.Context, request GetMachineRequestObject) (GetMachineResponseObject, error) {
+	machine, getError := operations.machines.Get(ctx, request.Id, operations.releaseVersion())
+	if errors.Is(getError, machines.ErrNotFound) {
+		return GetMachine404ApplicationProblemPlusJSONResponse{
+			ProblemApplicationProblemPlusJSONResponse(newProblem(http.StatusNotFound, "No machine has this ID.")),
+		}, nil
+	}
+	if getError != nil {
+		return nil, getError
+	}
+	return GetMachine200JSONResponse(machineEntry(machine)), nil
+}
+
+// ChangeMachine changes how a machine is shown, all of the change or, if any
+// field is wrong, nothing, and returns the machine as it is then.
+func (operations operations) ChangeMachine(ctx context.Context, request ChangeMachineRequestObject) (ChangeMachineResponseObject, error) {
+	change, problem := decodeMachineChange(*request.Body)
+	if problem != nil {
+		return ChangeMachine400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse(*problem)}, nil
+	}
+	changeError := operations.machines.Change(ctx, request.Id, change, sourceIP(ctx))
+	if invalid, isInvalid := errors.AsType[*machines.InvalidInputError](changeError); isInvalid {
+		return ChangeMachine400ApplicationProblemPlusJSONResponse{
+			ProblemApplicationProblemPlusJSONResponse(newInvalidInputProblem(invalid)),
+		}, nil
+	}
+	if errors.Is(changeError, machines.ErrNotFound) {
+		return ChangeMachine404ApplicationProblemPlusJSONResponse(newProblem(http.StatusNotFound, "No machine has this ID.")), nil
+	}
+	if changeError != nil {
+		return nil, changeError
+	}
+	machine, getError := operations.machines.Get(ctx, request.Id, operations.releaseVersion())
+	if getError != nil {
+		return nil, getError
+	}
+	return ChangeMachine200JSONResponse(machineEntry(machine)), nil
+}
+
+// machineEntry returns machine as the API has it. The registry's Machine holds
+// no token or hash, so none can reach a response.
+func machineEntry(machine machines.Machine) Machine {
+	entry := Machine{
+		Id:                      machine.ID,
+		DisplayName:             machine.DisplayName,
+		Address:                 machine.Address,
+		Port:                    machine.Port,
+		State:                   MachineState(machine.State),
+		TokenExpiresAt:          machine.TokenExpiresAt.UnixMilli(),
+		ClockOffsetMilliseconds: machine.ClockOffsetMilliseconds,
+		ClockSkewed:             machine.ClockSkewed,
+		AgentProtocolMajor:      machine.AgentProtocolMajor,
+		Update:                  machineUpdate(machine.Update),
+		RejectedBatches:         rejectedBatchCounts(machine.MetricCounts.RejectedBatches),
+		DroppedSamples:          droppedSampleCounts(machine.MetricCounts.DroppedSamples),
+		ChipColor:               ChipColor(machine.ChipColor),
+		Icon:                    MachineIcon(machine.Icon),
+		Health:                  MachineHealth(machine.Health),
+		Conditions:              machineConditions(machine.Conditions),
+	}
+	if machine.IconOverride != "" {
+		iconOverride := MachineIcon(machine.IconOverride)
+		entry.IconOverride = &iconOverride
+	}
+	if machine.Platform != "" {
+		platform := Platform(machine.Platform)
+		entry.Platform = &platform
+	}
+	if machine.LastSeen != nil {
+		lastSeenAt := machine.LastSeen.UnixMilli()
+		entry.LastSeenAt = &lastSeenAt
+	}
+	if machine.Agent != nil {
+		entry.Agent = &AgentReport{
+			Version:       machine.Agent.Version,
+			Os:            machine.Agent.OS,
+			OsVersion:     unlessEmpty(machine.Agent.OSVersion),
+			OsId:          unlessEmpty(machine.Agent.OSID),
+			Architecture:  machine.Agent.Architecture,
+			Hostname:      machine.Agent.Hostname,
+			HardwareModel: unlessEmpty(machine.Agent.HardwareModel),
+			CpuModel:      unlessEmpty(machine.Agent.CPUModel),
+		}
+		if machine.Agent.CPUCoreCount != 0 {
+			entry.Agent.CpuCoreCount = &machine.Agent.CPUCoreCount
+		}
+	}
+	return entry
+}
+
+// machineConditions returns conditions as the API lists them, in their order.
+func machineConditions(conditions []machines.Condition) []MachineCondition {
+	entries := make([]MachineCondition, 0, len(conditions))
+	for _, condition := range conditions {
+		entry := MachineCondition{
+			Code: MachineConditionCode(condition.Code), Severity: MachineConditionSeverity(condition.Severity), Reason: condition.Reason,
+		}
+		if !condition.Since.IsZero() {
+			since := condition.Since.UnixMilli()
+			entry.Since = &since
+		}
+		entries = append(entries, entry)
+	}
+	return entries
 }
 
 // machineUpdate returns status as the API lists it: versions have their "v",
@@ -344,12 +433,42 @@ func decodeRegistration(body json.RawMessage) (machines.Registration, *Problem) 
 	registration.DisplayName, fieldErrors = requiredText(fields, machines.FieldDisplayName, fieldErrors)
 	platform, fieldErrors := requiredText(fields, machines.FieldPlatform, fieldErrors)
 	registration.Platform = machines.Platform(platform)
+	registration.ChipColor, fieldErrors = optionalText[machines.ChipColor](fields, machines.FieldChipColor, fieldErrors)
 	fieldErrors = refuseUnknownFields(fields, registrationFields, fieldErrors)
 	if len(fieldErrors) > 0 {
 		fieldsProblem := newFieldsProblem(fieldErrors)
 		return machines.Registration{}, &fieldsProblem
 	}
 	return registration, nil
+}
+
+// decodeMachineChange reads a machine change as strictly as
+// decodeRegistration does a registration, except that null is the icon
+// override's way to say none. Its problem names every wrong field, also those
+// of the right type whose value machines.Registry.Change would refuse.
+func decodeMachineChange(body json.RawMessage) (machines.Change, *Problem) {
+	fields, problem := decodeObject(body)
+	if problem != nil {
+		return machines.Change{}, problem
+	}
+	var change machines.Change
+	var fieldErrors []FieldError
+	change.DisplayName, fieldErrors = optionalText[string](fields, machines.FieldDisplayName, fieldErrors)
+	change.ChipColor, fieldErrors = optionalText[machines.ChipColor](fields, machines.FieldChipColor, fieldErrors)
+	if value, isPresent := fields[string(machines.FieldIconOverride)]; isPresent {
+		icon, isText := value.(string)
+		if !isText && value != nil {
+			fieldErrors = append(fieldErrors, FieldError{Pointer: "/" + string(machines.FieldIconOverride), Detail: "Must be a string or null."})
+		} else {
+			change.IconOverride = &machines.IconChange{ClearsOverride: value == nil, Icon: machines.Icon(icon)}
+		}
+	}
+	fieldErrors = refuseUnknownFields(fields, machineChangeFields, fieldErrors)
+	if len(fieldErrors) > 0 {
+		fieldsProblem := newFieldsProblem(appendInvalidFields(fieldErrors, change.InvalidFields()))
+		return machines.Change{}, &fieldsProblem
+	}
+	return change, nil
 }
 
 // decodeTokenRequest reads the body of a token request as strictly as
@@ -423,4 +542,18 @@ func requiredText(fields map[string]any, field machines.Field, fieldErrors []Fie
 		return "", append(fieldErrors, FieldError{Pointer: "/" + string(field), Detail: "Must be a string."})
 	}
 	return text, fieldErrors
+}
+
+// optionalText returns the string in fields under field, or nil if it's
+// absent, adding to fieldErrors if it isn't a string (null included).
+func optionalText[TText ~string](fields map[string]any, field machines.Field, fieldErrors []FieldError) (*TText, []FieldError) {
+	value, present := fields[string(field)]
+	if !present {
+		return nil, fieldErrors
+	}
+	text, isText := value.(string)
+	if !isText {
+		return nil, append(fieldErrors, FieldError{Pointer: "/" + string(field), Detail: "Must be a string."})
+	}
+	return new(TText(text)), fieldErrors
 }

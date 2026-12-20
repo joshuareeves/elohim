@@ -60,6 +60,8 @@ func (dialing notDialing) MetricCounts() map[string]machines.MetricCounts {
 	return dialing.api.metricCounts
 }
 
+func (notDialing) MetricTimes() map[string]machines.MetricTimes { return nil }
+
 func (dialing notDialing) SendUpdate(machineID string, order machines.UpdateOrder) {
 	dialing.api.updateOrders[machineID] = order
 }
@@ -176,6 +178,7 @@ type listed struct {
 	Port           int              `json:"port"`
 	Platform       string           `json:"platform"`
 	State          string           `json:"state"`
+	Icon           string           `json:"icon"`
 	TokenExpiresAt int64            `json:"tokenExpiresAt"`
 	LastSeenAt     *int64           `json:"lastSeenAt"`
 	ClockOffset    *int64           `json:"clockOffsetMilliseconds"`
@@ -222,7 +225,7 @@ func TestRegisterMachineReturnsTheIDPinAndToken(test *testing.T) {
 	_, machines := api.list(test)
 	want := listed{
 		ID: issued.MachineID, DisplayName: "Büro NAS", Address: "nas.example.com", Port: 7480, Platform: "docker",
-		State: "awaitingEnrollment", TokenExpiresAt: issued.TokenExpiresAt,
+		State: "awaitingEnrollment", Icon: "linuxServer", TokenExpiresAt: issued.TokenExpiresAt,
 	}
 	if len(machines) != 1 || machines[0] != want {
 		test.Errorf("listed %+v, want %+v", machines, want)
@@ -427,8 +430,8 @@ func TestIssueMachineTokenForAnUnknownIDIsA404Problem(test *testing.T) {
 // token or a token's hash.
 func TestListMachines(test *testing.T) {
 	api := newMachineAPI(test)
-	if body, _ := api.list(test); strings.TrimSpace(body) != `{"machines":[]}` {
-		test.Errorf("empty list is %s, want {\"machines\":[]}", body)
+	if body, _ := api.list(test); strings.TrimSpace(body) != `{"machines":[],"nextChipColor":"aqua"}` {
+		test.Errorf("empty list is %s, want no machines and the first chip color next", body)
 	}
 
 	raspberry := api.register(test, `{"address": "10.0.0.5", "displayName": "pi", "platform": "docker"}`)
@@ -453,6 +456,11 @@ func TestListMachines(test *testing.T) {
 	}
 	if machines[1].LastSeenAt == nil || *machines[1].LastSeenAt != lastSeen || machines[1].Agent == nil {
 		test.Fatalf("listed %+v, want last seen %d and an agent report", machines[1], lastSeen)
+	}
+	// AC-2 of m1/host-screens: the icon follows the agent's report over the
+	// platform.
+	if machines[0].Icon != "linuxServer" || machines[1].Icon != "raspberryPi" {
+		test.Errorf("icons %q and %q, want linuxServer and raspberryPi", machines[0].Icon, machines[1].Icon)
 	}
 	wantAgent := `{"architecture":"arm64","cpuCoreCount":4,"cpuModel":"Cortex-A76","hardwareModel":"Raspberry Pi 5",` +
 		`"hostname":"pi","os":"linux","osId":"debian","osVersion":"13","version":"v0.1.0"}`

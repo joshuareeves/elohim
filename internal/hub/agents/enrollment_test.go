@@ -695,12 +695,10 @@ func TestUnconfirmedCertificateIsConfirmedWhenTheAgentPresentsIt(test *testing.T
 	serveFakeAgent(test, holder, relistener)
 	// This agent answers no heartbeat, so the connection is established and
 	// the machine stays down.
-	hub.eventually(test, "the hub is connected to the agent holding the certificate", func() bool {
-		return hub.dialer.Connections()[issued.MachineID] == machines.ConnectionEstablished
+	hub.eventually(test, "the hub is connected to the agent holding the certificate, and has recorded its first presentation", func() bool {
+		return hub.dialer.Connections()[issued.MachineID] == machines.ConnectionEstablished &&
+			hub.firstPresentedAt(test, issued.MachineID).Valid
 	})
-	if presentedAt := hub.firstPresentedAt(test, issued.MachineID); !presentedAt.Valid {
-		test.Error("the certificate's first presentation wasn't recorded")
-	}
 	if state := hub.state(test, issued.MachineID); state != machines.StateDown {
 		test.Errorf("state = %s, want down", state)
 	}

@@ -500,3 +500,10 @@ Review entries:
 - **Impact:** one fix round.
 - **Triage:** no action
 - **Action:** none.
+
+### 2026-12-20: m1/host-screens task a1 merged
+- **Spec:** m1/host-screens
+- **What happened:** each host's health and conditions, reading and changing one host, chip colors and icons. The developer's report named a moment in which every new host would show red; it was fixed before the review. Full review: security 0; spec 1 blocking (no test noticed a listed icon that ignores the agent's report) / 1 question; quality 2 blocking / 1 warning. Verification: clean.
+- **Impact:** one fix before the review, one fix round after it.
+- **Triage:** no action
+- **Action:** none.

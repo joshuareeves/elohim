@@ -65,6 +65,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/machines/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One registered machine, as the machine list has it. */
+        get: operations["getMachine"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change how a machine is shown.
+         * @description A field that's absent is left as it is. If any field is invalid nothing changes, and the 400 problem points at each wrong field. A body with an unknown field or a repeated name is refused. A change is audited, unless every field already has the value given.
+         */
+        patch: operations["changeMachine"];
+        trace?: never;
+    };
     "/api/v1/machines/{id}/token": {
         parameters: {
             query?: never;
@@ -224,6 +245,19 @@ export interface components {
             /** @description 1 to 64 characters, with no control or format characters and no leading or trailing whitespace. Needn't be unique. */
             displayName: string;
             platform: components["schemas"]["Platform"];
+            /** @description Absent for the color that the fewest machines have, the first in ChipColor's order on a tie. */
+            chipColor?: components["schemas"]["ChipColor"];
+        };
+        /** @description What to change of a machine. An absent field is left as it is. */
+        MachineChange: {
+            /** @description Under the rules of MachineRegistration's. */
+            displayName?: string;
+            chipColor?: components["schemas"]["ChipColor"];
+            /**
+             * @description The icon to show, or null for the hub's guess.
+             * @enum {string|null}
+             */
+            iconOverride?: "raspberryPi" | "linuxServer" | "windows" | "nas" | null;
         };
         TokenRequest: {
             platform: components["schemas"]["Platform"];
@@ -266,6 +300,8 @@ export interface components {
             releaseReason?: components["schemas"]["ReleaseReason"];
         };
         MachineList: {
+            /** @description The chip color that a machine registered now gets, unless its registration names one. */
+            nextChipColor: components["schemas"]["ChipColor"];
             machines: components["schemas"]["Machine"][];
         };
         /** @description A registered machine. Its platform is the one its newest token was issued for, absent if the hub didn't keep it then. */
@@ -275,7 +311,15 @@ export interface components {
             address: string;
             port: number;
             platform?: components["schemas"]["Platform"];
+            chipColor: components["schemas"]["ChipColor"];
+            /** @description The icon to show: iconOverride, or without one the hub's guess from the agent's report, and from the platform before there is one. */
+            icon: components["schemas"]["MachineIcon"];
+            /** @description The icon that was chosen in place of the hub's guess; absent if none was. */
+            iconOverride?: components["schemas"]["MachineIcon"];
             state: components["schemas"]["MachineState"];
+            health: components["schemas"]["MachineHealth"];
+            /** @description Everything there is to know about the machine now, worst first and then in the order of MachineConditionCode. */
+            conditions: components["schemas"]["MachineCondition"][];
             /**
              * Format: int64
              * @description When the machine's newest token expires or expired, in Unix milliseconds.
@@ -305,6 +349,56 @@ export interface components {
             /** @description The single metric samples the hub has dropped since it started, from batches it accepted, by reason, ordered by it. Only reasons that happened are listed. */
             droppedSamples: components["schemas"]["DroppedSampleCount"][];
         };
+        /**
+         * @description The color of the machine's reference chip, one of the identity palette, here in its default order.
+         * @enum {string}
+         */
+        ChipColor: "aqua" | "violet" | "pink" | "teal" | "orchid" | "mint" | "magenta" | "periwinkle";
+        /**
+         * @description The kind of machine that its icon shows.
+         * @enum {string}
+         */
+        MachineIcon: "raspberryPi" | "linuxServer" | "windows" | "nas";
+        /**
+         * @description How the machine is doing, by its worst condition: down, critical or warning. Informational conditions don't count while the machine is up, so one without a worse condition is healthy then. informational: it isn't up, and nothing is wrong, since the hub waits for its agent or the agent is being updated.
+         * @enum {string}
+         */
+        MachineHealth: "down" | "critical" | "warning" | "informational" | "healthy";
+        MachineCondition: {
+            code: components["schemas"]["MachineConditionCode"];
+            severity: components["schemas"]["MachineConditionSeverity"];
+            /** @description The condition as a sentence of the hub's, for the user. It never holds text from the agent. */
+            reason: string;
+            /**
+             * Format: int64
+             * @description Since when, in Unix milliseconds; absent where the hub doesn't know. For down, lastSeenAt is the nearest there is.
+             */
+            since?: number;
+        };
+        /** @enum {string} */
+        MachineConditionSeverity: "down" | "critical" | "warning" | "informational";
+        /**
+         * @description Severity down:
+         *     - down: enrolled, and its agent isn't connected or hasn't answered a heartbeat yet.
+         *     - certificateRejected, tokenExpired, tokenRejected: as in MachineState.
+         *
+         *     Severity critical:
+         *     - incompatible, certificateExpired: as in MachineState.
+         *     - noMetrics: up for 2 minutes, and the hub stored no metric sample in the last 2.
+         *
+         *     Severity warning:
+         *     - clockSkewed: up, and clockSkewed is true.
+         *     - metricsDropped: up, and in the last 5 minutes the hub rejected a batch of metrics, or dropped samples as overSeriesLimit, tooFrequent or tooFarAhead. The last doesn't count beside clockSkewed, which has the same cause.
+         *     - updateFailed: the last update failed, as update has it.
+         *
+         *     Severity informational:
+         *     - waitingForAgent: not up, with a token that an agent can still enroll with.
+         *     - enrolled: the agent's certificate was issued and the agent hasn't presented it yet, or it has, is connected, and is about to answer its first heartbeat ever.
+         *     - updating: an update goes on. An agent that is away meanwhile isn't down.
+         *     - updateAvailable: the agent's version differs from the hub's release.
+         * @enum {string}
+         */
+        MachineConditionCode: "down" | "certificateRejected" | "tokenExpired" | "tokenRejected" | "incompatible" | "certificateExpired" | "noMetrics" | "clockSkewed" | "metricsDropped" | "updateFailed" | "waitingForAgent" | "enrolled" | "updating" | "updateAvailable";
         RejectedBatchCount: {
             reason: components["schemas"]["MetricRejectionReason"];
             /** Format: int64 */
@@ -734,6 +828,59 @@ export interface operations {
             201: components["responses"]["EnrollmentCredentials"];
             400: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The machine. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Machine"];
+                };
+            };
+            404: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    changeMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MachineChange"];
+            };
+        };
+        responses: {
+            /** @description The machine after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Machine"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
     };

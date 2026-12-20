@@ -1,0 +1,181 @@
+package machines
+
+import "time"
+
+const (
+	// metricsGracePeriod is how long a machine may be up without a stored
+	// metric sample. Its agent sends some every 15 seconds.
+	metricsGracePeriod = 2 * time.Minute
+	// metricsDroppedPeriod is how long a rejected batch or a dropped sample
+	// counts for the machine's health.
+	metricsDroppedPeriod = 5 * time.Minute
+)
+
+// Health is how a machine is doing, with the values of the API's
+// MachineHealth. All but HealthHealthy are also the severity of a condition.
+type Health string
+
+const (
+	// HealthDown means there is no two-way connection to the agent.
+	HealthDown Health = "down"
+	// HealthCritical means the agent is connected and no metrics arrive.
+	HealthCritical Health = "critical"
+	// HealthWarning means that something else is off.
+	HealthWarning Health = "warning"
+	// HealthInformational is a machine that isn't up with nothing wrong: the
+	// hub waits for its agent, or the agent is being updated.
+	HealthInformational Health = "informational"
+	// HealthHealthy is a machine that is up and has no condition worse than
+	// informational.
+	HealthHealthy Health = "healthy"
+)
+
+// ConditionCode says what a condition is, with the values of the API's
+// MachineConditionCode, which describes them. The constants are in the order
+// conditions are listed in.
+type ConditionCode string
+
+// The conditions.
+const (
+	ConditionDown                ConditionCode = "down"
+	ConditionCertificateRejected ConditionCode = "certificateRejected"
+	ConditionTokenExpired        ConditionCode = "tokenExpired"
+	ConditionTokenRejected       ConditionCode = "tokenRejected"
+	ConditionIncompatible        ConditionCode = "incompatible"
+	ConditionCertificateExpired  ConditionCode = "certificateExpired"
+	ConditionNoMetrics           ConditionCode = "noMetrics"
+	ConditionClockSkewed         ConditionCode = "clockSkewed"
+	ConditionMetricsDropped      ConditionCode = "metricsDropped"
+	ConditionUpdateFailed        ConditionCode = "updateFailed"
+	ConditionWaitingForAgent     ConditionCode = "waitingForAgent"
+	ConditionEnrolled            ConditionCode = "enrolled"
+	ConditionUpdating            ConditionCode = "updating"
+	ConditionUpdateAvailable     ConditionCode = "updateAvailable"
+)
+
+// Condition is one thing to know about a machine as it is now.
+type Condition struct {
+	Code ConditionCode
+	// Severity is never HealthHealthy.
+	Severity Health
+	// Reason is a fixed sentence for the user, with nothing from the agent.
+	Reason string
+	// Since is when it began; the zero time where the hub doesn't know.
+	Since time.Time
+}
+
+// healthOf is the one place a machine's conditions and its health are decided,
+// from the facts its state is decided from too, the hub's verified release
+// ("" if it has none) and the time, so nothing stale is ever stored. The
+// conditions are never nil, and come worst first.
+//
+// The health is the severity of the worst condition. Informational ones don't
+// count while the machine is up: an update that is available doesn't make a
+// healthy machine any less so.
+func healthOf(stored facts, releaseVersion string, now time.Time) (Health, []Condition) {
+	state := stateOf(stored, now)
+	isUp := state == StateUp
+	update := updateStatusOf(stored.lastUpdate, stored.agentVersion, releaseVersion, now)
+	// Not from update, which says nothing until the hub has verified its
+	// release: after a restart the machine would be down until then.
+	isUpdating := stored.lastUpdate.isRunning(stored.agentVersion, now)
+	// Connected for the first time, with the first heartbeat on its way.
+	isArriving := !stored.hasBeenSeen && stored.connection == ConnectionEstablished
+
+	conditions := []Condition{}
+	add := func(code ConditionCode, severity Health, reason string, since time.Time) {
+		conditions = append(conditions, Condition{Code: code, Severity: severity, Reason: reason, Since: since})
+	}
+	// Severity by severity, worst first, so that the order needs no sorting.
+	switch state {
+	case StateDown:
+		if !isUpdating && !isArriving {
+			add(ConditionDown, HealthDown, "The agent doesn't answer the hub.", time.Time{})
+		}
+	case StateCertificateRejected:
+		add(ConditionCertificateRejected, HealthDown, "The agent presented a certificate that the hub doesn't accept for this host.", time.Time{})
+	case StateTokenExpired:
+		add(ConditionTokenExpired, HealthDown, "The enrollment token ran out before an agent used it.", stored.tokenExpiresAt)
+	case StateTokenRejected:
+		add(ConditionTokenRejected, HealthDown, "The enrollment was refused, and the host needs a new token.", stored.tokenRejectedAt)
+	case StateIncompatible:
+		add(ConditionIncompatible, HealthCritical, "The agent speaks a version of the protocol that this hub doesn't, and needs a reinstall.", time.Time{})
+	case StateCertificateExpired:
+		add(ConditionCertificateExpired, HealthCritical, "The agent's certificate has expired, and the agent connects only to renew it.", stored.certificateExpiresAt)
+	case StateUp, StateAwaitingEnrollment:
+	}
+	if isUp {
+		if hasNone, since := stored.metricTimes.hasNoMetrics(now); hasNone {
+			add(ConditionNoMetrics, HealthCritical, "The agent is connected, but no metrics arrive from it.", since)
+		}
+		if stored.clockSkewed {
+			add(ConditionClockSkewed, HealthWarning, "The host's clock is too far off the hub's.", time.Time{})
+		}
+		if stored.metricCounts.hasRecentLoss(stored.clockSkewed, now) {
+			add(ConditionMetricsDropped, HealthWarning, "The hub refused some of the agent's recent metrics.", time.Time{})
+		}
+	}
+	if update != nil && update.State == UpdateFailed {
+		add(ConditionUpdateFailed, HealthWarning, "The last update of the agent failed.", stored.lastUpdate.failedAt())
+	}
+	if !isUp && stored.hasUsableToken(now) {
+		add(ConditionWaitingForAgent, HealthInformational, "The hub waits for an agent to enroll with the token.", time.Time{})
+	}
+	if state == StateAwaitingEnrollment && stored.hasCertificate || state == StateDown && isArriving {
+		add(ConditionEnrolled, HealthInformational, "The hub issued the agent's certificate and waits for its first answer.", time.Time{})
+	}
+	if isUpdating {
+		add(ConditionUpdating, HealthInformational, "The agent is being updated.", stored.lastUpdate.requestTime())
+	}
+	if update != nil && update.State == UpdateAvailable {
+		add(ConditionUpdateAvailable, HealthInformational, "The hub can update the agent to its own release.", time.Time{})
+	}
+
+	if len(conditions) > 0 && conditions[0].Severity != HealthInformational {
+		return conditions[0].Severity, conditions
+	}
+	if isUp {
+		return HealthHealthy, conditions
+	}
+	return HealthInformational, conditions
+}
+
+// hasUsableToken reports whether an agent could enroll with the machine's
+// token at now.
+func (facts facts) hasUsableToken(now time.Time) bool {
+	return !facts.tokenUsed && !facts.tokenRejected && now.Before(facts.tokenExpiresAt)
+}
+
+// hasNoMetrics reports whether a machine that is up has been so for
+// metricsGracePeriod at now with no sample stored in that time, and since when
+// none was.
+func (times MetricTimes) hasNoMetrics(now time.Time) (hasNone bool, since time.Time) {
+	// The connection can have ended between the dialer's two answers: a
+	// machine that isn't up any more has no time, and this isn't about it.
+	if times.UpSince.IsZero() {
+		return false, time.Time{}
+	}
+	since = times.UpSince
+	if times.SampleStoredAt.After(since) {
+		since = times.SampleStoredAt
+	}
+	return now.Sub(since) >= metricsGracePeriod, since
+}
+
+// hasRecentLoss reports whether the hub refused metrics within
+// metricsDroppedPeriod before now in a way that a healthy machine never causes:
+// samples that were repeated or too old are normal after a reconnect. Samples
+// too far ahead don't count if the machine's clock is known to be skewed,
+// which is then a condition of its own.
+func (counts MetricCounts) hasRecentLoss(clockSkewed bool, now time.Time) bool {
+	isRecent := func(count MetricCount) bool {
+		return now.Sub(count.LastAt) < metricsDroppedPeriod
+	}
+	for _, count := range counts.RejectedBatches {
+		if isRecent(count) {
+			return true
+		}
+	}
+	return isRecent(counts.DroppedSamples[DropOverSeriesLimit]) || isRecent(counts.DroppedSamples[DropTooFrequent]) ||
+		!clockSkewed && isRecent(counts.DroppedSamples[DropTooFarAhead])
+}

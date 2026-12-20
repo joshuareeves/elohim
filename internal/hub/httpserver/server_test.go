@@ -48,6 +48,14 @@ func (failingOperations) ListMachines(context.Context, ListMachinesRequestObject
 	return nil, errors.New(internalErrorText)
 }
 
+func (failingOperations) GetMachine(context.Context, GetMachineRequestObject) (GetMachineResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) ChangeMachine(context.Context, ChangeMachineRequestObject) (ChangeMachineResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
 func (failingOperations) GetMachineMetrics(context.Context, GetMachineMetricsRequestObject) (GetMachineMetricsResponseObject, error) {
 	return nil, errors.New(internalErrorText)
 }
@@ -97,6 +105,14 @@ func (panickingOperations) GetDemo(context.Context, GetDemoRequestObject) (GetDe
 }
 
 func (panickingOperations) ListMachines(context.Context, ListMachinesRequestObject) (ListMachinesResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) GetMachine(context.Context, GetMachineRequestObject) (GetMachineResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) ChangeMachine(context.Context, ChangeMachineRequestObject) (ChangeMachineResponseObject, error) {
 	panic(internalErrorText)
 }
 

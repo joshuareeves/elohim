@@ -136,6 +136,7 @@ const ReadOperationPaths: { [Operation in ReadOperation]: ReadPath<Operation> } 
   getVersion: "/api/v1/version",
   getScreen: "/api/v1/screens/{id}",
   listMachines: "/api/v1/machines",
+  getMachine: "/api/v1/machines/{id}",
   getMachineMetrics: "/api/v1/machines/{id}/metrics",
   getLatestMetrics: "/api/v1/metrics/latest",
   getSettings: "/api/v1/settings",
