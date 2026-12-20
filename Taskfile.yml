@@ -1,6 +1,7 @@
 # `task check` is the single definition of green (ARCHITECTURE.md §15).
 # The pre-push hook runs it; CI runs it again. Run inside Linux (WSL on Windows),
-# as a user who may use Docker: the integration tests fail without it.
+# as a user who may use Docker: the integration tests fail without it. The
+# browser tests need unprivileged user namespaces.
 version: "3"
 
 vars:
@@ -345,17 +346,20 @@ tasks:
     # Needs the browsers' OS libraries once per machine (root, not run here):
     #   cd web && npx playwright install-deps chromium firefox
     deps: [web-build, web-install]
-    vars:
-      # A free port per run, so two runs (parallel worktrees) don't collide.
-      E2E_PORT:
-        sh: node -e 'const server = require("node:net").createServer().listen(0, "127.0.0.1", () => { console.log(server.address().port); server.close(); })'
+    preconditions:
+      - sh: unshare --map-root-user --net ip link set lo up
+        msg: "the browser tests need iproute2 and unprivileged user namespaces; Ubuntu 24.04 allows those with: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0"
     cmds:
       # The hub's data directory lives in web/.e2e/, so clearing it starts every run clean.
       - rm -rf web/.e2e && mkdir -p web/.e2e
       - go build -o web/.e2e/elohim-hub ./cmd/elohim-hub
       # Downloads the pinned browser builds into ~/.cache/ms-playwright; no root needed. Cached after the first run.
       - cd web && npx --no-install playwright install chromium firefox
-      - cd web && ELOHIM_E2E_PORT={{.E2E_PORT}} npx --no-install playwright test
+      # In a network namespace with only a loopback interface: Chromium fails
+      # what it is loading (ERR_NETWORK_CHANGED) when an interface of the
+      # machine comes or goes, which every Docker test causes. It also keeps
+      # the hub's port apart from other runs (parallel worktrees).
+      - cd web && unshare --map-root-user --net sh -c 'ip link set lo up && exec npx --no-install playwright test'
 
   semgrep-test:
     desc: Verify the project's own Semgrep rules against their test cases.

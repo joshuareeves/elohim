@@ -472,3 +472,17 @@ Review entries:
 - **CLAUDE.md:** no change.
 - **Left as a tooling fix:** browser tests that don't fail when a Docker network comes or goes, and `TestHubExitsCleanlyOnSignals` without its race for a free port.
 - **Left for the first published release:** updates on TrueNAS and on a Raspberry Pi (see `agent-update-trials.md`).
+
+### 2026-12-20: browser tests in a network of their own
+- **Spec:** process
+- **What happened:** the failure was reproduced on purpose, with Docker networks made and removed all the time: 3 and 9 of 285 Chromium tests failed, each with `ERR_NETWORK_CHANGED` in its recording, though mostly shown only as a screenshot that doesn't match. In a network namespace with nothing but loopback: none failed, twice. `task e2e` now runs that way, which made the random port needless. Review: 0 blocking / 1 warning (no readable message where namespaces aren't allowed, as by default on Ubuntu 24.04) / 1 question (CI on such a runner: the message names the setting).
+- **Impact:** Docker tests and `task check` may run side by side again.
+- **Triage:** tooling
+- **Action:** done. Still open: `TestHubExitsCleanlyOnSignals` and its race for a free port.
+
+### 2026-12-20: a push stopped in the middle of its check
+- **Spec:** process
+- **What happened:** the orchestrator gave `git push` 100 seconds, though the pre-push hook runs `task check`, which takes about four minutes. It then told the user that the GitHub login was the likely cause.
+- **Impact:** the user had to push by hand.
+- **Triage:** review later
+- **Action:** none yet. A push runs in the background, without a short limit.
