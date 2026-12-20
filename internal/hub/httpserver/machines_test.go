@@ -40,7 +40,8 @@ type machineAPI struct {
 	auditLog     *audit.Log
 	// metricCounts is what the dialer says it hasn't stored.
 	metricCounts map[string]machines.MetricCounts
-	// connections is what the dialer says it last saw.
+	// connections is what the dialer says it last saw, of each machine where
+	// it's registered now.
 	connections map[string]machines.ConnectionStatus
 	// metricTimes is what the dialer says of when metrics were stored.
 	metricTimes map[string]machines.MetricTimes
@@ -48,6 +49,8 @@ type machineAPI struct {
 	metricsStore *history.SQLiteStore
 	// updateOrders are the updates the dialer was given, by machine ID.
 	updateOrders map[string]machines.UpdateOrder
+	// wokenMachineIDs are the machines the dialer was woken for, in order.
+	wokenMachineIDs []string
 }
 
 // notDialing is a dialer that dials nothing: these tests are about the API
@@ -55,10 +58,22 @@ type machineAPI struct {
 // the API.
 type notDialing struct{ api *machineAPI }
 
-func (notDialing) Wake(string) {}
+func (dialing notDialing) Wake(machineID string) {
+	dialing.api.wokenMachineIDs = append(dialing.api.wokenMachineIDs, machineID)
+}
 
-func (dialing notDialing) Connections() map[string]machines.ConnectionStatus {
-	return dialing.api.connections
+func (dialing notDialing) Connections() map[string]machines.Connection {
+	connections := make(map[string]machines.Connection, len(dialing.api.connections))
+	for machineID, status := range dialing.api.connections {
+		connection := machines.Connection{Status: status}
+		scanError := dialing.api.mainDatabase.QueryRowContext(context.Background(), "SELECT address, port FROM machines WHERE id = ?", machineID).
+			Scan(&connection.Address, &connection.Port)
+		if scanError != nil {
+			panic(scanError)
+		}
+		connections[machineID] = connection
+	}
+	return connections
 }
 
 func (dialing notDialing) MetricCounts() map[string]machines.MetricCounts {

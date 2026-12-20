@@ -250,11 +250,12 @@ func (dialer *Dialer) issueRenewal(
 // presented its machine's certificate after it expired, for the one thing
 // it allows: a renewal. No report is asked for and no heartbeat sent, so
 // the machine is never up on it. It returns when the renewal was tried, the
-// connection dropped, or ctx was cancelled; the caller then closes the
-// connection.
+// connection dropped, or attemptContext was cancelled before the renewal began;
+// the caller then closes the connection.
 //
 // If the last renewal is still waiting out its backoff, the connection is
-// held, unused, until that ends.
+// held, unused, until that ends. A renewal that has begun is finished even if
+// the machine gets another address meanwhile: it runs on ctx, the hub's.
 //
 // A renewal that fails here isn't retried on the connection, as one on a
 // normal connection is: the spec's exception for the renewal-only
@@ -262,10 +263,10 @@ func (dialer *Dialer) issueRenewal(
 // machine can't be up on it anyway, so it is closed, attemptFailed, and the
 // dial backoff applies.
 func (dialer *Dialer) renewExpired(
-	ctx context.Context, connection *grpc.ClientConn, machine machineFacts, presentedCertificate *x509.Certificate,
+	ctx, attemptContext context.Context, connection *grpc.ClientConn, machine machineFacts, presentedCertificate *x509.Certificate,
 	memory *renewalMemory, logger *slog.Logger,
 ) attemptResult {
-	connectionEndSignal, stopWatching := watchConnection(ctx, connection)
+	connectionEndSignal, stopWatching := watchConnection(attemptContext, connection)
 	defer stopWatching()
 	for {
 		delay := memory.nextRenewalAt.Sub(dialer.now())
@@ -274,7 +275,7 @@ func (dialer *Dialer) renewExpired(
 		}
 		certificateWait := dialer.startCertificateWait(delay)
 		select {
-		case <-ctx.Done():
+		case <-attemptContext.Done():
 			certificateWait.Stop()
 			return attemptFailed
 		case <-connectionEndSignal:
@@ -283,6 +284,9 @@ func (dialer *Dialer) renewExpired(
 			return attemptFailed
 		case <-certificateWait.C:
 		}
+	}
+	if attemptContext.Err() != nil {
+		return attemptFailed
 	}
 	client := agentprotocol.NewAgentClient(connection)
 	if certificateSent := dialer.renew(ctx, client, machine, presentedCertificate, issueReasonRenewalAfterExpiry, memory, logger); !certificateSent {

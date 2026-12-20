@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -102,8 +103,10 @@ func speaksProtocolMajor(protocolMajor uint32) bool {
 // the machine incompatible, and is audited (recordIncompatible) before the
 // status is set. The major it speaks is stored before that too. Any other
 // failure of the call is an agent that wasn't reached: it
-// is logged and the machine is down. Nothing is done when ctx was cancelled:
-// the hub is stopping.
+// is logged and the machine is down. When ctx is cancelled, as the hub is
+// stopping or the machine has another address, it returns false and does
+// nothing more, and so it does for an answer from an address the machine has
+// left.
 //
 // memory is what the machine's goroutine remembers between attempts.
 func (dialer *Dialer) agreeOnProtocol(
@@ -124,10 +127,12 @@ func (dialer *Dialer) agreeOnProtocol(
 	case callError != nil:
 		// Only the status code: the status text is the agent's.
 		logger.Warn("the version handshake with the agent failed", "code", status.Code(callError).String())
-		dialer.setConnection(machine.id, machines.ConnectionNone)
+		dialer.setConnection(machine, machines.ConnectionNone)
 		return false
 	case speaksProtocolMajor(response.GetProtocolMajor()):
-		dialer.storeProtocolMajor(ctx, machine.id, response, logger)
+		if isObsolete := dialer.storeProtocolMajor(ctx, machine, response, logger); isObsolete {
+			return false
+		}
 		memory.incompatible.auditedAnswer, memory.incompatible.loggedAnswer = incompatibleAnswer{}, incompatibleAnswer{}
 		return true
 	default:
@@ -135,24 +140,34 @@ func (dialer *Dialer) agreeOnProtocol(
 			reason: incompatibleMajor, protocolMajor: response.GetProtocolMajor(), agentVersion: acceptableVersion(response.GetAgentVersion()),
 		}
 	}
-	dialer.storeProtocolMajor(ctx, machine.id, response, logger)
+	if isObsolete := dialer.storeProtocolMajor(ctx, machine, response, logger); isObsolete {
+		return false
+	}
 	dialer.recordIncompatible(ctx, machine, peerCertificate, answer, memory.incompatible, logger)
-	dialer.setConnection(machine.id, machines.ConnectionIncompatible)
+	dialer.setConnection(machine, machines.ConnectionIncompatible)
 	return false
 }
 
 // storeProtocolMajor stores the major version that the agent answered the
 // version handshake with, or that it has none if response is nil: it doesn't
 // serve the handshake. It's only for the machine list, so a failure is logged
-// and changes nothing else.
+// and changes nothing else. isObsolete says that the answer counts for nothing:
+// the machine isn't at the dialed address any more, or ctx is cancelled by now.
 func (dialer *Dialer) storeProtocolMajor(
-	ctx context.Context, machineID string, response *agenthandshake.GetProtocolVersionResponse, logger *slog.Logger,
-) {
+	ctx context.Context, machine machineFacts, response *agenthandshake.GetProtocolVersionResponse, logger *slog.Logger,
+) (isObsolete bool) {
 	protocolMajor := sql.NullInt64{Int64: int64(response.GetProtocolMajor()), Valid: response != nil}
-	_, updateError := dialer.mainDatabase.ExecContext(ctx, "UPDATE machines SET agent_protocol_major = ? WHERE id = ?", protocolMajor, machineID)
-	if updateError != nil && ctx.Err() == nil {
-		logger.Error("storing the agent's protocol version failed", "error", updateError)
+	storeError := dialer.storeFinding(ctx, machine, func(transaction *sql.Tx) error {
+		_, updateError := transaction.ExecContext(ctx, "UPDATE machines SET agent_protocol_major = ? WHERE id = ?", protocolMajor, machine.id)
+		return updateError
+	})
+	if errors.Is(storeError, errAddressChanged) {
+		return true
 	}
+	if storeError != nil && ctx.Err() == nil {
+		logger.Error("storing the agent's protocol version failed", "error", storeError)
+	}
+	return ctx.Err() != nil
 }
 
 // acceptableVersion returns the version an agent gave in the version
@@ -198,15 +213,20 @@ func (dialer *Dialer) recordIncompatible(
 	if answer.agentVersion != "" {
 		details["agentVersion"] = answer.agentVersion
 	}
-	appendError := dialer.auditLog.Append(ctx, audit.Entry{
-		ActorType:  audit.ActorSystem,
-		Action:     "machine.agent_incompatible",
-		TargetType: "machine",
-		TargetID:   machine.id,
-		TargetName: machine.displayName,
-		Result:     audit.ResultFailure,
-		Details:    details,
+	appendError := dialer.storeFinding(ctx, machine, func(*sql.Tx) error {
+		return dialer.auditLog.Append(ctx, audit.Entry{
+			ActorType:  audit.ActorSystem,
+			Action:     "machine.agent_incompatible",
+			TargetType: "machine",
+			TargetID:   machine.id,
+			TargetName: machine.displayName,
+			Result:     audit.ResultFailure,
+			Details:    details,
+		})
 	})
+	if errors.Is(appendError, errAddressChanged) || ctx.Err() != nil {
+		return
+	}
 	if appendError != nil {
 		// Not remembered, so the next attempt audits it.
 		logger.Error("auditing an incompatible agent failed", "error", appendError)

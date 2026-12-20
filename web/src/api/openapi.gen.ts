@@ -80,8 +80,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Change how a machine is shown.
-         * @description A field that's absent is left as it is. If any field is invalid nothing changes, and the 400 problem points at each wrong field. A body with an unknown field or a repeated name is refused. A change is audited, unless every field already has the value given.
+         * Change how a machine is shown, and where its agent is.
+         * @description A field that's absent is left as it is. If any field is invalid nothing changes, and the 400 problem points at each wrong field. A body with an unknown field or a repeated name is refused. 409, with nothing changed, if another machine has the address and port. A change is audited, unless every field already has the value given. With a new address or port the hub closes its connection to the agent and dials there at once; the machine keeps its certificate, and is down until its agent answers there.
          */
         patch: operations["changeMachine"];
         trace?: never;
@@ -290,6 +290,10 @@ export interface components {
         };
         /** @description What to change of a machine. An absent field is left as it is. */
         MachineChange: {
+            /** @description Under the rules of MachineRegistration's. */
+            address?: string;
+            /** @description The port that the hub dials. The agent keeps listening on the one it was installed with. */
+            port?: number;
             /** @description Under the rules of MachineRegistration's. */
             displayName?: string;
             chipColor?: components["schemas"]["ChipColor"];
@@ -1020,6 +1024,7 @@ export interface operations {
             };
             400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
     };

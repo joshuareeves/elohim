@@ -123,7 +123,7 @@ func TestThreeMissedHeartbeatsInARowTakeTheMachineDown(test *testing.T) {
 	fake.heartbeat = answers.answer
 	listener, _ := listenOn(test, enrolled.port)
 	serveFakeAgent(test, fake, listener)
-	isUp := func() bool { return hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp }
+	isUp := func() bool { return hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionUp }
 	hub.eventually(test, "the machine is up on the fake agent's connection", func() bool { return answers.count.Load() >= 1 && isUp() })
 	firstConnectionHandshakes := fake.handshakeCount()
 
@@ -249,7 +249,7 @@ func TestConnectionThatAnswersNoHeartbeatIsAFailedAttempt(test *testing.T) {
 		hub.eventually(test, "the connection's first heartbeat was missed", func() bool {
 			return fake.callCount(agentprotocol.Agent_Heartbeat_FullMethodName) == 3*(connectionNumber-1)+1
 		})
-		if connection := hub.dialer.Connections()[enrolled.machineID]; connection != machines.ConnectionEstablished {
+		if connection := hub.dialer.Connections()[enrolled.machineID].Status; connection != machines.ConnectionEstablished {
 			test.Errorf("connection %d is %q before its heartbeats ran out, want established", connectionNumber, connection)
 		}
 		if state := hub.state(test, enrolled.machineID); state != machines.StateDown {
@@ -424,7 +424,7 @@ func TestMachineIsUpOnlyOnceItsReportAndLastSeenAreStored(test *testing.T) {
 			// Well within elohim.db's busy timeout, so the hub's write is
 			// still waiting for the lock throughout.
 			for deadline := time.Now().Add(300 * time.Millisecond); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-				if hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp {
+				if hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionUp {
 					test.Fatalf("the machine is up before %s was stored", name)
 				}
 			}
@@ -433,7 +433,7 @@ func TestMachineIsUpOnlyOnceItsReportAndLastSeenAreStored(test *testing.T) {
 				test.Fatal(rollbackError)
 			}
 			hub.eventually(test, "the machine is up", func() bool {
-				return hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp
+				return hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionUp
 			})
 			if listed := hub.listed(test, enrolled.machineID); listed.LastSeen == nil || listed.Agent == nil {
 				test.Errorf("the machine is up with last seen %v and report %+v, want both", listed.LastSeen, listed.Agent)
@@ -447,19 +447,26 @@ func TestMachineIsUpOnlyOnceItsReportAndLastSeenAreStored(test *testing.T) {
 // change it, and a machine it doesn't dial isn't in it.
 func TestConnectionsIsASnapshot(test *testing.T) {
 	dialer := newTestHub(test).dialer
-	dialer.setConnection("first", machines.ConnectionUp)
-	dialer.setConnection("second", machines.ConnectionCertificateRejected)
+	first := machineFacts{id: "first", address: "first.example", port: 1}
+	second := machineFacts{id: "second", address: "second.example", port: 2}
+	third := machineFacts{id: "third", address: "third.example", port: 3}
+	dialer.setConnection(first, machines.ConnectionUp)
+	dialer.setConnection(second, machines.ConnectionCertificateRejected)
 	snapshot := dialer.Connections()
-	dialer.setConnection("first", machines.ConnectionNone)
-	dialer.setConnection("second", machines.ConnectionUp)
-	dialer.setConnection("third", machines.ConnectionEstablished)
+	dialer.setConnection(first, machines.ConnectionNone)
+	dialer.setConnection(second, machines.ConnectionUp)
+	dialer.setConnection(third, machines.ConnectionEstablished)
 
-	want := map[string]machines.ConnectionStatus{"first": machines.ConnectionUp, "second": machines.ConnectionCertificateRejected}
+	want := map[string]machines.Connection{
+		"first":  {Status: machines.ConnectionUp, Address: "first.example", Port: 1},
+		"second": {Status: machines.ConnectionCertificateRejected, Address: "second.example", Port: 2},
+	}
 	if !maps.Equal(snapshot, want) {
 		test.Errorf("snapshot is %v after later changes, want %v", snapshot, want)
 	}
-	if laterSnapshot := dialer.Connections(); !maps.Equal(laterSnapshot, map[string]machines.ConnectionStatus{
-		"second": machines.ConnectionUp, "third": machines.ConnectionEstablished,
+	if laterSnapshot := dialer.Connections(); !maps.Equal(laterSnapshot, map[string]machines.Connection{
+		"second": {Status: machines.ConnectionUp, Address: "second.example", Port: 2},
+		"third":  {Status: machines.ConnectionEstablished, Address: "third.example", Port: 3},
 	}) {
 		test.Errorf("a later snapshot is %v, want second up and third established, and first not dialed", laterSnapshot)
 	}
@@ -475,7 +482,7 @@ func TestStoppingTheHubIsNotTheMachineGoingDown(test *testing.T) {
 	if hub.loggedFor(enrolled.machineID, "the machine is down") {
 		test.Error("stopping the hub logged the machine as down")
 	}
-	if connection := hub.dialer.Connections()[enrolled.machineID]; connection != machines.ConnectionNone {
+	if connection := hub.dialer.Connections()[enrolled.machineID].Status; connection != machines.ConnectionNone {
 		test.Errorf("connection after the stop = %q, want none", connection)
 	}
 }
@@ -552,7 +559,7 @@ func TestAgentThatAnswersOnceAndDropsDoesNotResetTheBackoff(test *testing.T) {
 		test.Helper()
 		connectionNumber++
 		hub.eventually(test, "the connection's heartbeat is answered and the machine is up", func() bool {
-			return int(answers.count.Load()) == connectionNumber && hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp
+			return int(answers.count.Load()) == connectionNumber && hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionUp
 		})
 		hub.clock.advance(upDuration)
 		waitsBefore := len(hub.waits.all())

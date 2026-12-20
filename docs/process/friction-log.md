@@ -528,3 +528,10 @@ Review entries:
 - **Impact:** one fix round. The question pass for the Hosts screen, run beside the build, added one field.
 - **Triage:** no action
 - **Action:** none.
+
+### 2026-12-20: m1/host-screens task a2 merged
+- **Spec:** m1/host-screens
+- **What happened:** a host's address and port can be changed, and its connection follows. Full review: security 0; spec 1 blocking (a ruling without a test) / 1 warning / 1 question; quality 3 blocking / 1 warning / 1 question. One of them was a real race, found by two reviewers: an enrollment could begin at the old address. Verification: 0 blocking / 1 warning (a test that can fail by chance), left to task d, which is rebased onto this.
+- **Impact:** one fix round, and one round to combine it with task b, which changed the same two files.
+- **Triage:** no action
+- **Action:** none.

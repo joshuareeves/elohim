@@ -205,6 +205,19 @@ func TestChangeMachineRejectsInvalidInput(test *testing.T) {
 		`{"iconOverride": ""}`:                               "/iconOverride",
 		`{"iconOverride": "toaster"}`:                        "/iconOverride",
 		`{"iconOverride": false}`:                            "/iconOverride",
+		`{"address": null}`:                                  "/address",
+		`{"address": 7}`:                                     "/address",
+		`{"address": "nas_example"}`:                         "/address",
+		`{"address": "fe80::1%eth0"}`:                        "/address",
+		`{"port": null}`:                                     "/port",
+		`{"port": "7475"}`:                                   "/port",
+		`{"port": 7475.5}`:                                   "/port",
+		`{"port": 1e3}`:                                      "/port",
+		`{"port": 0}`:                                        "/port",
+		`{"port": 65536}`:                                    "/port",
+		`{"port": 99999999999999999999}`:                     "/port",
+		`{"address": "other.example", "port": 0}`:            "/port",
+		`{"address": "", "port": "x", "displayName": ""}`:    "/port /address /displayName",
 		`{"platform": "linux"}`:                              "/platform",
 		`{"icon": "nas"}`:                                    "/icon",
 		`{"displayName": "Other", "a/b": 1}`:                 "/a~1b",
@@ -230,6 +243,40 @@ func TestChangeMachineRejectsInvalidInput(test *testing.T) {
 	}
 	if records := api.auditRecords(test); len(records) != 1 {
 		test.Errorf("%d audit entries, want only the registration's", len(records))
+	}
+}
+
+// AC-2: PATCH changes the address and the port and has the hub dial there. An
+// address and port that another machine has is a 409 problem, which changes
+// nothing of the rest either; input that is also invalid is a 400.
+func TestChangeMachineAddress(test *testing.T) {
+	api := newMachineAPI(test)
+	machineID := api.register(test, `{"address": "nas.example.com", "displayName": "NAS", "platform": "docker"}`).MachineID
+	api.register(test, `{"address": "pi.example.com", "port": 8475, "displayName": "Pi", "platform": "linux"}`)
+	api.wokenMachineIDs = nil
+
+	changedFields := machineFields(test, api.patch(machineID, `{"address": "2001:DB8::0010", "port": 8475}`))
+	if changedFields["address"] != "2001:db8::10" || changedFields["port"] != float64(8475) || changedFields["displayName"] != "NAS" {
+		test.Errorf("the machine is %v, want it at 2001:db8::10 port 8475 and called NAS still", changedFields)
+	}
+	if len(api.wokenMachineIDs) != 1 || api.wokenMachineIDs[0] != machineID {
+		test.Errorf("the dialer was woken for %v, want %s", api.wokenMachineIDs, machineID)
+	}
+
+	conflictResponse := api.patch(machineID, `{"address": "PI.example.com", "displayName": "Other"}`)
+	if detail := checkProblem(test, conflictResponse, http.StatusConflict); detail != "A machine with this address and port is already registered." {
+		test.Errorf("the conflict's detail is %q", detail)
+	}
+	invalidResponse := api.patch(machineID, `{"address": "pi.example.com", "displayName": ""}`)
+	checkProblem(test, invalidResponse, http.StatusBadRequest)
+	if pointers := problemPointers(test, invalidResponse); pointers != "/displayName" {
+		test.Errorf("a taken address beside an empty name: the errors point at %q, want /displayName", pointers)
+	}
+	if after := api.get(test, machineID); !reflect.DeepEqual(after, changedFields) {
+		test.Errorf("after refused changes the machine is %v, want %v", after, changedFields)
+	}
+	if records := api.auditRecords(test); len(records) != 3 || len(api.wokenMachineIDs) != 1 {
+		test.Errorf("%d audit entries and %d wake-ups, want those of two registrations and one change", len(records), len(api.wokenMachineIDs))
 	}
 }
 

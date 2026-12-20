@@ -88,7 +88,7 @@ func (agent *updatableAgent) reportUpdate(state agentprotocol.UpdateState, updat
 func (agent *updatableAgent) awaitUp(test *testing.T) {
 	test.Helper()
 	agent.hub.eventually(test, "the machine is up", func() bool {
-		return agent.fake.callCount(heartbeatMethod) > 0 && agent.hub.dialer.Connections()[agent.id] == machines.ConnectionUp
+		return agent.fake.callCount(heartbeatMethod) > 0 && agent.hub.dialer.Connections()[agent.id].Status == machines.ConnectionUp
 	})
 }
 
@@ -98,7 +98,7 @@ func (agent *updatableAgent) serveAgain(test *testing.T) {
 	test.Helper()
 	agent.stop()
 	agent.hub.eventually(test, "the machine is down", func() bool {
-		return agent.hub.dialer.Connections()[agent.id] == machines.ConnectionNone
+		return agent.hub.dialer.Connections()[agent.id].Status == machines.ConnectionNone
 	})
 	listener, _ := listenOn(test, agent.port)
 	agent.stop = serveFakeAgent(test, agent.fake, listener)

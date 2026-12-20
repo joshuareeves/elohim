@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"encoding/binary"
+	"errors"
 	"log/slog"
 	"maps"
 	"net/netip"
@@ -63,7 +64,9 @@ type Config struct {
 // machine is up, stores the metrics the agent streams to it while it is, tells
 // the agent to update when that is requested and records what becomes of it,
 // and has the agent renew its certificate at two-thirds of its lifetime; once
-// the certificate has expired, a connection is used only to renew it. Make one
+// the certificate has expired, a connection is used only to renew it. When a
+// machine's address or port changes, the dialer closes its connection and dials
+// the new one (attemptUntilMoved). Make one
 // with NewDialer, queue the registered machines with WakeAll, and call Run
 // once.
 //
@@ -118,16 +121,16 @@ type Dialer struct {
 	mutex sync.Mutex
 	// pendingWakes are the machines woken since Run last looked.
 	pendingWakes map[string]struct{}
-	// connections is what the dialer last saw of each machine it dials. A
-	// machine it doesn't dial has no entry.
-	connections map[string]machines.ConnectionStatus
+	// connections is what the dialer last saw of each machine it dials, and
+	// where. A machine it doesn't dial has no entry.
+	connections map[string]machines.Connection
 	// metricTimes has an entry for each machine that came up since the dialer
 	// was made.
 	metricTimes map[string]machines.MetricTimes
 	// rejectionMemories is what is remembered of each machine's rejected
-	// certificates, by machine ID and then by reason. A machine's own map is
-	// used only by its one goroutine, without the lock.
-	rejectionMemories map[string]map[rejectionReason]rejectionMemory
+	// certificates, by machine ID. What an entry points to is used only by the
+	// machine's one goroutine, without the lock.
+	rejectionMemories map[string]*rejectionMemories
 	// incompatibleMemories is what is remembered of each machine's
 	// incompatible answers, by machine ID. What an entry points to is used
 	// only by the machine's one goroutine, without the lock.
@@ -160,17 +163,19 @@ func NewDialer(config Config) (*Dialer, error) {
 		metricCounters:       newMetricCounters(),
 		wakeSignal:           make(chan struct{}, 1),
 		pendingWakes:         map[string]struct{}{},
-		connections:          map[string]machines.ConnectionStatus{},
+		connections:          map[string]machines.Connection{},
 		metricTimes:          map[string]machines.MetricTimes{},
-		rejectionMemories:    map[string]map[rejectionReason]rejectionMemory{},
+		rejectionMemories:    map[string]*rejectionMemories{},
 		incompatibleMemories: map[string]*incompatibleMemory{},
 		updateMailboxes:      map[string]*updateMailbox{},
 	}, nil
 }
 
 // Wake has the dialer look at a machine again now: it starts dialing one it
-// wasn't dialing, and redials at once one it was waiting to retry. The
-// registry calls it after registering a machine or issuing a token. A
+// wasn't dialing, redials at once one it was waiting to retry, and dials one
+// whose address or port has changed at the new one, with whatever it was doing
+// at the old one ended. The registry calls it after registering a machine,
+// issuing a token or changing an address, once that is committed. A
 // machine that shouldn't be dialed isn't: the dialer reads its record before
 // every attempt. Before Run is called the machine is only queued.
 func (dialer *Dialer) Wake(machineID string) {
@@ -207,7 +212,7 @@ func (dialer *Dialer) WakeAll(ctx context.Context) error {
 // seen that wasn't stored (logged): the machine comes up without it. The one
 // exception is ConnectionEstablished at a certificate's first presentation,
 // which is set before that is stored (attempt).
-func (dialer *Dialer) Connections() map[string]machines.ConnectionStatus {
+func (dialer *Dialer) Connections() map[string]machines.Connection {
 	dialer.mutex.Lock()
 	defer dialer.mutex.Unlock()
 	return maps.Clone(dialer.connections)
@@ -241,7 +246,8 @@ func (dialer *Dialer) recordStoredSample(machineID string) {
 }
 
 // setConnection records what the dialer saw of a machine, and with
-// ConnectionUp that it came up just now. Call it only
+// ConnectionUp that it came up just now. The status counts only as long as the
+// machine has the address and port in machine (machines.Connection). Call it only
 // after the writes of the rows that lead to the status (the report, last
 // seen, the certificate presented or promoted, a token rejected), so a
 // listing never shows a status before them (machines.Registry.List). The
@@ -249,22 +255,22 @@ func (dialer *Dialer) recordStoredSample(machineID string) {
 // and doesn't hold the status back. The one exception is
 // ConnectionEstablished at a certificate's first presentation (attempt): it
 // counts for nothing until that is stored.
-func (dialer *Dialer) setConnection(machineID string, connection machines.ConnectionStatus) {
+func (dialer *Dialer) setConnection(machine machineFacts, status machines.ConnectionStatus) {
 	var upSince time.Time
-	if connection == machines.ConnectionUp {
+	if status == machines.ConnectionUp {
 		upSince = dialer.now()
 	}
 	dialer.mutex.Lock()
 	defer dialer.mutex.Unlock()
-	if times, found := dialer.metricTimes[machineID]; found || !upSince.IsZero() {
+	if times, found := dialer.metricTimes[machine.id]; found || !upSince.IsZero() {
 		times.UpSince = upSince
-		dialer.metricTimes[machineID] = times
+		dialer.metricTimes[machine.id] = times
 	}
-	if connection == machines.ConnectionNone {
-		delete(dialer.connections, machineID)
+	if status == machines.ConnectionNone {
+		delete(dialer.connections, machine.id)
 		return
 	}
-	dialer.connections[machineID] = connection
+	dialer.connections[machine.id] = machines.Connection{Status: status, Address: machine.address, Port: machine.port}
 }
 
 // takePendingWakes returns the machines woken since it was last called.
@@ -337,7 +343,9 @@ func (dialer *Dialer) Run(ctx context.Context) {
 // whatever changed since the last one counts.
 //
 // After a failed attempt it waits, from one second doubling to a minute,
-// with jitter; a wake-up ends the wait and starts the backoff over. After
+// with jitter; a wake-up ends the wait and starts the backoff over. After an
+// attempt that ended because the machine's address or port changed it dials
+// the new one at once, and the backoff starts over. After
 // an enrollment or a renewal, delivered or not, and after closing a
 // connection whose certificate expired, it redials at once; the backoff is
 // then left as it was, unless the connection it closed had stayed up. The
@@ -345,10 +353,10 @@ func (dialer *Dialer) Run(ctx context.Context) {
 // for at least a heartbeat interval after its first answered heartbeat: one
 // that completed its handshake and answered none, or answered and dropped
 // sooner, is a failed attempt like any other.
-func (dialer *Dialer) dialMachine(ctx context.Context, machineID string, wake <-chan struct{}) {
+func (dialer *Dialer) dialMachine(ctx context.Context, machineID string, wake chan struct{}) {
 	logger := dialer.logger.With("machine", machineID)
 	// Whatever this goroutine saw is forgotten when it stops dialing.
-	defer dialer.setConnection(machineID, machines.ConnectionNone)
+	defer dialer.setConnection(machineFacts{id: machineID}, machines.ConnectionNone)
 	backoff := initialBackoff
 	memory := machineMemory{
 		metrics: newMetricMemory(), rejections: dialer.rejectionMemoriesOf(machineID), incompatible: dialer.incompatibleMemoryOf(machineID),
@@ -358,6 +366,9 @@ func (dialer *Dialer) dialMachine(ctx context.Context, machineID string, wake <-
 		dialer.prepareUpdate(ctx, machineID, &memory.update, logger)
 		result := attemptFailed
 		machine, found, loadError := loadMachine(ctx, dialer.mainDatabase, machineID)
+		if found {
+			dialer.noticeAddress(machine, memory.rejections)
+		}
 		switch {
 		case loadError != nil:
 			if ctx.Err() == nil {
@@ -367,12 +378,12 @@ func (dialer *Dialer) dialMachine(ctx context.Context, machineID string, wake <-
 			logger.Debug("not dialing: the machine has no certificate and no usable token, or isn't registered")
 			return
 		default:
-			result = dialer.attempt(ctx, machine, &memory)
+			result = dialer.attemptUntilMoved(ctx, machine, &memory, wake)
 		}
 		switch result {
 		case attemptEnrolled, attemptUndelivered, attemptRenewed, attemptCertificateExpired:
 			continue
-		case attemptRenewedAfterStayingUp, attemptCertificateExpiredAfterStayingUp:
+		case attemptRenewedAfterStayingUp, attemptCertificateExpiredAfterStayingUp, attemptAddressChanged:
 			backoff = initialBackoff
 			continue
 		case attemptDisconnected:
@@ -402,6 +413,69 @@ func (dialer *Dialer) dialMachine(ctx context.Context, machineID string, wake <-
 			}
 		}
 	}
+}
+
+// attemptUntilMoved makes an attempt to reach the machine (attempt), and has it
+// end early if the machine's address or port changes meanwhile, with the result
+// attemptAddressChanged. So it does if the record can't be read to tell, with
+// errAddressUnknown as the cause of the cancelled context instead of
+// errAddressChanged. It returns once nothing of the attempt runs any more.
+//
+// During the attempt it takes the machine's wake-ups and reads the record after
+// each. No change is missed: it's committed before the wake-up for it, and one
+// that comes before the attempt, or while the record is being read, stays in
+// wake until it's taken, which is followed by another read. A wake-up for
+// anything else goes back into wake, so that it still ends the wait after the
+// attempt, as a new token needs.
+func (dialer *Dialer) attemptUntilMoved(
+	ctx context.Context, machine machineFacts, memory *machineMemory, wake chan struct{},
+) attemptResult {
+	logger := dialer.logger.With("machine", machine.id)
+	attemptContext, endAttempt := context.WithCancelCause(ctx)
+	defer endAttempt(nil)
+	wasWoken := false
+	var watcher sync.WaitGroup
+	watcher.Go(func() {
+		for {
+			select {
+			case <-attemptContext.Done():
+				return
+			case <-wake:
+			}
+			wasWoken = true
+			isThere, checkError := isAtDialedAddress(attemptContext, dialer.mainDatabase, machine)
+			if attemptContext.Err() != nil {
+				return
+			}
+			if checkError != nil {
+				// The address may have changed. Dialing again reads the
+				// record again, and tries until that works.
+				logger.Error("checking the machine's address failed: dialing again", "error", checkError)
+				endAttempt(errAddressUnknown)
+				return
+			}
+			if !isThere {
+				logger.Info("the machine isn't at the dialed address any more")
+				endAttempt(errAddressChanged)
+				return
+			}
+		}
+	})
+	result := dialer.attempt(ctx, attemptContext, machine, memory)
+	endAttempt(nil)
+	watcher.Wait()
+	endCause := context.Cause(attemptContext)
+	if errors.Is(endCause, errAddressChanged) || errors.Is(endCause, errAddressUnknown) {
+		return attemptAddressChanged
+	}
+	if wasWoken {
+		select {
+		case wake <- struct{}{}:
+		default:
+			// Another has come since.
+		}
+	}
+	return result
 }
 
 // jittered returns delay shortened by up to backoffJitter of itself, and

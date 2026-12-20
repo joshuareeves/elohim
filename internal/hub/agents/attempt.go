@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"crypto/tls"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net"
@@ -71,6 +72,11 @@ const (
 	// and the backoff starts over, as after attemptDisconnected.
 	attemptRenewedAfterStayingUp
 	attemptCertificateExpiredAfterStayingUp
+	// attemptAddressChanged: the machine got another address or port during
+	// the attempt, however far that got, or the hub couldn't tell whether it
+	// did. The hub reads the record and dials again at once, and the backoff
+	// starts over.
+	attemptAddressChanged
 )
 
 var errConnectionSpent = errors.New("this attempt's one connection was already made")
@@ -82,7 +88,7 @@ type machineMemory struct {
 	// rejections is what is remembered about the machine's rejected
 	// certificates. It is the dialer's, and outlives the goroutine
 	// (rejectionMemoriesOf).
-	rejections map[rejectionReason]rejectionMemory
+	rejections *rejectionMemories
 	// incompatible is what is remembered about the machine's incompatible
 	// answers to the version handshake. It is the dialer's, and outlives the
 	// goroutine (incompatibleMemoryOf).
@@ -97,6 +103,16 @@ type machineMemory struct {
 	metrics metricMemory
 	// update is what is remembered about the machine's update.
 	update updateMemory
+}
+
+// rejectionMemories is what the dialer remembers of the certificates it
+// rejected at one machine, at the address and port where it was last read to
+// be. It starts over when the machine gets others (Dialer.noticeAddress).
+type rejectionMemories struct {
+	address string
+	port    int
+	// byReason has no entry for a reason nothing was rejected for yet.
+	byReason map[rejectionReason]rejectionMemory
 }
 
 // rejectionMemory is what the dialer remembers of the certificates it rejected
@@ -117,19 +133,32 @@ type rejectionMemory struct {
 }
 
 // rejectionMemoriesOf returns what is remembered of a machine's rejected
-// certificates, by reason, for its goroutine to use and change. A reason with
-// no entry is one nothing was rejected for yet. It is the same map each time,
+// certificates, for its goroutine to use and change. It is the same each time,
 // so the limit on audit entries also holds across a goroutine that stopped, as
 // when the machine's token expired, and the one a new token starts.
-func (dialer *Dialer) rejectionMemoriesOf(machineID string) map[rejectionReason]rejectionMemory {
+func (dialer *Dialer) rejectionMemoriesOf(machineID string) *rejectionMemories {
 	dialer.mutex.Lock()
 	defer dialer.mutex.Unlock()
 	memories, found := dialer.rejectionMemories[machineID]
 	if !found {
-		memories = map[rejectionReason]rejectionMemory{}
+		memories = &rejectionMemories{byReason: map[rejectionReason]rejectionMemory{}}
 		dialer.rejectionMemories[machineID] = memories
 	}
 	return memories
+}
+
+// noticeAddress forgets what was seen of the machine at another address or port
+// than the ones it was now read with: the status of its connection, and its
+// rejected certificates. The limit on their audit entries starts over, so a
+// certificate that is rejected at the new address is audited. That doesn't let
+// anyone fill the audit log: every such start took a change that is in it.
+func (dialer *Dialer) noticeAddress(machine machineFacts, rejections *rejectionMemories) {
+	if rejections.address == machine.address && rejections.port == machine.port {
+		return
+	}
+	rejections.address, rejections.port = machine.address, machine.port
+	clear(rejections.byReason)
+	dialer.setConnection(machine, machines.ConnectionNone)
 }
 
 // connectionAttempt is one attempt to reach a machine, and the one
@@ -269,7 +298,12 @@ func (attempt *connectionAttempt) newConnection() (*grpc.ClientConn, error) {
 //
 // memory is what the machine's goroutine remembers between attempts, which
 // attempt updates.
-func (dialer *Dialer) attempt(ctx context.Context, machine machineFacts, memory *machineMemory) attemptResult {
+//
+// attemptContext, which is made from ctx, is cancelled when the machine gets
+// another address, or may have (attemptUntilMoved). Everything then ends at once, and nothing
+// more that it finds out is recorded, except for an enrollment, a renewal and
+// the telling about an update: those have ctx, and are finished.
+func (dialer *Dialer) attempt(ctx, attemptContext context.Context, machine machineFacts, memory *machineMemory) attemptResult {
 	logger := dialer.logger.With("machine", machine.id)
 	thisAttempt := &connectionAttempt{dialer: dialer, machine: machine}
 	connection, clientError := thisAttempt.newConnection()
@@ -283,32 +317,39 @@ func (dialer *Dialer) attempt(ctx context.Context, machine machineFacts, memory 
 		}
 	}()
 
-	if !waitUntilReady(ctx, connection) {
-		dialer.recordFailure(ctx, machine, thisAttempt.currentVerdict(), memory.rejections)
+	if !waitUntilReady(attemptContext, connection) {
+		if attemptContext.Err() == nil {
+			dialer.recordFailure(attemptContext, machine, thisAttempt.currentVerdict(), memory.rejections.byReason)
+		}
 		return attemptFailed
 	}
 	// The handshake completed, so the agent holds the key of the
 	// certificate the verdict accepted.
 	verdict := thisAttempt.currentVerdict()
-	for reason, rejection := range memory.rejections {
-		memory.rejections[reason] = rejectionMemory{auditedAt: rejection.auditedAt}
+	for reason, rejection := range memory.rejections.byReason {
+		memory.rejections.byReason[reason] = rejectionMemory{auditedAt: rejection.auditedAt}
 	}
 	switch verdict.kind {
 	case kindEnrollment:
-		if !dialer.agreeOnProtocol(ctx, connection, machine, verdict.certificate, memory, logger) {
+		if !dialer.agreeOnProtocol(attemptContext, connection, machine, verdict.certificate, memory, logger) {
 			return attemptFailed
 		}
-		dialer.setConnection(machine.id, machines.ConnectionNone)
-		return dialer.enroll(ctx, agentprotocol.NewAgentClient(connection), machine, verdict.certificate, memory)
+		dialer.setConnection(machine, machines.ConnectionNone)
+		return dialer.enroll(ctx, attemptContext, agentprotocol.NewAgentClient(connection), machine, verdict.certificate, memory)
 	case kindNormal, kindRenewalOnly:
 		memory.supersededLogged = false
 		switch {
 		case verdict.matchedRole == rolePending:
 			// The renewed certificate arrived. Unless it becomes the current
 			// one the connection isn't used: the next attempt promotes it.
-			if promoteError := promotePending(ctx, dialer.mainDatabase, machine.id, verdict.certificate, dialer.now()); promoteError != nil {
-				logger.Error("making the renewed certificate the machine's current one failed", "error", promoteError)
-				dialer.setConnection(machine.id, machines.ConnectionNone)
+			promoteError := dialer.storeFinding(attemptContext, machine, func(transaction *sql.Tx) error {
+				return promotePending(attemptContext, transaction, machine.id, verdict.certificate, dialer.now())
+			})
+			if promoteError != nil {
+				if attemptContext.Err() == nil && !errors.Is(promoteError, errAddressChanged) {
+					logger.Error("making the renewed certificate the machine's current one failed", "error", promoteError)
+				}
+				dialer.setConnection(machine, machines.ConnectionNone)
 				return attemptFailed
 			}
 			memory.renewal = renewalMemory{}
@@ -324,25 +365,30 @@ func (dialer *Dialer) attempt(ctx context.Context, machine machineFacts, memory 
 			// the version handshake takes. Later attempts keep the status of
 			// the one before until theirs is known, so that an incompatible
 			// machine doesn't alternate.
-			dialer.setConnection(machine.id, machines.ConnectionEstablished)
+			dialer.setConnection(machine, machines.ConnectionEstablished)
 			presented := storedCertificate{role: verdict.matchedRole, certificate: verdict.certificate}
-			if markError := markPresented(ctx, dialer.mainDatabase, machine.id, presented, dialer.now()); markError != nil {
-				logger.Error("recording the certificate's first presentation failed", "error", markError)
-				dialer.setConnection(machine.id, machines.ConnectionNone)
+			markError := dialer.storeFinding(attemptContext, machine, func(transaction *sql.Tx) error {
+				return markPresented(attemptContext, transaction, machine.id, presented, dialer.now())
+			})
+			if markError != nil {
+				if attemptContext.Err() == nil && !errors.Is(markError, errAddressChanged) {
+					logger.Error("recording the certificate's first presentation failed", "error", markError)
+				}
+				dialer.setConnection(machine, machines.ConnectionNone)
 				return attemptFailed
 			}
 		}
-		if !dialer.agreeOnProtocol(ctx, connection, machine, verdict.certificate, memory, logger) {
+		if !dialer.agreeOnProtocol(attemptContext, connection, machine, verdict.certificate, memory, logger) {
 			return attemptFailed
 		}
 		if verdict.kind == kindRenewalOnly {
-			dialer.setConnection(machine.id, machines.ConnectionCertificateExpired)
+			dialer.setConnection(machine, machines.ConnectionCertificateExpired)
 			logger.Info("connected to the agent only to renew: its certificate has expired")
-			return dialer.renewExpired(ctx, connection, machine, verdict.certificate, &memory.renewal, logger)
+			return dialer.renewExpired(ctx, attemptContext, connection, machine, verdict.certificate, &memory.renewal, logger)
 		}
-		dialer.setConnection(machine.id, machines.ConnectionEstablished)
+		dialer.setConnection(machine, machines.ConnectionEstablished)
 		logger.Info("connected to the agent")
-		return dialer.keepConnection(ctx, connection, machine, verdict.certificate, memory, logger)
+		return dialer.keepConnection(ctx, attemptContext, connection, machine, verdict.certificate, memory, logger)
 	case kindUnverified:
 	}
 	return attemptFailed
@@ -412,7 +458,8 @@ func watchConnection(ctx context.Context, connection *grpc.ClientConn) (connecti
 // once per certificate and reason; anything else is an agent that wasn't
 // reached. A rejection within rejectionAuditInterval of the machine's last
 // entry for the same reason is only logged, and audited at the first attempt
-// after that if the agent still presents that certificate.
+// after that if the agent still presents that certificate. A rejection at an
+// address the machine has left isn't audited.
 //
 // rejections is what is remembered of the machine's rejections, which
 // recordFailure updates.
@@ -422,7 +469,7 @@ func (dialer *Dialer) recordFailure(
 	logger := dialer.logger.With("machine", machine.id)
 	switch {
 	case verdict.rejection != "":
-		dialer.setConnection(machine.id, machines.ConnectionCertificateRejected)
+		dialer.setConnection(machine, machines.ConnectionCertificateRejected)
 		reason, rejectedFingerprint := verdict.rejection, fingerprint(verdict.certificate.Raw)
 		memory := rejections[reason]
 		now := dialer.now()
@@ -438,17 +485,22 @@ func (dialer *Dialer) recordFailure(
 				"reason", string(reason), "fingerprint", rejectedFingerprint)
 			return
 		}
-		appendError := dialer.auditLog.Append(ctx, audit.Entry{
-			ActorType:  audit.ActorSystem,
-			Action:     "machine.certificate_rejected",
-			TargetType: "machine",
-			TargetID:   machine.id,
-			TargetName: machine.displayName,
-			Result:     audit.ResultFailure,
-			Details: map[string]any{
-				"reason": string(reason), "fingerprint": rejectedFingerprint, "address": machine.address, "port": machine.port,
-			},
+		appendError := dialer.storeFinding(ctx, machine, func(*sql.Tx) error {
+			return dialer.auditLog.Append(ctx, audit.Entry{
+				ActorType:  audit.ActorSystem,
+				Action:     "machine.certificate_rejected",
+				TargetType: "machine",
+				TargetID:   machine.id,
+				TargetName: machine.displayName,
+				Result:     audit.ResultFailure,
+				Details: map[string]any{
+					"reason": string(reason), "fingerprint": rejectedFingerprint, "address": machine.address, "port": machine.port,
+				},
+			})
 		})
+		if errors.Is(appendError, errAddressChanged) || ctx.Err() != nil {
+			return
+		}
 		if appendError != nil {
 			// Not remembered, so the next attempt audits it.
 			logger.Error("auditing a rejected certificate failed", "error", appendError)
@@ -457,7 +509,7 @@ func (dialer *Dialer) recordFailure(
 		rejections[reason] = rejectionMemory{auditedFingerprint: rejectedFingerprint, auditedAt: now}
 		logger.Warn("the agent's certificate was rejected", "reason", string(reason), "fingerprint", rejectedFingerprint)
 	default:
-		dialer.setConnection(machine.id, machines.ConnectionNone)
+		dialer.setConnection(machine, machines.ConnectionNone)
 		logger.Debug("the agent wasn't reached")
 	}
 }

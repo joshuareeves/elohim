@@ -2,9 +2,9 @@
 // m1/agent-enrollment): registering one, issuing its one-time enrollment
 // token, listing them with their connection state, their health and their
 // current values, summing all of them up for the overview, changing how they
-// are shown (these spec m1/host-screens), and requesting updates of their
-// agents (spec m1/agent-update). It owns the rules for what a user enters about
-// a machine, and audits what it changes.
+// are shown and where they are dialed (these spec m1/host-screens), and
+// requesting updates of their agents (spec m1/agent-update). It owns the rules
+// for what a user enters about a machine, and audits what it changes.
 package machines
 
 import (
@@ -45,8 +45,8 @@ var idPattern = regexp.MustCompile(`^[a-z2-7]{26}$`)
 // clock is flagged before samples are lost.
 const maximumClockOffsetMilliseconds = 30_000
 
-// ErrAddressTaken is returned (wrapped) by Register when a machine with the
-// same normalised address and port is already registered.
+// ErrAddressTaken is returned (wrapped) by Register and Change when another
+// machine with the same normalised address and port is already registered.
 var ErrAddressTaken = errors.New("a machine with this address and port is already registered")
 
 // ErrNotFound is returned (wrapped) for a machine ID that isn't registered.
@@ -114,18 +114,36 @@ const (
 	ConnectionIncompatible ConnectionStatus = "incompatible"
 )
 
+// Connection is what the dialer last saw of a machine, and where it dialed.
+type Connection struct {
+	Status ConnectionStatus
+	// Address and Port are the machine's as they were for that attempt.
+	Address string
+	Port    int
+}
+
+// statusAt returns the connection's status for a machine whose address and port
+// are these now: ConnectionNone if the dialer saw it at others, as just after a
+// change, which then counts for nothing.
+func (connection Connection) statusAt(address string, port int) ConnectionStatus {
+	if connection.Address != address || connection.Port != port {
+		return ConnectionNone
+	}
+	return connection.Status
+}
+
 // Dialer is what the registry needs from the hub's dialer of agents
 // (agents.Dialer). Its methods are called from request goroutines and must
 // not block.
 type Dialer interface {
 	// Wake tells the dialer that the machine's record changed in a way that
-	// may start dialing it: it was registered, or got a new token. The
-	// registry calls it after the change is committed.
+	// it acts on: the machine was registered, or got a new token or another
+	// address or port. The registry calls it after the change is committed.
 	Wake(machineID string)
 	// Connections returns what the dialer last saw of every machine, all at
 	// one moment. A machine missing from it has no connection
 	// (ConnectionNone). The map is the caller's: the dialer never changes it.
-	Connections() map[string]ConnectionStatus
+	Connections() map[string]Connection
 	// MetricCounts returns what the hub hasn't stored of every machine's
 	// metrics since it started. A machine missing from it has had nothing
 	// rejected or dropped. The map and those in it are the caller's.
@@ -257,7 +275,7 @@ type Registry struct {
 // NewRegistry returns the registry stored in mainDatabase, which must
 // already be migrated, auditing to auditLog. now is the clock that token
 // expiry and machine state are judged by: time.Now outside tests. dialer is
-// woken for every machine that is registered or gets a new token, and
+// woken for every machine that is registered, gets a new token or moves, and
 // supplies the connection status that List turns into a state. metricsStore is
 // where the machines' current values come from. When reading it starts to fail,
 // and when it works again, goes to logger. A failure never keeps the machines
@@ -517,7 +535,8 @@ func (registry *Registry) read(ctx context.Context, releaseVersion, query string
 			counts = MetricCounts{RejectedBatches: map[MetricRejectionReason]MetricCount{}, DroppedSamples: map[MetricDropReason]MetricCount{}}
 		}
 		machine.MetricCounts = counts
-		stored.connection, stored.metricCounts, stored.metricTimes = connections[machine.ID], counts, metricTimes[machine.ID]
+		stored.connection = connections[machine.ID].statusAt(machine.Address, machine.Port)
+		stored.metricCounts, stored.metricTimes = counts, metricTimes[machine.ID]
 		machine.State = stateOf(stored, now)
 		machine.MetricsUnavailable = metricsError != nil
 		latest, current := metricValuesOf(latestSamples[machine.ID])

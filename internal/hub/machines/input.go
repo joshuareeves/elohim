@@ -118,6 +118,11 @@ func normalizeAddress(address string) (normalized string, detail string) {
 	return hostname, ""
 }
 
+// isPort reports whether port is a port an agent can have.
+func isPort(port int) bool {
+	return port >= 1 && port <= maximumPort
+}
+
 // isHostnameLabel reports whether label, already lower-cased, is an RFC 1123
 // label: 1 to 63 ASCII letters, digits and hyphens, with no hyphen at either
 // end. Non-ASCII names must come as Punycode. An empty label, as a trailing
@@ -198,7 +203,7 @@ func (registration Registration) normalize() (Registration, error) {
 	if addressDetail != "" {
 		invalidFields = append(invalidFields, InvalidField{Field: FieldAddress, Detail: addressDetail})
 	}
-	if registration.Port < 1 || registration.Port > maximumPort {
+	if !isPort(registration.Port) {
 		invalidFields = append(invalidFields, InvalidField{Field: FieldPort, Detail: portDetail})
 	}
 	if displayNameDetail := checkDisplayName(registration.DisplayName); displayNameDetail != "" {

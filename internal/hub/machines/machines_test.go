@@ -9,8 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"maps"
 	"math"
+	"net/netip"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -37,9 +37,16 @@ func (clock *testClock) advance(duration time.Duration) { clock.current = clock.
 // fakeDialer stands in for the hub's dialer: it records the machines the
 // registry woke, in order, and reports the connection statuses a test set.
 type fakeDialer struct {
-	woken       []string
+	mainDatabase    *sql.DB
+	wokenMachineIDs []string
+	// onWake, if set, runs at each wake-up.
+	onWake func()
+	// connections are the statuses of the machines, each seen where the
+	// machine is registered now unless dialedAt says otherwise.
 	connections map[string]ConnectionStatus
-	orders      sentOrders
+	// dialedAt has the machines that were dialed somewhere else.
+	dialedAt map[string]netip.AddrPort
+	orders   sentOrders
 	// metricCounts and metricTimes are what it says of the machines' metrics.
 	metricCounts map[string]MetricCounts
 	metricTimes  map[string]MetricTimes
@@ -50,7 +57,12 @@ type fakeDialer struct {
 	afterSnapshot  func()
 }
 
-func (dialer *fakeDialer) Wake(machineID string) { dialer.woken = append(dialer.woken, machineID) }
+func (dialer *fakeDialer) Wake(machineID string) {
+	dialer.wokenMachineIDs = append(dialer.wokenMachineIDs, machineID)
+	if dialer.onWake != nil {
+		dialer.onWake()
+	}
+}
 
 func (dialer *fakeDialer) SendUpdate(machineID string, order UpdateOrder) {
 	dialer.orders.add(machineID, order)
@@ -60,11 +72,24 @@ func (dialer *fakeDialer) MetricCounts() map[string]MetricCounts { return dialer
 
 func (dialer *fakeDialer) MetricTimes() map[string]MetricTimes { return dialer.metricTimes }
 
-func (dialer *fakeDialer) Connections() map[string]ConnectionStatus {
+func (dialer *fakeDialer) Connections() map[string]Connection {
 	if dialer.beforeSnapshot != nil {
 		dialer.beforeSnapshot()
 	}
-	snapshot := maps.Clone(dialer.connections)
+	snapshot := make(map[string]Connection, len(dialer.connections))
+	for machineID, status := range dialer.connections {
+		connection := Connection{Status: status}
+		if dialedAt, isElsewhere := dialer.dialedAt[machineID]; isElsewhere {
+			connection.Address, connection.Port = dialedAt.Addr().String(), int(dialedAt.Port())
+		} else {
+			scanError := dialer.mainDatabase.QueryRowContext(context.Background(), "SELECT address, port FROM machines WHERE id = ?", machineID).
+				Scan(&connection.Address, &connection.Port)
+			if scanError != nil {
+				panic(scanError)
+			}
+		}
+		snapshot[machineID] = connection
+	}
 	if dialer.afterSnapshot != nil {
 		dialer.afterSnapshot()
 	}
@@ -99,7 +124,9 @@ func newTestRegistry(test *testing.T) testRegistry {
 	}
 	clock := &testClock{current: time.Date(2026, 12, 17, 9, 30, 0, 0, time.UTC)}
 	auditLog := audit.New(auditDatabase)
-	dialer := &fakeDialer{connections: map[string]ConnectionStatus{}, metricTimes: map[string]MetricTimes{}}
+	dialer := &fakeDialer{
+		mainDatabase: mainDatabase, connections: map[string]ConnectionStatus{}, metricTimes: map[string]MetricTimes{},
+	}
 	metricsStore := &fakeMetricsStore{}
 	return testRegistry{
 		Registry: NewRegistry(mainDatabase, auditLog, clock.now, dialer, metricsStore, logger), clock: clock, dialer: dialer, metricsStore: metricsStore,
@@ -971,14 +998,14 @@ func TestListHasEmptyMetricCountsForAMachineWithoutAny(test *testing.T) {
 func TestRegistryWakesTheDialerAfterACommit(test *testing.T) {
 	registry := newTestRegistry(test)
 	registered := registry.mustRegister(test, "nas.example.com", 7475, "NAS")
-	if woken := registry.dialer.woken; len(woken) != 1 || woken[0] != registered.MachineID {
-		test.Fatalf("woken after a registration: %v, want the new machine", woken)
+	if wokenMachineIDs := registry.dialer.wokenMachineIDs; len(wokenMachineIDs) != 1 || wokenMachineIDs[0] != registered.MachineID {
+		test.Fatalf("woken after a registration: %v, want the new machine", wokenMachineIDs)
 	}
 	if _, issueError := registry.IssueToken(context.Background(), registered.MachineID, PlatformDocker, testSourceIP); issueError != nil {
 		test.Fatal(issueError)
 	}
-	if woken := registry.dialer.woken; len(woken) != 2 || woken[1] != registered.MachineID {
-		test.Fatalf("woken after a new token: %v, want the machine again", woken)
+	if wokenMachineIDs := registry.dialer.wokenMachineIDs; len(wokenMachineIDs) != 2 || wokenMachineIDs[1] != registered.MachineID {
+		test.Fatalf("woken after a new token: %v, want the machine again", wokenMachineIDs)
 	}
 
 	_, duplicateError := registry.Register(context.Background(), Registration{Address: "nas.example.com", Port: 7475, DisplayName: "NAS", Platform: PlatformDocker}, testSourceIP)
@@ -986,8 +1013,8 @@ func TestRegistryWakesTheDialerAfterACommit(test *testing.T) {
 	if duplicateError == nil || unknownError == nil {
 		test.Fatalf("a duplicate registration returned %v and a token for an unknown machine %v, want errors", duplicateError, unknownError)
 	}
-	if woken := registry.dialer.woken; len(woken) != 2 {
-		test.Errorf("woken after two refused requests: %v, want nothing more", woken)
+	if wokenMachineIDs := registry.dialer.wokenMachineIDs; len(wokenMachineIDs) != 2 {
+		test.Errorf("woken after two refused requests: %v, want nothing more", wokenMachineIDs)
 	}
 }
 

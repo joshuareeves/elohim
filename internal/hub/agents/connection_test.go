@@ -88,7 +88,7 @@ func TestHubRejectsACertificateThatIsNotTheMachinesCurrentOne(test *testing.T) {
 			serveFakeAgent(test, fake, listener)
 
 			hub.eventually(test, "the certificate is rejected, and again on redials", func() bool {
-				return fake.handshakeCount() >= 4 && hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionCertificateRejected
+				return fake.handshakeCount() >= 4 && hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionCertificateRejected
 			})
 			if state := hub.state(test, enrolled.machineID); state != machines.StateCertificateRejected {
 				test.Errorf("state = %s, want certificateRejected", state)
@@ -158,7 +158,7 @@ func TestRejectionsAreAuditedOncePerCertificateAndReason(test *testing.T) {
 	hub.clock.advance(rejectionAuditInterval)
 	// Not reaching the agent in between isn't leaving the rejected state.
 	hub.eventually(test, "the hub fails to reach the stopped agent", func() bool {
-		return hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionNone
+		return hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionNone
 	})
 	stop = serveRejected(hub.issueFromCA(test, enrolled.machineID, newKey(test), nil), 4)
 	stop()
@@ -168,7 +168,7 @@ func TestRejectionsAreAuditedOncePerCertificateAndReason(test *testing.T) {
 	listener, _ := listenOn(test, enrolled.port)
 	accepted := serveAgent(test, enrolled.agent.stateDirectory, listener)
 	hub.eventually(test, "the machine's own agent is connected", func() bool {
-		return hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp
+		return hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionUp
 	})
 	accepted.stop()
 	serveRejected(first, 5)
@@ -198,7 +198,7 @@ func (hub *testHub) wantRejections(test *testing.T, machine reachableMachine, wh
 	handshakesBefore := machine.fake.handshakeCount()
 	hub.eventually(test, fmt.Sprintf("the certificate was rejected at several redials: %s", when), func() bool {
 		return machine.fake.handshakeCount() >= handshakesBefore+4 &&
-			hub.dialer.Connections()[machine.id] == machines.ConnectionCertificateRejected
+			hub.dialer.Connections()[machine.id].Status == machines.ConnectionCertificateRejected
 	})
 	if rejections := hub.rejectionsOf(test, machine.id); len(rejections) != want {
 		test.Fatalf("%s: %d rejections audited, want %d", when, len(rejections), want)
@@ -460,7 +460,7 @@ func TestAgentCACertificateOnAMachineAwaitingEnrollmentIsRejected(test *testing.
 	serveFakeAgent(test, fake, listener)
 
 	hub.eventually(test, "the certificate is rejected", func() bool {
-		return fake.handshakeCount() >= 3 && hub.dialer.Connections()[issued.MachineID] == machines.ConnectionCertificateRejected
+		return fake.handshakeCount() >= 3 && hub.dialer.Connections()[issued.MachineID].Status == machines.ConnectionCertificateRejected
 	})
 	if calls := fake.totalCalls(); calls != 0 {
 		test.Errorf("%d RPCs reached the agent, want none", calls)
@@ -475,7 +475,7 @@ func TestAgentCACertificateOnAMachineAwaitingEnrollmentIsRejected(test *testing.
 	// The token still runs out, and the machine then shows that.
 	hub.clock.advance(15 * time.Minute)
 	hub.eventually(test, "the hub stops dialing", func() bool {
-		return hub.dialer.Connections()[issued.MachineID] == machines.ConnectionNone &&
+		return hub.dialer.Connections()[issued.MachineID].Status == machines.ConnectionNone &&
 			hub.state(test, issued.MachineID) == machines.StateTokenExpired
 	})
 }
@@ -549,7 +549,7 @@ func TestHubFindsAnAgentWhoseAddressChanged(test *testing.T) {
 	hub.start(test)
 
 	hub.eventually(test, "the hub is connected to the agent at its new address", func() bool {
-		return hub.dialer.Connections()[issued.MachineID] == machines.ConnectionUp
+		return hub.dialer.Connections()[issued.MachineID].Status == machines.ConnectionUp
 	})
 	// Three attempts at the old address, the enrollment, and the connection.
 	if lookups := hub.resolver.lookupCount("agent.example"); lookups != 5 {
@@ -585,7 +585,7 @@ func TestDialerStopsCleanly(test *testing.T) {
 	enrollAgent(test, stateDirectory, hub.identity.Pin, connected.Token)
 	serveAgent(test, stateDirectory, agentListener)
 	hub.eventually(test, "the hub is connected to the enrolled agent", func() bool {
-		return hub.dialer.Connections()[connected.MachineID] == machines.ConnectionUp
+		return hub.dialer.Connections()[connected.MachineID].Status == machines.ConnectionUp
 	})
 	unreachable := hub.register(test, "127.0.0.1", closedPort(test))
 	// A listener nobody accepts from: the hub's handshake gets no answer.
@@ -608,7 +608,7 @@ func TestDialerStopsCleanly(test *testing.T) {
 	if stopped := time.Since(stopping); stopped > 5*time.Second {
 		test.Errorf("the dialer took %v to stop", stopped)
 	}
-	if connection := hub.dialer.Connections()[connected.MachineID]; connection != machines.ConnectionNone {
+	if connection := hub.dialer.Connections()[connected.MachineID].Status; connection != machines.ConnectionNone {
 		test.Errorf("connection after the stop = %q, want none", connection)
 	}
 	// The agent sees the hub's connection closed, and closes its end.
@@ -645,7 +645,7 @@ func TestWakeAllDialsTheMachinesRegisteredBefore(test *testing.T) {
 	hub.start(test)
 
 	hub.eventually(test, "the machine registered before is enrolled and connected", func() bool {
-		return restarted.Connections()[issued.MachineID] == machines.ConnectionUp
+		return restarted.Connections()[issued.MachineID].Status == machines.ConnectionUp
 	})
 	hub.eventually(test, "the machine with the expired token isn't dialed", func() bool {
 		return hub.loggedFor(expired.MachineID, "not dialing: the machine has no certificate and no usable token, or isn't registered")

@@ -429,17 +429,18 @@ func TestCancelledStreamStoresNoWaitingBatches(test *testing.T) {
 	synctest.Test(test, func(test *testing.T) {
 		store := &fakeMetricsStore{}
 		dialer := newBubbleDialer(store, &lockedBuffer{})
+		machine := storeBubbleMachine(test, dialer)
 		memory := newMetricMemory()
 		cancelledContext, cancel := context.WithCancel(context.Background())
 		cancel()
 		intake := &metricIntake{queue: make(chan receivedBatch, metricQueueLength), endSignal: make(chan struct{})}
-		dialer.storeBatches(cancelledContext, intake, testMachineID, &memory, dialer.logger)
+		dialer.storeBatches(cancelledContext, intake, machine, &memory, dialer.logger)
 		// Whether the cancellation or a waiting batch is seen first is chance.
 		for range 50 {
 			for len(intake.queue) < metricQueueLength {
 				intake.queue <- receivedBatch{sampleCount: 1, samples: collectionAt(1, time.Now())}
 			}
-			dialer.storeBatches(cancelledContext, intake, testMachineID, &memory, dialer.logger)
+			dialer.storeBatches(cancelledContext, intake, machine, &memory, dialer.logger)
 		}
 		if writeCount := len(store.recordedWrites()); writeCount != 0 {
 			test.Errorf("%d batches were stored after the cancellation", writeCount)
@@ -508,12 +509,13 @@ func TestBatchesAreAnsweredNoFasterThanTheRate(test *testing.T) {
 					return floodStream(stream, func() []*agentprotocol.MetricSample { return testCase.samples }, &sentCount)
 				}}
 				dialer := newBubbleDialer(&fakeMetricsStore{}, &lockedBuffer{})
+				machine := storeBubbleMachine(test, dialer)
 				memory := newMetricMemory()
 				for range 3 {
 					// Every stream has a connection of its own.
 					client := agentprotocol.NewAgentClient(connectInBubble(test, fake))
 					streamContext, cancelStream := context.WithTimeout(context.Background(), 10*time.Second+time.Millisecond)
-					dialer.streamMetrics(streamContext, client, testMachineID, &memory, dialer.logger)
+					dialer.streamMetrics(streamContext, client, machine, &memory, dialer.logger)
 					cancelStream()
 				}
 				// 30 seconds, and the second's worth saved up at the start. A

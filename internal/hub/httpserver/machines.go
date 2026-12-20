@@ -29,10 +29,16 @@ var registrationFields = map[string]struct{}{
 
 // machineChangeFields are the names a machine change may hold.
 var machineChangeFields = map[string]struct{}{
+	string(machines.FieldAddress):      {},
+	string(machines.FieldPort):         {},
 	string(machines.FieldDisplayName):  {},
 	string(machines.FieldChipColor):    {},
 	string(machines.FieldIconOverride): {},
 }
+
+// addressTakenDetail is the text of the 409 problem for an address and port
+// that another machine has.
+const addressTakenDetail = "A machine with this address and port is already registered."
 
 // tokenRequestFields are the names the body of a token request may hold.
 var tokenRequestFields = map[string]struct{}{string(machines.FieldPlatform): {}}
@@ -61,8 +67,7 @@ func (operations operations) RegisterMachine(ctx context.Context, request Regist
 		}, nil
 	}
 	if errors.Is(registerError, machines.ErrAddressTaken) {
-		return RegisterMachine409ApplicationProblemPlusJSONResponse(newProblem(http.StatusConflict,
-			"A machine with this address and port is already registered.")), nil
+		return RegisterMachine409ApplicationProblemPlusJSONResponse(newProblem(http.StatusConflict, addressTakenDetail)), nil
 	}
 	if registerError != nil {
 		return nil, registerError
@@ -158,8 +163,9 @@ func (operations operations) GetMachine(ctx context.Context, request GetMachineR
 	return GetMachine200JSONResponse(machineEntry(machine)), nil
 }
 
-// ChangeMachine changes how a machine is shown, all of the change or, if any
-// field is wrong, nothing, and returns the machine as it is then.
+// ChangeMachine changes how a machine is shown and where it's dialed, all of the
+// change or, if any field is wrong, nothing, and returns the machine as it is
+// then.
 func (operations operations) ChangeMachine(ctx context.Context, request ChangeMachineRequestObject) (ChangeMachineResponseObject, error) {
 	change, problem := decodeMachineChange(*request.Body)
 	if problem != nil {
@@ -173,6 +179,9 @@ func (operations operations) ChangeMachine(ctx context.Context, request ChangeMa
 	}
 	if errors.Is(changeError, machines.ErrNotFound) {
 		return ChangeMachine404ApplicationProblemPlusJSONResponse(newProblem(http.StatusNotFound, "No machine has this ID.")), nil
+	}
+	if errors.Is(changeError, machines.ErrAddressTaken) {
+		return ChangeMachine409ApplicationProblemPlusJSONResponse(newProblem(http.StatusConflict, addressTakenDetail)), nil
 	}
 	if changeError != nil {
 		return nil, changeError
@@ -431,16 +440,9 @@ func decodeRegistration(body json.RawMessage) (machines.Registration, *Problem) 
 	registration := machines.Registration{Port: machines.DefaultAgentPort}
 	var fieldErrors []FieldError
 	registration.Address, fieldErrors = requiredText(fields, machines.FieldAddress, fieldErrors)
-	if port, hasPort := fields[string(machines.FieldPort)]; hasPort {
-		// strictjson keeps numbers as their text, so a fraction, an exponent
-		// or a number too large for an int fails here instead of rounding.
-		number, isNumber := port.(json.Number)
-		wholeNumber, convertError := strconv.Atoi(number.String())
-		if isNumber && convertError == nil {
-			registration.Port = wholeNumber
-		} else {
-			fieldErrors = append(fieldErrors, FieldError{Pointer: "/" + string(machines.FieldPort), Detail: "Must be a whole number."})
-		}
+	port, fieldErrors := optionalPort(fields, fieldErrors)
+	if port != nil {
+		registration.Port = *port
 	}
 	registration.DisplayName, fieldErrors = requiredText(fields, machines.FieldDisplayName, fieldErrors)
 	platform, fieldErrors := requiredText(fields, machines.FieldPlatform, fieldErrors)
@@ -465,6 +467,8 @@ func decodeMachineChange(body json.RawMessage) (machines.Change, *Problem) {
 	}
 	var change machines.Change
 	var fieldErrors []FieldError
+	change.Address, fieldErrors = optionalText[string](fields, machines.FieldAddress, fieldErrors)
+	change.Port, fieldErrors = optionalPort(fields, fieldErrors)
 	change.DisplayName, fieldErrors = optionalText[string](fields, machines.FieldDisplayName, fieldErrors)
 	change.ChipColor, fieldErrors = optionalText[machines.ChipColor](fields, machines.FieldChipColor, fieldErrors)
 	if value, isPresent := fields[string(machines.FieldIconOverride)]; isPresent {
@@ -554,6 +558,23 @@ func requiredText(fields map[string]any, field machines.Field, fieldErrors []Fie
 		return "", append(fieldErrors, FieldError{Pointer: "/" + string(field), Detail: "Must be a string."})
 	}
 	return text, fieldErrors
+}
+
+// optionalPort returns the port in fields, or nil if it's absent, adding to
+// fieldErrors if it isn't a whole number.
+func optionalPort(fields map[string]any, fieldErrors []FieldError) (*int, []FieldError) {
+	value, isPresent := fields[string(machines.FieldPort)]
+	if !isPresent {
+		return nil, fieldErrors
+	}
+	// strictjson keeps numbers as their text, so a fraction, an exponent or a
+	// number too large for an int fails here instead of rounding.
+	number, isNumber := value.(json.Number)
+	wholeNumber, convertError := strconv.Atoi(number.String())
+	if !isNumber || convertError != nil {
+		return nil, append(fieldErrors, FieldError{Pointer: "/" + string(machines.FieldPort), Detail: "Must be a whole number."})
+	}
+	return &wholeNumber, fieldErrors
 }
 
 // optionalText returns the string in fields under field, or nil if it's

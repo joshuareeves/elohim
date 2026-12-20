@@ -252,6 +252,7 @@ func TestStoppingTheDialerEndsItsWrites(test *testing.T) {
 			time.Sleep(time.Second) // a write doesn't end at once
 			return ctx.Err()
 		}}
+		machine := storeMachine(test, hub.mainDatabase, testMachineID)
 		connection := connectInBubble(test, &fakeAgent{
 			heartbeat: func(context.Context) error { return nil },
 			streamMetrics: func(stream agentMetricStream) error {
@@ -270,7 +271,7 @@ func TestStoppingTheDialerEndsItsWrites(test *testing.T) {
 		doneSignal := make(chan struct{})
 		go func() {
 			defer close(doneSignal)
-			dialer.keepConnection(runContext, connection, machineFacts{id: testMachineID}, longLivedCertificate(), &memory, dialer.logger)
+			dialer.keepConnection(runContext, runContext, connection, machine, longLivedCertificate(), &memory, dialer.logger)
 		}()
 		synctest.Wait()
 		if activeWrites.Load() != 1 {
@@ -417,7 +418,7 @@ func TestEverySampleIsStoredOnceAcrossACutAndARenewal(test *testing.T) {
 	// Up to a minute before the renewal is due, so that the samples around
 	// it aren't too old once it is.
 	hub.eventually(test, "the connection waits for its certificate's renewal", func() bool {
-		return hub.dialer.Connections()[issued.MachineID] == machines.ConnectionUp && hub.certificateWaits.startedCount() >= 2
+		return hub.dialer.Connections()[issued.MachineID].Status == machines.ConnectionUp && hub.certificateWaits.startedCount() >= 2
 	})
 	row, _ := hub.currentCertificate(test, issued.MachineID)
 	hub.clock.advance(time.UnixMilli(row.notBefore).Add(twoThirdsOfLifetime - time.Minute).Sub(hub.clock.now()))
@@ -520,14 +521,15 @@ func TestFloodingMachineHoldsUpNoOther(test *testing.T) {
 			if !waitUntilReady(runContext, connection) {
 				test.Fatalf("no connection to the %s machine", machine.machineID)
 			}
+			dialed := storeMachine(test, hub.mainDatabase, machine.machineID)
 			memory := machineMemory{metrics: newMetricMemory()}
 			connections.Go(func() {
-				dialer.keepConnection(runContext, connection, machineFacts{id: machine.machineID}, longLivedCertificate(), &memory,
+				dialer.keepConnection(runContext, runContext, connection, dialed, longLivedCertificate(), &memory,
 					dialer.logger.With("machine", machine.machineID))
 			})
 		}
 		time.Sleep((floodSeconds - 1) * time.Second)
-		if statuses := dialer.Connections(); statuses["flooding"] != machines.ConnectionUp || statuses["live"] != machines.ConnectionUp {
+		if statuses := dialer.Connections(); statuses["flooding"].Status != machines.ConnectionUp || statuses["live"].Status != machines.ConnectionUp {
 			test.Errorf("the machines are %v, want both up", statuses)
 		}
 		connections.Wait()

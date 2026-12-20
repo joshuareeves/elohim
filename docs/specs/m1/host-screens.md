@@ -100,8 +100,8 @@ The M1 screens, built on [m1/ui-shell](ui-shell.md): the Overview landing page, 
   - **`GET /api/v1/machines/{id}`** has the shape of a list entry, and 404 for an ID that is unknown or malformed.
   - **The address change (a2):**
     - Compared in stored form, so another spelling of the same address is no change. A host's own address is no conflict. Invalid input is reported before a conflict.
-    - **The host's own goroutine ends its connection,** through the normal end of a connection and never through the hub's stop: it's woken, reads the record, and goes on if address and port are still the ones it dialed. It then dials at once, with the backoff started over.
-    - **A dial in progress is given up,** and nothing an attempt at the old address finds out is kept, or one machine with two addresses would count as up at the wrong one.
+    - **The host's own goroutine ends its connection,** through the normal end of a connection and never through the hub's stop: it's woken, reads the record, and goes on if address and port are still the ones it dialed. It then dials at once, with the backoff started over. If the record can't be read, the connection ends too and is dialed again, since the hub can't tell whether the address is still right.
+    - **A dial in progress is given up,** and nothing an attempt at the old address finds out is kept, or one machine with two addresses would count as up at the wrong one. Known limit: a metric batch already being written when the change is stored is kept, since the metrics are in a database of their own. It comes from the same machine's certificate.
     - **An enrollment exchange, a renewal and an update's answer are finished first** (20 s at most), since stopping between their steps would cost the token or lose the update's outcome.
     - Until the new address has answered, the host is down, whatever the old address last said. Last seen, the agent's report, counts and history stay, as does an update that goes on.
     - A host the hub isn't dialing, because its token expired, just stores the change.

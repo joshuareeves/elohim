@@ -63,7 +63,7 @@ func TestHubRenewsACertificateAtTwoThirdsOfItsLifetime(test *testing.T) {
 	hub.certificateWaits.endLast()
 	hub.eventually(test, "the agent presented its renewed certificate and the machine is up again", func() bool {
 		row, _ := hub.currentCertificate(test, enrolled.machineID)
-		return !bytes.Equal(row.certificate, oldRow.certificate) && hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp &&
+		return !bytes.Equal(row.certificate, oldRow.certificate) && hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionUp &&
 			hub.certificateWaits.startedCount() == 3
 	})
 
@@ -138,7 +138,7 @@ func TestHubRenewsACertificateAtTwoThirdsOfItsLifetime(test *testing.T) {
 	serveAgent(test, oldDirectory, listener)
 	hub.eventually(test, "the replaced certificate is rejected, and that is audited", func() bool {
 		rejections := hub.auditRecords(test, "machine.certificate_rejected")
-		return hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionCertificateRejected && len(rejections) == 1
+		return hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionCertificateRejected && len(rejections) == 1
 	})
 	rejection := hub.auditRecords(test, "machine.certificate_rejected")[0]
 	if rejection.Details["reason"] != "notCurrent" || rejection.Details["fingerprint"] != oldRow.fingerprint {
@@ -162,7 +162,7 @@ func TestMachineThatWasDownWhenItsRenewalCameDueRenewsOnItsNextConnection(test *
 	restartedAgent := serveAgent(test, enrolled.agent.stateDirectory, listener)
 	hub.eventually(test, "the certificate was renewed on the next connection, and the machine is up", func() bool {
 		row, _ := hub.currentCertificate(test, enrolled.machineID)
-		return !bytes.Equal(row.certificate, oldRow.certificate) && hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp
+		return !bytes.Equal(row.certificate, oldRow.certificate) && hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionUp
 	})
 	if delay := hub.certificateWaits.delayAt(waitsBefore); delay != 0 {
 		test.Errorf("the connection waited %v to renew a certificate past two-thirds of its lifetime, want no wait", delay)
@@ -438,7 +438,7 @@ func TestRenewalRefusesTheKeyOfThePendingCertificate(test *testing.T) {
 	hub.eventuallyEndingWaits(test, "the next renewal's certificate is current", func() bool {
 		row, _ := hub.currentCertificate(test, enrolled.machineID)
 		return bytes.Equal(row.certificate, renewer.certificate()) && !bytes.Equal(row.certificate, oldRow.certificate) &&
-			hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp
+			hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionUp
 	})
 	issuedEntries := hub.auditRecords(test, "agent_certificate.issued")
 	if len(issuedEntries) != 3 {
@@ -571,7 +571,7 @@ func TestRenewalSurvivesInterruptionAtEachStep(test *testing.T) {
 				renewer.change(func(renewer *renewingAgent) { renewer.completion = completionNeverArrives })
 			},
 			interrupted: func(test *testing.T, hub *testHub, machineID string) bool {
-				return len(hub.renewalFailures(test)) == 1 && hub.dialer.Connections()[machineID] == machines.ConnectionUp
+				return len(hub.renewalFailures(test)) == 1 && hub.dialer.Connections()[machineID].Status == machines.ConnectionUp
 			},
 			wantFailures: []string{"deliveryFailed"}, wantPending: true, wantCompleteCalls: 1,
 			heal: func(_ *testing.T, _ *testHub, renewer *renewingAgent) {
@@ -616,7 +616,7 @@ func TestRenewalSurvivesInterruptionAtEachStep(test *testing.T) {
 				renewer.change(func(renewer *renewingAgent) { renewer.completion = completionAfterRestart })
 			},
 			interrupted: func(test *testing.T, hub *testHub, machineID string) bool {
-				return len(hub.renewalFailures(test)) == 1 && hub.dialer.Connections()[machineID] == machines.ConnectionUp
+				return len(hub.renewalFailures(test)) == 1 && hub.dialer.Connections()[machineID].Status == machines.ConnectionUp
 			},
 			wantFailures: []string{"deliveryFailed"}, wantPending: true, wantCompleteCalls: 1,
 			heal: func(_ *testing.T, _ *testHub, renewer *renewingAgent) {
@@ -712,7 +712,7 @@ func TestRenewalSurvivesInterruptionAtEachStep(test *testing.T) {
 			hub.eventuallyEndingWaits(test, "the machine is renewed and up", func() bool {
 				currentRow, _ := hub.currentCertificate(test, enrolled.machineID)
 				return len(hub.certificateRows(test, enrolled.machineID)) == 1 && bytes.Equal(currentRow.certificate, renewer.certificate()) &&
-					!bytes.Equal(currentRow.certificate, oldRow.certificate) && hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp
+					!bytes.Equal(currentRow.certificate, oldRow.certificate) && hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionUp
 			})
 			if hub.accepts(test, enrolled.machineID, oldRow.certificate) {
 				test.Error("the hub still accepts the replaced certificate")
@@ -751,7 +751,7 @@ func TestExpiredCurrentCertificateConnectsOnlyToRenew(test *testing.T) {
 	hub.eventually(test, "the hub asked the agent to renew", func() bool {
 		return renewer.fake.callCount(agentprotocol.Agent_BeginRenewal_FullMethodName) == 1
 	})
-	if connection := hub.dialer.Connections()[enrolled.machineID]; connection != machines.ConnectionCertificateExpired {
+	if connection := hub.dialer.Connections()[enrolled.machineID].Status; connection != machines.ConnectionCertificateExpired {
 		test.Errorf("connection = %q on the renewal-only connection, want certificateExpired", connection)
 	}
 	if state := hub.state(test, enrolled.machineID); state != machines.StateCertificateExpired {
@@ -776,7 +776,7 @@ func TestExpiredCurrentCertificateConnectsOnlyToRenew(test *testing.T) {
 	hub.eventually(test, "the agent reconnected with the new certificate and the machine is up", func() bool {
 		row, _ := hub.currentCertificate(test, enrolled.machineID)
 		return bytes.Equal(row.certificate, renewer.certificate()) && !bytes.Equal(row.certificate, oldRow.certificate) &&
-			hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp
+			hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionUp
 	})
 	// When the certificate arrived, the version handshake and the renewal
 	// pair were all the agent had been asked: everything else came on the
@@ -833,7 +833,7 @@ func TestRealAgentIsRenewedLongAfterItsCertificateExpired(test *testing.T) {
 	restartedAgent := serveAgent(test, enrolled.agent.stateDirectory, listener)
 	hub.eventually(test, "the agent was renewed and the machine is up", func() bool {
 		row, _ := hub.currentCertificate(test, enrolled.machineID)
-		return !bytes.Equal(row.certificate, oldRow.certificate) && hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp
+		return !bytes.Equal(row.certificate, oldRow.certificate) && hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionUp
 	})
 	if !hub.loggedFor(enrolled.machineID, "connected to the agent only to renew: its certificate has expired") {
 		test.Error("the hub didn't use a renewal-only connection")
@@ -859,7 +859,7 @@ func TestRealAgentIsRenewedLongAfterItsCertificateExpired(test *testing.T) {
 	relistener, _ := listenOn(test, enrolled.port)
 	serveAgent(test, oldDirectory, relistener)
 	hub.eventually(test, "the expired certificate that isn't current is rejected, and that is audited", func() bool {
-		return hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionCertificateRejected &&
+		return hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionCertificateRejected &&
 			len(hub.auditRecords(test, "machine.certificate_rejected")) == 1
 	})
 	rejection := hub.auditRecords(test, "machine.certificate_rejected")[0]
@@ -930,7 +930,7 @@ func TestHeldConnectionIsClosedWhenItsCertificateExpires(test *testing.T) {
 	hub.eventuallyEndingWaits(test, "the agent was renewed and the machine is up", func() bool {
 		row, _ := hub.currentCertificate(test, enrolled.machineID)
 		return bytes.Equal(row.certificate, renewer.certificate()) && !bytes.Equal(row.certificate, oldRow.certificate) &&
-			hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp
+			hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionUp
 	})
 	issuedEntries := hub.auditRecords(test, "agent_certificate.issued")
 	if len(issuedEntries) != 2 || issuedEntries[1].Details["reason"] != "renewalAfterExpiry" {
@@ -976,7 +976,7 @@ func TestExpiredPendingCertificateIsPromotedAndRenewed(test *testing.T) {
 	hub.eventually(test, "the agent was renewed again and the machine is up", func() bool {
 		row, _ := hub.currentCertificate(test, enrolled.machineID)
 		return bytes.Equal(row.certificate, renewer.certificate()) && !bytes.Equal(row.certificate, pendingRow.certificate) &&
-			hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp
+			hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionUp
 	})
 	if !hub.loggedFor(enrolled.machineID, "the agent presented its renewed certificate: it is now the machine's current one") ||
 		!hub.loggedFor(enrolled.machineID, "connected to the agent only to renew: its certificate has expired") {
@@ -1018,7 +1018,7 @@ func TestNeverPresentedCurrentCertificateReachedAfterExpiryIsRenewalOnly(test *t
 	// Its BeginRenewal answers Unimplemented: it can't renew.
 	fake := hub.takeOver(test, enrolled)
 	hub.eventually(test, "the connection has ended", func() bool {
-		return hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionNone
+		return hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionNone
 	})
 	hub.execute(test, "UPDATE agent_certificates SET first_presented_at = NULL WHERE machine_id = ?", enrolled.machineID)
 	if state := hub.state(test, enrolled.machineID); state != machines.StateAwaitingEnrollment {
@@ -1203,7 +1203,7 @@ func TestHeartbeatTickChecksTheCertificateByTheHubsClock(test *testing.T) {
 			hub.eventually(test, "the agent was renewed and the machine is up", func() bool {
 				row, _ := hub.currentCertificate(test, enrolled.machineID)
 				return bytes.Equal(row.certificate, renewer.certificate()) && !bytes.Equal(row.certificate, oldRow.certificate) &&
-					hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp
+					hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionUp
 			})
 			if !hub.loggedWith(enrolled.machineID, "the machine is down", `"cause":"`+stepped.wantCause+`"`) {
 				test.Errorf("the connection wasn't closed with the cause %q", stepped.wantCause)
@@ -1271,7 +1271,7 @@ func TestClosingForACertificateResetsTheDialBackoffOnlyAfterStayingUp(test *test
 			hub.eventually(test, "the agent was renewed and the machine is up", func() bool {
 				row, _ := hub.currentCertificate(test, enrolled.machineID)
 				return bytes.Equal(row.certificate, renewer.certificate()) && !bytes.Equal(row.certificate, oldRow.certificate) &&
-					hub.dialer.Connections()[enrolled.machineID] == machines.ConnectionUp
+					hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionUp
 			})
 
 			// The new connection drops at once: a failed attempt, whose wait

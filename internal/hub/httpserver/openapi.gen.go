@@ -1263,7 +1263,7 @@ type ServerInterface interface {
 	// GetMachine One registered machine, as the machine list has it.
 	// (GET /api/v1/machines/{id})
 	GetMachine(w http.ResponseWriter, r *http.Request, id string)
-	// ChangeMachine Change how a machine is shown.
+	// ChangeMachine Change how a machine is shown, and where its agent is.
 	// (PATCH /api/v1/machines/{id})
 	ChangeMachine(w http.ResponseWriter, r *http.Request, id string)
 	// GetMachineMetrics One metric's history on a machine, downsampled for a chart.
@@ -2122,6 +2122,20 @@ func (response ChangeMachine404ApplicationProblemPlusJSONResponse) VisitChangeMa
 	return err
 }
 
+type ChangeMachine409ApplicationProblemPlusJSONResponse Problem
+
+func (response ChangeMachine409ApplicationProblemPlusJSONResponse) VisitChangeMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ChangeMachinedefaultApplicationProblemPlusJSONResponse struct {
 	Body       Problem
 	StatusCode int
@@ -2750,7 +2764,7 @@ type StrictServerInterface interface {
 	// GetMachine One registered machine, as the machine list has it.
 	// (GET /api/v1/machines/{id})
 	GetMachine(ctx context.Context, request GetMachineRequestObject) (GetMachineResponseObject, error)
-	// ChangeMachine Change how a machine is shown.
+	// ChangeMachine Change how a machine is shown, and where its agent is.
 	// (PATCH /api/v1/machines/{id})
 	ChangeMachine(ctx context.Context, request ChangeMachineRequestObject) (ChangeMachineResponseObject, error)
 	// GetMachineMetrics One metric's history on a machine, downsampled for a chart.

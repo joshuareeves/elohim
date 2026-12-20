@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -47,7 +48,22 @@ const (
 	// downCertificateExpired: the hub closed the connection because the
 	// certificate the agent presented on it reached its expiry.
 	downCertificateExpired downCause = "certificateExpired"
+	// downAddressChanged: the hub closed the connection because the machine
+	// has another address or port now, to dial that at once. Not a fault.
+	downAddressChanged downCause = "addressChanged"
+	// downAddressUnknown: the hub closed the connection because it couldn't
+	// read whether the machine still has the address and port it dialed.
+	downAddressUnknown downCause = "addressUnknown"
 )
+
+// addressDownCause returns why a connection ends whose attemptContext was
+// cancelled while the hub goes on (attemptUntilMoved).
+func addressDownCause(attemptContext context.Context) downCause {
+	if errors.Is(context.Cause(attemptContext), errAddressUnknown) {
+		return downAddressUnknown
+	}
+	return downAddressChanged
+}
 
 // startTicker is the dialer's default source of heartbeat ticks: a
 // time.Ticker.
@@ -72,8 +88,9 @@ type heartbeatCount struct {
 // asks for the agent's report once, then sends a heartbeat at once and at
 // every tick. It returns when three heartbeats in a row were missed, the
 // connection dropped, a renewed certificate was sent, the certificate
-// expired, or ctx was cancelled; the caller then closes the connection,
-// which is never used again. No gRPC keepalive runs beside it: the
+// expired, the machine got another address, which cancels attemptContext, or
+// ctx was cancelled; the caller then closes the connection, which is never used
+// again. No gRPC keepalive runs beside it: the
 // heartbeat is the liveness check.
 //
 // The machine is up from the first answered heartbeat until the connection
@@ -103,7 +120,12 @@ type heartbeatCount struct {
 // update as soon as it's requested (deliverUpdates). Its report and each
 // heartbeat's answer then decide what becomes of the update (judgeUpdate). An
 // answer about an update is waited for, at most its 10 seconds, before
-// keepConnection returns, so a renewal doesn't lose it.
+// keepConnection returns, so a renewal or another address doesn't lose it.
+//
+// When the machine gets another address, a report or heartbeat that is under
+// way and the metric stream end at once and count for nothing. A renewal is
+// finished first: it runs on ctx, like the telling about an update, and not on
+// attemptContext.
 //
 // The result says when to dial again. attemptDisconnected means the
 // connection was worth having: by the hub's clock, it lasted at least one
@@ -114,20 +136,20 @@ type heartbeatCount struct {
 // certificate is attemptRenewed or attemptCertificateExpired, or their
 // AfterStayingUp forms if it lasted as long.
 func (dialer *Dialer) keepConnection(
-	ctx context.Context, connection *grpc.ClientConn, machine machineFacts, presentedCertificate *x509.Certificate,
+	ctx, attemptContext context.Context, connection *grpc.ClientConn, machine machineFacts, presentedCertificate *x509.Certificate,
 	memory *machineMemory, logger *slog.Logger,
 ) attemptResult {
 	client := agentprotocol.NewAgentClient(connection)
-	connectionEndSignal, stopWatching := watchConnection(ctx, connection)
+	connectionEndSignal, stopWatching := watchConnection(attemptContext, connection)
 	defer stopWatching()
 
-	agentVersion := dialer.fetchReport(ctx, client, machine.id, logger)
+	agentVersion := dialer.fetchReport(attemptContext, client, machine, logger)
 	dialer.judgeUpdate(ctx, machine.id, agentVersion, nil, &memory.update, logger)
 
 	ticks, stopTicker := dialer.startHeartbeats(heartbeatInterval)
 	defer stopTicker()
 	var count heartbeatCount
-	streamContext, cancelStream := context.WithCancel(ctx)
+	streamContext, cancelStream := context.WithCancel(attemptContext)
 	var streamer sync.WaitGroup
 	// The metric stream ends with the heartbeats, before the caller closes
 	// the connection under it.
@@ -153,10 +175,10 @@ func (dialer *Dialer) keepConnection(
 	// and starts streaming metrics after the first that is answered.
 	exchangeHeartbeat := func() {
 		wasUp := count.wasUp
-		updateStatus := dialer.countHeartbeat(ctx, client, machine.id, &count, logger)
+		updateStatus := dialer.countHeartbeat(attemptContext, client, machine, &count, logger)
 		dialer.judgeUpdate(ctx, machine.id, agentVersion, updateStatus, &memory.update, logger)
 		if count.wasUp && !wasUp {
-			streamer.Go(func() { dialer.keepStreamingMetrics(streamContext, client, machine.id, &memory.metrics, logger) })
+			streamer.Go(func() { dialer.keepStreamingMetrics(streamContext, client, machine, &memory.metrics, logger) })
 		}
 	}
 	// The first heartbeat can't be the third missed.
@@ -179,6 +201,9 @@ useConnection:
 			if ctx.Err() != nil {
 				return attemptFailed
 			}
+			if attemptContext.Err() != nil {
+				cause = addressDownCause(attemptContext)
+			}
 			break useConnection
 		case answer, isOpen := <-updateAnswers:
 			if !isOpen {
@@ -190,7 +215,7 @@ useConnection:
 			// Before the heartbeat: the wait below isn't the only check, so
 			// a wall clock that was stepped can't keep the connection
 			// running on an expired certificate.
-			if certificateCause := dialer.actOnCertificate(ctx, client, machine, presentedCertificate, &memory.renewal, logger); certificateCause != "" {
+			if certificateCause := dialer.actOnCertificate(ctx, attemptContext, client, machine, presentedCertificate, &memory.renewal, logger); certificateCause != "" {
 				cause = certificateCause
 				break useConnection
 			}
@@ -205,7 +230,7 @@ useConnection:
 				break useConnection
 			}
 		case <-certificateWait.C:
-			if certificateCause := dialer.actOnCertificate(ctx, client, machine, presentedCertificate, &memory.renewal, logger); certificateCause != "" {
+			if certificateCause := dialer.actOnCertificate(ctx, attemptContext, client, machine, presentedCertificate, &memory.renewal, logger); certificateCause != "" {
 				cause = certificateCause
 				break useConnection
 			}
@@ -216,7 +241,7 @@ useConnection:
 		return attemptFailed
 	}
 
-	dialer.setConnection(machine.id, machines.ConnectionNone)
+	dialer.setConnection(machine, machines.ConnectionNone)
 	if count.wasUp {
 		logger.Info("the machine is down", "cause", string(cause))
 	} else {
@@ -244,11 +269,16 @@ useConnection:
 // when the certificate has expired, since it allows nothing but renewal, and
 // downRenewed when its renewal was due and a certificate was sent (renew). A
 // renewal that failed before that leaves the connection as it was. Nothing
-// is due before the renewal's turn (renewalTurn).
+// is due before the renewal's turn (renewalTurn). No renewal begins once
+// attemptContext is cancelled, as the machine has another address then, or may
+// have: the cause is addressDownCause's.
 func (dialer *Dialer) actOnCertificate(
-	ctx context.Context, client agentprotocol.AgentClient, machine machineFacts, presentedCertificate *x509.Certificate,
+	ctx, attemptContext context.Context, client agentprotocol.AgentClient, machine machineFacts, presentedCertificate *x509.Certificate,
 	memory *renewalMemory, logger *slog.Logger,
 ) downCause {
+	if attemptContext.Err() != nil {
+		return addressDownCause(attemptContext)
+	}
 	now := dialer.now()
 	if hasExpired(presentedCertificate, now) {
 		return downCertificateExpired
@@ -279,9 +309,10 @@ func (dialer *Dialer) certificateDelay(certificate *x509.Certificate, memory *re
 // starts the count of misses over, is stored as the machine's last seen with
 // the offset of the agent's clock and, if it is the connection's first, makes
 // the machine up. It returns what the answer says of the agent's update, or
-// nil if that is nothing or there was no answer.
+// nil if that is nothing or there was no answer. One from an address the
+// machine has left counts for nothing.
 func (dialer *Dialer) countHeartbeat(
-	ctx context.Context, client agentprotocol.AgentClient, machineID string, count *heartbeatCount, logger *slog.Logger,
+	ctx context.Context, client agentprotocol.AgentClient, machine machineFacts, count *heartbeatCount, logger *slog.Logger,
 ) *agentprotocol.UpdateStatus {
 	sentAt := dialer.now()
 	response, heartbeatError := dialer.sendHeartbeat(ctx, client)
@@ -298,13 +329,19 @@ func (dialer *Dialer) countHeartbeat(
 	answeredAt := dialer.now()
 	clockOffset := clockOffsetMilliseconds(response.GetAgentTimeUnixMilliseconds(), sentAt, answeredAt)
 	// Not a miss if it fails: the agent answered.
-	if recordError := recordAnsweredHeartbeat(ctx, dialer.mainDatabase, machineID, answeredAt, clockOffset); recordError != nil && ctx.Err() == nil {
+	recordError := dialer.storeFinding(ctx, machine, func(transaction *sql.Tx) error {
+		return recordAnsweredHeartbeat(ctx, transaction, machine.id, answeredAt, clockOffset)
+	})
+	if errors.Is(recordError, errAddressChanged) || ctx.Err() != nil {
+		return nil
+	}
+	if recordError != nil {
 		logger.Error("recording the answered heartbeat failed", "error", recordError)
 	}
 	if !count.wasUp {
 		count.wasUp = true
 		count.firstAnsweredAt = answeredAt
-		dialer.setConnection(machineID, machines.ConnectionUp)
+		dialer.setConnection(machine, machines.ConnectionUp)
 		logger.Info("the machine is up: its agent answered a heartbeat")
 	}
 	return response.GetUpdateStatus()

@@ -3,11 +3,13 @@ package agents
 import (
 	"context"
 	"crypto/x509"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
 	"net"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -16,8 +18,10 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 
+	"elohim/internal/hub/database"
 	"elohim/internal/hub/history"
 	"elohim/internal/hub/machines"
+	"elohim/internal/shared/agenthandshake"
 	"elohim/internal/shared/agentprotocol"
 )
 
@@ -141,7 +145,8 @@ func untilHubEnds(stream agentMetricStream) error {
 }
 
 // newBubbleDialer returns a dialer that can do what a held connection needs
-// without a database or keys, on the bubble's clock and timers.
+// without keys, on the bubble's clock and timers. It has no database until
+// storeBubbleMachine gives it one.
 func newBubbleDialer(store history.MetricsStore, logs *lockedBuffer) *Dialer {
 	return &Dialer{
 		now: time.Now, metricsStore: store, logger: slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
@@ -151,6 +156,33 @@ func newBubbleDialer(store history.MetricsStore, logs *lockedBuffer) *Dialer {
 	}
 }
 
+// storeBubbleMachine gives dialer an elohim.db with the machine testMachineID,
+// and returns that machine as dialed.
+func storeBubbleMachine(test *testing.T, dialer *Dialer) machineFacts {
+	test.Helper()
+	directory := test.TempDir()
+	dialer.mainDatabase = openDatabase(test, filepath.Join(directory, "elohim.db"))
+	migrateError := database.MigrateMain(context.Background(), dialer.mainDatabase, database.MainMigrations(),
+		filepath.Join(directory, "snapshots"), slog.New(slog.DiscardHandler))
+	if migrateError != nil {
+		test.Fatal(migrateError)
+	}
+	return storeMachine(test, dialer.mainDatabase, testMachineID)
+}
+
+// storeMachine stores a machine with this ID, which is also its address, and
+// returns it as dialed. Use it where no real agent is connected.
+func storeMachine(test *testing.T, mainDatabase *sql.DB, machineID string) machineFacts {
+	test.Helper()
+	_, insertError := mainDatabase.ExecContext(context.Background(), `
+		INSERT INTO machines (id, display_name, address, port, platform, chip_color, token_hash, token_expires_at)
+		VALUES (?1, ?1, ?1, 7475, 'linux', 'aqua', x'00', 0)`, machineID)
+	if insertError != nil {
+		test.Fatal(insertError)
+	}
+	return machineFacts{id: machineID, address: machineID, port: 7475}
+}
+
 // connectInBubble serves fake in memory until the test ends, and returns a
 // connection to it with the protocol's limits but without TLS.
 func connectInBubble(test *testing.T, fake *fakeAgent) *grpc.ClientConn {
@@ -158,6 +190,7 @@ func connectInBubble(test *testing.T, fake *fakeAgent) *grpc.ClientConn {
 	listener := bufconn.Listen(1024 * 1024)
 	server := grpc.NewServer(append(agentprotocol.AgentServerOptions(), grpc.MaxSendMsgSize(2*agentprotocol.MaximumMetricBatchBytes))...)
 	agentprotocol.RegisterAgentServer(server, fake)
+	agenthandshake.RegisterVersionHandshakeServer(server, fake)
 	serveOutcome := make(chan error, 1)
 	go func() { serveOutcome <- server.Serve(listener) }()
 	connection, dialError := grpc.NewClient("passthrough:///agent", append(agentprotocol.HubDialOptions(),
@@ -191,12 +224,13 @@ func startStreaming(test *testing.T, fake *fakeAgent, store history.MetricsStore
 	test.Helper()
 	logs := &lockedBuffer{}
 	dialer := newBubbleDialer(store, logs)
+	machine := storeBubbleMachine(test, dialer)
 	client := agentprotocol.NewAgentClient(connectInBubble(test, fake))
 	streamContext, cancelStream := context.WithCancel(context.Background())
 	memory := newMetricMemory()
 	var streamer sync.WaitGroup
 	streamer.Go(func() {
-		dialer.keepStreamingMetrics(streamContext, client, testMachineID, &memory, dialer.logger.With("machine", testMachineID))
+		dialer.keepStreamingMetrics(streamContext, client, machine, &memory, dialer.logger.With("machine", testMachineID))
 	})
 	stop := func() {
 		cancelStream()

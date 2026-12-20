@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -148,11 +149,12 @@ func checkReport(report *agentprotocol.ConnectionReport) (machines.AgentReport, 
 // acceptable. A report that is refused, or a call or a write that fails, is
 // dropped whole with one log line: what was stored before stays, and the
 // connection goes on to its heartbeats either way. It returns the agent's
-// version in an accepted report, stored or not, and otherwise "".
+// version in an accepted report, stored or not, and otherwise "". A report from
+// an address the machine has left counts for nothing.
 //
 // The log never holds anything the agent sent: a refusal is logged as its
 // fixed reason and the field's name, a failed call as its gRPC code.
-func (dialer *Dialer) fetchReport(ctx context.Context, client agentprotocol.AgentClient, machineID string, logger *slog.Logger) (agentVersion string) {
+func (dialer *Dialer) fetchReport(ctx context.Context, client agentprotocol.AgentClient, machine machineFacts, logger *slog.Logger) (agentVersion string) {
 	reportContext, cancelReport := context.WithTimeout(ctx, reportCallTimeout)
 	defer cancelReport()
 	response, callError := client.GetConnectionReport(reportContext, &agentprotocol.GetConnectionReportRequest{})
@@ -169,7 +171,11 @@ func (dialer *Dialer) fetchReport(ctx context.Context, client agentprotocol.Agen
 	}
 	// Keyed by the machine that was dialed: nothing in the report says
 	// whose it is.
-	if storeError := storeReport(ctx, dialer.mainDatabase, machineID, report); storeError != nil && ctx.Err() == nil {
+	storeError := dialer.storeFinding(ctx, machine, func(transaction *sql.Tx) error { return storeReport(ctx, transaction, machine.id, report) })
+	if errors.Is(storeError, errAddressChanged) || ctx.Err() != nil {
+		return ""
+	}
+	if storeError != nil {
 		logger.Error("storing the agent's connection report failed", "error", storeError)
 	}
 	return report.Version
@@ -179,13 +185,13 @@ func (dialer *Dialer) fetchReport(ctx context.Context, client agentprotocol.Agen
 // one update. An optional field the agent left empty, and a core count of
 // 0, are stored as NULL. If the agent runs the version that the machine's last
 // update was to, it's no longer a failed one, however the agent got there.
-func storeReport(ctx context.Context, mainDatabase *sql.DB, machineID string, report machines.AgentReport) error {
+func storeReport(ctx context.Context, transaction *sql.Tx, machineID string, report machines.AgentReport) error {
 	// Not a release: the version of no update.
 	releaseVersion, versionError := version.Release(report.Version)
 	if versionError != nil {
 		releaseVersion = ""
 	}
-	_, updateError := mainDatabase.ExecContext(ctx, `
+	_, updateError := transaction.ExecContext(ctx, `
 		UPDATE machines SET agent_version = ?, agent_os = ?, agent_os_version = ?, agent_os_id = ?, agent_architecture = ?,
 			agent_hostname = ?, agent_hardware_model = ?, agent_cpu_model = ?, agent_cpu_core_count = ?,
 			update_failure = CASE WHEN update_target_version = ? THEN NULL ELSE update_failure END
@@ -210,9 +216,9 @@ func nullIfEmpty(text string) sql.NullString {
 // the stored offset is always the one measured at last seen. An offset of
 // NULL, not measured, clears the one before.
 func recordAnsweredHeartbeat(
-	ctx context.Context, mainDatabase *sql.DB, machineID string, answeredAt time.Time, clockOffset sql.NullInt64,
+	ctx context.Context, transaction *sql.Tx, machineID string, answeredAt time.Time, clockOffset sql.NullInt64,
 ) error {
-	_, updateError := mainDatabase.ExecContext(ctx,
+	_, updateError := transaction.ExecContext(ctx,
 		"UPDATE machines SET last_seen_at = ?, clock_offset_milliseconds = ? WHERE id = ?", answeredAt.UnixMilli(), clockOffset, machineID)
 	if updateError != nil {
 		return fmt.Errorf("recording when machine %s was last seen: %w", machineID, updateError)

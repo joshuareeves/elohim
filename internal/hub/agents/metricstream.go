@@ -45,6 +45,9 @@ const (
 	// streamBatchTooLarge: a batch held more samples than any honest agent
 	// sends.
 	streamBatchTooLarge streamEndCause = "tooManySamples"
+	// streamAddressChanged: the machine isn't at the dialed address any more,
+	// and its connection is about to end.
+	streamAddressChanged streamEndCause = "addressChanged"
 )
 
 // metricIntake is what the two goroutines of one metric stream share: one
@@ -78,13 +81,13 @@ type metricIntake struct {
 // that keeps ending streams, nor a store that keeps failing, makes the hub
 // open them in a tight loop.
 func (dialer *Dialer) keepStreamingMetrics(
-	ctx context.Context, client agentprotocol.AgentClient, machineID string, memory *metricMemory, logger *slog.Logger,
+	ctx context.Context, client agentprotocol.AgentClient, machine machineFacts, memory *metricMemory, logger *slog.Logger,
 ) {
 	backoff := initialBackoff
 	for {
 		openedAt := dialer.now()
 		logger.Info("opening a metric stream")
-		cause, code, endedAt := dialer.streamMetrics(ctx, client, machineID, memory, logger)
+		cause, code, endedAt := dialer.streamMetrics(ctx, client, machine, memory, logger)
 		if ctx.Err() != nil {
 			return
 		}
@@ -117,7 +120,7 @@ func (dialer *Dialer) keepStreamingMetrics(
 // acknowledgement sent last still arrives, and the agent, which allows few
 // calls at once, is done with this one before the next.
 func (dialer *Dialer) streamMetrics(
-	ctx context.Context, client agentprotocol.AgentClient, machineID string, memory *metricMemory, logger *slog.Logger,
+	ctx context.Context, client agentprotocol.AgentClient, machine machineFacts, memory *metricMemory, logger *slog.Logger,
 ) (cause streamEndCause, code codes.Code, endedAt time.Time) {
 	streamContext, cancelStream := context.WithCancel(ctx)
 	defer cancelStream()
@@ -132,7 +135,7 @@ func (dialer *Dialer) streamMetrics(
 	var receiver sync.WaitGroup
 	receiver.Go(intake.receive)
 
-	cause = dialer.storeBatches(streamContext, intake, machineID, memory, logger)
+	cause = dialer.storeBatches(streamContext, intake, machine, memory, logger)
 	endedAt = dialer.now()
 	close(intake.stopSignal)
 	if closeError := agentStream.CloseSend(); closeError != nil {
@@ -206,11 +209,16 @@ func (intake *metricIntake) isStopped() bool {
 // It also returns when ctx is cancelled, and stores nothing from the queue
 // after that. The cause then means nothing: keepStreamingMetrics logs none.
 //
-// The samples are stored as those of machineID, the machine whose
-// certificate the connection's agent presented: nothing in a batch can name
-// another.
+// The samples are stored as those of machine, whose certificate the
+// connection's agent presented: nothing in a batch can name another. Right
+// before each batch is written it checks that the machine still is at the dialed
+// address. If it isn't, the batch is neither stored nor counted nor
+// acknowledged, so the agent sends it again on its next connection. A batch
+// that is past that check when a change of the address is stored is kept: the
+// metrics are in a database of their own, so the check can't be in the write's
+// transaction.
 func (dialer *Dialer) storeBatches(
-	ctx context.Context, intake *metricIntake, machineID string, memory *metricMemory, logger *slog.Logger,
+	ctx context.Context, intake *metricIntake, machine machineFacts, memory *metricMemory, logger *slog.Logger,
 ) streamEndCause {
 	for {
 		var batch receivedBatch
@@ -226,13 +234,25 @@ func (dialer *Dialer) storeBatches(
 		if !waitForTurn(ctx, intake, memory.limiter.charge(batch, dialer.now())) {
 			return streamEndedByAgent
 		}
+		isThere, checkError := isAtDialedAddress(ctx, dialer.mainDatabase, machine)
+		if checkError != nil {
+			if ctx.Err() == nil {
+				logger.Error("not storing a metric batch, which the agent will send again", "error", checkError)
+			}
+			return streamStoreFailed
+		}
+		if !isThere {
+			// In case the wake-up for the change was lost, as in storeFinding.
+			dialer.Wake(machine.id)
+			return streamAddressChanged
+		}
 
 		result := agentprotocol.BatchResult_BATCH_RESULT_REJECTED
 		var drops history.Drops
 		if batch.rejection == "" {
 			result = agentprotocol.BatchResult_BATCH_RESULT_ACCEPTED
 			var writeError error
-			drops, writeError = dialer.metricsStore.Write(ctx, machineID, batch.samples)
+			drops, writeError = dialer.metricsStore.Write(ctx, machine.id, batch.samples)
 			if writeError != nil {
 				if ctx.Err() == nil {
 					logger.Error("storing a metric batch failed; the agent will send it again", "error", writeError)
@@ -240,7 +260,7 @@ func (dialer *Dialer) storeBatches(
 				return streamStoreFailed
 			}
 			if drops.Count() < len(batch.samples) {
-				dialer.recordStoredSample(machineID)
+				dialer.recordStoredSample(machine.id)
 			}
 		}
 		if sendError := intake.agentStream.Send(&agentprotocol.BatchAcknowledgement{BatchNumber: batch.number, Result: result}); sendError != nil {
@@ -251,7 +271,7 @@ func (dialer *Dialer) storeBatches(
 		// Only now: the agent sends a batch whose acknowledgement didn't go
 		// out again, and it must not count twice.
 		now := dialer.now()
-		dialer.metricCounters.countBatch(machineID, batch.rejection, drops, now)
+		dialer.metricCounters.countBatch(machine.id, batch.rejection, drops, now)
 		memory.logRejections(batch.rejection, now, logger)
 		if batch.rejection == machines.RejectionTooManySamples {
 			return streamBatchTooLarge

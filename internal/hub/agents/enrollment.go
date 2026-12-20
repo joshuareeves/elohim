@@ -95,10 +95,19 @@ const (
 // that token, is refused, and the machine shows token rejected until it gets
 // a new one.
 //
+// For the same reason an enrollment that has begun is finished when the
+// machine gets another address meanwhile: ctx is the hub's, not the attempt's.
+// None begins once attemptContext is cancelled, as the new address would wait
+// for it.
+//
 // memory is what the machine's goroutine remembers between attempts.
 func (dialer *Dialer) enroll(
-	ctx context.Context, client agentprotocol.AgentClient, machine machineFacts, peerCertificate *x509.Certificate, memory *machineMemory,
+	ctx, attemptContext context.Context, client agentprotocol.AgentClient, machine machineFacts, peerCertificate *x509.Certificate,
+	memory *machineMemory,
 ) attemptResult {
+	if attemptContext.Err() != nil {
+		return attemptFailed
+	}
 	logger := dialer.logger.With("machine", machine.id)
 	beginContext, cancelBegin := context.WithTimeout(ctx, enrollmentCallTimeout)
 	defer cancelBegin()
@@ -163,14 +172,18 @@ func (dialer *Dialer) enroll(
 // A token that the machine's newest one replaced is neither: it returns
 // refusalTokenSuperseded and changes nothing.
 //
+// If the machine has got another address since it was dialed, a refusal is only
+// audited and the token stays: whatever answered at the old address may be
+// another machine's agent, and the one at the new address still needs it.
+//
 // presentedToken is a secret: it is hashed and compared here, and goes
 // nowhere else.
 func (dialer *Dialer) decideEnrollment(
 	ctx context.Context, machine machineFacts, presentedToken []byte, encodedSigningRequest []byte, peerCertificate *x509.Certificate,
 ) (encodedCertificate []byte, refusal refusalReason, decideError error) {
 	decideError = database.InTransaction(ctx, dialer.mainDatabase, func(transaction *sql.Tx) error {
-		var displayName, address string
-		var port int
+		var displayName string
+		var hasMoved bool
 		var tokenHash, previousTokenHash []byte
 		var tokenExpiresAt int64
 		var tokenUsedAt sql.NullInt64
@@ -178,8 +191,9 @@ func (dialer *Dialer) decideEnrollment(
 		// lock before it reads what it decides from (database.InTransaction).
 		scanError := transaction.QueryRowContext(ctx, `
 			UPDATE machines SET token_used_at = token_used_at WHERE id = ?
-			RETURNING display_name, address, port, token_hash, previous_token_hash, token_expires_at, token_used_at`, machine.id).
-			Scan(&displayName, &address, &port, &tokenHash, &previousTokenHash, &tokenExpiresAt, &tokenUsedAt)
+			RETURNING display_name, NOT (address = ? AND port = ?), token_hash, previous_token_hash, token_expires_at, token_used_at`,
+			machine.id, machine.address, machine.port).
+			Scan(&displayName, &hasMoved, &tokenHash, &previousTokenHash, &tokenExpiresAt, &tokenUsedAt)
 		if scanError != nil {
 			return fmt.Errorf("reading the machine's token: %w", scanError)
 		}
@@ -215,8 +229,10 @@ func (dialer *Dialer) decideEnrollment(
 				enrolled:           replacedFirstPresentedAt.Valid,
 				awaitsConfirmation: replacedSerial.Valid && !replacedFirstPresentedAt.Valid,
 			}
-			if endError := endToken(ctx, transaction, machine.id, standing, refusal, now); endError != nil {
-				return endError
+			if !hasMoved {
+				if endError := endToken(ctx, transaction, machine.id, standing, refusal, now); endError != nil {
+					return endError
+				}
 			}
 			return dialer.auditLog.Append(ctx, audit.Entry{
 				ActorType:  audit.ActorSystem,
@@ -226,7 +242,8 @@ func (dialer *Dialer) decideEnrollment(
 				TargetName: displayName,
 				Result:     audit.ResultFailure,
 				Details: map[string]any{
-					"reason": string(refusal), "fingerprint": fingerprint(peerCertificate.Raw), "address": address, "port": port,
+					"reason": string(refusal), "fingerprint": fingerprint(peerCertificate.Raw),
+					"address": machine.address, "port": machine.port,
 				},
 			})
 		}

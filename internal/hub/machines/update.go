@@ -83,7 +83,7 @@ func (refusedError *UpdateRefusedError) Error() string {
 func (registry *Registry) RequestUpdate(ctx context.Context, machineID string, offer *UpdateOffer, sourceIP string) error {
 	// Before the row, as in List: a machine that is up has its report stored.
 	// Only an enrolled machine is ever ConnectionUp, so that is StateUp.
-	isUp := registry.dialer.Connections()[machineID] == ConnectionUp
+	connection := registry.dialer.Connections()[machineID]
 	// As precise as it's stored.
 	now := registry.now().Truncate(time.Millisecond)
 	entry := audit.Entry{
@@ -94,13 +94,15 @@ func (registry *Registry) RequestUpdate(ctx context.Context, machineID string, o
 		// The first statement is a write that changes nothing, so the
 		// transaction holds the write lock and no other request can come
 		// between the checks and the change.
+		var address string
+		var port int
 		var agentVersion sql.NullString
 		var last storedUpdate
 		scanError := transaction.QueryRowContext(ctx, `
 			UPDATE machines SET update_id = update_id WHERE id = ?
-			RETURNING display_name, agent_version, update_id, update_target_version, update_requested_at, update_ended_at, update_failure`,
+			RETURNING address, port, display_name, agent_version, update_id, update_target_version, update_requested_at, update_ended_at, update_failure`,
 			machineID).
-			Scan(&entry.TargetName, &agentVersion, &last.id, &last.targetVersion, &last.requestedAt, &last.endedAt, &last.failure)
+			Scan(&address, &port, &entry.TargetName, &agentVersion, &last.id, &last.targetVersion, &last.requestedAt, &last.endedAt, &last.failure)
 		if errors.Is(scanError, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -111,7 +113,7 @@ func (registry *Registry) RequestUpdate(ctx context.Context, machineID string, o
 		switch {
 		case offer == nil:
 			return &UpdateRefusedError{Refusal: RefusalNoVerifiedRelease}
-		case !isUp:
+		case connection.statusAt(address, port) != ConnectionUp:
 			return &UpdateRefusedError{Refusal: RefusalNotUp}
 		case !agentVersion.Valid:
 			return &UpdateRefusedError{Refusal: RefusalVersionUnknown}

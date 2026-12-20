@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net/netip"
 	"reflect"
 	"slices"
 	"strings"
@@ -495,7 +496,8 @@ func (registry testRegistry) machineNow(test *testing.T, machineID string) Machi
 
 // AC-3, AC-5: the list and the single machine have the machine's current values,
 // and a machine has none unless it's up and the hub stored a sample of it in the
-// last 2 minutes. Its total memory stays.
+// last 2 minutes. Its total memory stays. AC-2: up at another address than the
+// stored one doesn't count.
 func TestMachinesHaveTheirCurrentValues(test *testing.T) {
 	registry := newTestRegistry(test)
 	nasID, otherID := registry.mustEnroll(test, "NAS"), registry.mustEnroll(test, "Other")
@@ -551,6 +553,10 @@ func TestMachinesHaveTheirCurrentValues(test *testing.T) {
 	check("up after the hub restarted", false)
 	registry.dialer.metricTimes[nasID] = MetricTimes{UpSince: registry.clock.current, SampleStoredAt: registry.clock.current}
 	check("a sample stored again", true)
+	registry.dialer.dialedAt = map[string]netip.AddrPort{nasID: netip.MustParseAddrPort("192.0.2.11:7475")}
+	check("up at another address than its own, with a sample stored just before", false)
+	registry.dialer.dialedAt = nil
+	check("up at its own address", true)
 	registry.dialer.connections[nasID] = ConnectionEstablished
 	check("down, with a sample stored just before", false)
 }

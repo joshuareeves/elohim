@@ -13,6 +13,10 @@ import (
 // Change is what Registry.Change changes of a machine. A nil field leaves
 // that part as it is.
 type Change struct {
+	// Address is a hostname or an IP literal.
+	Address *string
+	// Port is the one the hub dials: the agent isn't told.
+	Port         *int
 	DisplayName  *string
 	ChipColor    *ChipColor
 	IconOverride *IconChange
@@ -30,6 +34,14 @@ type IconChange struct {
 // this only to report them beside what is wrong with a request besides.
 func (change Change) InvalidFields() []InvalidField {
 	var invalidFields []InvalidField
+	if change.Address != nil {
+		if _, detail := normalizeAddress(*change.Address); detail != "" {
+			invalidFields = append(invalidFields, InvalidField{Field: FieldAddress, Detail: detail})
+		}
+	}
+	if change.Port != nil && !isPort(*change.Port) {
+		invalidFields = append(invalidFields, InvalidField{Field: FieldPort, Detail: portDetail})
+	}
 	if change.DisplayName != nil {
 		if detail := checkDisplayName(*change.DisplayName); detail != "" {
 			invalidFields = append(invalidFields, InvalidField{Field: FieldDisplayName, Detail: detail})
@@ -46,14 +58,24 @@ func (change Change) InvalidFields() []InvalidField {
 
 // changeableFields are what of a machine's row a Change can change.
 type changeableFields struct {
+	// address is in stored form.
+	address     string
+	port        int
 	displayName string
 	chipColor   ChipColor
 	// iconOverride is "" for none.
 	iconOverride Icon
 }
 
-// applyTo returns current with the change made.
+// applyTo returns current with the change made, which has no invalid field.
 func (change Change) applyTo(current changeableFields) changeableFields {
+	if change.Address != nil {
+		// The detail is empty: the address is a valid one.
+		current.address, _ = normalizeAddress(*change.Address)
+	}
+	if change.Port != nil {
+		current.port = *change.Port
+	}
 	if change.DisplayName != nil {
 		current.displayName = *change.DisplayName
 	}
@@ -84,6 +106,8 @@ func (fields changeableFields) differences(updated changeableFields) map[string]
 		name               Field
 		oldValue, newValue any
 	}{
+		{FieldAddress, fields.address, updated.address},
+		{FieldPort, fields.port, updated.port},
 		{FieldDisplayName, fields.displayName, updated.displayName},
 		{FieldChipColor, string(fields.chipColor), string(updated.chipColor)},
 		{FieldIconOverride, nullIfNone(fields.iconOverride), nullIfNone(updated.iconOverride)},
@@ -99,8 +123,12 @@ func (fields changeableFields) differences(updated changeableFields) map[string]
 // nothing. sourceIP is the caller's address, for the audit entry ("" if
 // unknown).
 //
-// It returns an *InvalidInputError for values that break the rules, and an
-// error wrapping ErrNotFound if no machine has this ID. What changes is
+// Once a new address or port is committed the dialer is woken: it ends the
+// connection it holds and dials there.
+//
+// It returns an *InvalidInputError for values that break the rules, an error
+// wrapping ErrNotFound if no machine has this ID, and one wrapping
+// ErrAddressTaken if another machine has the address and port. What changes is
 // recorded in one audit entry under the name the machine had, appended before
 // the change is committed; a change to what the machine has already writes
 // nothing.
@@ -108,28 +136,42 @@ func (registry *Registry) Change(ctx context.Context, machineID string, change C
 	if invalidFields := change.InvalidFields(); len(invalidFields) > 0 {
 		return &InvalidInputError{Fields: invalidFields}
 	}
+	hasMoved := false
 	changeError := database.InTransaction(ctx, registry.mainDatabase, func(transaction *sql.Tx) error {
-		var displayName, chipColor string
+		var current changeableFields
+		var chipColor string
 		var iconOverride sql.NullString
 		// A write that changes nothing, so the transaction holds the write
 		// lock before it reads what it compares with (database.InTransaction).
 		scanError := transaction.QueryRowContext(ctx,
-			"UPDATE machines SET id = id WHERE id = ? RETURNING display_name, chip_color, icon_override", machineID).
-			Scan(&displayName, &chipColor, &iconOverride)
+			"UPDATE machines SET id = id WHERE id = ? RETURNING address, port, display_name, chip_color, icon_override", machineID).
+			Scan(&current.address, &current.port, &current.displayName, &chipColor, &iconOverride)
 		if errors.Is(scanError, sql.ErrNoRows) {
 			return ErrNotFound
 		}
 		if scanError != nil {
 			return fmt.Errorf("reading the machine: %w", scanError)
 		}
-		current := changeableFields{displayName: displayName, chipColor: ChipColor(chipColor), iconOverride: Icon(iconOverride.String)}
+		current.chipColor, current.iconOverride = ChipColor(chipColor), Icon(iconOverride.String)
 		updated := change.applyTo(current)
 		differences := current.differences(updated)
 		if len(differences) == 0 {
 			return nil
 		}
-		_, updateError := transaction.ExecContext(ctx, "UPDATE machines SET display_name = ?, chip_color = ?, icon_override = ? WHERE id = ?",
-			updated.displayName, string(updated.chipColor),
+		var isTaken bool
+		takenError := transaction.QueryRowContext(ctx,
+			"SELECT EXISTS (SELECT 1 FROM machines WHERE address = ? AND port = ? AND id <> ?)", updated.address, updated.port, machineID).
+			Scan(&isTaken)
+		if takenError != nil {
+			return fmt.Errorf("looking for another machine with the address: %w", takenError)
+		}
+		if isTaken {
+			return ErrAddressTaken
+		}
+		hasMoved = updated.address != current.address || updated.port != current.port
+		_, updateError := transaction.ExecContext(ctx,
+			"UPDATE machines SET address = ?, port = ?, display_name = ?, chip_color = ?, icon_override = ? WHERE id = ?",
+			updated.address, updated.port, updated.displayName, string(updated.chipColor),
 			sql.NullString{String: string(updated.iconOverride), Valid: updated.iconOverride != ""}, machineID)
 		if updateError != nil {
 			return fmt.Errorf("storing the change: %w", updateError)
@@ -147,6 +189,9 @@ func (registry *Registry) Change(ctx context.Context, machineID string, change C
 	})
 	if changeError != nil {
 		return fmt.Errorf("changing a machine: %w", changeError)
+	}
+	if hasMoved {
+		registry.dialer.Wake(machineID)
 	}
 	return nil
 }

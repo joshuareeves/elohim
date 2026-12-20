@@ -105,6 +105,8 @@ func (buffer *lockedBuffer) String() string {
 // recordedWaits stands in for the dialer's timer: it records every wait the
 // dialer chose and ends it after testRedialDelay instead.
 type recordedWaits struct {
+	// isHeld keeps every wait that starts from ending by itself.
+	isHeld atomic.Bool
 	mutex  sync.Mutex // guards delays
 	delays []time.Duration
 }
@@ -113,6 +115,9 @@ func (waits *recordedWaits) start(delay time.Duration) *time.Timer {
 	waits.mutex.Lock()
 	waits.delays = append(waits.delays, delay)
 	waits.mutex.Unlock()
+	if waits.isHeld.Load() {
+		return time.NewTimer(time.Hour)
+	}
 	return time.NewTimer(testRedialDelay)
 }
 
@@ -750,7 +755,7 @@ func (hub *testHub) enrollRealAgent(test *testing.T) enrolledAgent {
 	enrollAgent(test, stateDirectory, hub.identity.Pin, issued.Token)
 	running := serveAgent(test, stateDirectory, listener)
 	hub.eventually(test, "the hub is connected to the enrolled agent", func() bool {
-		return hub.dialer.Connections()[issued.MachineID] == machines.ConnectionUp
+		return hub.dialer.Connections()[issued.MachineID].Status == machines.ConnectionUp
 	})
 	return enrolledAgent{machineID: issued.MachineID, port: port, token: issued, agent: running}
 }
@@ -765,7 +770,7 @@ func (hub *testHub) serveNewAgent(test *testing.T, machineID string, port int, t
 	enrollAgent(test, stateDirectory, hub.identity.Pin, tokenText)
 	running := serveAgent(test, stateDirectory, listener)
 	hub.eventually(test, "the hub is connected to the agent enrolled with the new token", func() bool {
-		return hub.dialer.Connections()[machineID] == machines.ConnectionUp
+		return hub.dialer.Connections()[machineID].Status == machines.ConnectionUp
 	})
 	return running
 }

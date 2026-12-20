@@ -112,6 +112,59 @@ func (facts machineFacts) dialed(now time.Time) bool {
 	return facts.enrolled() || facts.asksPendingAgent(now)
 }
 
+// errAddressChanged is returned by storeFinding for a machine that isn't at the
+// dialed address and port any more.
+var errAddressChanged = errors.New("the machine has another address or port now")
+
+// errAddressUnknown is why an attempt ends when the hub can't read whether the
+// machine still is at the dialed address and port.
+var errAddressUnknown = errors.New("the machine's address can't be read")
+
+// storeFinding runs store, which writes something that an attempt to reach
+// machine found out, in a transaction on elohim.db. Nothing is written, and the
+// error is errAddressChanged, if the machine's address or port isn't the one
+// that was dialed any more: the change can't come between the check and the
+// write. Use it for whatever an attempt stores about a machine, except for what
+// it finishes after a change (attemptUntilMoved).
+//
+// The dialer is woken for such a machine. That is for a wake-up that was lost,
+// as the registry wakes it after every change: the attempt then still ends.
+func (dialer *Dialer) storeFinding(ctx context.Context, machine machineFacts, store func(transaction *sql.Tx) error) error {
+	storeError := database.InTransaction(ctx, dialer.mainDatabase, func(transaction *sql.Tx) error {
+		// A write that changes nothing, so the transaction holds the write
+		// lock from here on (database.InTransaction).
+		confirmation, confirmError := transaction.ExecContext(ctx,
+			"UPDATE machines SET id = id WHERE id = ? AND address = ? AND port = ?", machine.id, machine.address, machine.port)
+		if confirmError != nil {
+			return fmt.Errorf("checking the address of machine %s: %w", machine.id, confirmError)
+		}
+		confirmedRows, countError := confirmation.RowsAffected()
+		if countError != nil {
+			return fmt.Errorf("checking the address of machine %s: %w", machine.id, countError)
+		}
+		if confirmedRows == 0 {
+			return errAddressChanged
+		}
+		return store(transaction)
+	})
+	if errors.Is(storeError, errAddressChanged) {
+		dialer.Wake(machine.id)
+	}
+	return storeError
+}
+
+// isAtDialedAddress reports whether the machine's address and port still are
+// the ones that were dialed.
+func isAtDialedAddress(ctx context.Context, mainDatabase *sql.DB, machine machineFacts) (bool, error) {
+	var isThere bool
+	scanError := mainDatabase.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM machines WHERE id = ? AND address = ? AND port = ?)",
+		machine.id, machine.address, machine.port).Scan(&isThere)
+	if scanError != nil {
+		return false, fmt.Errorf("checking the address of machine %s: %w", machine.id, scanError)
+	}
+	return isThere, nil
+}
+
 // machineIDs returns the ID of every registered machine.
 func machineIDs(ctx context.Context, mainDatabase *sql.DB) (_ []string, listError error) {
 	rows, queryError := mainDatabase.QueryContext(ctx, "SELECT id FROM machines")
@@ -206,9 +259,9 @@ func loadCertificates(ctx context.Context, source rowSource, machineID string) (
 
 // markPresented records that the agent presented the machine's certificate
 // of role, this exact one, in a verified handshake, unless that is recorded
-// already.
-func markPresented(ctx context.Context, mainDatabase *sql.DB, machineID string, presented storedCertificate, now time.Time) error {
-	_, updateError := mainDatabase.ExecContext(ctx, `
+// already. It writes in transaction, the caller's.
+func markPresented(ctx context.Context, transaction *sql.Tx, machineID string, presented storedCertificate, now time.Time) error {
+	_, updateError := transaction.ExecContext(ctx, `
 		UPDATE agent_certificates SET first_presented_at = ?
 		WHERE machine_id = ? AND role = ? AND certificate = ? AND first_presented_at IS NULL`,
 		now.UnixMilli(), machineID, string(presented.role), presented.certificate.Raw)
@@ -220,35 +273,29 @@ func markPresented(ctx context.Context, mainDatabase *sql.DB, machineID string, 
 
 // promotePending makes the machine's pending certificate, this exact one,
 // its current certificate, first presented at now, and deletes the one it
-// replaces, in one transaction: nothing ever sees the machine without a
+// replaces, in transaction: nothing ever sees the machine without a
 // current certificate. Call it when the agent has completed a handshake with
 // the pending certificate. From then on the replaced certificate is refused
 // like any other that isn't current.
-func promotePending(ctx context.Context, mainDatabase *sql.DB, machineID string, pendingCertificate *x509.Certificate, now time.Time) error {
-	promoteError := database.InTransaction(ctx, mainDatabase, func(transaction *sql.Tx) error {
-		_, deleteError := transaction.ExecContext(ctx,
-			"DELETE FROM agent_certificates WHERE machine_id = ? AND role = ?", machineID, string(roleCurrent))
-		if deleteError != nil {
-			return fmt.Errorf("deleting the replaced certificate: %w", deleteError)
-		}
-		promotion, updateError := transaction.ExecContext(ctx, `
-			UPDATE agent_certificates SET role = ?, first_presented_at = ?
-			WHERE machine_id = ? AND role = ? AND certificate = ?`,
-			string(roleCurrent), now.UnixMilli(), machineID, string(rolePending), pendingCertificate.Raw)
-		if updateError != nil {
-			return fmt.Errorf("making the pending certificate current: %w", updateError)
-		}
-		promotedRows, countError := promotion.RowsAffected()
-		if countError != nil {
-			return fmt.Errorf("making the pending certificate current: %w", countError)
-		}
-		if promotedRows != 1 {
-			return errors.New("making the pending certificate current: it is no longer the machine's pending certificate")
-		}
-		return nil
-	})
-	if promoteError != nil {
-		return fmt.Errorf("promoting the pending certificate of machine %s: %w", machineID, promoteError)
+func promotePending(ctx context.Context, transaction *sql.Tx, machineID string, pendingCertificate *x509.Certificate, now time.Time) error {
+	_, deleteError := transaction.ExecContext(ctx,
+		"DELETE FROM agent_certificates WHERE machine_id = ? AND role = ?", machineID, string(roleCurrent))
+	if deleteError != nil {
+		return fmt.Errorf("deleting the replaced certificate: %w", deleteError)
+	}
+	promotion, updateError := transaction.ExecContext(ctx, `
+		UPDATE agent_certificates SET role = ?, first_presented_at = ?
+		WHERE machine_id = ? AND role = ? AND certificate = ?`,
+		string(roleCurrent), now.UnixMilli(), machineID, string(rolePending), pendingCertificate.Raw)
+	if updateError != nil {
+		return fmt.Errorf("making the pending certificate current: %w", updateError)
+	}
+	promotedRows, countError := promotion.RowsAffected()
+	if countError != nil {
+		return fmt.Errorf("making the pending certificate current: %w", countError)
+	}
+	if promotedRows != 1 {
+		return errors.New("making the pending certificate current: it is no longer the machine's pending certificate")
 	}
 	return nil
 }

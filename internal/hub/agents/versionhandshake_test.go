@@ -149,7 +149,7 @@ func TestVersionHandshakeIsTheFirstCallOnEveryConnection(test *testing.T) {
 			if calls := machine.fake.callsBesides(versionMethod); calls != 0 {
 				test.Errorf("%d other RPCs reached the agent before it answered the version handshake", calls)
 			}
-			if connection := hub.dialer.Connections()[machine.id]; connection != machines.ConnectionNone {
+			if connection := hub.dialer.Connections()[machine.id].Status; connection != machines.ConnectionNone {
 				test.Errorf("connection = %q before the version handshake was answered, want none", connection)
 			}
 			close(releaseAnswer)
@@ -200,7 +200,7 @@ func TestAgentOfAnotherProtocolMajorIsIncompatible(test *testing.T) {
 				serveFakeAgent(test, machine.fake, machine.listener)
 
 				hub.eventually(test, "the agent is incompatible, and again on redials", func() bool {
-					return machine.fake.handshakeCount() >= 4 && hub.dialer.Connections()[machine.id] == machines.ConnectionIncompatible
+					return machine.fake.handshakeCount() >= 4 && hub.dialer.Connections()[machine.id].Status == machines.ConnectionIncompatible
 				})
 				if state := hub.state(test, machine.id); state != machines.StateIncompatible {
 					test.Errorf("state = %s, want incompatible", state)
@@ -360,7 +360,7 @@ func TestIncompatibleAnswersAreAuditedOnce(test *testing.T) {
 	wantEntries("a day later", 1)
 
 	stopServing()
-	hub.eventually(test, "the agent isn't reached", func() bool { return hub.dialer.Connections()[machine.id] == machines.ConnectionNone })
+	hub.eventually(test, "the agent isn't reached", func() bool { return hub.dialer.Connections()[machine.id].Status == machines.ConnectionNone })
 	plainListener, _ := listenOn(test, machine.port)
 	listener := &droppingListener{Listener: plainListener}
 	serveFakeAgent(test, machine.fake, listener)
@@ -611,7 +611,7 @@ func TestFailedVersionHandshakeIsAFailedAttempt(test *testing.T) {
 			})
 			hub.eventually(test, "the version handshake failed several times, and the machine is down", func() bool {
 				return hub.loggedTimes(machine.id, "the version handshake with the agent failed") >= 3 &&
-					hub.dialer.Connections()[machine.id] == machines.ConnectionNone
+					hub.dialer.Connections()[machine.id].Status == machines.ConnectionNone
 			})
 			if state := hub.state(test, machine.id); state != machines.StateDown {
 				test.Errorf("state = %s, want down", state)
@@ -735,7 +735,7 @@ func TestNewMachineIsNotDownDuringItsFirstVersionHandshake(test *testing.T) {
 	close(failSignal)
 	hub.eventually(test, "the version handshake failed", func() bool {
 		return hub.loggedFor(issued.MachineID, "the version handshake with the agent failed") &&
-			hub.dialer.Connections()[issued.MachineID] == machines.ConnectionNone
+			hub.dialer.Connections()[issued.MachineID].Status == machines.ConnectionNone
 	})
 	wantOnly("after the version handshake failed", machines.HealthDown, machines.ConditionDown)
 }
@@ -778,7 +778,7 @@ func TestIncompatibleAgentIsAuditedBeforeItShows(test *testing.T) {
 	// Well within audit.db's busy timeout, so the entry is still waiting for
 	// the lock throughout.
 	for deadline := time.Now().Add(300 * time.Millisecond); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-		if hub.dialer.Connections()[machine.id] == machines.ConnectionIncompatible {
+		if hub.dialer.Connections()[machine.id].Status == machines.ConnectionIncompatible {
 			test.Fatal("the machine shows incompatible before its audit entry is written")
 		}
 	}

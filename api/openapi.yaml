@@ -118,12 +118,16 @@ paths:
           $ref: "#/components/responses/Problem"
     patch:
       operationId: changeMachine
-      summary: Change how a machine is shown.
+      summary: Change how a machine is shown, and where its agent is.
       description: >-
         A field that's absent is left as it is. If any field is invalid
         nothing changes, and the 400 problem points at each wrong field. A
-        body with an unknown field or a repeated name is refused. A change is
-        audited, unless every field already has the value given.
+        body with an unknown field or a repeated name is refused. 409, with
+        nothing changed, if another machine has the address and port. A change
+        is audited, unless every field already has the value given. With a new
+        address or port the hub closes its connection to the agent and dials
+        there at once; the machine keeps its certificate, and is down until
+        its agent answers there.
       parameters:
         - name: id
           in: path
@@ -147,6 +151,8 @@ paths:
         "400":
           $ref: "#/components/responses/Problem"
         "404":
+          $ref: "#/components/responses/Problem"
+        "409":
           $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
@@ -484,6 +490,17 @@ components:
       # Decoded strictly by the hub, like MachineRegistration.
       x-go-type: json.RawMessage
       properties:
+        address:
+          description: Under the rules of MachineRegistration's.
+          type: string
+          maxLength: 253
+        port:
+          description: >-
+            The port that the hub dials. The agent keeps listening on the one
+            it was installed with.
+          type: integer
+          minimum: 1
+          maximum: 65535
         displayName:
           description: Under the rules of MachineRegistration's.
           type: string
