@@ -63,6 +63,36 @@ export interface OperationRequest {
   parameters: Record<string, string>;
 }
 
+/** Why the hub couldn't make an install bundle (the API's `BundleProblem`), as far as the page reads it. */
+export interface BundleProblem {
+  /** One of the API's codes, or one of a newer hub. */
+  code: string;
+  /** The settings without a value, by their names in the API; only with `settingMissing`. */
+  missingSettings: string[];
+  /** Why the hub has no verified release, if that's the problem and the hub knows. */
+  releaseReason?: string;
+  /** The hub's own sentence. */
+  detail?: string;
+}
+
+/**
+ * What the page keeps of a new enrollment token: the install bundle, which
+ * holds the token, or why there is none, and when the token expires. The token
+ * and the pin that come beside it are dropped as the answer arrives: the
+ * bundle is the one way to install.
+ */
+export type IssuedBundle = {
+  machineId: string;
+  /** Unix milliseconds. */
+  tokenExpiresAt: number;
+} & ({ bundle: string; bundleProblem?: never } | { bundle?: never; bundleProblem: BundleProblem });
+
+/** What a machine is registered with (the API's `MachineRegistration`). */
+export type MachineRegistration = components["schemas"]["MachineRegistration"];
+
+/** A platform that an agent is installed on, which decides the form of its bundle. */
+export type Platform = components["schemas"]["Platform"];
+
 /** A module capability to run on one machine with an input. */
 export interface CapabilityRequest {
   /** The panel asking; fixture sources answer by it. */
@@ -98,6 +128,13 @@ export interface ScreenDataSources {
    * if the hub says that it's the changes it won't have.
    */
   saveOperation(request: OperationRequest, changes: Record<string, unknown>): Promise<unknown>;
+  /**
+   * Registers a machine, and gives its first token's bundle. Rejects like
+   * `saveOperation` when it's the registration that the hub won't have.
+   */
+  registerMachine(registration: MachineRegistration): Promise<IssuedBundle>;
+  /** Gives a machine a new token, for an agent on `platform`, which replaces the one before. */
+  issueMachineToken(machineId: string, platform: Platform): Promise<IssuedBundle>;
 }
 
 // Bounds on a metrics answer. A machine has at most 500 series (the shared
@@ -451,7 +488,65 @@ export function createHubDataSources(client: Client<paths>): ScreenDataSources {
         saveError,
       );
     },
+    async registerMachine(registration) {
+      const answer = await call(
+        undefined,
+        () => client.POST("/api/v1/machines", { body: registration }),
+        saveError,
+      );
+      return checkedIssuedBundle(answer);
+    },
+    async issueMachineToken(machineId, platform) {
+      const answer = await call(undefined, () =>
+        client.POST("/api/v1/machines/{id}/token", {
+          params: { path: { id: machineId } },
+          body: { platform },
+        }),
+      );
+      return checkedIssuedBundle(answer);
+    },
   };
+}
+
+const UnreadableCredentials = "The hub sent a new token in a shape the UI can't read.";
+
+// The machine's ID goes into the page's address.
+const MachineIdPattern = /^[a-z2-7]{26}$/;
+
+function checkedBundleProblem(value: unknown): BundleProblem {
+  if (!isRecord(value) || typeof value.code !== "string")
+    throw new PanelLoadError(UnreadableCredentials);
+  const missingSettings: string[] = [];
+  for (const name of Array.isArray(value.missingSettings)
+    ? (value.missingSettings as unknown[])
+    : [])
+    if (typeof name === "string") missingSettings.push(name);
+  return {
+    code: value.code,
+    missingSettings,
+    releaseReason: typeof value.releaseReason === "string" ? value.releaseReason : undefined,
+    detail: typeof value.detail === "string" ? value.detail : undefined,
+  };
+}
+
+/**
+ * Reads the hub's answer with a new token (`EnrollmentCredentials`) as what
+ * the page keeps of it. The token and the pin aren't copied, and nothing of the
+ * answer is in the error for one that can't be read.
+ */
+export function checkedIssuedBundle(answer: unknown): IssuedBundle {
+  if (
+    !isRecord(answer) ||
+    typeof answer.machineId !== "string" ||
+    !MachineIdPattern.test(answer.machineId) ||
+    typeof answer.tokenExpiresAt !== "number" ||
+    !Number.isFinite(answer.tokenExpiresAt)
+  )
+    throw new PanelLoadError(UnreadableCredentials);
+  const token = { machineId: answer.machineId, tokenExpiresAt: answer.tokenExpiresAt };
+  return typeof answer.bundle === "string"
+    ? { ...token, bundle: answer.bundle }
+    : { ...token, bundleProblem: checkedBundleProblem(answer.bundleProblem) };
 }
 
 /** The data sources the renderer uses unless a parent component provides others. */

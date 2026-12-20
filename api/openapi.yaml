@@ -616,6 +616,7 @@ components:
         - health
         - conditions
         - tokenExpiresAt
+        - tokenState
         - clockSkewed
         - rejectedBatches
         - droppedSamples
@@ -668,6 +669,8 @@ components:
           description: When the machine's newest token expires or expired, in Unix milliseconds.
           type: integer
           format: int64
+        tokenState:
+          $ref: "#/components/schemas/TokenState"
         lastSeenAt:
           description: >-
             When the agent last answered, in Unix milliseconds; absent until
@@ -1090,6 +1093,17 @@ components:
         tooFrequent: a second one of its series in the same second.
       type: string
       enum: [tooOld, tooFarAhead, overSeriesLimit, repeated, tooFrequent]
+    TokenState:
+      description: >-
+        What became of the machine's newest enrollment token. usable: an
+        agent can still enroll with it. used: an agent enrolled with it, or
+        was refused with it on a machine that was enrolled already. expired:
+        it ran out before an agent used it. rejected: an enrollment with it
+        was refused on a machine that isn't enrolled, and a new token is
+        needed. Unlike the conditions, it says this also of a machine that is
+        up or enrolled.
+      type: string
+      enum: [usable, used, expired, rejected]
     MachineState:
       description: >-
         The state of the hub's connection to the machine's agent.

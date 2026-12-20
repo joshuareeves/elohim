@@ -144,8 +144,10 @@ const question = computed(
       </p>
     </template>
     <template #actions>
-      <p v-if="refusal" role="status" class="max-w-dialog text-right wrap-anywhere text-warning">
-        {{ refusal }}
+      <!-- Always there, so that a screen reader says a refusal when it comes. Empty, it's out of
+           the layout. -->
+      <p role="status" class="max-w-dialog text-right wrap-anywhere text-warning empty:sr-only">
+        <template v-if="refusal">{{ refusal }}</template>
       </p>
       <ActionButton ref="updateButton" :disabled-reason="blockedReason" @click="update.ask()"
         >Update agent</ActionButton

@@ -85,7 +85,7 @@ The commands that install an agent on Linux and Windows follow the same rule, wi
 
 ## If the agent doesn't come back
 
-Get a new token for the machine in Elohim and paste the new bundle on the machine, as for the first install. It installs the version that Elohim runs, over whatever is there. For an agent in Docker, save the new bundle over its `compose.yaml` and run [these two commands](#if-an-update-fails); with the old `compose.yaml`, they bring back the version that you installed first. On TrueNAS, edit the custom app instead, put the new bundle in place of its configuration, and save it.
+In Elohim, use **Issue new token** in the host's Settings and paste the new bundle on the machine, as for the first install. It installs the version that Elohim runs, over whatever is there. For an agent in Docker, save the new bundle over its `compose.yaml` and run [these two commands](#if-an-update-fails); with the old `compose.yaml`, they bring back the version that you installed first. On TrueNAS, edit the custom app instead, put the new bundle in place of its configuration, and save it.
 
 If that version is the problem, go back to the previous version of Elohim first. Its bundles install the agent of that version, and the agents that you updated already can be updated back to it in the same way as above.
 

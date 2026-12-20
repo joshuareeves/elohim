@@ -483,6 +483,46 @@
           "if": {
             "properties": {
               "type": {
+                "const": "hostEnrollment"
+              }
+            }
+          },
+          "then": {
+            "required": ["binding"],
+            "properties": {
+              "options": {
+                "$ref": "#/$defs/HostEnrollmentOptions"
+              },
+              "binding": {
+                "$ref": "#/$defs/APIBinding"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "hostToken"
+              }
+            }
+          },
+          "then": {
+            "required": ["binding"],
+            "properties": {
+              "options": {
+                "$ref": "#/$defs/HostTokenOptions"
+              },
+              "binding": {
+                "$ref": "#/$defs/APIBinding"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
                 "const": "overview"
               }
             }
@@ -542,7 +582,7 @@
       ]
     },
     "PanelType": {
-      "description": "A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, overview, groupedTemperatures and diskUsage are internal, for core screens only.",
+      "description": "A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, hostEnrollment, hostToken, overview, groupedTemperatures and diskUsage are internal, for core screens only.",
       "type": "string",
       "enum": [
         "summaryStrip",
@@ -556,6 +596,8 @@
         "hostList",
         "hostHeader",
         "hostBanners",
+        "hostEnrollment",
+        "hostToken",
         "overview",
         "groupedTemperatures",
         "diskUsage"
@@ -1125,6 +1167,16 @@
     },
     "HostBannersOptions": {
       "description": "Internal. A banner for each condition about a host's connection at warning or worse, with its fix where there is one. The data is the API's machine (getMachine). It takes no options.",
+      "type": "object",
+      "additionalProperties": false
+    },
+    "HostEnrollmentOptions": {
+      "description": "Internal. A host's enrollment banner: the install bundle of a token that the page issued, shown once, or what became of the host's token, with Issue new token where that's the fix. The data is the API's machine (getMachine). It takes no options.",
+      "type": "object",
+      "additionalProperties": false
+    },
+    "HostTokenOptions": {
+      "description": "Internal. Issue new token for a host, with the platform it's for; the bundle shows in the enrollment banner. The data is the API's machine (getMachine). It takes no options.",
       "type": "object",
       "additionalProperties": false
     },

@@ -75,7 +75,8 @@ describe.each(panelsByType)("a %s panel", (type, panel, shows) => {
   it("shows its data once loaded", async () => {
     const shown = await host(panel, panelGallerySources);
     expect(shown.text()).toContain(shows);
-    expect(shown.find('[role="alert"]').exists()).toBe(false);
+    // Not the error state; a banner's live regions are there all along.
+    expect(shown.find('section[role="alert"]').exists()).toBe(false);
   });
 
   it("says it's loading while its data is on the way", async () => {

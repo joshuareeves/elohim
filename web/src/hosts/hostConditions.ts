@@ -10,17 +10,18 @@ type ConditionCode = components["schemas"]["MachineConditionCode"];
 
 /**
  * Where the host's page shows a condition:
- * - `banner`: what is about the connection. Waiting for the agent is one of
- *   them, though nothing is wrong, since it's the user's turn;
+ * - `banner`: what is about the connection;
+ * - `enrollment`: what is about the token, which the enrollment banner says in
+ *   its own words, with the bundle and Issue new token (`enrollmentBannerOf`);
  * - `besideState`: a meter, which the page's values and charts show too. Its
  *   reason stands in the header, and only if the host's state comes from it;
  * - `header`: what the header says in words of its own.
  */
-const ConditionPlaces: Record<ConditionCode, "banner" | "besideState" | "header"> = {
+const ConditionPlaces: Record<ConditionCode, "banner" | "enrollment" | "besideState" | "header"> = {
   down: "banner",
   certificateRejected: "banner",
-  tokenExpired: "banner",
-  tokenRejected: "banner",
+  tokenExpired: "enrollment",
+  tokenRejected: "enrollment",
   incompatible: "banner",
   certificateExpired: "banner",
   noMetrics: "banner",
@@ -31,7 +32,7 @@ const ConditionPlaces: Record<ConditionCode, "banner" | "besideState" | "header"
   diskHigh: "besideState",
   temperatureHigh: "besideState",
   moreMetersHigh: "besideState",
-  waitingForAgent: "banner",
+  waitingForAgent: "enrollment",
   enrolled: "header",
   updating: "header",
   updateAvailable: "header",
@@ -50,16 +51,17 @@ export interface HostBanner {
   key: string;
   /** The condition's code. Only those that this page knows are sure to be there once. */
   code: string;
-  severity: ProblemState | "informational";
+  severity: ProblemState;
   /** The condition in the hub's words, with since when. */
   message: string;
   /** What to do about it, or why it happened. */
   detail?: string;
 }
 
-const ReinstallText = "Installing the agent again, with a new token from Settings, fixes this.";
+const ReinstallText =
+  "To fix this, issue a new token in Settings and install the agent again with it.";
 const ReinstallAfterUpdateText =
-  "If the agent doesn't come back by itself, installing it again, with a new token from Settings, fixes this.";
+  "If the agent doesn't come back by itself, issue a new token in Settings and install the agent again with it.";
 
 function detailOf(machine: unknown, code: string): string | undefined {
   switch (code) {
@@ -88,9 +90,10 @@ function momentOf(machine: unknown, condition: unknown, code: string): string {
 
 /**
  * The banners of one of the API's machines, in the hub's order: one for each
- * condition about its connection at warning or worse, and one for an agent that
- * is waited for. A condition that this page doesn't know has one too, in the
- * hub's words. The texts hold agent data: render them as text only.
+ * condition about its connection at warning or worse, but those about its
+ * token, which the enrollment banner has. A condition that this page doesn't
+ * know has one too, in the hub's words. The texts hold agent data: render them
+ * as text only.
  */
 export function readBanners(machine: unknown): HostBanner[] {
   const conditions = resolvePointer(machine, "/conditions");
@@ -99,8 +102,7 @@ export function readBanners(machine: unknown): HostBanner[] {
   for (const condition of Array.isArray(conditions) ? (conditions as unknown[]) : []) {
     const code = asText(resolvePointer(condition, "/code")) ?? "unknown";
     const reportedSeverity = resolvePointer(condition, "/severity");
-    const isInformational = reportedSeverity === "informational";
-    if (placeOf(code) !== "banner" || (isInformational && code !== "waitingForAgent")) continue;
+    if (placeOf(code) !== "banner" || reportedSeverity === "informational") continue;
     const reason = asText(resolvePointer(condition, "/reason")) ?? "The hub doesn't say what.";
     const count = (countByCode.get(code) ?? 0) + 1;
     countByCode.set(code, count);
@@ -108,7 +110,7 @@ export function readBanners(machine: unknown): HostBanner[] {
       key: `${String(count)} ${code}`,
       code,
       // A severity this page doesn't know is never a calm one.
-      severity: isInformational ? "informational" : (asProblemState(reportedSeverity) ?? "warning"),
+      severity: asProblemState(reportedSeverity) ?? "warning",
       message: `${reason}${momentOf(machine, condition, code)}`,
       detail: detailOf(machine, code),
     });

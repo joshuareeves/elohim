@@ -138,7 +138,7 @@ async function change(machine: unknown) {
 }
 
 const header = () => page.get('[data-panel="header"]');
-const banners = () => page.findAll('[data-panel="problems"] [role]');
+const banners = () => page.findAll('[data-panel="problems"] [data-banner]');
 /** The first line of each banner. */
 function messages(): string[] {
   const texts: string[] = [];
@@ -411,7 +411,7 @@ describe("the banners", () => {
     ]);
     // A reinstall isn't a button, since it isn't always the fix.
     expect(banners()[0]?.find("button").exists()).toBe(false);
-    expect(banners()[0]?.text()).toContain("a new token from Settings");
+    expect(banners()[0]?.text()).toContain("issue a new token in Settings");
   });
 
   it("stay the same elements through refetches, so each is announced once", async () => {
@@ -433,12 +433,26 @@ describe("the banners", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it("are plain, in grey, for an agent that's waited for", async () => {
+  // Task h: an agent that's waited for has the enrollment banner instead.
+  it("are none for an agent that's waited for", async () => {
     await open(exampleFleet[4]);
-    expect(banners()).toHaveLength(1);
-    expect(banners()[0]?.classes()).toContain("bg-card");
-    expect(banners()[0]?.attributes("role")).toBe("status");
-    expect(banners()[0]?.find("button").exists()).toBe(false);
+    expect(banners()).toHaveLength(0);
+    expect(page.get('[data-panel="enrollment"]').text()).toContain("Waiting for the agent");
+  });
+
+  // Task h ("Known gap"): a banner that comes later is put in a region that was
+  // there before it, the same one each time, which a screen reader then says.
+  it("come into live regions that are there before them", async () => {
+    await open(updatedHost);
+    const regions = page.findAll('[data-panel="problems"] [role]');
+    expect(regions.map((region) => region.attributes("role"))).toEqual(["alert", "status"]);
+    for (const region of regions) expect(region.text()).toBe("");
+
+    await change({ ...FailedHost, ...notUp("down", Down), conditions: [Down, FailedUpdate] });
+    const filled = page.findAll('[data-panel="problems"] [role]');
+    expect(filled.map(({ element }) => element)).toEqual(regions.map(({ element }) => element));
+    expect(filled[0]?.text()).toContain("The agent doesn't answer the hub.");
+    expect(filled[1]?.text()).toContain("The last update of the agent failed.");
   });
 });
 
@@ -575,6 +589,19 @@ describe("Update agent", () => {
     expect(header().text()).toContain(refusal);
     await change(updatedHost);
     expect(header().text()).not.toContain(refusal);
+  });
+
+  // Task h ("Known gap"): the refusal comes into a live region that was there before it.
+  it("says a refusal in a region that's there before it", async () => {
+    await open(updatableHost, {
+      requestMachineUpdate: () => Promise.reject(new PanelLoadError("Refused.")),
+    });
+    const region = header().get("p[role=status]");
+    expect(region.text()).toBe("");
+    await press(updateButton());
+    await press(button("Update agent", dialog() ?? undefined));
+    expect(header().get("p[role=status]").element).toBe(region.element);
+    expect(region.text()).toBe("Refused.");
   });
 
   it("can be tried again after a refusal, which the next try takes away", async () => {

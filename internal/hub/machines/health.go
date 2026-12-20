@@ -167,7 +167,23 @@ func healthOf(stored facts, releaseVersion string, now time.Time) (health Health
 // hasUsableToken reports whether an agent could enroll with the machine's
 // token at now.
 func (facts facts) hasUsableToken(now time.Time) bool {
-	return !facts.tokenUsed && !facts.tokenRejected && now.Before(facts.tokenExpiresAt)
+	return facts.tokenState(now) == TokenUsable
+}
+
+// tokenState is what became of the machine's newest token by now. A rejection
+// comes first, as in stateOf: it is stored also for a token that was used by
+// an enrollment that never finished.
+func (facts facts) tokenState(now time.Time) TokenState {
+	switch {
+	case facts.tokenRejected:
+		return TokenRejected
+	case facts.tokenUsed:
+		return TokenUsed
+	case !now.Before(facts.tokenExpiresAt):
+		return TokenExpired
+	default:
+		return TokenUsable
+	}
 }
 
 // hasMetrics reports whether the hub stored a sample of the machine within

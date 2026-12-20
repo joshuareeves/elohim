@@ -577,3 +577,10 @@ Review entries:
 - **Impact:** Three rounds, mostly on in-flight edits during a save.
 - **Triage:** Candidate for the spec review: name the in-flight cases (typed during a save, answer for an older request) in the ruling for any form that saves, so the developer tests them up front.
 - **Action:** None yet.
+
+### 2026-12-20: m1/host-screens task h merged
+- **Spec:** m1/host-screens, task h (Add host, the install bundle, Issue new token, the hub's `tokenState`; ACs 11 and 12).
+- **What happened:** Full review plus three verification rounds. Security found nothing in any round. The full review found two blocking problems: a new token that ran out on a host already enrolled made its bundle vanish while the page said "Agent is up"; and a token answer that arrived after the page was left was kept in memory with no page to drop it. Both were ruled into the spec with four more rulings on late answers and leaving (one question naming unsaved changes and the bundle, Save waits while a token is issued, no time left without a bundle). The later rounds each found a narrower case of the same kind: a bundle arriving behind an open leave question, then the automatic leave racing Add host's own move to the new host's page. The last spec question (Add host goes to the new host when the answer comes while the leave question is open) was written into the spec at the merge, as a sentence for the built and tested behavior.
+- **Impact:** Four rounds, nearly all on answers that arrive late and on leaving while something is in flight; the same pattern as task g2.
+- **Triage:** Same candidate as g2, now stronger: a spec for a page that writes, or that shows something once, lists its in-flight cases (an answer after the page was left, an answer while a question is open, typing during a save) as rulings before building.
+- **Action:** None yet; for the spec review.

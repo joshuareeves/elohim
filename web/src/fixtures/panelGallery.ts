@@ -339,4 +339,6 @@ export const panelGallerySources: ScreenDataSources = {
   runCapability: () => Promise.reject(new PanelLoadError("The gallery runs no capabilities.")),
   requestMachineUpdate: () => Promise.reject(new PanelLoadError("The gallery updates no agents.")),
   saveOperation: () => Promise.reject(new PanelLoadError("The gallery stores nothing.")),
+  registerMachine: () => Promise.reject(new PanelLoadError("The gallery adds no hosts.")),
+  issueMachineToken: () => Promise.reject(new PanelLoadError("The gallery issues no tokens.")),
 };

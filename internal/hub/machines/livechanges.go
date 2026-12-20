@@ -28,6 +28,9 @@ type comparedMachine struct {
 	// conditionCodes are those of its conditions, in order and separated by
 	// spaces. None is a meter's.
 	conditionCodes string
+	// tokenState changes by the passing of time too, and on a machine that is
+	// up with a new token no condition shows it.
+	tokenState TokenState
 	// update is the zero value when there is nothing to say. Its RequestedAt is
 	// equal by == from one look to the next only because it's made anew each
 	// time from the stored milliseconds: for a time.Time that kept a monotonic
@@ -42,7 +45,7 @@ type comparedMachine struct {
 //
 // It compares the machines every comparisonInterval rather than follow each
 // change, because a condition can also begin by the passing of time, as when a
-// token runs out. Each machine that changed, was added or was removed gets one
+// token runs out, and so can the token's state. Each machine that changed, was added or was removed gets one
 // live.MachineState event, and all of them together one live.Fleet event. What
 // it compares is in comparedMachine: not the values of meters or their
 // conditions, so it never reads the metrics. A health that comes from a meter
@@ -107,7 +110,7 @@ func (registry *Registry) readCompared(ctx context.Context, releaseVersion strin
 		}
 		entry := comparedMachine{
 			displayName: machine.DisplayName, address: machine.Address, port: machine.Port, chipColor: machine.ChipColor, icon: machine.Icon,
-			health: health, conditionCodes: strings.Join(codes, " "),
+			health: health, conditionCodes: strings.Join(codes, " "), tokenState: machine.TokenState,
 		}
 		if update := updateStatusOf(stored.lastUpdate, stored.agentVersion, releaseVersion, now); update != nil {
 			entry.update = *update

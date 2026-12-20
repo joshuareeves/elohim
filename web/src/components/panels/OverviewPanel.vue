@@ -8,6 +8,7 @@ import ProblemList from "../overview/ProblemList.vue";
 import PanelCard from "../screen/PanelCard.vue";
 import ActionLink from "../shared/ActionLink.vue";
 import IconGlyph from "../shared/IconGlyph.vue";
+import BannerRegion from "../shared/BannerRegion.vue";
 import PageBanner from "../shared/PageBanner.vue";
 
 /**
@@ -31,11 +32,13 @@ defineProps<{ overview: Overview }>();
     </ActionLink>
   </div>
   <template v-else>
-    <PageBanner
-      v-if="overview.isMetricsUnavailable"
-      severity="warning"
-      :message="MetricsUnavailableMessage"
-    />
+    <BannerRegion>
+      <PageBanner
+        v-if="overview.isMetricsUnavailable"
+        severity="warning"
+        :message="MetricsUnavailableMessage"
+      />
+    </BannerRegion>
     <div class="@container">
       <div
         class="grid gap-3"

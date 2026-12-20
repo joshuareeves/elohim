@@ -263,7 +263,7 @@ describe("Needs attention", () => {
   it("is quiet when nothing needs it", async () => {
     const calm = await showOverview(CalmOverview);
     expect(card("Needs attention").text()).toBe("Needs attentionNothing needs attention.");
-    expect(calm.find("[role=status]").exists()).toBe(false);
+    expect(calm.find("[data-banner]").exists()).toBe(false);
   });
 
   it("shows names and reasons as text, whatever is in them", async () => {
@@ -354,7 +354,7 @@ describe("Hot spots", () => {
 describe("what the hub can't say", () => {
   it("is said above the cards when it couldn't read its metrics, with what the counts then mean", async () => {
     const shown = await showOverview({ ...CalmOverview, hotSpots: {}, metricsUnavailable: true });
-    const notice = shown.get("[role=status].bg-warning-tint");
+    const notice = shown.get("[role=status] > [data-banner].bg-warning-tint");
     expect(notice.text()).toBe(
       "The hub couldn't read its metrics, so values are missing and the states are only about connections: a host with a full disk may show as healthy.",
     );
@@ -473,6 +473,7 @@ describe("live updates", () => {
     await pass(RefetchMilliseconds);
     expect(problemHosts()).toEqual(["cedar", "birch"]);
     expect(document.activeElement).toBe(link);
-    expect(shown.find("[role=status], [role=alert], [aria-live]").exists()).toBe(false);
+    for (const region of shown.findAll("[role=status], [role=alert], [aria-live]"))
+      expect(region.text()).toBe("");
   });
 });

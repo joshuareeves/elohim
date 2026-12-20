@@ -373,6 +373,7 @@ export interface components {
              * @description When the machine's newest token expires or expired, in Unix milliseconds.
              */
             tokenExpiresAt: number;
+            tokenState: components["schemas"]["TokenState"];
             /**
              * Format: int64
              * @description When the agent last answered, in Unix milliseconds; absent until it has.
@@ -608,6 +609,11 @@ export interface components {
          * @enum {string}
          */
         MetricDropReason: "tooOld" | "tooFarAhead" | "overSeriesLimit" | "repeated" | "tooFrequent";
+        /**
+         * @description What became of the machine's newest enrollment token. usable: an agent can still enroll with it. used: an agent enrolled with it, or was refused with it on a machine that was enrolled already. expired: it ran out before an agent used it. rejected: an enrollment with it was refused on a machine that isn't enrolled, and a new token is needed. Unlike the conditions, it says this also of a machine that is up or enrolled.
+         * @enum {string}
+         */
+        TokenState: "usable" | "used" | "expired" | "rejected";
         /**
          * @description The state of the hub's connection to the machine's agent. awaitingEnrollment: registered, with a token that can still be used. tokenExpired: never enrolled, and its token ran out. tokenRejected: an enrollment attempt failed; a new token is needed. up: enrolled, and its agent answers the hub's heartbeats, sent every 15 seconds on the connection the hub holds. down: enrolled, and either not connected, connected with no heartbeat answered yet, or dropped after 3 heartbeats in a row went unanswered; the hub keeps redialing. certificateRejected: the agent presented a certificate that isn't the machine's current one. certificateExpired: connected only to renew. incompatible: the agent speaks a version of the agent protocol that this hub doesn't, so the hub asks nothing more of it; the agent needs a reinstall, and the hub keeps redialing.
          * @enum {string}

@@ -200,6 +200,7 @@ func machineEntry(machine machines.Machine) Machine {
 		Port:                    machine.Port,
 		State:                   MachineState(machine.State),
 		TokenExpiresAt:          machine.TokenExpiresAt.UnixMilli(),
+		TokenState:              TokenState(machine.TokenState),
 		ClockOffsetMilliseconds: machine.ClockOffsetMilliseconds,
 		ClockSkewed:             machine.ClockSkewed,
 		AgentProtocolMajor:      machine.AgentProtocolMajor,

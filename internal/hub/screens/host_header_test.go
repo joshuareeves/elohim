@@ -15,6 +15,13 @@ const headerPanel = `{"id": "header", "type": "hostHeader", "binding": {"kind": 
 // bannersPanel is what is wrong with a host.
 const bannersPanel = `{"id": "problems", "type": "hostBanners", "binding": {"kind": "api", "operation": "getMachine"}, "layout": {"span": 12}}`
 
+// enrollmentPanel is a host's enrollment banner, and issuePanel its Issue new
+// token (task h).
+const (
+	enrollmentPanel = `{"id": "enrollment", "type": "hostEnrollment", "binding": {"kind": "api", "operation": "getMachine"}, "layout": {"span": 12}}`
+	issuePanel      = `{"id": "token", "type": "hostToken", "binding": {"kind": "api", "operation": "getMachine"}, "layout": {"span": 12}}`
+)
+
 // actionPanel is a button for a page's header.
 const actionPanel = `{"id": "action", "type": "headerAction", "title": "Add host", "options": {"action": {"label": "Add host", "to": "/hosts/new"}}, "layout": {"span": 12}}`
 
@@ -43,6 +50,11 @@ func TestAnObjectsPageIsAccepted(test *testing.T) {
 	if validateError := validator.validateCore(objectScreen(headerPanel, bannersPanel, settingsPanel), openAPIOperations(test)); validateError != nil {
 		test.Errorf("a valid page of an object was rejected:\n%v", validateError)
 	}
+	// Task h: the enrollment banner among the banners, and Issue new token in a section.
+	declaration := objectScreen(headerPanel, bannersPanel+","+enrollmentPanel, settingsPanel+","+issuePanel)
+	if validateError := validator.validateCore(declaration, openAPIOperations(test)); validateError != nil {
+		test.Errorf("a host's page with its enrollment banner and Issue new token was rejected:\n%v", validateError)
+	}
 }
 
 // The header and the banners are held to the same rules as a section's panels.
@@ -55,6 +67,8 @@ func TestAnObjectsPageIsChecked(test *testing.T) {
 		{"a header bound to an unknown operation", objectScreen(`{"id": "header", "type": "hostHeader", "binding": {"kind": "api", "operation": "getNothing"}, "layout": {"span": 12}}`, "", settingsPanel), `panel "header": binds to API operation "getNothing"`},
 		{"a header without a binding", objectScreen(`{"id": "header", "type": "hostHeader", "layout": {"span": 12}}`, "", settingsPanel), "missing property 'binding'"},
 		{"banners without a binding", objectScreen(headerPanel, `{"id": "problems", "type": "hostBanners", "layout": {"span": 12}}`, settingsPanel), "missing property 'binding'"},
+		{"an enrollment banner without a binding", objectScreen(headerPanel, `{"id": "enrollment", "type": "hostEnrollment", "layout": {"span": 12}}`, settingsPanel), "missing property 'binding'"},
+		{"Issue new token with options", objectScreen(headerPanel, "", settingsPanel+","+strings.Replace(issuePanel, `"layout"`, `"options": {"platform": "linux"}, "layout"`, 1)), "additional properties 'platform' not allowed"},
 		{"a header action in a section", objectScreen(headerPanel, "", actionPanel), `panel "action": is a header action, which an object's page doesn't show`},
 		{"a header action among the banners", objectScreen(headerPanel, actionPanel, settingsPanel), `panel "action": is a header action, which an object's page doesn't show`},
 		{"a banner with the ID of a section's panel", objectScreen(headerPanel, settingsPanel, settingsPanel), `panel "settings": another panel has the same ID`},
@@ -82,6 +96,8 @@ func TestModulesCannotDeclareAnObjectsPage(test *testing.T) {
 	}{
 		{"hostHeader", headerPanel},
 		{"hostBanners", bannersPanel},
+		{"hostEnrollment", enrollmentPanel},
+		{"hostToken", issuePanel},
 	}
 	for _, internalPanel := range internalPanels {
 		wantReason := fmt.Sprintf("uses panel type %q, which only core screens may use", internalPanel.panelType)

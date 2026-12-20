@@ -7,6 +7,7 @@ import ObjectPage from "../components/object/ObjectPage.vue";
 import ActionButton from "../components/shared/ActionButton.vue";
 import ConfirmDialog from "../components/shared/ConfirmDialog.vue";
 import { isProblem } from "../components/shared/healthState";
+import BannerRegion from "../components/shared/BannerRegion.vue";
 import PageBanner from "../components/shared/PageBanner.vue";
 import StateLabel from "../components/shared/StateLabel.vue";
 import TextField from "../components/shared/TextField.vue";
@@ -69,13 +70,15 @@ function discard() {
     @discard="discard"
   >
     <template #banners>
-      <PageBanner
-        v-if="bannerVisible && example.reason && isProblem(example.state)"
-        :severity="example.state"
-        :message="example.reason"
-        action-label="Retry now"
-        @action="bannerVisible = false"
-      />
+      <BannerRegion :is-assertive="example.state === 'down'">
+        <PageBanner
+          v-if="bannerVisible && example.reason && isProblem(example.state)"
+          :severity="example.state"
+          :message="example.reason"
+          action-label="Retry now"
+          @action="bannerVisible = false"
+        />
+      </BannerRegion>
     </template>
     <template #header>
       <ObjectHeader :title="savedName" icon="host">

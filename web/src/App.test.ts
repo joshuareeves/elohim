@@ -1,18 +1,24 @@
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory } from "vue-router";
 
 import App from "./App.vue";
 import { createAppRouter } from "./router";
 import { screenDataSourcesKey } from "./screens/dataSources";
-import { testSources } from "./testing/screenTesting";
+import { stubResizeObserver, testSources } from "./testing/screenTesting";
 
 const Mounted: VueWrapper[] = [];
+
+// Add host has the Save bar of an object's page from the start, which measures itself.
+beforeEach(() => {
+  stubResizeObserver();
+});
 
 afterEach(() => {
   for (const wrapper of Mounted) wrapper.unmount();
   Mounted.length = 0;
+  vi.unstubAllGlobals();
 });
 
 async function mountAt(path: string) {

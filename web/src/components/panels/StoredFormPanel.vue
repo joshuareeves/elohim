@@ -26,6 +26,9 @@ import FormFields from "./FormFields.vue";
  * has what's stored. After a save that failed everything typed is still there,
  * and what the hub said is at its fields, or in the Save bar. A conflict (409)
  * shows at the field that the declaration names, until anything is changed.
+ * Save waits for a required field that is empty, as on the page of an object
+ * that isn't stored yet, where nothing is: its field says so only once it's
+ * been changed.
  */
 const properties = defineProps<{
   panel: Panel & { type: "form" };
@@ -144,9 +147,26 @@ async function showFailure(failure: unknown, sent: Map<string, unknown>) {
   }
 }
 
+/** The titles of the required fields that are empty and say nothing yet. */
+const unfilledTitles = computed(() => {
+  const titles: string[] = [];
+  for (const field of fields.value) {
+    const shown = shownValues.value[field.name];
+    const isEmpty = typeof shown === "string" && shown.trim() === "";
+    if (field.required && isEmpty && !ownErrors.value.has(field.name))
+      titles.push(field.schema.title);
+  }
+  return titles;
+});
+
 const saveBlockedReason = computed(() => {
   if (isSaving.value) return "Saving…";
-  return ownErrors.value.size > 0 ? "Fix the highlighted fields first." : undefined;
+  if (ownErrors.value.size > 0) return "Fix the highlighted fields first.";
+  const titles = unfilledTitles.value;
+  if (titles.length === 0) return undefined;
+  const last = titles.at(-1) ?? "";
+  const listed = titles.length === 1 ? last : `${titles.slice(0, -1).join(", ")} and ${last}`;
+  return `Fill in ${listed} first.`;
 });
 
 async function save() {

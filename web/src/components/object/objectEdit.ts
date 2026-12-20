@@ -32,6 +32,14 @@ export function provideObjectEdit(): Readonly<ShallowRef<ObjectEdit | undefined>
 }
 
 /**
+ * What the page edits, for what has to wait until that is saved or discarded.
+ * Undefined on a page without a Save bar.
+ */
+export function useObjectEdit(): Readonly<ShallowRef<ObjectEdit | undefined>> | undefined {
+  return inject(objectEditKey, undefined);
+}
+
+/**
  * Makes the component's form what its page edits, for as long as the component
  * is there: the page's Save bar saves and discards it. There is one Save bar, so
  * a second form at the same time throws, and so does a page without one.

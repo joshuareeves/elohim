@@ -292,8 +292,11 @@ test.describe("host header, banners and Update agent", () => {
   }) => {
     await serveHost(page, "raspberryPi", outdatedPi);
     await openHost(page, "raspberryPi");
-    const region = page.locator('[data-panel="header"]').getByRole("status");
-    await expect(region).toHaveCount(1);
+    // The state's, and the refusal's beside Update agent (task h): both there, empty.
+    const regions = page.locator('[data-panel="header"]').getByRole("status");
+    await expect(regions).toHaveCount(2);
+    await expect(regions.last()).toBeEmpty();
+    const region = regions.first();
     await expect(region).toBeEmpty();
     const chip = page.getByText("Update available", { exact: true }).locator("..");
     const regionLeft = await region.evaluate((element) => element.getBoundingClientRect().left);
@@ -496,6 +499,18 @@ test.describe("host Settings (AC-11)", () => {
     }
     await page.keyboard.press("ArrowDown");
     await expect(page.getByRole("radio", { name: "Raspberry Pi", exact: true })).toBeChecked();
+    // Then Issue new token's card (task h), which waits for the changes, and the bar.
+    const token = page.locator('[data-panel="token"]');
+    for (const focused of [
+      token.getByRole("radio", { name: "Linux service (systemd)" }),
+      token.getByRole("button", { name: "Issue new token" }),
+    ]) {
+      await page.keyboard.press("Tab");
+      await expect(focused).toBeFocused();
+      const { y = 0, height = 0 } = (await focused.boundingBox()) ?? {};
+      const { y: barTop = 0 } = (await bar.boundingBox()) ?? {};
+      expect(y + height).toBeLessThanOrEqual(barTop);
+    }
     await page.keyboard.press("Tab");
     await expect(page.getByRole("button", { name: "Discard" })).toBeFocused();
   });
@@ -568,8 +583,15 @@ test.describe("host Settings (AC-11)", () => {
       await expect(note).toBeVisible();
       expect(await bottomOf(note)).toBeLessThanOrEqual(await barTop());
 
-      // From Discard back into the form: its last group of choices.
+      // From Discard back, past Issue new token's card (task h), into the form: its last group of choices.
       await bar.getByRole("button", { name: "Discard" }).focus();
+      const issue = page
+        .locator('[data-panel="token"]')
+        .getByRole("button", { name: "Issue new token" });
+      await page.keyboard.press("Shift+Tab");
+      await expect(issue).toBeFocused();
+      expect(await bottomOf(issue)).toBeLessThanOrEqual(await barTop());
+      await page.keyboard.press("Shift+Tab");
       await page.keyboard.press("Shift+Tab");
       const lastChoice = page.getByRole("radio", { name: /^Best guess/ });
       await expect(lastChoice).toBeFocused();
@@ -609,7 +631,7 @@ test.describe("host Settings (AC-11)", () => {
       await page.getByLabel("Address").fill("BIRCH.Example");
       await page.getByLabel("Port").fill("7476");
       await page.getByRole("radio", { name: "Mint" }).check();
-      await page.getByRole("radio", { name: "NAS" }).check();
+      await page.getByRole("radio", { name: "NAS", exact: true }).check();
       await save.click();
       await expect(save).toHaveCount(0);
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("birch");
@@ -619,7 +641,7 @@ test.describe("host Settings (AC-11)", () => {
         await expect(page.getByLabel("Address")).toHaveValue("birch.example");
         await expect(page.getByLabel("Port")).toHaveValue("7476");
         await expect(page.getByRole("radio", { name: "Mint" })).toBeChecked();
-        await expect(page.getByRole("radio", { name: "NAS" })).toBeChecked();
+        await expect(page.getByRole("radio", { name: "NAS", exact: true })).toBeChecked();
       };
       await expectStored();
       await page.reload();

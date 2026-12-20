@@ -77,10 +77,12 @@ const headingId = useId();
     >
   </section>
   <!-- Not a named region: panels sit in the page's main landmark and are found by their
-       headings, and a table panel's list is already a region of its own. -->
+       headings, and a table panel's list is already a region of its own. One that has nothing
+       but what is out of the layout (live regions without text yet, text for screen readers
+       only) stays out of it too: a box there would add a gap. -->
   <section
     v-else-if="status === 'ready' || !quietWhileLoading"
-    class="flex flex-col gap-3 empty:hidden"
+    class="flex flex-col gap-3 empty:hidden [&:not(:has(>:not(.sr-only,:empty)))]:absolute"
     :class="framed ? 'h-full rounded-card border border-border bg-card p-4' : ''"
   >
     <h3 v-if="title && isDetail" class="text-body font-medium text-text">{{ title }}</h3>

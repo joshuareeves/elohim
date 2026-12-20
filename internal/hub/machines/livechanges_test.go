@@ -219,6 +219,34 @@ func TestPassingOfTimeIsPublished(test *testing.T) {
 	})
 }
 
+// m1/host-screens task h: a new token of a machine that is up has no condition,
+// so it's the token's state that tells an open page that it ran out.
+func TestTokenStateIsPublished(test *testing.T) {
+	synctest.Test(test, func(test *testing.T) {
+		registry := newTestRegistry(test)
+		upID := registry.mustEnroll(test, "NAS")
+		watched := watch(test, registry)
+		watched.publisher.take()
+
+		watched.change(func() {
+			if _, issueError := registry.IssueToken(context.Background(), upID, PlatformLinux, testSourceIP); issueError != nil {
+				test.Fatal(issueError)
+			}
+			// Kept fresh, so that only the token is different.
+			registry.dialer.metricTimes[upID] = MetricTimes{UpSince: registry.clock.current.Add(-time.Hour), SampleStoredAt: registry.clock.current}
+		})
+		watched.check(test, "a new token", changesOf(upID))
+		watched.change(func() {
+			registry.clock.advance(15 * time.Minute)
+			registry.dialer.metricTimes[upID] = MetricTimes{UpSince: registry.clock.current.Add(-time.Hour), SampleStoredAt: registry.clock.current}
+		})
+		watched.check(test, "the new token ran out", changesOf(upID))
+		if machine := registry.machineNow(test, upID); machine.Health != HealthHealthy || len(machine.Conditions) != 0 {
+			test.Errorf("the machine is %s with %+v, want healthy without conditions, or this test shows nothing", machine.Health, machine.Conditions)
+		}
+	})
+}
+
 // The values of meters, their conditions and the health that comes from them
 // aren't compared, and the metrics are never read for it; nor is what changes
 // with every heartbeat.

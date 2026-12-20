@@ -15,6 +15,7 @@ import {
 import AppTooltip from "../shared/AppTooltip.vue";
 import { type HealthState, isProblem, StateTextClass } from "../shared/healthState";
 import NoValue from "../shared/NoValue.vue";
+import BannerRegion from "../shared/BannerRegion.vue";
 import PageBanner from "../shared/PageBanner.vue";
 import StateLabel from "../shared/StateLabel.vue";
 
@@ -76,7 +77,7 @@ const warning = computed(() => {
 </script>
 
 <template>
-  <PageBanner v-if="warning" severity="warning" :message="warning" />
+  <BannerRegion><PageBanner v-if="warning" severity="warning" :message="warning" /></BannerRegion>
   <ul class="flex flex-wrap gap-x-6 gap-y-2 text-body">
     <li v-for="figure in figures" :key="figure.label" class="flex min-w-0 items-baseline gap-2">
       <NoValue v-if="figure.text === undefined" class="text-title font-semibold" />

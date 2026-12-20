@@ -62,6 +62,8 @@ var internalPanelTypes = map[string]struct{}{
 	"hostList":            {},
 	"hostHeader":          {},
 	"hostBanners":         {},
+	"hostEnrollment":      {},
+	"hostToken":           {},
 	"overview":            {},
 	"groupedTemperatures": {},
 	"diskUsage":           {},

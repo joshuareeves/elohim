@@ -216,6 +216,7 @@ type listed struct {
 	State          string           `json:"state"`
 	Icon           string           `json:"icon"`
 	TokenExpiresAt int64            `json:"tokenExpiresAt"`
+	TokenState     string           `json:"tokenState"`
 	LastSeenAt     *int64           `json:"lastSeenAt"`
 	ClockOffset    *int64           `json:"clockOffsetMilliseconds"`
 	ClockSkewed    bool             `json:"clockSkewed"`
@@ -250,7 +251,7 @@ func (api *machineAPI) auditRecords(test *testing.T) []audit.Record {
 
 // AC-4: registering returns 201 with the machine ID, the hub pin and the
 // token, uncached and with no Location; the machine is then listed with its
-// normalised address.
+// normalised address, and (m1/host-screens task h) a token that can be used.
 func TestRegisterMachineReturnsTheIDPinAndToken(test *testing.T) {
 	api := newMachineAPI(test)
 	issued := api.register(test, `{"address": "NAS.Example.com", "port": 7480, "displayName": "Büro NAS", "platform": "docker"}`)
@@ -261,7 +262,7 @@ func TestRegisterMachineReturnsTheIDPinAndToken(test *testing.T) {
 	_, machines := api.list(test)
 	want := listed{
 		ID: issued.MachineID, DisplayName: "Büro NAS", Address: "nas.example.com", Port: 7480, Platform: "docker",
-		State: "awaitingEnrollment", Icon: "linuxServer", TokenExpiresAt: issued.TokenExpiresAt,
+		State: "awaitingEnrollment", Icon: "linuxServer", TokenExpiresAt: issued.TokenExpiresAt, TokenState: "usable",
 	}
 	if len(machines) != 1 || machines[0] != want {
 		test.Errorf("listed %+v, want %+v", machines, want)

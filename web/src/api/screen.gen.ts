@@ -55,7 +55,7 @@ export type Panel = PanelTypeRules & {
  */
 export type PanelTypeRules = unknown;
 /**
- * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, overview, groupedTemperatures and diskUsage are internal, for core screens only.
+ * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, hostEnrollment, hostToken, overview, groupedTemperatures and diskUsage are internal, for core screens only.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "PanelType".
@@ -72,6 +72,8 @@ export type PanelType =
   | "hostList"
   | "hostHeader"
   | "hostBanners"
+  | "hostEnrollment"
+  | "hostToken"
   | "overview"
   | "groupedTemperatures"
   | "diskUsage";
@@ -1483,6 +1485,20 @@ export interface HostHeaderOptions {}
  * via the `definition` "HostBannersOptions".
  */
 export interface HostBannersOptions {}
+/**
+ * Internal. A host's enrollment banner: the install bundle of a token that the page issued, shown once, or what became of the host's token, with Issue new token where that's the fix. The data is the API's machine (getMachine). It takes no options.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "HostEnrollmentOptions".
+ */
+export interface HostEnrollmentOptions {}
+/**
+ * Internal. Issue new token for a host, with the platform it's for; the bundle shows in the enrollment banner. The data is the API's machine (getMachine). It takes no options.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "HostTokenOptions".
+ */
+export interface HostTokenOptions {}
 /**
  * Internal. The fleet summed up: the hosts counted by state, what needs attention, and the hot spots. The panel knows the API's overview, so the data is one of those (getOverview), and there is nothing to choose.
  *

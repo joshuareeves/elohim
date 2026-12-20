@@ -12,6 +12,7 @@ import { hasGivenUp } from "../../screens/queryClient";
 import { asText } from "../../screens/values";
 import { provideObjectEdit } from "../object/objectEdit";
 import ObjectPage from "../object/ObjectPage.vue";
+import { providePageHold } from "../object/pageHold";
 import { useFocusHandover } from "../shared/focusHandover";
 import { useDocumentTitle } from "../shell/documentTitle";
 import PageFrame from "../shell/PageFrame.vue";
@@ -30,7 +31,8 @@ import StaleNotice from "./StaleNotice.vue";
  * that couldn't be read a warning with Retry; neither has any panel. Once the
  * object is there, a read that fails leaves it, and says so once for the whole
  * page. A form for stored values in one of its sections gets the page's Save
- * bar. `object` is the screen's own, which the caller has checked is there.
+ * bar, and a panel that shows something only once can hold the page to it
+ * (`registerPageHold`): a question before it's left, and Save waiting. `object` is the screen's own, which the caller has checked is there.
  */
 const properties = defineProps<{ screenId: string; screen: Screen; object: ScreenObject }>();
 
@@ -109,6 +111,7 @@ const breadcrumbs = computed(() => [
 ]);
 
 const edit = provideObjectEdit();
+const pageHold = providePageHold();
 
 function retry() {
   void query.refetch();
@@ -156,8 +159,9 @@ useFocusHandover(() => staleReason.value !== undefined, isRetryFocused, focusHea
       :breadcrumbs="breadcrumbs"
       :sections="listedSections(screen)"
       :dirty="edit?.isDirty() ?? false"
-      :save-blocked-reason="edit?.saveBlockedReason()"
+      :save-blocked-reason="pageHold?.saveBlockedReason() ?? edit?.saveBlockedReason()"
       :save-failure="edit?.saveFailure()"
+      :leave-question="pageHold?.leaveQuestion"
       @save="edit?.save()"
       @discard="edit?.discard()"
     >

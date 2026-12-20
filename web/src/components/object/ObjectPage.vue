@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from "vue-router";
 
 import BreadcrumbTrail, { type Breadcrumb } from "../shell/BreadcrumbTrail.vue";
@@ -8,6 +8,7 @@ import type { Section } from "../shell/SectionList.vue";
 import ConfirmDialog from "../shared/ConfirmDialog.vue";
 import { useFocusHandover } from "../shared/focusHandover";
 import SaveBar from "./SaveBar.vue";
+import type { LeaveQuestion, PageHold } from "./pageHold";
 
 /**
  * The one object page (style guide §5): every object, however small, is viewed
@@ -15,7 +16,11 @@ import SaveBar from "./SaveBar.vue";
  * content. Edits happen in place: set `dirty` once a field changes and the
  * sticky Save / Discard bar appears; leaving with unsaved changes asks first,
  * and so does going to another section or another object. Once the bar has done
- * its work, the focus goes back to what had it on the page before.
+ * its work, the focus goes back to what had it on the page before. A page that
+ * creates its object (`isCreating`) has the bar from the start. While
+ * something shows that the page has only once, it asks `leaveQuestion` before
+ * it's left for another object or page, one question with the unsaved changes,
+ * but only about those for another of its sections.
  * Slots: `banners` (top), `header`, which has the page's one h1, and the
  * default (the content, given the current section).
  */
@@ -28,37 +33,77 @@ const properties = defineProps<{
   saveBlockedReason?: string;
   /** Why the last save failed, as a sentence. */
   saveFailure?: string;
+  /** The page of an object that isn't stored yet, which Save stores. */
+  isCreating?: boolean;
+  /** What to ask before the page is left, while something shows on it only once (`PageHold`). */
+  leaveQuestion?: PageHold["leaveQuestion"];
+  /**
+   * Whether the page is about to go to another itself, as Add host does to the
+   * host it added: a leave that was asked about then doesn't happen.
+   */
+  isReplacingItself?: boolean;
 }>();
 
 defineEmits<{ save: []; discard: [] }>();
 
-const confirmingLeave = ref(false);
+const UnsavedQuestion: LeaveQuestion = {
+  title: "Leave without saving?",
+  description: "You have unsaved changes. If you leave now they are lost.",
+  confirmLabel: "Discard changes and leave",
+  cancelLabel: "Keep editing",
+};
+
+/**
+ * A leave that waits for its answer, and whether it's to another section. The
+ * question it shows follows the page while it's open: a bundle that arrives
+ * behind it is named too.
+ */
+const pendingLeave = ref<{ isSectionChange: boolean }>();
 let answerLeave: ((leaveConfirmed: boolean) => void) | undefined;
 
-function askBeforeLeaving(): true | Promise<boolean> {
-  if (!properties.dirty) return true;
-  confirmingLeave.value = true;
+function questionFor(isSectionChange: boolean): LeaveQuestion | undefined {
+  const heldQuestion = isSectionChange ? undefined : properties.leaveQuestion?.(properties.dirty);
+  return heldQuestion ?? (properties.dirty ? UnsavedQuestion : undefined);
+}
+
+/** The question being asked, while one is. */
+const askedQuestion = computed(() =>
+  pendingLeave.value === undefined ? undefined : questionFor(pendingLeave.value.isSectionChange),
+);
+
+function askBeforeLeaving(isSectionChange: boolean): true | Promise<boolean> {
+  if (questionFor(isSectionChange) === undefined) return true;
+  pendingLeave.value = { isSectionChange };
   return new Promise<boolean>((resolve) => {
     answerLeave = resolve;
   });
 }
 
-onBeforeRouteLeave(askBeforeLeaving);
+// Once nothing would be lost any more, such as a bundle whose token was used,
+// there's nothing left to ask, and the page is left as asked; unless it goes
+// elsewhere itself, which mustn't race the leave.
+watch(askedQuestion, (question) => {
+  if (question === undefined && pendingLeave.value !== undefined)
+    answer(!properties.isReplacingItself);
+});
+
+onBeforeRouteLeave(() => askBeforeLeaving(false));
 // The same page with another object or another section. Anything else, such as
 // the skip link's #main, leaves what's being edited where it is.
-onBeforeRouteUpdate((to, from) =>
-  to.path === from.path && to.query.section === from.query.section ? true : askBeforeLeaving(),
-);
+onBeforeRouteUpdate((to, from) => {
+  if (to.path !== from.path) return askBeforeLeaving(false);
+  return to.query.section === from.query.section ? true : askBeforeLeaving(true);
+});
 
 function answer(leaveConfirmed: boolean) {
-  confirmingLeave.value = false;
+  pendingLeave.value = undefined;
   answerLeave?.(leaveConfirmed);
   answerLeave = undefined;
 }
 
 // Closing the tab or reloading isn't a route change; the browser shows its own prompt.
 function warnBeforeUnload(event: BeforeUnloadEvent) {
-  if (properties.dirty) event.preventDefault();
+  if (properties.dirty || properties.leaveQuestion?.(false) !== undefined) event.preventDefault();
 }
 
 const page = useTemplateRef<HTMLElement>("page");
@@ -129,19 +174,20 @@ onBeforeUnmount(() => {
       {{ dirty ? "Unsaved changes: save or discard them at the end of the page." : "" }}
     </p>
     <SaveBar
-      v-if="dirty"
+      v-if="dirty || isCreating"
       ref="saveBar"
+      :message="isCreating ? 'Save to add it.' : undefined"
       :save-blocked-reason="saveBlockedReason"
       :save-failure="saveFailure"
       @save="$emit('save')"
       @discard="$emit('discard')"
     />
     <ConfirmDialog
-      :open="confirmingLeave"
-      title="Leave without saving?"
-      description="You have unsaved changes. If you leave now they are lost."
-      confirm-label="Discard changes and leave"
-      cancel-label="Keep editing"
+      :open="askedQuestion !== undefined"
+      :title="askedQuestion?.title ?? ''"
+      :description="askedQuestion?.description ?? ''"
+      :confirm-label="askedQuestion?.confirmLabel ?? ''"
+      :cancel-label="askedQuestion?.cancelLabel"
       destructive
       @confirm="answer(true)"
       @cancel="answer(false)"

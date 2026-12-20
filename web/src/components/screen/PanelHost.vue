@@ -38,8 +38,10 @@ import FormPanel from "../panels/FormPanel.vue";
 import GroupedTemperaturesPanel from "../panels/GroupedTemperaturesPanel.vue";
 import HeaderActionPanel from "../panels/HeaderActionPanel.vue";
 import HostBannersPanel from "../panels/HostBannersPanel.vue";
+import HostEnrollmentPanel from "../panels/HostEnrollmentPanel.vue";
 import HostHeaderPanel from "../panels/HostHeaderPanel.vue";
 import HostListPanel from "../panels/HostListPanel.vue";
+import HostTokenPanel from "../panels/HostTokenPanel.vue";
 import OverviewPanel from "../panels/OverviewPanel.vue";
 import StatPanel from "../panels/StatPanel.vue";
 import StoredFormPanel from "../panels/StoredFormPanel.vue";
@@ -466,6 +468,7 @@ const FramedTypes = new Set<PanelType>([
   "code",
   "groupedTemperatures",
   "diskUsage",
+  "hostToken",
 ]);
 
 // A banner says what's wrong in its own words, the host list is what its page
@@ -476,6 +479,7 @@ const UntitledTypes = new Set<PanelType>([
   "hostList",
   "hostHeader",
   "hostBanners",
+  "hostEnrollment",
   "overview",
 ]);
 const shownTitle = computed(() =>
@@ -568,6 +572,8 @@ function retry() {
       :loaded-at="query.dataUpdatedAt.value"
     />
     <HostBannersPanel v-else-if="isPanelOf(panel, 'hostBanners')" :data="panelData" />
+    <HostEnrollmentPanel v-else-if="isPanelOf(panel, 'hostEnrollment')" :data="panelData" />
+    <HostTokenPanel v-else-if="isPanelOf(panel, 'hostToken')" :data="panelData" />
     <OverviewPanel v-else-if="overview !== undefined" :overview="overview" />
     <GroupedTemperaturesPanel
       v-else-if="isPanelOf(panel, 'groupedTemperatures')"

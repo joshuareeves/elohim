@@ -169,7 +169,8 @@ test.describe("object page pattern", () => {
     const banner = page.getByRole("alert");
     await expect(banner).toContainText("No heartbeat for 12 minutes");
     await banner.getByRole("button", { name: "Retry now" }).click();
-    await expect(banner).toHaveCount(0);
+    // Its live region stays, empty, for the next banner.
+    await expect(banner).toHaveText("");
     expectPageStayedWithinTheHub(watch, new URL(baseURL ?? "").origin);
   });
 

@@ -7,8 +7,10 @@ import type {
   GroupedTemperaturesOptions,
   HeaderActionOptions,
   HostBannersOptions,
+  HostEnrollmentOptions,
   HostHeaderOptions,
   HostListOptions,
+  HostTokenOptions,
   OverviewOptions,
   Panel,
   PanelType,
@@ -30,6 +32,8 @@ export interface PanelOptionsByType {
   hostList: HostListOptions;
   hostHeader: HostHeaderOptions;
   hostBanners: HostBannersOptions;
+  hostEnrollment: HostEnrollmentOptions;
+  hostToken: HostTokenOptions;
   overview: OverviewOptions;
   groupedTemperatures: GroupedTemperaturesOptions;
   diskUsage: DiskUsageOptions;

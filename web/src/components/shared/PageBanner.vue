@@ -7,7 +7,8 @@ import IconGlyph from "./IconGlyph.vue";
  * A problem on a page: a banner at the top with its fix action inside it
  * (e.g. "Retry now"). `severity` is the problem's health state; the message
  * says it in words, so color is never the only signal. An informational banner
- * is for what isn't a problem: grey, without the warning sign.
+ * is for what isn't a problem: grey, without the warning sign. It isn't a live
+ * region itself: put it in a `BannerRegion`, which is there before it.
  */
 defineProps<{
   severity: ProblemState | "informational";
@@ -24,7 +25,7 @@ defineEmits<{ action: [] }>();
 
 <template>
   <div
-    :role="severity === 'down' ? 'alert' : 'status'"
+    data-banner
     class="flex items-center gap-3 rounded-card border px-4 py-3 text-body"
     :class="StateTintClass[severity]"
   >

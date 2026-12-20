@@ -85,6 +85,25 @@ const (
 	StateIncompatible State = "incompatible"
 )
 
+// TokenState is what became of a machine's newest enrollment token, with the
+// values of the API's TokenState. A page that showed a token's bundle needs it
+// to know when that bundle stopped being of use: an enrolled machine has no
+// condition that says so.
+type TokenState string
+
+const (
+	// TokenUsable is a token that an agent can still enroll with.
+	TokenUsable TokenState = "usable"
+	// TokenUsed is a token that an agent enrolled with, or that was refused on
+	// a machine that was enrolled already.
+	TokenUsed TokenState = "used"
+	// TokenExpired is a token that ran out before an agent used it.
+	TokenExpired TokenState = "expired"
+	// TokenRejected is a token whose enrollment was refused on a machine that
+	// isn't enrolled, which stops the hub dialing it.
+	TokenRejected TokenState = "rejected"
+)
+
 // ConnectionStatus is what the dialer last saw when it dialed a machine. It
 // lives in memory only, so nothing stale survives a restart.
 type ConnectionStatus string
@@ -222,6 +241,8 @@ type Machine struct {
 	HealthCause    *Condition
 	Conditions     []Condition
 	TokenExpiresAt time.Time
+	// TokenState is what became of the newest token, at the time of the read.
+	TokenState TokenState
 	// LastSeen is when the agent last answered a heartbeat, by the hub's
 	// clock; nil until it has answered one.
 	LastSeen *time.Time
@@ -566,6 +587,7 @@ func (registry *Registry) readFacts(
 		stored.connection = connections[machine.ID].statusAt(machine.Address, machine.Port)
 		stored.metricCounts, stored.metricTimes = counts, metricTimes[machine.ID]
 		machine.State = stateOf(*stored, now)
+		machine.TokenState = stored.tokenState(now)
 	}
 	return selected, storedFacts, now, nil
 }

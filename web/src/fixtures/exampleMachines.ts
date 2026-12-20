@@ -21,6 +21,7 @@ const HealthyMachine: Machine = {
   health: "healthy",
   conditions: [],
   tokenExpiresAt: fixtureEnd - 86_400_000,
+  tokenState: "used",
   lastSeenAt: fixtureEnd - 12_000,
   clockOffsetMilliseconds: 4,
   clockSkewed: false,
@@ -213,6 +214,8 @@ export const exampleFleet: Machine[] = [
     ...notUp("informational", Waiting),
     ...NeverConnected,
     state: "awaitingEnrollment",
+    tokenExpiresAt: fixtureEnd + 720_000,
+    tokenState: "usable",
   },
   {
     ...HealthyMachine,

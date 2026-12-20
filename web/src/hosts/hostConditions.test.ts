@@ -7,7 +7,8 @@ import { readHost } from "./host";
 import { readBanners, reasonBesideState } from "./hostConditions";
 
 // Spec m1/host-screens, AC-8 and "Banners": one for each condition about the
-// connection at warning or worse, and none for meters and updates.
+// connection at warning or worse, and none for meters and updates. Those about
+// the token are the enrollment banner's (AC-12, task h).
 
 type Schemas = components["schemas"];
 type ConditionCode = Schemas["MachineConditionCode"];
@@ -19,8 +20,8 @@ type ConditionCode = Schemas["MachineConditionCode"];
 const Expected: Record<ConditionCode, [Schemas["MachineConditionSeverity"], "banner" | "none"]> = {
   down: ["down", "banner"],
   certificateRejected: ["down", "banner"],
-  tokenExpired: ["down", "banner"],
-  tokenRejected: ["down", "banner"],
+  tokenExpired: ["down", "none"],
+  tokenRejected: ["down", "none"],
   incompatible: ["critical", "banner"],
   certificateExpired: ["critical", "banner"],
   noMetrics: ["critical", "banner"],
@@ -31,8 +32,7 @@ const Expected: Record<ConditionCode, [Schemas["MachineConditionSeverity"], "ban
   diskHigh: ["critical", "none"],
   temperatureHigh: ["warning", "none"],
   moreMetersHigh: ["warning", "none"],
-  // Not a problem, but the user's turn: grey.
-  waitingForAgent: ["informational", "banner"],
+  waitingForAgent: ["informational", "none"],
   enrolled: ["informational", "none"],
   updating: ["informational", "none"],
   updateAvailable: ["informational", "none"],
@@ -83,7 +83,9 @@ describe("the banners of a host", () => {
   });
 
   it.each(["certificateRejected", "incompatible"])("say that a reinstall fixes %s", (code) => {
-    expect(readBanners(machineWith(code, "down"))[0]?.detail).toContain("new token from Settings");
+    expect(readBanners(machineWith(code, "down"))[0]?.detail).toContain(
+      "issue a new token in Settings",
+    );
   });
 
   it("say it for a host that's down only after a failed update", () => {
@@ -91,7 +93,7 @@ describe("the banners of a host", () => {
     expect(readBanners(down)[0]?.detail).toBeUndefined();
     const update = { state: "failed", targetVersion: "v0.3.0", failureReason: "timeout" };
     const detail = readBanners({ ...down, update })[0]?.detail;
-    expect(detail).toContain("new token from Settings");
+    expect(detail).toContain("issue a new token in Settings");
     // That the update failed is its own banner's to say.
     expect(detail).not.toMatch(/update|failed/);
   });

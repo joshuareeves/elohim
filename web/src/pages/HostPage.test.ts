@@ -152,7 +152,7 @@ describe("the cards of the host Overview", () => {
     await open("server");
     const ids: string[] = [];
     for (const card of page.findAll("[data-panel]")) ids.push(card.attributes("data-panel") ?? "");
-    expect(ids).toEqual(["problems", "header", "current-values", ...ServerPanels]);
+    expect(ids).toEqual(["problems", "enrollment", "header", "current-values", ...ServerPanels]);
     expect(textsOf("[data-panel] h2")).toEqual([
       "CPU usage",
       "Load average",

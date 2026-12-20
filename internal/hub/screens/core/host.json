@@ -50,6 +50,30 @@
         "layout": {
           "span": 12
         }
+      },
+      {
+        "id": "enrollment",
+        "type": "hostEnrollment",
+        "title": "This host's enrollment",
+        "binding": {
+          "kind": "api",
+          "operation": "getMachine",
+          "parameters": {
+            "id": {
+              "route": "machineId"
+            }
+          },
+          "refetchIntervalSeconds": 15
+        },
+        "live": {
+          "topic": "machineState",
+          "machine": {
+            "route": "machineId"
+          }
+        },
+        "layout": {
+          "span": 12
+        }
       }
     ],
     "namePointer": "/displayName",
@@ -627,6 +651,30 @@
               }
             }
           },
+          "binding": {
+            "kind": "api",
+            "operation": "getMachine",
+            "parameters": {
+              "id": {
+                "route": "machineId"
+              }
+            },
+            "refetchIntervalSeconds": 15
+          },
+          "live": {
+            "topic": "machineState",
+            "machine": {
+              "route": "machineId"
+            }
+          },
+          "layout": {
+            "span": 12
+          }
+        },
+        {
+          "id": "token",
+          "type": "hostToken",
+          "title": "Enrollment token",
           "binding": {
             "kind": "api",
             "operation": "getMachine",

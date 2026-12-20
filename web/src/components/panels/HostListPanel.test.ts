@@ -561,7 +561,7 @@ describe("what the hub can't say", () => {
     const hosts = await showHosts([
       exampleMachine({ metricsUnavailable: true, meters: {}, uptimeSeconds: undefined }),
     ]);
-    const notice = hosts.get("[role=status].bg-warning-tint");
+    const notice = hosts.get("[role=status] > [data-banner].bg-warning-tint");
     expect(notice.text()).toBe(
       "The hub couldn't read its metrics, so values are missing and the states are only about connections: a host with a full disk may show as healthy.",
     );
@@ -572,9 +572,11 @@ describe("what the hub can't say", () => {
     expect(tile("aspen").findAll("[data-empty-bar]")).toHaveLength(3);
     wrapper?.unmount();
 
-    expect((await showHosts(exampleFleet)).find("[role=status].bg-warning-tint").exists()).toBe(
-      false,
-    );
+    expect(
+      (await showHosts(exampleFleet))
+        .find("[role=status] > [data-banner].bg-warning-tint")
+        .exists(),
+    ).toBe(false);
   });
 
   it("is a list that couldn't load, with Retry, when the first load fails", async () => {

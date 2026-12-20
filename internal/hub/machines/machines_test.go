@@ -886,6 +886,69 @@ func TestStateOf(test *testing.T) {
 	}
 }
 
+// m1/host-screens task h ("The hub says what became of the token"): every
+// combination of what is stored about a token. A rejection comes first, as in
+// the state; a used token stays used once its time is over.
+func TestTokenStateOf(test *testing.T) {
+	now := time.Date(2026, 12, 20, 9, 30, 0, 0, time.UTC)
+	live, expired := now.Add(time.Millisecond), now
+	cases := map[string]struct {
+		stored facts
+		want   TokenState
+	}{
+		"live":                    {facts{tokenExpiresAt: live}, TokenUsable},
+		"at its expiry":           {facts{tokenExpiresAt: expired}, TokenExpired},
+		"used":                    {facts{tokenExpiresAt: live, tokenUsed: true}, TokenUsed},
+		"used, and since expired": {facts{tokenExpiresAt: expired, tokenUsed: true}, TokenUsed},
+		"rejected":                {facts{tokenExpiresAt: live, tokenRejected: true}, TokenRejected},
+		"rejected after its use":  {facts{tokenExpiresAt: live, tokenUsed: true, tokenRejected: true}, TokenRejected},
+		"rejected, since expired": {facts{tokenExpiresAt: expired, tokenRejected: true}, TokenRejected},
+		// On an enrolled machine that is up, which has no condition about it.
+		"new and live on an enrolled machine": {
+			facts{hasCertificate: true, certificatePresented: true, tokenExpiresAt: live, connection: ConnectionUp}, TokenUsable,
+		},
+		"new and expired on an enrolled machine": {
+			facts{hasCertificate: true, certificatePresented: true, tokenExpiresAt: expired, connection: ConnectionUp}, TokenExpired,
+		},
+	}
+	for name, tokenCase := range cases {
+		if got := tokenCase.stored.tokenState(now); got != tokenCase.want {
+			test.Errorf("%s: token state %s, want %s", name, got, tokenCase.want)
+		}
+	}
+}
+
+// m1/host-screens task h: List and Get carry the token's state as it is at the
+// read, for a machine that waits for its agent and one that is up alike.
+func TestListCarriesTheTokenState(test *testing.T) {
+	registry := newTestRegistry(test)
+	waitingID := registry.mustRegister(test, "new.example", 7475, "New").MachineID
+	upID := registry.mustEnroll(test, "Up")
+	checkTokenState := func(when, machineID string, want TokenState) {
+		test.Helper()
+		if machine := registry.machineNow(test, machineID); machine.TokenState != want {
+			test.Errorf("%s: token state %s, want %s", when, machine.TokenState, want)
+		}
+		for _, listed := range registry.mustList(test) {
+			if listed.ID == machineID && listed.TokenState != want {
+				test.Errorf("%s: listed with token state %s, want %s", when, listed.TokenState, want)
+			}
+		}
+	}
+
+	checkTokenState("at registration", waitingID, TokenUsable)
+	checkTokenState("enrolled", upID, TokenUsed)
+	if _, issueError := registry.IssueToken(context.Background(), upID, PlatformLinux, testSourceIP); issueError != nil {
+		test.Fatal(issueError)
+	}
+	checkTokenState("up, with a new token", upID, TokenUsable)
+	registry.clock.advance(15 * time.Minute)
+	checkTokenState("at expiry", waitingID, TokenExpired)
+	checkTokenState("up, at the new token's expiry", upID, TokenExpired)
+	registry.execute(test, "UPDATE machines SET token_rejected_at = 1 WHERE id = ?", waitingID)
+	checkTokenState("rejected", waitingID, TokenRejected)
+}
+
 // AC-6, AC-13 (settled: machine state is computed): List decides the state
 // from the machine's row, its current certificate and what the dialer last
 // saw, and a new token clears a rejection.

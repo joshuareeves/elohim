@@ -17,6 +17,7 @@ import { optionsOf } from "../../screens/panelOptions";
 import HostCell from "../host/HostCell.vue";
 import HostTileBody from "../host/HostTileBody.vue";
 import ListPage from "../list/ListPage.vue";
+import BannerRegion from "../shared/BannerRegion.vue";
 import PageBanner from "../shared/PageBanner.vue";
 
 /**
@@ -51,7 +52,13 @@ const options = computed(() => optionsOf(properties.panel));
 </script>
 
 <template>
-  <PageBanner v-if="isMetricsUnavailable" severity="warning" :message="MetricsUnavailableMessage" />
+  <BannerRegion>
+    <PageBanner
+      v-if="isMetricsUnavailable"
+      severity="warning"
+      :message="MetricsUnavailableMessage"
+    />
+  </BannerRegion>
   <ListPage
     :keeps-filters-in-address="options.keepsFiltersInAddress"
     :list-id="`${screenId}.${panel.id}`"
