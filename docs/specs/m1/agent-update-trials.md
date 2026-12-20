@@ -14,6 +14,13 @@ With a trial hub and two signed trial releases, in Windows Sandbox, before the W
 6. The removal block, pasted during a download and after an update, leaves nothing.
 7. An agent started by hand, in a console, fails an update with `notRestartable`, changes nothing and doesn't delete `.old`.
 
+## With the first published release
+
+Put off by the owner on 2026-12-19, because both need agent images in a registry that the machines can reach:
+
+- **TrueNAS:** an update from Elohim, and the instructions for replacing the bundle by hand. Neither has been tried there.
+- **Raspberry Pi:** an update of the native agent and of the one in Docker, on ARM.
+
 ## Results
 
 **2026-12-19, Windows Sandbox (Windows 11, build 26100), the reviewed agent of task c with a trial hub and four signed trial releases, all inside the sandbox and without a network:** every step of the checklist passed.
