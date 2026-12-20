@@ -95,6 +95,9 @@ Updating agents to the hub's current verified release: the hub tells an agent to
     - **A failed update whose agent reaches the target after all** is cleared for good; its audited outcome stays.
     - **The agent checks its packaging first, then the signature,** and both addresses whenever they're set.
     - **The codes** are one list, in `api/proto`. The hub adds its own: `unsupported`, `notDelivered`, `manifestTooLarge`, `interrupted`, `timeout` and `other`.
+    - **The codes of tasks c and d are in the list from the start,** so both can be built on one protocol at the same time.
+    - **A new request may record the timeout of the one before it:** past the 10 minutes, if the machine's goroutine hasn't yet, the request does it, in its own transaction and with the same audit entry.
+    - **For task d:** the hub records `interrupted` at the first heartbeat that says "no update" on the old version. An old agent started again by the helper must have its result, or say "running" with the update's ID, before it serves.
 - **Settled before building task c (ACs 5–7, native)** *(pre-build question pass, 2026-12-19)*:
   - **Download:** at most 200 MiB, as in the installers; 30 s until the answer begins; 5 minutes for everything. The hub's redirect policy (HTTPS only, at most 10) moves to `internal/shared` and serves both. AC 5 is about native updates; task d has its own list.
   - **Temporary file,** beside the binary: `<binary>.new.update` on Linux, which the removal's pattern covers, and `<binary>.new` on Windows. A fixed name, removed first and created exclusively, so an agent that dies leaves one file at most. The agent deletes no other file of that kind: an installer may be writing one.
