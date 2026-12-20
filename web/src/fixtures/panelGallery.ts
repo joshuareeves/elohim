@@ -304,18 +304,18 @@ function diskSeries(): MetricsSeries[] {
 }
 
 function temperatureSeries(): MetricsSeries[] {
-  // Sensor, group, typical temperature, high, critical.
-  const sensors: [string, string, number, number, number][] = [
-    ["Package id 0", "cpu", 58, 80, 100],
-    ["Core 0", "cpu", 55, 80, 100],
-    ["Core 1", "cpu", 61, 80, 100],
-    ["nvme0", "storage", 42, 70, 85],
-    ["eth0 PHY", "network", 47, 90, 105],
-    ["acpitz", "", 38, 95, 105],
+  // Sensor, typical temperature, high, critical.
+  const sensors: [string, number, number, number][] = [
+    ["coretemp_package_id_0", 58, 80, 100],
+    ["coretemp_core_0", 55, 80, 100],
+    ["coretemp_core_1", 61, 80, 100],
+    ["nvme_composite", 42, 70, 85],
+    ["iwlwifi_1", 47, 90, 105],
+    ["acpitz", 38, 95, 105],
   ];
   const all: MetricsSeries[] = [];
-  for (const [sensorIndex, [sensor, group, base, high, critical]] of sensors.entries()) {
-    const labels = { sensor, group };
+  for (const [sensorIndex, [sensor, base, high, critical]] of sensors.entries()) {
+    const labels = { sensor };
     const points = syntheticPoints({
       count: PointCount,
       stepMilliseconds: StepMilliseconds,

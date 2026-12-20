@@ -2,18 +2,18 @@
 import { useQuery } from "@tanstack/vue-query";
 import { computed, watch } from "vue";
 
-import type { Panel } from "../../api/screen.gen";
+import type { Panel, Screen, Section as DeclaredSection } from "../../api/screen.gen";
 import { PanelLoadError, useScreenDataSources } from "../../screens/dataSources";
 import PageFrame from "../shell/PageFrame.vue";
 import type { Section } from "../shell/SectionList.vue";
 import PanelCard from "./PanelCard.vue";
 import PanelHost from "./PanelHost.vue";
+import ScreenSection from "./ScreenSection.vue";
 
 /**
  * Renders a declared screen (docs/specs/m1/ui-shell.md): fetches its
- * declaration from the hub, and lays out each section's panels as declared,
- * on a 12-column grid with each panel spanning its declared columns, in
- * order. A screen with several sections gets the section list, one section
+ * declaration from the hub, and shows its panels by section (`ScreenSection`).
+ * A screen with several sections gets the section list, one section
  * showing at a time; header action panels go in the page header. Every
  * panel loads on its own. `fallbackTitle` is the page title until the
  * declaration (and its title) is in.
@@ -51,31 +51,11 @@ const headerActions = computed(() => {
   return actions;
 });
 
-function gridPanels(sectionId: string): Panel[] {
-  const sections = screen.value?.sections ?? [];
-  let shown = sections[0];
-  for (const section of sections) if (section.id === sectionId) shown = section;
+function sectionShown(shown: Screen, sectionId: string): DeclaredSection {
+  for (const section of shown.sections) if (section.id === sectionId) return section;
 
-  const panels: Panel[] = [];
-  for (const panel of shown?.panels ?? []) if (panel.type !== "headerAction") panels.push(panel);
-  return panels;
+  return shown.sections[0];
 }
-
-// Tailwind generates only classes it finds spelled out, so each span is written in full.
-const SpanClasses = [
-  "col-span-1",
-  "col-span-2",
-  "col-span-3",
-  "col-span-4",
-  "col-span-5",
-  "col-span-6",
-  "col-span-7",
-  "col-span-8",
-  "col-span-9",
-  "col-span-10",
-  "col-span-11",
-  "col-span-12",
-];
 
 function retry() {
   void query.refetch();
@@ -111,16 +91,12 @@ const errorReason = computed(() => {
         :framed="false"
         @retry="retry"
       />
-      <div v-else class="grid grid-cols-12 gap-3" data-grid>
-        <div
-          v-for="panel in gridPanels(currentSection)"
-          :key="panel.id"
-          :class="SpanClasses[panel.layout.span - 1]"
-          :data-span="panel.layout.span"
-        >
-          <PanelHost :screen-id="screenId" :panel="panel" />
-        </div>
-      </div>
+      <ScreenSection
+        v-else
+        :key="currentSection"
+        :screen-id="screenId"
+        :section="sectionShown(screen, currentSection)"
+      />
     </template>
   </PageFrame>
 </template>

@@ -64,11 +64,16 @@ describe("ScreenRenderer", () => {
     expect(page.get("[data-grid]").classes()).toContain("grid-cols-12");
     const cells = page.findAll("[data-grid] > div");
     const spans: string[] = [];
-    for (const cell of cells) spans.push(`${cell.text()} ${cell.classes().join(" ")}`);
+    // The full width comes first: the declared span takes over where there's room.
+    for (const cell of cells) {
+      spans.push(
+        `${cell.text()} ${cell.classes().slice(0, 1).concat(cell.classes().slice(-1)).join(" ")}`,
+      );
+    }
     expect(spans).toEqual([
-      "ONEfirst col-span-4",
-      "TWOsecond col-span-8",
-      "THREEthird col-span-12",
+      "ONEfirst col-span-12 @3xl:col-span-4",
+      "TWOsecond col-span-12 @3xl:col-span-8",
+      "THREEthird col-span-12 @3xl:col-span-12",
     ]);
   });
 

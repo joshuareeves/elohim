@@ -1,4 +1,4 @@
-import type { ChartOptions } from "../../api/screen.gen";
+import type { ChartOptions, Threshold } from "../../api/screen.gen";
 import { type MetricsSeries, SampleIntervalMilliseconds } from "../../screens/metrics";
 import type { IdentityColor } from "../shared/identity";
 
@@ -24,6 +24,12 @@ export type ChartColor =
 /** What a chart's "Other" is of the series it merges (`ChartOptions.other`). */
 export type OtherKind = NonNullable<ChartOptions["other"]>;
 
+/** A threshold as a chart draws it. */
+export interface ChartThreshold extends Threshold {
+  /** The names of those it counts for, where that isn't all of the chart: agent data, shown as text only. Never empty. */
+  sources?: string[];
+}
+
 /** A stretch of time, as Unix milliseconds. */
 export interface TimeSpan {
   from: number;
@@ -40,6 +46,8 @@ export interface ChartPoint {
   interval: number;
   /** In a stacked part, the sum of the parts below: where its area begins. */
   base?: number;
+  /** In a chart of ratios, what the average is the ratio of: both averages, in the unit of the metrics. */
+  share?: { amount: number; total: number };
 }
 
 /** One series as the chart receives it: a stable key, the name its label shows, and its points (`chartPoints`). */
@@ -73,6 +81,11 @@ export interface ChartLine {
   mirrored: boolean;
   /** Drawn as an area on top of the parts before it, each point at its `base`. */
   stacked: boolean;
+  /**
+   * Whether the chart's thresholds are for this line: not for what's below the
+   * axis, and in a stack only for the first part.
+   */
+  hasThresholds: boolean;
   /** In a mirrored pair by label, the name of its side of the axis. */
   sideName?: string;
   /** Oldest first, finite values only, never empty. */
@@ -165,7 +178,8 @@ export function mergePoints(merged: ChartPoint[][], kind: OtherKind): ChartPoint
   for (const seriesPoints of merged) {
     for (const point of seriesPoints) {
       const atTime = byTime.get(point.time);
-      if (atTime === undefined) byTime.set(point.time, { point: { ...point }, count: 1 });
+      if (atTime === undefined)
+        byTime.set(point.time, { point: { ...point, share: undefined }, count: 1 });
       else {
         addPoint(atTime.point, point, kind);
         atTime.count += 1;
@@ -188,6 +202,7 @@ function line(series: ChartSeries, color: ChartColor, mirrored = false): ChartLi
     color,
     mirrored,
     stacked: false,
+    hasThresholds: !mirrored,
     sideName: series.sideName,
     points: series.points,
   };
@@ -202,6 +217,7 @@ function otherLine(merged: ChartSeries[], kind: OtherKind, mirrored: boolean): C
     color: OtherGrey,
     mirrored,
     stacked: false,
+    hasThresholds: !mirrored,
     sideName: merged[0]?.sideName,
     points: mergePoints(mergedPoints, kind),
   };
@@ -322,13 +338,18 @@ function stackedLines(series: ChartSeries[], places: number[]): ChartLine[] {
   const lines: ChartLine[] = [];
   for (const { part, place } of layers) {
     const points: ChartPoint[] = [];
-    for (const { time, average, interval } of part.points) {
+    for (const { time, average, interval, share } of part.points) {
       if (!sharedTimes?.has(time)) continue;
       const base = tops.get(time) ?? 0;
       tops.set(time, base + average);
-      points.push({ time, average, minimum: average, maximum: average, interval, base });
+      points.push({ time, average, minimum: average, maximum: average, interval, base, share });
     }
-    lines.push({ ...line(part, GreyShades[place] ?? OtherGrey), stacked: true, points });
+    lines.push({
+      ...line(part, GreyShades[place] ?? OtherGrey),
+      stacked: true,
+      hasThresholds: place === 0,
+      points,
+    });
   }
   return lines;
 }

@@ -144,7 +144,7 @@ describe("a panel's own fetch", () => {
       "/hosts/nas",
       "/hosts/:machineId",
     );
-    expect(shown.text()).toContain("No data in this range yet.");
+    expect(shown.text()).toContain("No data in this range.");
     expect(fetchMetrics).toHaveBeenCalledWith(
       {
         panelId: "cpu",

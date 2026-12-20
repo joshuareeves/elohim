@@ -62,7 +62,7 @@ export const RangeMilliseconds: Record<MetricsRange, number> = {
   "30d": 2_592_000_000,
 };
 
-/** The range a metrics binding shows before the user picks another (the host Overview's default). */
+/** The range of a metrics binding that names none, and of a range picker until the user picks another. */
 export const DefaultRange: MetricsRange = "1h";
 
 /**

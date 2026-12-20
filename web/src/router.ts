@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory, type RouterHistory } from "vue-router";
 
 import AddHostPage from "./pages/AddHostPage.vue";
+import HostPage from "./pages/HostPage.vue";
 import HostsPage from "./pages/HostsPage.vue";
 import NotFoundPage from "./pages/NotFoundPage.vue";
 import OverviewPage from "./pages/OverviewPage.vue";
@@ -20,6 +21,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
       { path: "/", component: OverviewPage },
       { path: "/hosts", component: HostsPage },
       { path: "/hosts/new", component: AddHostPage },
+      { path: "/hosts/:machineId", component: HostPage },
       { path: "/settings", component: SettingsPage },
       { path: "/fixtures/list", component: () => import("./pages/FixtureListPage.vue") },
       { path: "/fixtures/object/:id", component: () => import("./pages/FixtureObjectPage.vue") },

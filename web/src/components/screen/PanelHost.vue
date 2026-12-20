@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useQuery, useQueryClient } from "@tanstack/vue-query";
+import { hashKey, type Query, type QueryKey, useQuery, useQueryClient } from "@tanstack/vue-query";
 import { computed, onErrorCaptured, onScopeDispose, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 
@@ -14,13 +14,24 @@ import {
   useScreenDataSources,
 } from "../../screens/dataSources";
 import { appendSamples, type PanelLiveTopics, resolveLiveTopics } from "../../screens/liveUpdates";
-import { type MetricsHistory, PointsPerSeries, RangeMilliseconds } from "../../screens/metrics";
+import {
+  type MetricsHistory,
+  type MetricsRange,
+  PointsPerSeries,
+  RangeMilliseconds,
+} from "../../screens/metrics";
 import { isPanelOf } from "../../screens/panelOptions";
 import { resolvePointer } from "../../screens/pointer";
+import { hasGivenUp } from "../../screens/queryClient";
+import { CurrentStateRange, LiveRange, RefetchMilliseconds } from "../../screens/ranges";
 import { refetchSoon } from "../../screens/refetchSoon";
+import type { TimeSpan } from "../chart/chartModel";
+import { provideShownRange, useChartSection } from "../chart/chartSection";
 import BannerPanel from "../panels/BannerPanel.vue";
 import ChartPanel from "../panels/ChartPanel.vue";
 import CodePanel from "../panels/CodePanel.vue";
+import type { UsageHistory } from "../panels/diskUsage";
+import DiskUsagePanel from "../panels/DiskUsagePanel.vue";
 import FormPanel from "../panels/FormPanel.vue";
 import GroupedTemperaturesPanel from "../panels/GroupedTemperaturesPanel.vue";
 import HeaderActionPanel from "../panels/HeaderActionPanel.vue";
@@ -31,6 +42,7 @@ import StatPanel from "../panels/StatPanel.vue";
 import SummaryStripPanel from "../panels/SummaryStripPanel.vue";
 import TablePanel from "../panels/TablePanel.vue";
 import PanelCard, { type PanelStatus } from "./PanelCard.vue";
+import PanelDetails from "./PanelDetails.vue";
 
 /**
  * One declared panel: resolves its binding against the page's route, fetches
@@ -41,6 +53,14 @@ import PanelCard, { type PanelStatus } from "./PanelCard.vue";
  * A form or header action bound to a capability runs it on demand instead
  * of on load; a data panel bound to a (read-only) capability runs it on load
  * but never retries or refetches on focus or reconnect by itself.
+ *
+ * A panel bound to metrics shows the range picked for its section, if the
+ * section has a picker. It refetches by itself, every minute or every 5
+ * (`RefetchMilliseconds`), and follows its samples only at 1 h. After another
+ * range is picked it stays as it was, with the time axis it had, until the new
+ * data is there. One that the hub gave up says so and waits for Retry. A panel
+ * that the declaration wants left out without data isn't there at all then,
+ * but goes on fetching and following, so it comes back with its data.
  *
  * A panel with a `live` field follows its topics on the tab's live channel
  * while it's mounted, and updates in place: metric samples are appended to
@@ -57,14 +77,23 @@ import PanelCard, { type PanelStatus } from "./PanelCard.vue";
  * The panels of a screen bound to the same operation with the same parameters
  * share one query: one request, whose answer they all show the same moment of,
  * each its own part. An API binding can also say how often to refetch while
- * the page is shown.
+ * the page is shown. `isDetail` is for a chart in another panel's card
+ * (`PanelDetails`).
+ *
+ * It emits whether its card is left out, and whether its details are open,
+ * which decide how the cards beside it are laid out.
  */
-const properties = defineProps<{ screenId: string; panel: Panel }>();
+const properties = defineProps<{ screenId: string; panel: Panel; isDetail?: boolean }>();
+const emit = defineEmits<{ omit: [isOmitted: boolean]; toggleDetails: [areOpen: boolean] }>();
 
 const route = useRoute();
 const sources = useScreenDataSources();
 
-const resolved = computed(() => resolveBinding(properties.panel, route.params));
+const section = useChartSection();
+
+const resolved = computed(() =>
+  resolveBinding(properties.panel, route.params, section?.range.value),
+);
 
 const ActionTypes = new Set<PanelType>(["form", "headerAction"]);
 const runsOnDemand = computed(
@@ -82,29 +111,48 @@ interface PanelData {
   history?: MetricsHistory;
   /** The same history as it was fetched. */
   fetched?: MetricsHistory;
+  /** The range the history is of. */
+  range?: MetricsRange;
+  /** The last hour of a panel that also says how things are now, if its history is of another range. */
+  lastHour?: UsageHistory;
+}
+
+type MetricsRequest = ResolvedBinding & { kind: "metrics" };
+
+async function fetchHistory(
+  { machineId, series, labels }: MetricsRequest,
+  { from, to }: TimeSpan,
+  signal: AbortSignal,
+): Promise<MetricsHistory> {
+  const panelId = properties.panel.id;
+  const points = PointsPerSeries;
+  return checkedMetricsHistory(
+    await sources.fetchMetrics({ panelId, machineId, series, labels, from, to, points }, signal),
+  );
+}
+
+async function loadHistories(binding: MetricsRequest, signal: AbortSignal): Promise<PanelData> {
+  const to = Date.now();
+  const { range } = binding;
+  const loading = fetchHistory(binding, { from: to - RangeMilliseconds[range], to }, signal);
+  if (properties.panel.type !== "diskUsage" || range === CurrentStateRange) {
+    const history = await loading;
+    return { history, fetched: history, range };
+  }
+  const timeSpan = { from: to - RangeMilliseconds[CurrentStateRange], to };
+  const [history, currentHistory] = await Promise.all([
+    loading,
+    fetchHistory(binding, timeSpan, signal),
+  ]);
+  return { history, fetched: history, range, lastHour: { history: currentHistory, timeSpan } };
 }
 
 async function load(binding: ResolvedBinding, signal: AbortSignal): Promise<PanelData> {
   switch (binding.kind) {
     case "api":
       return { data: await sources.fetchOperation(binding.request, signal) };
-    case "metrics": {
-      const to = Date.now();
-      const answer = await sources.fetchMetrics(
-        {
-          panelId: properties.panel.id,
-          machineId: binding.machineId,
-          series: binding.series,
-          labels: binding.labels,
-          from: to - RangeMilliseconds[binding.range],
-          to,
-          points: PointsPerSeries,
-        },
-        signal,
-      );
-      const history = checkedMetricsHistory(answer);
-      return { history, fetched: history };
-    }
+    case "metrics":
+      return loadHistories(binding, signal);
     case "capability":
       // Belt and braces: a form or header action runs its capability only
       // with what the user entered, when clicked, never as a load.
@@ -117,37 +165,76 @@ async function load(binding: ResolvedBinding, signal: AbortSignal): Promise<Pane
   }
 }
 
-const queryKey = computed(() => {
+const queryKey = computed<QueryKey>(() => {
   const binding = resolved.value;
   if (binding.kind === "api") {
     // Not the panel, its pointer or its interval: those that ask the same share the answer.
     const { operation, parameters } = binding.request;
     return ["operation", properties.screenId, operation, parameters];
   }
+  if (binding.kind === "metrics") {
+    const { range, ...asked } = binding;
+    return ["metrics", properties.screenId, properties.panel.id, asked, range];
+  }
   return ["panel", properties.screenId, properties.panel.id, binding];
 });
 
-const refetchInterval = computed(() =>
-  resolved.value.kind === "api" ? (resolved.value.refetchIntervalMilliseconds ?? false) : false,
-);
+/** Whether two keys ask for the same, but for the range of a metrics binding. */
+function differInRangeOnly(first: QueryKey, second: QueryKey): boolean {
+  return (
+    first[0] === "metrics" &&
+    second[0] === "metrics" &&
+    hashKey(first.slice(0, -1)) === hashKey(second.slice(0, -1))
+  );
+}
+
+const refetchInterval = computed(() => {
+  const binding = resolved.value;
+  if (binding.kind === "api") return binding.refetchIntervalMilliseconds ?? false;
+  return binding.kind === "metrics" ? RefetchMilliseconds[binding.range] : false;
+});
+
+/** The shortest wait for a refetch that's due. */
+const MinimumRefetchDelayMilliseconds = 1000;
+
+/**
+ * How long until the query is fetched again by itself. It counts from the last
+ * answer or failure, and not from the query's last change as TanStack does: a
+ * live sample is a change too, and there's one every 15 seconds.
+ */
+function untilRefetch({ state }: Query<PanelData>): number | false {
+  const interval = refetchInterval.value;
+  if (interval === false || hasGivenUp(state)) return false;
+  if (state.fetchStatus !== "idle") return interval;
+  const settledTime = Math.max(state.dataUpdatedAt, state.errorUpdatedAt);
+  return Math.max(MinimumRefetchDelayMilliseconds, settledTime + interval - Date.now());
+}
 
 // Capabilities run on the agent: only the user's Retry (and the reconnect
 // refetch, AC 13) runs one again. Options follow the current binding, so a
 // panel whose binding changes gets the options of its new one.
-// TanStack counts the interval from the query's last change, for every panel
-// that shows it at once, so panels that share a query share its refetches. It
-// skips them while the page is hidden, and refetches once it's shown again.
+// The interval counts for every panel that shows the query at once, so panels
+// that share a query share its refetches. TanStack skips them while the page is
+// hidden, and refetches once it's shown again.
 const query = useQuery(
   computed(() => ({
     queryKey: queryKey.value,
     queryFn: ({ signal }: { signal: AbortSignal }) => load(resolved.value, signal),
     enabled: loadsOnMount.value,
-    refetchInterval: refetchInterval.value,
+    refetchInterval: untilRefetch,
+    refetchOnWindowFocus: ({ state }: Query<PanelData>) => !hasGivenUp(state),
+    // The same chart over the range before, and never another host's.
+    placeholderData: (shown: PanelData | undefined, shownQuery?: Query<PanelData>) =>
+      shownQuery !== undefined && differInRangeOnly(shownQuery.queryKey, queryKey.value)
+        ? shown
+        : undefined,
     ...(resolved.value.kind === "capability"
       ? { retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false }
       : {}),
   })),
 );
+
+provideShownRange(() => query.data.value?.range);
 
 /** What the panel shows of a data answer: its own part of it. */
 const panelData = computed(() => {
@@ -171,11 +258,17 @@ function refetchInPlace() {
   if (loadsOnMount.value) refetchSoon(queryClient, queryKey.value);
 }
 
+// Refetches for something that happened on one of the panel's topics, but not
+// a query that the hub gave up.
+function refetchForChange() {
+  if (!hasGivenUp(queryClient.getQueryState<PanelData>(queryKey.value))) refetchInPlace();
+}
+
 // What a panel does once a topic's subscribe is acknowledged: refetch, so
 // it has whatever changed before (task 10d ruling). A capability runs again
 // only on Retry and reconnect.
 function refetchUnlessCapability() {
-  if (resolved.value.kind !== "capability") refetchInPlace();
+  if (resolved.value.kind !== "capability") refetchForChange();
 }
 
 function isNarrowedAway(following: PanelLiveTopics, data: Record<string, unknown>): boolean {
@@ -198,12 +291,12 @@ function applyLiveEvent(topic: Topic, data: Record<string, unknown>, following: 
   if (!loadsOnMount.value || binding.kind === "capability") return;
   if (topic.kind === "moduleEvents" && isNarrowedAway(following, data)) return;
   if (topic.kind !== "metricSamples" || binding.kind !== "metrics") {
-    refetchInPlace();
+    refetchForChange();
     return;
   }
   // A series the binding doesn't show: what it shows may still depend on it.
   if (!binding.series.includes(topic.series)) {
-    refetchInPlace();
+    refetchForChange();
     return;
   }
   const samples = readMetricSamples(data);
@@ -221,10 +314,12 @@ function applyLiveEvent(topic: Topic, data: Record<string, unknown>, following: 
     RangeMilliseconds[binding.range],
     Date.now(),
   );
-  queryClient.setQueryData<PanelData>(queryKey.value, {
-    ...current,
-    history: { ...current.history, series: appended.series },
-  });
+  queryClient.setQueryData<PanelData>(
+    queryKey.value,
+    { ...current, history: { ...current.history, series: appended.series } },
+    // Still the time of the fetch, which the next one is counted from.
+    { updatedAt: queryClient.getQueryState(queryKey.value)?.dataUpdatedAt },
+  );
   if (appended.samplesOutOfRange > 0 && !hasWarnedOfSampleDates) {
     hasWarnedOfSampleDates = true;
     console.warn(
@@ -235,7 +330,13 @@ function applyLiveEvent(topic: Topic, data: Record<string, unknown>, following: 
   }
 }
 
-const liveTopics = computed(() => resolveLiveTopics(properties.panel, route.params));
+const liveTopics = computed<PanelLiveTopics>(() => {
+  const binding = resolved.value;
+  const followsSamples = properties.panel.live?.topic === "metricSamples";
+  if (binding.kind === "metrics" && followsSamples && binding.range !== LiveRange)
+    return { topics: [] };
+  return resolveLiveTopics(properties.panel, route.params);
+});
 // The route's params object changes on every navigation; follow again only
 // when the topics do.
 const liveTopicsKey = computed(() => JSON.stringify(liveTopics.value));
@@ -294,6 +395,28 @@ const status = computed<PanelStatus>(() => {
   return query.isPending.value ? "loading" : "ready";
 });
 
+/** Whether the card is left out, as the declaration wants it without data in the range. */
+const isLeftOut = computed(() => {
+  if (properties.panel.omittedWithoutData !== true || status.value !== "ready") return false;
+  for (const { points } of query.data.value?.history?.series ?? [])
+    if (points.length > 0) return false;
+
+  return true;
+});
+
+watch(
+  isLeftOut,
+  (isOmitted) => {
+    emit("omit", isOmitted);
+  },
+  { immediate: true },
+);
+
+const areDetailsOpen = ref(false);
+watch(areDetailsOpen, (areOpen) => {
+  emit("toggleDetails", areOpen);
+});
+
 const errorReason = computed(() => {
   if (resolved.value.kind === "unresolved") return resolved.value.reason;
   if (renderError.value !== undefined) return "Something went wrong in this panel.";
@@ -319,6 +442,7 @@ const FramedTypes = new Set<PanelType>([
   "needsAttention",
   "hotSpots",
   "groupedTemperatures",
+  "diskUsage",
 ]);
 
 // A banner says what's wrong in its own words, and the host list is what its
@@ -359,16 +483,18 @@ function retry() {
     @retry="retry"
   />
   <PanelCard
-    v-else
+    v-else-if="!isLeftOut"
     :title="shownTitle"
     :status="status"
     :error-reason="errorReason"
-    :framed="FramedTypes.has(panel.type)"
+    :framed="FramedTypes.has(panel.type) && !isDetail"
+    :is-detail="isDetail"
     :quiet-while-loading="panel.type === 'banner'"
     :retry-disabled-reason="retryDisabledReason"
     :stale-reason="staleReason"
     :loaded-at="query.dataUpdatedAt.value"
     :data-panel="panel.id"
+    :aria-busy="query.isPlaceholderData.value ? 'true' : undefined"
     @retry="retry"
   >
     <SummaryStripPanel v-if="isPanelOf(panel, 'summaryStrip')" :panel="panel" :data="panelData" />
@@ -408,9 +534,23 @@ function retry() {
     <HotSpotsPanel v-else-if="isPanelOf(panel, 'hotSpots')" :panel="panel" :data="panelData" />
     <GroupedTemperaturesPanel
       v-else-if="isPanelOf(panel, 'groupedTemperatures')"
+      v-model:is-expanded="areDetailsOpen"
       :panel="panel"
       :history="query.data.value?.history"
       :fetched="query.data.value?.fetched"
+    />
+    <DiskUsagePanel
+      v-else-if="isPanelOf(panel, 'diskUsage')"
+      :panel="panel"
+      :history="query.data.value?.history"
+      :last-hour="query.data.value?.lastHour"
+    />
+    <PanelDetails
+      v-if="panel.details"
+      v-model:is-open="areDetailsOpen"
+      :screen-id="screenId"
+      :panel-title="panel.title ?? 'this chart'"
+      :details="panel.details"
     />
   </PanelCard>
 </template>

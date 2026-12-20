@@ -549,3 +549,10 @@ Review entries:
 - **Impact:** two fix rounds. Looking at the pictures found what no reviewer did: percentages that could seem to reach a mark, and an empty column.
 - **Triage:** no action
 - **Action:** none. For the spec review: pictures to the owner before the review ends.
+
+### 2026-12-20: m1/host-screens task e2 merged
+- **Spec:** m1/host-screens
+- **What happened:** The host page with its charts, grouped temperatures and disk rows. Full review: security 0; spec 3 blocking (two missing tests, one layout without a ruling) / 3 questions; quality 1 blocking (at 1 h the 5-minute refetch never came while samples arrived) / 4 warnings. Looking at the pictures added eight points. Verification 1, after the rebase on Hosts: 0 blocking / 3 warnings / 1 question; verification 2: 0.
+- **Impact:** three fix rounds, one of them the rebase.
+- **Triage:** no action
+- **Action:** none. The refetch fault needed live samples and five minutes together, which no test had combined.

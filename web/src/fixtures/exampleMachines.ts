@@ -4,7 +4,7 @@ import { fixtureEnd } from "./metricSeries";
 type Machine = components["schemas"]["Machine"];
 type Condition = components["schemas"]["MachineCondition"];
 
-const Gibibyte = 1024 ** 3;
+export const Gibibyte = 1024 ** 3;
 
 // The machines are from the moment at which every fixture series ends (fixtureEnd).
 

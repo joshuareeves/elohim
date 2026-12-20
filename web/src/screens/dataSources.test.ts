@@ -7,6 +7,7 @@ import {
   checkedMetricsSeries,
   createHubDataSources,
   failureReason,
+  MetricsTimeoutError,
   PanelLoadError,
   readOperationPath,
 } from "./dataSources";
@@ -217,6 +218,23 @@ describe("hub metrics history", () => {
     await expect(sources.fetchMetrics(query, signal)).rejects.toThrow(
       new PanelLoadError("The hub answered 404 Not Found: No machine has this ID."),
     );
+  });
+
+  // m1/host-screens, "A chart whose query timed out": only these aren't asked again.
+  it.each([
+    [503, true],
+    [500, false],
+    [429, false],
+  ])("tells a query that took too long from other failures: %d", async (status, isTimeout) => {
+    const sources = sourcesAnswering(() =>
+      json({ title: "Busy", status, detail: "The query took too long." }, status),
+    );
+    const failure: unknown = await sources
+      .fetchMetrics(query, signal)
+      .catch((reason: unknown) => reason);
+    expect(failure).toBeInstanceOf(PanelLoadError);
+    expect(failure instanceof MetricsTimeoutError).toBe(isTimeout);
+    expect(String(failure)).toContain(`The hub answered ${String(status)} Busy: The query took`);
   });
 
   it.each([

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -59,7 +60,11 @@ var internalPanelTypes = map[string]struct{}{
 	"needsAttention":      {},
 	"hotSpots":            {},
 	"groupedTemperatures": {},
+	"diskUsage":           {},
 }
+
+// detailPanelType is the panel type of every chart in a panel's details.
+const detailPanelType = "chart"
 
 // Module is what a module says about itself in Describe, which bounds what
 // its screens may bind to: its own capabilities, the metrics in its namespace
@@ -184,8 +189,9 @@ type screen struct {
 }
 
 type section struct {
-	ID     string  `json:"id"`
-	Panels []panel `json:"panels"`
+	ID             string  `json:"id"`
+	HasRangePicker bool    `json:"hasRangePicker"`
+	Panels         []panel `json:"panels"`
 }
 
 type panel struct {
@@ -194,6 +200,9 @@ type panel struct {
 	Options *panelOptions `json:"options"`
 	Binding *binding      `json:"binding"`
 	Live    *liveUpdates  `json:"live"`
+	// Details are more charts in the panel's card. The schema gives them no
+	// type, since each is a detailPanelType, and no details of their own.
+	Details []panel `json:"details"`
 }
 
 // panelOptions holds the options that name somewhere else, which are scoped
@@ -206,6 +215,11 @@ type panelOptions struct {
 	Action *linkAction `json:"action"`
 	// Link leads from each item of a list to its page.
 	Link *itemLink `json:"link"`
+	// ThresholdsOf is the meter whose thresholds a chart gets from the hub.
+	ThresholdsOf string `json:"thresholdsOf"`
+	// TotalSeries is the one of a chart's bound series that the others are
+	// shown as ratios of.
+	TotalSeries string `json:"totalSeries"`
 }
 
 type linkAction struct {
@@ -224,6 +238,7 @@ type binding struct {
 	Module     string         `json:"module"`
 	Capability string         `json:"capability"`
 	Series     []string       `json:"series"`
+	Range      string         `json:"range"`
 	Machine    *machineSource `json:"machine"`
 }
 
@@ -287,8 +302,8 @@ type bindingRules interface {
 	checkBinding(panelType string, panelBinding binding) error
 	// checkLive returns why the live topic isn't allowed, or nil.
 	checkLive(updates liveUpdates) error
-	// checkOptions returns why the options that name somewhere else (links)
-	// aren't allowed, or nil.
+	// checkOptions returns why the options that name somewhere else (links,
+	// the hub's thresholds) aren't allowed, or nil.
 	checkOptions(options panelOptions) error
 }
 
@@ -305,31 +320,59 @@ func checkPanels(parsed screen, rules bindingRules) error {
 		}
 		sectionIDs[screenSection.ID] = struct{}{}
 		for _, sectionPanel := range screenSection.Panels {
-			if _, duplicate := panelIDs[sectionPanel.ID]; duplicate {
-				problems = append(problems, fmt.Errorf("panel %q: another panel has the same ID", sectionPanel.ID))
-			}
-			panelIDs[sectionPanel.ID] = struct{}{}
-			if typeError := rules.checkPanelType(sectionPanel.Type); typeError != nil {
-				problems = append(problems, fmt.Errorf("panel %q: %w", sectionPanel.ID, typeError))
-			}
-			if sectionPanel.Binding != nil {
-				if bindingError := rules.checkBinding(sectionPanel.Type, *sectionPanel.Binding); bindingError != nil {
-					problems = append(problems, fmt.Errorf("panel %q: %w", sectionPanel.ID, bindingError))
-				}
-			}
-			if sectionPanel.Live != nil {
-				if liveError := rules.checkLive(*sectionPanel.Live); liveError != nil {
-					problems = append(problems, fmt.Errorf("panel %q: %w", sectionPanel.ID, liveError))
-				}
-			}
-			if sectionPanel.Options != nil {
-				if optionsError := rules.checkOptions(*sectionPanel.Options); optionsError != nil {
-					problems = append(problems, fmt.Errorf("panel %q: %w", sectionPanel.ID, optionsError))
-				}
+			problems = append(problems, checkPanel(sectionPanel, screenSection.HasRangePicker, panelIDs, rules)...)
+			for _, detail := range sectionPanel.Details {
+				detail.Type = detailPanelType
+				problems = append(problems, checkPanel(detail, screenSection.HasRangePicker, panelIDs, rules)...)
 			}
 		}
 	}
 	return errors.Join(problems...)
+}
+
+// checkPanel returns every problem of one panel, but not those of its
+// details. It adds the panel's ID to panelIDs, which holds those of the
+// screen's panels so far.
+func checkPanel(checked panel, hasRangePicker bool, panelIDs map[string]struct{}, rules bindingRules) []error {
+	var problems []error
+	report := func(problem error) {
+		if problem != nil {
+			problems = append(problems, fmt.Errorf("panel %q: %w", checked.ID, problem))
+		}
+	}
+	if _, duplicate := panelIDs[checked.ID]; duplicate {
+		report(errors.New("another panel has the same ID"))
+	}
+	panelIDs[checked.ID] = struct{}{}
+	report(rules.checkPanelType(checked.Type))
+	if checked.Binding != nil {
+		report(rules.checkBinding(checked.Type, *checked.Binding))
+		if hasRangePicker && checked.Binding.Range != "" {
+			report(errors.New("has a range of its own, in a section whose range picker decides it"))
+		}
+	}
+	if checked.Live != nil {
+		report(rules.checkLive(*checked.Live))
+	}
+	if checked.Options != nil {
+		report(rules.checkOptions(*checked.Options))
+		report(checkTotal(checked.Options.TotalSeries, checked.Binding))
+	}
+	return problems
+}
+
+// checkTotal returns why a chart can't show its series as ratios of
+// totalSeries, or nil: the total has to be bound, beside something that it's
+// the total of.
+func checkTotal(totalSeries string, chartBinding *binding) error {
+	if totalSeries == "" {
+		return nil
+	}
+	// The schema allows no series twice.
+	if chartBinding == nil || len(chartBinding.Series) < 2 || !slices.Contains(chartBinding.Series, totalSeries) {
+		return fmt.Errorf("shows its series as ratios of %q, so it has to bind to that and at least one other", totalSeries)
+	}
+	return nil
 }
 
 // coreRules allow every panel type, any API operation and fixed machines,
@@ -360,8 +403,8 @@ func (coreRules) checkLive(updates liveUpdates) error {
 	return errors.Join(checkCoreSeries("follows", updates.Series)...)
 }
 
-// checkOptions allows the core's links: the schema keeps them to paths in
-// the UI, never another site.
+// checkOptions allows the core's links and the hub's thresholds: the schema
+// keeps the links to paths in the UI, never another site.
 func (coreRules) checkOptions(panelOptions) error {
 	return nil
 }
@@ -443,10 +486,10 @@ func (rules moduleRules) checkCapability(panelType string, panelBinding binding)
 	return nil
 }
 
-// checkOptions rejects links: a module's panels reach only its own
-// capabilities, metrics and events, and a link to another page of the UI is
-// none of those. Allowing them later is backward compatible; taking them
-// away from the module contract wouldn't be.
+// checkOptions rejects links and the hub's thresholds: a module's panels reach
+// only its own capabilities, metrics and events, and neither a link to another
+// page of the UI nor the core's meters is one of those. Allowing them later is
+// backward compatible; taking them away from the module contract wouldn't be.
 func (moduleRules) checkOptions(options panelOptions) error {
 	var problems []error
 	if options.Action != nil {
@@ -454,6 +497,9 @@ func (moduleRules) checkOptions(options panelOptions) error {
 	}
 	if options.Link != nil {
 		problems = append(problems, fmt.Errorf("links its items to %q: only core screens link to other pages", options.Link.Path))
+	}
+	if options.ThresholdsOf != "" {
+		problems = append(problems, fmt.Errorf("draws the hub's thresholds of %q: a module's chart declares its own", options.ThresholdsOf))
 	}
 	return errors.Join(problems...)
 }

@@ -2,6 +2,7 @@ import type {
   BannerOptions,
   ChartOptions,
   CodeOptions,
+  DiskUsageOptions,
   FormOptions,
   GroupedTemperaturesOptions,
   HeaderActionOptions,
@@ -29,6 +30,7 @@ export interface PanelOptionsByType {
   needsAttention: NeedsAttentionOptions;
   hotSpots: HotSpotsOptions;
   groupedTemperatures: GroupedTemperaturesOptions;
+  diskUsage: DiskUsageOptions;
 }
 
 /**

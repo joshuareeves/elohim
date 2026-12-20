@@ -26,14 +26,25 @@ export interface Crosshair {
   chartId: string;
 }
 
+/** The room that a chart needs beside its plot, and how wide it is with it, in pixels. */
+export interface ChartMargins {
+  width: number;
+  left: number;
+  right: number;
+}
+
 /** What the charts of a section share. */
 export interface ChartSection {
+  /** The range picked for the section. A chart can still show the last one (`provideShownRange`). */
+  range: Readonly<Ref<MetricsRange>>;
   /** The time axis of every chart: the picked range up to now, whatever data each has. */
   timeSpan: ComputedRef<TimeSpan>;
   /** What each chart panel shows (`useChartTimeSpan`): the axis reaches every chart's newest point. */
   histories: Set<() => MetricsHistory | undefined>;
   /** Undefined while no chart is being read. */
   crosshair: Ref<Crosshair | undefined>;
+  /** The margins each chart needs, by its ID: those of the same width take the widest, so that their time axes line up below each other. */
+  margins: Map<string, ChartMargins>;
 }
 
 const chartSectionKey: InjectionKey<ChartSection> = Symbol("chartSection");
@@ -83,10 +94,30 @@ export function provideChartSection(range: Ref<MetricsRange>): void {
     return { from: to - RangeMilliseconds[range.value], to };
   });
   provide(chartSectionKey, {
+    range,
     timeSpan,
     histories,
     crosshair: shallowRef(),
+    margins: shallowReactive(new Map<string, ChartMargins>()),
   });
+}
+
+/**
+ * Gives the charts below the calling component the time axis of the range that
+ * their data is of, for while the section's range has changed and theirs isn't
+ * there yet: a chart then stays as it was until it is. `shownRange` gives
+ * undefined for as long as there's no data. The end of the axis and the
+ * crosshair stay the section's. Outside a section it does nothing. Call it in
+ * setup.
+ */
+export function provideShownRange(shownRange: () => MetricsRange | undefined): void {
+  const section = useChartSection();
+  if (section === undefined) return;
+  const timeSpan = computed(() => {
+    const { to } = section.timeSpan.value;
+    return { from: to - RangeMilliseconds[shownRange() ?? section.range.value], to };
+  });
+  provide(chartSectionKey, { ...section, timeSpan });
 }
 
 /**

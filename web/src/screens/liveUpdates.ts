@@ -50,9 +50,8 @@ export function resolveLiveTopics(panel: Panel, route: RouteParameters): PanelLi
     : { topics };
 }
 
-// A key for a label set that two different sets can't share, whatever
-// their values hold.
-function labelsKey(labels: Record<string, string>): string {
+/** A key for a label set that two different sets can't share, whatever their values hold. */
+export function labelsKey(labels: Record<string, string>): string {
   const entries = Object.entries(labels);
   // An object's names are unique, so no two entries compare equal.
   entries.sort(([first], [second]) => (first < second ? -1 : 1));

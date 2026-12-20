@@ -67,9 +67,14 @@ function unresolvedFor(name: string): ResolvedBinding {
  * machines named by route parameter take the route's value. A panel with no
  * binding resolves to none; one needing a route parameter the page lacks
  * (or whose value is "." or "..") resolves to the reason, which the panel
- * shows as its error.
+ * shows as its error. `pickedRange` is the one of the section's range picker,
+ * if it has one, which decides the range of every metrics binding.
  */
-export function resolveBinding(panel: Panel, route: RouteParameters): ResolvedBinding {
+export function resolveBinding(
+  panel: Panel,
+  route: RouteParameters,
+  pickedRange?: MetricsRange,
+): ResolvedBinding {
   const binding = panel.binding;
   if (binding === undefined) return { kind: "none" };
   switch (binding.kind) {
@@ -98,7 +103,7 @@ export function resolveBinding(panel: Panel, route: RouteParameters): ResolvedBi
         machineId: machine.value,
         series: [...binding.series],
         labels: { ...binding.labels },
-        range: binding.range ?? DefaultRange,
+        range: pickedRange ?? binding.range ?? DefaultRange,
       };
     }
     case "capability": {

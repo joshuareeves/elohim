@@ -52,6 +52,7 @@ test("a click anywhere on a tile opens its host, and Back returns to the filtere
   // The corner farthest from the name.
   await tile.click({ position: { x: (box?.width ?? 0) - 5, y: (box?.height ?? 0) - 5 } });
   await expect(page).toHaveURL("/hosts/example-01");
+  await expect(page.getByRole("heading", { level: 1, name: "Host", exact: true })).toBeVisible();
 
   await page.goBack();
   await expect(page).toHaveURL("/hosts?status=healthy");
@@ -200,6 +201,8 @@ test.describe("a table row with a reason", () => {
     await openTable(page);
     await page.getByRole("button", { name: "View" }).click();
     const menu = page.getByRole("dialog", { name: "View" });
+    // all() doesn't wait for the menu.
+    await expect(menu).toBeVisible();
     for (const checkbox of await menu.getByRole("checkbox").all())
       if (await checkbox.isChecked()) await checkbox.uncheck();
 

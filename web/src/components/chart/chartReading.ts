@@ -10,15 +10,17 @@ export function axisValue(chartLine: ChartLine, point: ChartPoint): number {
 }
 
 /**
- * The stretch of the value axis that shows every line with its band, and the
- * thresholds. Zero is always on it, so a quiet series doesn't look busy.
+ * The stretch of the value axis that shows every line with its band, the
+ * thresholds, and `reached` if it's given. Zero is always on it, so a quiet
+ * series doesn't look busy.
  */
 export function valueExtent(
   lines: ChartLine[],
   thresholds: Pick<Threshold, "value">[],
+  reached = 0,
 ): [lowest: number, highest: number] {
   let lowest = 0;
-  let highest = 0;
+  let highest = Math.max(0, reached);
   for (const chartLine of lines) {
     const sign = chartLine.mirrored ? -1 : 1;
     for (const { base = 0, minimum, maximum } of chartLine.points) {
@@ -44,6 +46,22 @@ export function timeSpanOf(lines: ChartLine[]): TimeSpan {
   }
   return from <= to ? { from, to } : { from: 0, to: 1 };
 }
+
+/** 24-hour time, with the day or without. */
+export function timeFormatOf(hasDay: boolean): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat("en-GB", {
+    ...(hasDay ? { weekday: "short", day: "numeric", month: "short" } : {}),
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+/** The day alone, for an axis with a step at each midnight. */
+export const dayFormat = new Intl.DateTimeFormat("en-GB", {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+});
 
 /** Points further apart than this many intervals have missing data between them (docs/specs/m1/host-screens.md). */
 const MaximumIntervalsApart = 2.5;

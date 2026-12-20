@@ -35,13 +35,18 @@ function byteAxis(lowest: number, highest: number): ValueAxis | undefined {
   return undefined;
 }
 
+/** Digits of an extent that count. What parts add up to can be off in the last ones, and 100.00000000000001% would need a step past 100%. */
+const ExtentPrecision = 12;
+
 /**
  * The value axis that holds an extent (`valueExtent`), ending on a step at
  * both ends, with about four steps. They're round in the unit shown: for
  * bytes in binary units (5, 10, 15 GiB), where decimal steps would read
  * 4.7, 9.3, 14 GiB.
  */
-export function valueAxis([lowest, highest]: [number, number], unit: Unit): ValueAxis {
+export function valueAxis(extent: [lowest: number, highest: number], unit: Unit): ValueAxis {
+  const lowest = Number(extent[0].toPrecision(ExtentPrecision));
+  const highest = Number(extent[1].toPrecision(ExtentPrecision));
   const isInBytes = unit === "bytes" || unit === "bytesPerSecond";
   // No byte axis fits what's beyond any real amount (agents send the values).
   const binaryAxis = isInBytes ? byteAxis(lowest, highest) : undefined;

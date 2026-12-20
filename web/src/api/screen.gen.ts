@@ -31,6 +31,21 @@ export type Panel = PanelTypeRules & {
   binding?: Binding;
   live?: LiveUpdates;
   layout: Layout;
+  /**
+   * More charts about the same thing, which open below a chart in the same card when the user asks for them. They fetch, and follow their topics, only while they're open.
+   *
+   * @minItems 1
+   * @maxItems 4
+   */
+  details?:
+    | [DetailChart]
+    | [DetailChart, DetailChart]
+    | [DetailChart, DetailChart, DetailChart]
+    | [DetailChart, DetailChart, DetailChart, DetailChart];
+  /**
+   * Whether the panel's card is left out while its series have no data in the range, for what a whole kind of machine doesn't have. Without it the card says that there's no data.
+   */
+  omittedWithoutData?: boolean;
 };
 /**
  * What each panel type requires: its options schema, and for some a binding kind or a title. The UI reads options through types generated from the *Options definitions (web/src/screens/panelOptions.ts), so the generated Panel type doesn't carry these rules (tsType, a json-schema-to-typescript hint the validators ignore).
@@ -40,7 +55,7 @@ export type Panel = PanelTypeRules & {
  */
 export type PanelTypeRules = unknown;
 /**
- * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, needsAttention, hotSpots and groupedTemperatures are internal, for core screens only.
+ * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, needsAttention, hotSpots, groupedTemperatures and diskUsage are internal, for core screens only.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "PanelType".
@@ -57,7 +72,8 @@ export type PanelType =
   | "hostList"
   | "needsAttention"
   | "hotSpots"
-  | "groupedTemperatures";
+  | "groupedTemperatures"
+  | "diskUsage";
 /**
  * Where the panel's data comes from, not how to fetch it: the panel's first value, and what's refetched after the live channel reconnects.
  *
@@ -237,12 +253,32 @@ export type SeriesName = string;
  */
 export type LiveUpdates = FleetUpdates | MachineStateUpdates | MetricSamplesUpdates | ModuleEventsUpdates;
 /**
- * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+ * A chart of a panel's details: a chart panel that has no place in the grid.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
- * via the `definition` "Pointer".
+ * via the `definition` "DetailChart".
  */
-export type Pointer = string;
+export type DetailChart = PartsOfWholeRules & {
+  id: Identifier;
+  title: Label;
+  options?: ChartOptions;
+  binding: MetricsBinding;
+  live?: LiveUpdates;
+};
+/**
+ * Parts of a whole take at most three parts, the style guide's grey shades. The whole they're shown as ratios of isn't one of them.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "PartsOfWholeRules".
+ */
+export type PartsOfWholeRules = unknown;
+/**
+ * A value of a metric's label, exactly.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "LabelValue".
+ */
+export type LabelValue = string;
 /**
  * How a number is shown: ratio as a percentage, bytes and bytesPerSecond in binary multiples, celsius in degrees, seconds as a duration. Charts of a metric take the unit from the series name's suffix (_ratio, _bytes, _bytes_per_second, _celsius, _seconds) unless the panel names one.
  *
@@ -258,19 +294,19 @@ export type Unit = "number" | "ratio" | "bytes" | "bytesPerSecond" | "celsius" |
  */
 export type ProblemSeverity = "down" | "critical" | "warning";
 /**
+ * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "Pointer".
+ */
+export type Pointer = string;
+/**
  * A path in the UI, with an optional query: never another site or scheme.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "InternalPath".
  */
 export type InternalPath = string;
-/**
- * A value of a metric's label, exactly.
- *
- * This interface was referenced by `Screen`'s JSON-Schema
- * via the `definition` "LabelValue".
- */
-export type LabelValue = string;
 
 /**
  * A screen declared from the panel catalog (docs/specs/m1/ui-shell.md): sections, and in each a list of panels with their catalog type, options, data binding, live topic and layout. Core screens and module screens use this one format. The hub checks every declaration against this schema and its bindings (internal/hub/screens); the UI's types are generated from it (task generate).
@@ -293,6 +329,10 @@ export interface Screen {
 export interface Section {
   id: Identifier;
   title: Label;
+  /**
+   * Whether the section has a range picker above its panels: 1 h, 6 h, 24 h, 7 d or 30 d, 1 h until the user picks another, remembered for the screen. It counts for every metrics binding in the section, so none of them may have a range of its own.
+   */
+  hasRangePicker?: boolean;
   /**
    * In display order, laid out on a 12-column grid.
    *
@@ -370,7 +410,7 @@ export interface MetricsBinding {
     [k: string]: string;
   };
   /**
-   * The default time range, before the user picks another.
+   * The time range, 1h by default. In a section with a range picker it's the one picked there instead.
    */
   range?: "1h" | "6h" | "24h" | "7d" | "30d";
 }
@@ -427,6 +467,79 @@ export interface Layout {
   span: number;
 }
 /**
+ * A chart of the bound metrics (docs/design/ui-style-guide.md, Meters and charts): each series' average as a line, with its min/max band behind it.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "ChartOptions".
+ */
+export interface ChartOptions {
+  /**
+   * What the series are, which decides their colors: single (light grey), pair (one grey, mirrored around the axis: the first metric above, the second below; with a labelKey, one color for each of its values instead, such as each interface, at most 5 and the rest as Other), partsOfWhole (areas stacked in grey shades, in order; at most three series), categories (the dusty palette, at most 5, the rest as Other). The default is single for one series and categories otherwise. Hosts in their identity colors aren't declarable until a binding yields one series per host (docs/specs/m1/ui-shell.md, Decisions).
+   */
+  seriesKind?: "single" | "pair" | "partsOfWhole" | "categories";
+  /**
+   * Display names by series (namespace.name).
+   */
+  names?: {
+    [k: string]: Label;
+  };
+  /**
+   * The label whose value names each series, such as interface; takes precedence over names.
+   */
+  labelKey?: string;
+  /**
+   * The labelKey's values in the order to show them, each with its display name if it isn't the value itself (1m as 1 min). Values that aren't listed follow.
+   *
+   * @minItems 0
+   * @maxItems 64
+   */
+  labelValues?: {
+    value: LabelValue;
+    name?: Label;
+  }[];
+  /**
+   * Values of the labelKey whose series the chart leaves out, such as idle among the CPU's states. They don't count in Other either.
+   *
+   * @minItems 0
+   * @maxItems 64
+   */
+  omittedLabelValues?: LabelValue[];
+  /**
+   * What Other is of the series past the five largest: their sum, their average or the highest of them. The default is sum; summing temperatures, for one, would mean nothing.
+   */
+  other?: "sum" | "average" | "highest";
+  unit?: Unit;
+  /**
+   * A metric series as namespace.name, such as core.cpu_usage_ratio (docs/specs/m1/metrics-collection.md).
+   */
+  totalSeries?: string;
+  /**
+   * The meter whose thresholds the chart draws, as the hub has them (GET /api/v1/metrics/thresholds). In a chart of parts of a whole they are for the first part. Core screens only.
+   */
+  thresholdsOf?: "memory" | "disk";
+  /**
+   * @minItems 0
+   * @maxItems 4
+   */
+  thresholds?:
+    | []
+    | [Threshold]
+    | [Threshold, Threshold]
+    | [Threshold, Threshold, Threshold]
+    | [Threshold, Threshold, Threshold, Threshold];
+}
+/**
+ * A threshold line, dashed in its status's color.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "Threshold".
+ */
+export interface Threshold {
+  value: number;
+  severity: ProblemSeverity;
+  label?: Label;
+}
+/**
  * A link to another page of the UI, as an action's button. Core screens only.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
@@ -460,12 +573,19 @@ export interface Field {
   unit?: Unit;
 }
 /**
- * A row of key figures, such as counts by state.
+ * A row of key figures, such as counts by state or a machine's current values. One that the data doesn't have is shown as —.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "SummaryStripOptions".
  */
 export interface SummaryStripOptions {
+  /**
+   * A warning above the figures, shown while the data has true at the pointer: that they couldn't be read, for one, which says nothing about what they measure.
+   */
+  warning?: {
+    pointer: Pointer;
+    message: Label;
+  };
   /**
    * @minItems 1
    * @maxItems 8
@@ -477,9 +597,17 @@ export interface SummaryStripOptions {
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         }
       ]
     | [
@@ -488,18 +616,34 @@ export interface SummaryStripOptions {
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         }
       ]
     | [
@@ -508,27 +652,51 @@ export interface SummaryStripOptions {
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         }
       ]
     | [
@@ -537,36 +705,68 @@ export interface SummaryStripOptions {
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         }
       ]
     | [
@@ -575,45 +775,85 @@ export interface SummaryStripOptions {
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         }
       ]
     | [
@@ -622,54 +862,102 @@ export interface SummaryStripOptions {
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         }
       ]
     | [
@@ -678,63 +966,119 @@ export interface SummaryStripOptions {
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         }
       ]
     | [
@@ -743,72 +1087,136 @@ export interface SummaryStripOptions {
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         },
         {
           label: Label;
           pointer: Pointer;
           unit?: Unit;
           /**
-           * The status the figure counts: it takes that status's color while it's above zero.
+           * A problem's status: down, critical or warning (docs/design/ui-style-guide.md §2).
            */
           state?: "down" | "critical" | "warning";
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          statePointer?: string;
+          /**
+           * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+           */
+          namePointer?: string;
         }
       ];
   minItems?: 0;
@@ -873,71 +1281,6 @@ export interface StatOptions {
    */
   statePointer?: string;
   reasonPointer?: Pointer;
-}
-/**
- * A threshold line, dashed in its status's color.
- *
- * This interface was referenced by `Screen`'s JSON-Schema
- * via the `definition` "Threshold".
- */
-export interface Threshold {
-  value: number;
-  severity: ProblemSeverity;
-  label?: Label;
-}
-/**
- * A chart of the bound metrics (docs/design/ui-style-guide.md, Meters and charts): each series' average as a line, with its min/max band behind it.
- *
- * This interface was referenced by `Screen`'s JSON-Schema
- * via the `definition` "ChartOptions".
- */
-export interface ChartOptions {
-  /**
-   * What the series are, which decides their colors: single (light grey), pair (one grey, mirrored around the axis: the first metric above, the second below; with a labelKey, one color for each of its values instead, such as each interface, at most 5 and the rest as Other), partsOfWhole (areas stacked in grey shades, in order; at most three series), categories (the dusty palette, at most 5, the rest as Other). The default is single for one series and categories otherwise. Hosts in their identity colors aren't declarable until a binding yields one series per host (docs/specs/m1/ui-shell.md, Decisions).
-   */
-  seriesKind?: "single" | "pair" | "partsOfWhole" | "categories";
-  /**
-   * Display names by series (namespace.name).
-   */
-  names?: {
-    [k: string]: Label;
-  };
-  /**
-   * The label whose value names each series, such as interface; takes precedence over names.
-   */
-  labelKey?: string;
-  /**
-   * The labelKey's values in the order to show them, each with its display name if it isn't the value itself (1m as 1 min). Values that aren't listed follow.
-   *
-   * @minItems 0
-   * @maxItems 64
-   */
-  labelValues?: {
-    value: LabelValue;
-    name?: Label;
-  }[];
-  /**
-   * Values of the labelKey whose series the chart leaves out, such as idle among the CPU's states. They don't count in Other either.
-   *
-   * @minItems 0
-   * @maxItems 64
-   */
-  omittedLabelValues?: LabelValue[];
-  /**
-   * What Other is of the series past the five largest: their sum, their average or the highest of them. The default is sum; summing temperatures, for one, would mean nothing.
-   */
-  other?: "sum" | "average" | "highest";
-  unit?: Unit;
-  /**
-   * @minItems 0
-   * @maxItems 4
-   */
-  thresholds?:
-    | []
-    | [Threshold]
-    | [Threshold, Threshold]
-    | [Threshold, Threshold, Threshold]
-    | [Threshold, Threshold, Threshold, Threshold];
 }
 /**
  * One field of a form: a JSON Schema for a string, number, integer or boolean, in the subset the form renders. pattern is checked by the hub, not in the browser.
@@ -1200,7 +1543,7 @@ export interface HotSpotsOptions {
   host: HostReference;
 }
 /**
- * Internal. Temperature sensors grouped (CPU, storage, network, board), each group's hottest as a line; expanding shows each sensor with its high and critical lines. Bound to core.temperature_celsius, and optionally core.temperature_high_celsius and core.temperature_critical_celsius.
+ * Internal. Temperature sensors grouped by their names (CPU, storage, network, board), each group's hottest as a line; expanding shows each sensor with its high and critical lines. Bound to core.temperature_celsius, and optionally core.temperature_high_celsius and core.temperature_critical_celsius.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "GroupedTemperaturesOptions".
@@ -1210,8 +1553,11 @@ export interface GroupedTemperaturesOptions {
    * The label naming each sensor (default sensor).
    */
   sensorLabel?: string;
-  /**
-   * The label naming each sensor's group (default group); sensors without one are in Board.
-   */
-  groupLabel?: string;
 }
+/**
+ * Internal. A row for each mount, in the order of their paths: a meter with its state, the space used of the total, and a small line of its history. Bound to core.disk_used_bytes and core.disk_total_bytes. It takes no options.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "DiskUsageOptions".
+ */
+export interface DiskUsageOptions {}

@@ -1,5 +1,7 @@
 import { hashKey, type QueryClient, type QueryKey } from "@tanstack/vue-query";
 
+import { hasGivenUp } from "./queryClient";
+
 /**
  * How long a refetch waits for more of what asks for it. What happens in one
  * moment (several machines' events, the acknowledgments of a page's topics, a
@@ -32,8 +34,9 @@ function pendingRefetchesOf(queryClient: QueryClient): Map<string, PendingRefetc
  * data may have changed, as often as that happens: what asks within
  * `GatheringMilliseconds` gets one refetch between them. A fetch that is
  * running is never aborted, and at most one more follows it, started once it's
- * done, so it has every change asked about. A disabled query, and one that
- * nothing shows any more, isn't fetched.
+ * done, so it has every change asked about; none does if the hub gave that
+ * fetch up (`hasGivenUp`). A disabled query, and one that nothing shows any
+ * more, isn't fetched.
  */
 export function refetchSoon(queryClient: QueryClient, queryKey: QueryKey): void {
   const pending = pendingRefetchesOf(queryClient);
@@ -54,7 +57,8 @@ export function refetchSoon(queryClient: QueryClient, queryKey: QueryKey): void 
     refetch.isAskedForAgain = queryClient.isFetching(filters) > 0;
     void queryClient.invalidateQueries(filters, { cancelRefetch: false }).finally(() => {
       pending.delete(hash);
-      if (refetch.isAskedForAgain) refetchSoon(queryClient, queryKey);
+      if (refetch.isAskedForAgain && !hasGivenUp(queryClient.getQueryState(queryKey)))
+        refetchSoon(queryClient, queryKey);
     });
   }, GatheringMilliseconds);
 }

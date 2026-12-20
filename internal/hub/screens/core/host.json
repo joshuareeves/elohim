@@ -1,0 +1,446 @@
+{
+  "id": "host",
+  "title": "Host",
+  "sections": [
+    {
+      "id": "overview",
+      "title": "Overview",
+      "hasRangePicker": true,
+      "panels": [
+        {
+          "id": "current-values",
+          "type": "summaryStrip",
+          "options": {
+            "warning": {
+              "pointer": "/metricsUnavailable",
+              "message": "The hub couldn't read this host's metrics in time, so its current values are missing. That says nothing about the host."
+            },
+            "items": [
+              {
+                "label": "Uptime",
+                "pointer": "/uptimeSeconds",
+                "unit": "seconds"
+              },
+              {
+                "label": "CPU",
+                "pointer": "/meters/cpu/value",
+                "unit": "ratio",
+                "statePointer": "/meters/cpu/state"
+              },
+              {
+                "label": "Memory",
+                "pointer": "/meters/memory/value",
+                "unit": "ratio",
+                "statePointer": "/meters/memory/state"
+              },
+              {
+                "label": "Fullest disk",
+                "pointer": "/meters/disk/value",
+                "unit": "ratio",
+                "statePointer": "/meters/disk/state",
+                "namePointer": "/meters/disk/name"
+              },
+              {
+                "label": "Temperature",
+                "pointer": "/meters/temperature/value",
+                "unit": "celsius",
+                "statePointer": "/meters/temperature/state",
+                "namePointer": "/meters/temperature/name"
+              }
+            ]
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getMachine",
+            "parameters": {
+              "id": {
+                "route": "machineId"
+              }
+            },
+            "refetchIntervalSeconds": 15
+          },
+          "live": {
+            "topic": "machineState",
+            "machine": {
+              "route": "machineId"
+            }
+          },
+          "layout": {
+            "span": 12
+          }
+        },
+        {
+          "id": "cpu",
+          "type": "chart",
+          "title": "CPU usage",
+          "options": {
+            "names": {
+              "core.cpu_usage_ratio": "CPU"
+            }
+          },
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "route": "machineId"
+            },
+            "series": ["core.cpu_usage_ratio"]
+          },
+          "live": {
+            "topic": "metricSamples",
+            "machine": {
+              "route": "machineId"
+            },
+            "series": ["core.cpu_usage_ratio"]
+          },
+          "details": [
+            {
+              "id": "cpu-states",
+              "title": "CPU time by state",
+              "options": {
+                "seriesKind": "categories",
+                "labelKey": "state",
+                "omittedLabelValues": ["idle"]
+              },
+              "binding": {
+                "kind": "metrics",
+                "machine": {
+                  "route": "machineId"
+                },
+                "series": ["core.cpu_time_ratio"]
+              },
+              "live": {
+                "topic": "metricSamples",
+                "machine": {
+                  "route": "machineId"
+                },
+                "series": ["core.cpu_time_ratio"]
+              }
+            },
+            {
+              "id": "cpu-cores",
+              "title": "CPU usage by core",
+              "options": {
+                "seriesKind": "categories",
+                "labelKey": "core",
+                "other": "average"
+              },
+              "binding": {
+                "kind": "metrics",
+                "machine": {
+                  "route": "machineId"
+                },
+                "series": ["core.cpu_core_usage_ratio"]
+              },
+              "live": {
+                "topic": "metricSamples",
+                "machine": {
+                  "route": "machineId"
+                },
+                "series": ["core.cpu_core_usage_ratio"]
+              }
+            }
+          ],
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "load",
+          "type": "chart",
+          "title": "Load average",
+          "options": {
+            "seriesKind": "categories",
+            "labelKey": "window",
+            "labelValues": [
+              {
+                "value": "1m",
+                "name": "1 min"
+              },
+              {
+                "value": "5m",
+                "name": "5 min"
+              },
+              {
+                "value": "15m",
+                "name": "15 min"
+              }
+            ]
+          },
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "route": "machineId"
+            },
+            "series": ["core.load_average"]
+          },
+          "live": {
+            "topic": "metricSamples",
+            "machine": {
+              "route": "machineId"
+            },
+            "series": ["core.load_average"]
+          },
+          "omittedWithoutData": true,
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "memory",
+          "type": "chart",
+          "title": "Memory",
+          "options": {
+            "seriesKind": "partsOfWhole",
+            "names": {
+              "core.memory_used_bytes": "Used",
+              "core.memory_cached_bytes": "Cached",
+              "core.memory_free_bytes": "Free"
+            },
+            "totalSeries": "core.memory_total_bytes",
+            "thresholdsOf": "memory"
+          },
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "route": "machineId"
+            },
+            "series": [
+              "core.memory_used_bytes",
+              "core.memory_cached_bytes",
+              "core.memory_free_bytes",
+              "core.memory_total_bytes"
+            ]
+          },
+          "live": {
+            "topic": "metricSamples",
+            "machine": {
+              "route": "machineId"
+            },
+            "series": [
+              "core.memory_used_bytes",
+              "core.memory_cached_bytes",
+              "core.memory_free_bytes",
+              "core.memory_total_bytes"
+            ]
+          },
+          "details": [
+            {
+              "id": "swap",
+              "title": "Swap",
+              "options": {
+                "names": {
+                  "core.swap_used_bytes": "Swap"
+                },
+                "totalSeries": "core.swap_total_bytes"
+              },
+              "binding": {
+                "kind": "metrics",
+                "machine": {
+                  "route": "machineId"
+                },
+                "series": ["core.swap_used_bytes", "core.swap_total_bytes"]
+              },
+              "live": {
+                "topic": "metricSamples",
+                "machine": {
+                  "route": "machineId"
+                },
+                "series": ["core.swap_used_bytes", "core.swap_total_bytes"]
+              }
+            }
+          ],
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "disk-usage",
+          "type": "diskUsage",
+          "title": "Disk usage",
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "route": "machineId"
+            },
+            "series": ["core.disk_used_bytes", "core.disk_total_bytes"]
+          },
+          "live": {
+            "topic": "metricSamples",
+            "machine": {
+              "route": "machineId"
+            },
+            "series": ["core.disk_used_bytes", "core.disk_total_bytes"]
+          },
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "disk-transfer",
+          "type": "chart",
+          "title": "Disk I/O",
+          "options": {
+            "seriesKind": "pair",
+            "names": {
+              "core.disk_read_total_bytes_per_second": "Read",
+              "core.disk_write_total_bytes_per_second": "Write"
+            }
+          },
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "route": "machineId"
+            },
+            "series": [
+              "core.disk_read_total_bytes_per_second",
+              "core.disk_write_total_bytes_per_second"
+            ]
+          },
+          "live": {
+            "topic": "metricSamples",
+            "machine": {
+              "route": "machineId"
+            },
+            "series": [
+              "core.disk_read_total_bytes_per_second",
+              "core.disk_write_total_bytes_per_second"
+            ]
+          },
+          "details": [
+            {
+              "id": "disk-transfer-devices",
+              "title": "Disk I/O by device",
+              "options": {
+                "seriesKind": "pair",
+                "names": {
+                  "core.disk_read_bytes_per_second": "Read",
+                  "core.disk_write_bytes_per_second": "Write"
+                },
+                "labelKey": "device"
+              },
+              "binding": {
+                "kind": "metrics",
+                "machine": {
+                  "route": "machineId"
+                },
+                "series": [
+                  "core.disk_read_bytes_per_second",
+                  "core.disk_write_bytes_per_second"
+                ]
+              },
+              "live": {
+                "topic": "metricSamples",
+                "machine": {
+                  "route": "machineId"
+                },
+                "series": [
+                  "core.disk_read_bytes_per_second",
+                  "core.disk_write_bytes_per_second"
+                ]
+              }
+            }
+          ],
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "network",
+          "type": "chart",
+          "title": "Network",
+          "options": {
+            "seriesKind": "pair",
+            "names": {
+              "core.network_receive_total_bytes_per_second": "Receive",
+              "core.network_transmit_total_bytes_per_second": "Transmit"
+            }
+          },
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "route": "machineId"
+            },
+            "series": [
+              "core.network_receive_total_bytes_per_second",
+              "core.network_transmit_total_bytes_per_second"
+            ]
+          },
+          "live": {
+            "topic": "metricSamples",
+            "machine": {
+              "route": "machineId"
+            },
+            "series": [
+              "core.network_receive_total_bytes_per_second",
+              "core.network_transmit_total_bytes_per_second"
+            ]
+          },
+          "details": [
+            {
+              "id": "network-interfaces",
+              "title": "Network by interface",
+              "options": {
+                "seriesKind": "pair",
+                "names": {
+                  "core.network_receive_bytes_per_second": "Receive",
+                  "core.network_transmit_bytes_per_second": "Transmit"
+                },
+                "labelKey": "interface"
+              },
+              "binding": {
+                "kind": "metrics",
+                "machine": {
+                  "route": "machineId"
+                },
+                "series": [
+                  "core.network_receive_bytes_per_second",
+                  "core.network_transmit_bytes_per_second"
+                ]
+              },
+              "live": {
+                "topic": "metricSamples",
+                "machine": {
+                  "route": "machineId"
+                },
+                "series": [
+                  "core.network_receive_bytes_per_second",
+                  "core.network_transmit_bytes_per_second"
+                ]
+              }
+            }
+          ],
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "temperatures",
+          "type": "groupedTemperatures",
+          "title": "Temperatures",
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "route": "machineId"
+            },
+            "series": [
+              "core.temperature_celsius",
+              "core.temperature_high_celsius",
+              "core.temperature_critical_celsius"
+            ]
+          },
+          "live": {
+            "topic": "metricSamples",
+            "machine": {
+              "route": "machineId"
+            },
+            "series": ["core.temperature_celsius"]
+          },
+          "omittedWithoutData": true,
+          "layout": {
+            "span": 12
+          }
+        }
+      ]
+    }
+  ]
+}

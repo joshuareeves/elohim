@@ -69,6 +69,16 @@ describe("App shell", () => {
     expect(wrapper.get("h1").text()).toBe("Add host");
   });
 
+  // m1/host-screens: no host has the ID "new", so the host's page leaves that address alone.
+  it("has the page of a host at every other address under Hosts", async () => {
+    const { wrapper, router } = await mountAt("/hosts/example-01");
+    expect(wrapper.get("h1").text()).toBe("Host");
+
+    await router.push("/hosts/new");
+    await flushPromises();
+    expect(wrapper.get("h1").text()).toBe("Add host");
+  });
+
   it("lets keyboard users skip the nav", async () => {
     const { wrapper } = await mountAt("/");
 

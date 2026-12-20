@@ -33,6 +33,7 @@ function lineOf(points: ChartPoint[], extra: Partial<ChartLine> = {}): ChartLine
     color: "text-2",
     mirrored: false,
     stacked: false,
+    hasThresholds: true,
     points,
     ...extra,
   };

@@ -36,7 +36,6 @@ const temperaturePanel = metricsPanel("temperatures", "groupedTemperatures", Tem
 describe("the metrics panels of a section", () => {
   const start = Date.UTC(2026, 11, 1, 11);
   const now = start + 3_600_000;
-  const PlotWidth = 456;
   let live: TestLiveChannel;
   let wrapper: VueWrapper | undefined;
 
@@ -88,6 +87,11 @@ describe("the metrics panels of a section", () => {
     return found;
   }
 
+  /** How wide a panel's first plot is, which its labels decide. */
+  function plotWidth(shown: VueWrapper, panelId: string): number {
+    return Number(shown.get(`[data-panel="${panelId}"] svg rect`).attributes("width"));
+  }
+
   it.each(["cpu", "temperatures"])(
     "leave out points older than the span: no line of %s starts left of the plot",
     async (panelId) => {
@@ -105,7 +109,7 @@ describe("the metrics panels of a section", () => {
     "show a live sample of %s at once, on one axis, before the section's clock ticks",
     async (series, panelId, otherId) => {
       const shown = await mountSection([now - 15_000, now]);
-      expect(positions(shown, panelId).at(-1)).toBe(PlotWidth);
+      expect(positions(shown, panelId).at(-1)).toBe(plotWidth(shown, panelId));
 
       // The host's clock is a little ahead of this browser's, too.
       const topic: Topic = { kind: "metricSamples", machineId: "nas", series };
@@ -113,15 +117,18 @@ describe("the metrics panels of a section", () => {
       await flushPromises();
       const drawn = positions(shown, panelId);
       expect(drawn).toHaveLength(3);
-      expect(drawn.at(-1)).toBe(PlotWidth);
+      expect(drawn.at(-1)).toBe(plotWidth(shown, panelId));
       // The other chart's axis moved along: its last point is 15 s from the end.
-      expect(positions(shown, otherId).at(-1)).toBeCloseTo(PlotWidth * (1 - 15 / 3600), 2);
+      expect(positions(shown, otherId).at(-1)).toBeCloseTo(
+        plotWidth(shown, otherId) * (1 - 15 / 3600),
+        2,
+      );
     },
   );
 
   it("don't reach for a point dated more than a minute ahead", async () => {
     const shown = await mountSection([now - 15_000, now, now + 60_001]);
     expect(positions(shown, "cpu")).toHaveLength(2);
-    expect(positions(shown, "cpu").at(-1)).toBe(PlotWidth);
+    expect(positions(shown, "cpu").at(-1)).toBe(plotWidth(shown, "cpu"));
   });
 });

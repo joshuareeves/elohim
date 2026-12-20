@@ -48,17 +48,30 @@ describe("summary strip", () => {
   it("colors a figure by its state only while it counts something", async () => {
     const strip = await show(
       galleryPanel("fleet-summary"),
-      answering({ total: 7, down: 1, critical: 0 }),
+      answering({ total: 7, down: 1, critical: 0, warning: 0, memory: 0.62 }),
     );
     const figures = strip.findAll("li");
-    expect(figures.map((figure) => figure.text())).toEqual(["7Hosts", "1Down", "0Critical"]);
+    expect(figures.map((figure) => figure.text())).toEqual([
+      "7Hosts",
+      "1Down",
+      "0Critical",
+      "0Warning",
+      "62%Memory in use",
+    ]);
     expect(figures[1]?.get("span").classes()).toContain("text-down");
     expect(figures[2]?.get("span").classes()).toContain("text-text");
   });
 
-  it("is empty when no figure has a value", async () => {
-    const strip = await show(galleryPanel("fleet-summary"), answering({}));
-    expect(strip.text()).toBe("FleetNothing to show yet.");
+  // m1/host-screens: what's missing never reads as zero, or as nothing to see.
+  it("shows a dash for a figure that the data doesn't have", async () => {
+    const strip = await show(galleryPanel("fleet-summary"), answering({ total: 7, down: null }));
+    expect(strip.findAll("li").map((figure) => figure.text())).toEqual([
+      "7Hosts",
+      "—No valueDown",
+      "—No valueCritical",
+      "—No valueWarning",
+      "—No valueMemory in use",
+    ]);
   });
 });
 
@@ -144,7 +157,7 @@ describe("chart", () => {
 
   it("is empty without points", async () => {
     const chart = await show(galleryPanel("cpu"), answeringSeries([]));
-    expect(chart.text()).toBe("CPUNo data in this range yet.");
+    expect(chart.text()).toBe("CPUNo data in this range.");
   });
 });
 
@@ -453,7 +466,7 @@ describe("grouped temperatures", () => {
     await toggle.trigger("click");
     expect(toggle.attributes("aria-expanded")).toBe("true");
     expect((sensors.element as HTMLElement).style.display).toBe("");
-    expect(sensors.text()).toContain("Core 1");
+    expect(sensors.text()).toContain("coretemp_core_1");
   });
 
   // m1/host-screens AC-9: summing temperatures means nothing.
@@ -463,7 +476,7 @@ describe("grouped temperatures", () => {
       const temperature = 70 - core * 5;
       sensors.push({
         name: "core.temperature_celsius",
-        labels: { sensor: `Core ${String(core)}`, group: "cpu" },
+        labels: { sensor: `coretemp_core_${String(core)}` },
         points: [[firstPointTime, temperature, temperature, temperature]],
       });
     }
@@ -473,7 +486,7 @@ describe("grouped temperatures", () => {
 
   it("is empty without sensors", async () => {
     expect((await show(galleryPanel("temperatures"), answeringSeries([]))).text()).toBe(
-      "Temperatures No temperature sensors reported yet.",
+      "TemperaturesNo data in this range.",
     );
   });
 });

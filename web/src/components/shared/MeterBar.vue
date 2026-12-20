@@ -2,6 +2,7 @@
 import { computed } from "vue";
 
 import { formatMeterRatio, wholePercentage } from "../../screens/values";
+import AppTooltip from "./AppTooltip.vue";
 import { type HealthState, isProblem, StateTextClass, StateWords } from "./healthState";
 import NoValue from "./NoValue.vue";
 
@@ -30,7 +31,12 @@ const FillClass: Record<"down" | "critical" | "warning", string> = {
 <template>
   <div class="flex flex-col gap-1">
     <div class="flex items-baseline gap-2 text-secondary">
-      <span class="text-text-secondary">{{ label }}</span>
+      <!-- With a detail it's that which gives way; a label alone may be as long as a mount's path. -->
+      <AppTooltip :text="label" only-when-cut>
+        <span class="text-text-secondary" :class="detail ? 'shrink-0' : 'min-w-0 truncate'">{{
+          label
+        }}</span>
+      </AppTooltip>
       <span v-if="detail" class="min-w-0 truncate text-text-secondary">{{ detail }}</span>
       <span v-if="hasProblem" class="font-medium" :class="StateTextClass[state]">{{
         StateWords[state]

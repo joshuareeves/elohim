@@ -17,6 +17,15 @@ export class PanelLoadError extends Error {
 }
 
 /**
+ * The hub gave a metrics query up because it took too long. Asking again would
+ * most likely take as long, so nothing does by itself while the panel has
+ * nothing to show (`hasGivenUp`).
+ */
+export class MetricsTimeoutError extends PanelLoadError {
+  override name = "MetricsTimeoutError";
+}
+
+/**
  * An API operation to call, with every parameter already resolved from the route
  * or the declaration. It doesn't say which panel asks: the panels of a screen
  * that ask the same share one request.
@@ -207,9 +216,17 @@ type UntypedGet = (
   },
 ) => Promise<{ data?: unknown; error?: unknown; response: Response }>;
 
+// The status of a metrics query that took too long (api/openapi.yaml).
+const TimeoutStatus = 503;
+
+function metricsError(status: number, reason: string): PanelLoadError {
+  return status === TimeoutStatus ? new MetricsTimeoutError(reason) : new PanelLoadError(reason);
+}
+
 async function call<Result>(
   signal: AbortSignal,
   get: () => Promise<{ data?: Result; error?: unknown; response: Response }>,
+  errorOf = (_: number, reason: string) => new PanelLoadError(reason),
 ): Promise<Result | undefined> {
   let result: Awaited<ReturnType<typeof get>>;
   try {
@@ -218,8 +235,10 @@ async function call<Result>(
     if (signal.aborted) throw fetchError;
     throw new PanelLoadError("Couldn't reach the hub.", { cause: fetchError });
   }
-  if (result.error !== undefined)
-    throw new PanelLoadError(failureReason(result.response.status, result.error));
+  if (result.error !== undefined) {
+    const { status } = result.response;
+    throw errorOf(status, failureReason(status, result.error));
+  }
 
   return result.data;
 }
@@ -272,20 +291,23 @@ export function createHubDataSources(client: Client<paths>): ScreenDataSources {
       const requests: Promise<components["schemas"]["MetricHistory"] | undefined>[] = [];
       for (const name of query.series) {
         requests.push(
-          call(signal, () =>
-            client.GET("/api/v1/machines/{id}/metrics", {
-              params: {
-                path: { id: query.machineId },
-                query: {
-                  name,
-                  from: query.from,
-                  to: query.to,
-                  points: query.points,
-                  label: query.labels,
+          call(
+            signal,
+            () =>
+              client.GET("/api/v1/machines/{id}/metrics", {
+                params: {
+                  path: { id: query.machineId },
+                  query: {
+                    name,
+                    from: query.from,
+                    to: query.to,
+                    points: query.points,
+                    label: query.labels,
+                  },
                 },
-              },
-              signal,
-            }),
+                signal,
+              }),
+            metricsError,
           ),
         );
       }

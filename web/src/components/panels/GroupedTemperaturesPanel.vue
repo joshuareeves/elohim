@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useId } from "vue";
+import { computed, useId } from "vue";
 
 import type { Panel } from "../../api/screen.gen";
 import { type MetricsHistory, SampleIntervalMilliseconds } from "../../screens/metrics";
@@ -8,11 +8,12 @@ import ActionButton from "../shared/ActionButton.vue";
 import { categoryPlaces, prepareChart, type TimeSpan } from "../chart/chartModel";
 import { useChartTimeSpan } from "../chart/chartSection";
 import ChartView from "../chart/ChartView.vue";
+import { NoDataText } from "./noData";
 import { type GroupedTemperatures, groupTemperatures } from "./temperatureGroups";
 
 /**
  * The grouped temperatures panel (internal): one line per sensor group (CPU,
- * storage, network, board), the group's hottest sensor, with only the marks
+ * storage, network, board, by the sensors' names), the group's hottest sensor, with only the marks
  * every group shares (another group's mark would make a healthy line read as
  * a breach); expanding shows each group's sensors with their own high and
  * critical lines. Avoids the spaghetti of one line per sensor on a
@@ -26,7 +27,7 @@ const properties = defineProps<{
 }>();
 
 const options = computed(() => optionsOf(properties.panel));
-const expanded = ref(false);
+const isExpanded = defineModel<boolean>("isExpanded", { required: true });
 const sensorsId = useId();
 
 const timeSpan = useChartTimeSpan(() => properties.history);
@@ -35,7 +36,6 @@ function groupsOf(history: MetricsHistory | undefined, shownSpan?: TimeSpan): Gr
   return groupTemperatures(
     history ?? { pointIntervalMilliseconds: SampleIntervalMilliseconds, series: [] },
     options.value.sensorLabel ?? "sensor",
-    options.value.groupLabel ?? "group",
     shownSpan,
   );
 }
@@ -71,7 +71,7 @@ const groupCharts = computed(() => {
 
 <template>
   <p v-if="grouped.groups.length === 0" class="text-text-secondary">
-    No temperature sensors reported yet.
+    {{ NoDataText }}
   </p>
   <template v-else>
     <ChartView
@@ -82,13 +82,13 @@ const groupCharts = computed(() => {
     />
     <ActionButton
       class="self-start"
-      :aria-expanded="expanded ? 'true' : 'false'"
+      :aria-expanded="isExpanded ? 'true' : 'false'"
       :aria-controls="sensorsId"
-      @click="expanded = !expanded"
+      @click="isExpanded = !isExpanded"
     >
-      {{ expanded ? "Hide each sensor" : "Show each sensor" }}
+      {{ isExpanded ? "Hide each sensor" : "Show each sensor" }}
     </ActionButton>
-    <div v-show="expanded" :id="sensorsId" class="flex flex-col gap-4">
+    <div v-show="isExpanded" :id="sensorsId" class="flex flex-col gap-4">
       <section v-for="chart in groupCharts" :key="chart.group.name" class="flex flex-col gap-2">
         <h3 class="text-body font-medium text-text">{{ chart.group.name }}</h3>
         <ChartView

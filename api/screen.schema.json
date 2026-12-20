@@ -45,6 +45,10 @@
         "title": {
           "$ref": "#/$defs/Label"
         },
+        "hasRangePicker": {
+          "description": "Whether the section has a range picker above its panels: 1 h, 6 h, 24 h, 7 d or 30 d, 1 h until the user picks another, remembered for the screen. It counts for every metrics binding in the section, so none of them may have a range of its own.",
+          "type": "boolean"
+        },
         "panels": {
           "description": "In display order, laid out on a 12-column grid.",
           "type": "array",
@@ -83,6 +87,19 @@
         },
         "layout": {
           "$ref": "#/$defs/Layout"
+        },
+        "details": {
+          "description": "More charts about the same thing, which open below a chart in the same card when the user asks for them. They fetch, and follow their topics, only while they're open.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/DetailChart"
+          }
+        },
+        "omittedWithoutData": {
+          "description": "Whether the panel's card is left out while its series have no data in the range, for what a whole kind of machine doesn't have. Without it the card says that there's no data.",
+          "type": "boolean"
         }
       },
       "dependentRequired": {
@@ -93,6 +110,82 @@
           "$ref": "#/$defs/PanelTypeRules"
         }
       ]
+    },
+    "DetailChart": {
+      "description": "A chart of a panel's details: a chart panel that has no place in the grid.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "binding"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "title": {
+          "$ref": "#/$defs/Label"
+        },
+        "options": {
+          "$ref": "#/$defs/ChartOptions"
+        },
+        "binding": {
+          "$ref": "#/$defs/MetricsBinding"
+        },
+        "live": {
+          "$ref": "#/$defs/LiveUpdates"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/PartsOfWholeRules"
+        }
+      ]
+    },
+    "PartsOfWholeRules": {
+      "description": "Parts of a whole take at most three parts, the style guide's grey shades. The whole they're shown as ratios of isn't one of them.",
+      "tsType": "unknown",
+      "if": {
+        "properties": {
+          "options": {
+            "properties": {
+              "seriesKind": {
+                "const": "partsOfWhole"
+              }
+            },
+            "required": ["seriesKind"]
+          }
+        },
+        "required": ["options"]
+      },
+      "then": {
+        "if": {
+          "properties": {
+            "options": {
+              "required": ["totalSeries"]
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "binding": {
+              "properties": {
+                "series": {
+                  "maxItems": 4
+                }
+              }
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "binding": {
+              "properties": {
+                "series": {
+                  "maxItems": 3
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "PanelTypeRules": {
       "description": "What each panel type requires: its options schema, and for some a binding kind or a title. The UI reads options through types generated from the *Options definitions (web/src/screens/panelOptions.ts), so the generated Panel type doesn't carry these rules (tsType, a json-schema-to-typescript hint the validators ignore).",
@@ -165,35 +258,37 @@
                 "$ref": "#/$defs/MetricsBinding"
               }
             },
-            "required": ["binding"]
+            "required": ["binding"],
+            "allOf": [
+              {
+                "$ref": "#/$defs/PartsOfWholeRules"
+              }
+            ]
           }
         },
         {
-          "description": "Parts of a whole take at most three parts, the style guide's grey shades.",
+          "description": "Only a chart opens details.",
           "if": {
-            "properties": {
-              "type": {
-                "const": "chart"
-              },
-              "options": {
-                "properties": {
-                  "seriesKind": {
-                    "const": "partsOfWhole"
-                  }
-                },
-                "required": ["seriesKind"]
-              }
-            },
-            "required": ["options"]
+            "required": ["details"]
           },
           "then": {
             "properties": {
+              "type": {
+                "const": "chart"
+              }
+            }
+          }
+        },
+        {
+          "description": "Only series can have no data in a range.",
+          "if": {
+            "required": ["omittedWithoutData"]
+          },
+          "then": {
+            "required": ["binding"],
+            "properties": {
               "binding": {
-                "properties": {
-                  "series": {
-                    "maxItems": 3
-                  }
-                }
+                "$ref": "#/$defs/MetricsBinding"
               }
             }
           }
@@ -358,11 +453,31 @@
             },
             "required": ["binding"]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "diskUsage"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "options": {
+                "$ref": "#/$defs/DiskUsageOptions"
+              },
+              "binding": {
+                "$ref": "#/$defs/MetricsBinding"
+              }
+            },
+            "required": ["binding"]
+          }
         }
       ]
     },
     "PanelType": {
-      "description": "A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, needsAttention, hotSpots and groupedTemperatures are internal, for core screens only.",
+      "description": "A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, needsAttention, hotSpots, groupedTemperatures and diskUsage are internal, for core screens only.",
       "type": "string",
       "enum": [
         "summaryStrip",
@@ -376,7 +491,8 @@
         "hostList",
         "needsAttention",
         "hotSpots",
-        "groupedTemperatures"
+        "groupedTemperatures",
+        "diskUsage"
       ]
     },
     "Layout": {
@@ -476,11 +592,25 @@
       }
     },
     "SummaryStripOptions": {
-      "description": "A row of key figures, such as counts by state.",
+      "description": "A row of key figures, such as counts by state or a machine's current values. One that the data doesn't have is shown as —.",
       "type": "object",
       "additionalProperties": false,
       "required": ["items"],
       "properties": {
+        "warning": {
+          "description": "A warning above the figures, shown while the data has true at the pointer: that they couldn't be read, for one, which says nothing about what they measure.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["pointer", "message"],
+          "properties": {
+            "pointer": {
+              "$ref": "#/$defs/Pointer"
+            },
+            "message": {
+              "$ref": "#/$defs/Label"
+            }
+          }
+        },
         "items": {
           "type": "array",
           "minItems": 1,
@@ -502,6 +632,14 @@
               "state": {
                 "description": "The status the figure counts: it takes that status's color while it's above zero.",
                 "$ref": "#/$defs/ProblemSeverity"
+              },
+              "statePointer": {
+                "description": "The figure's own health state: a problem state colors it and is written beside it.",
+                "$ref": "#/$defs/Pointer"
+              },
+              "namePointer": {
+                "description": "What the figure is of, such as the disk that is the fullest, shown after the label.",
+                "$ref": "#/$defs/Pointer"
               }
             }
           }
@@ -646,6 +784,15 @@
         },
         "unit": {
           "$ref": "#/$defs/Unit"
+        },
+        "totalSeries": {
+          "description": "One of the bound series, which the others are shown as ratios of: each point divided by the point that the total with the same labels has at the same time, and left out if there's none, or if it's 0. The total isn't drawn.",
+          "$ref": "#/$defs/SeriesName"
+        },
+        "thresholdsOf": {
+          "description": "The meter whose thresholds the chart draws, as the hub has them (GET /api/v1/metrics/thresholds). In a chart of parts of a whole they are for the first part. Core screens only.",
+          "type": "string",
+          "enum": ["memory", "disk"]
         },
         "thresholds": {
           "type": "array",
@@ -897,7 +1044,7 @@
       }
     },
     "GroupedTemperaturesOptions": {
-      "description": "Internal. Temperature sensors grouped (CPU, storage, network, board), each group's hottest as a line; expanding shows each sensor with its high and critical lines. Bound to core.temperature_celsius, and optionally core.temperature_high_celsius and core.temperature_critical_celsius.",
+      "description": "Internal. Temperature sensors grouped by their names (CPU, storage, network, board), each group's hottest as a line; expanding shows each sensor with its high and critical lines. Bound to core.temperature_celsius, and optionally core.temperature_high_celsius and core.temperature_critical_celsius.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -905,13 +1052,13 @@
           "description": "The label naming each sensor (default sensor).",
           "type": "string",
           "pattern": "^[a-z_][a-z0-9_]{0,63}$"
-        },
-        "groupLabel": {
-          "description": "The label naming each sensor's group (default group); sensors without one are in Board.",
-          "type": "string",
-          "pattern": "^[a-z_][a-z0-9_]{0,63}$"
         }
       }
+    },
+    "DiskUsageOptions": {
+      "description": "Internal. A row for each mount, in the order of their paths: a meter with its state, the space used of the total, and a small line of its history. Bound to core.disk_used_bytes and core.disk_total_bytes. It takes no options.",
+      "type": "object",
+      "additionalProperties": false
     },
     "Binding": {
       "description": "Where the panel's data comes from, not how to fetch it: the panel's first value, and what's refetched after the live channel reconnects.",
@@ -1014,7 +1161,7 @@
           }
         },
         "range": {
-          "description": "The default time range, before the user picks another.",
+          "description": "The time range, 1h by default. In a section with a range picker it's the one picked there instead.",
           "type": "string",
           "enum": ["1h", "6h", "24h", "7d", "30d"]
         }

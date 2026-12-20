@@ -52,6 +52,12 @@ describe("valueAxis", () => {
     expect(() => valueAxis([0, Infinity], "bytes")).not.toThrow();
   });
 
+  // m1/host-screens AC-9: parts add up to the whole but for a rounding error.
+  it("doesn't take a step past 100% for a rounding error", () => {
+    expect(labels(0, 1.0000000000000002, "ratio").at(-1)).toBe("100%");
+    expect(labels(0, 1.001, "ratio").at(-1)).toBe("120%");
+  });
+
   it("steps other units in decimal", () => {
     expect(labels(0, 0.94, "ratio")).toEqual(["0%", "20%", "40%", "60%", "80%", "100%"]);
   });

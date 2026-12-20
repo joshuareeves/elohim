@@ -178,19 +178,19 @@ func cpuAt(tick int) float64 {
 
 // sensor is one of the made-up machine's temperature sensors.
 type sensor struct {
-	name, group                 string
+	name                        string
 	typical, high, critical     float64
 	busyRise, waveOffsetRadians float64
 }
 
 var sensors = []sensor{
-	{name: "Package id 0", group: "cpu", typical: 52, high: 80, critical: 100, busyRise: 15, waveOffsetRadians: 0},
-	{name: "Core 0", group: "cpu", typical: 49, high: 80, critical: 100, busyRise: 13, waveOffsetRadians: 1.3},
-	{name: "nvme0", group: "storage", typical: 41, high: 70, critical: 85, busyRise: 0, waveOffsetRadians: 2.1},
+	{name: "coretemp_package_id_0", typical: 52, high: 80, critical: 100, busyRise: 15, waveOffsetRadians: 0},
+	{name: "coretemp_core_0", typical: 49, high: 80, critical: 100, busyRise: 13, waveOffsetRadians: 1.3},
+	{name: "nvme_composite", typical: 41, high: 70, critical: 85, busyRise: 0, waveOffsetRadians: 2.1},
 }
 
 func (sensor sensor) labels() map[string]string {
-	return map[string]string{"sensor": sensor.name, "group": sensor.group}
+	return map[string]string{"sensor": sensor.name}
 }
 
 func (sensor sensor) temperatureAt(tick int) float64 {

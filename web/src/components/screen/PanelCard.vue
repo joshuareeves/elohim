@@ -23,6 +23,8 @@ import IconGlyph from "../shared/IconGlyph.vue";
  * what it still shows and with when that is from (`loadedAt`), with a Retry
  * (capability panels don't refetch by themselves): the error state is for a
  * panel with nothing to show.
+ * `isDetail` is for a chart in another panel's card: its heading is one under
+ * that panel's.
  */
 withDefaults(
   defineProps<{
@@ -36,6 +38,7 @@ withDefaults(
     staleReason?: string;
     /** When what the panel shows was loaded, in Unix milliseconds. */
     loadedAt?: number;
+    isDetail?: boolean;
   }>(),
   {
     title: undefined,
@@ -59,10 +62,15 @@ const headingId = useId();
     :aria-labelledby="headingId"
     class="flex h-full flex-col items-start gap-2 rounded-card border border-warning-border bg-warning-tint p-4"
   >
-    <h2 :id="headingId" class="flex items-center gap-2 text-heading font-semibold text-warning">
+    <component
+      :is="isDetail ? 'h3' : 'h2'"
+      :id="headingId"
+      class="flex items-center gap-2 font-semibold text-warning"
+      :class="isDetail ? 'text-body' : 'text-heading'"
+    >
       <IconGlyph name="alert" />
       {{ title ?? "This panel" }}
-    </h2>
+    </component>
     <p class="text-text-2">Couldn't load. {{ errorReason }}</p>
     <ActionButton :disabled-reason="retryDisabledReason" @click="$emit('retry')"
       >Retry</ActionButton
@@ -75,7 +83,8 @@ const headingId = useId();
     class="flex flex-col gap-3"
     :class="framed ? 'h-full rounded-card border border-border bg-card p-4' : ''"
   >
-    <h2 v-if="title" class="text-heading font-semibold text-text">
+    <h3 v-if="title && isDetail" class="text-body font-medium text-text">{{ title }}</h3>
+    <h2 v-else-if="title" class="text-heading font-semibold text-text">
       {{ title }}
     </h2>
     <p v-if="status === 'loading'" role="status" class="text-text-secondary">Loading…</p>

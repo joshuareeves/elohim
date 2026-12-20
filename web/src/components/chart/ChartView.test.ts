@@ -4,10 +4,15 @@ import { type DOMWrapper, flushPromises, mount, type VueWrapper } from "@vue/tes
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, nextTick, ref } from "vue";
 
-import type { Threshold } from "../../api/screen.gen";
 import type { MetricsPoint, MetricsRange } from "../../screens/metrics";
 import { stubResizeObserver } from "../../testing/screenTesting";
-import { type ChartLine, chartPoints, type ChartSeries, prepareChart } from "./chartModel";
+import {
+  type ChartLine,
+  chartPoints,
+  type ChartSeries,
+  type ChartThreshold,
+  prepareChart,
+} from "./chartModel";
 import { provideChartSection } from "./chartSection";
 import ChartView from "./ChartView.vue";
 
@@ -45,12 +50,43 @@ function series(
   };
 }
 
+/** Gives each observed chart its width, in the order they were mounted. */
+const Resizes: ((width: number) => void)[] = [];
+
+/** A ResizeObserver that fires when the test resizes a chart. */
+class TestResizeObserver {
+  readonly #onResize: ResizeObserverCallback;
+
+  constructor(onResize: ResizeObserverCallback) {
+    this.#onResize = onResize;
+  }
+
+  observe(target: Element) {
+    Resizes.push((width) => {
+      const entry = {
+        contentRect: new DOMRect(0, 0, width, 200),
+        target,
+      } as unknown as ResizeObserverEntry;
+      this.#onResize([entry], this as unknown as ResizeObserver);
+    });
+  }
+
+  disconnect() {
+    return undefined;
+  }
+}
+
 /** How many unbroken pieces a path has. */
 function pieces(path: Pick<DOMWrapper<Element>, "attributes">): number {
   return (path.attributes("d") ?? "").split("M").length - 1;
 }
 
-function draw(lines: ChartLine[], thresholds: Threshold[] = []) {
+/** How wide a chart's plot is, which its labels decide. */
+function plotWidth(chart: Pick<DOMWrapper<Element>, "get">): number {
+  return Number(chart.get("svg rect").attributes("width"));
+}
+
+function draw(lines: ChartLine[], thresholds: ChartThreshold[] = []) {
   wrapper = mount(ChartView, {
     props: { lines, unit: "ratio", thresholds, label: "CPU over the last hour" },
     attachTo: document.body,
@@ -120,7 +156,7 @@ describe("ChartView", () => {
     const lines = prepareChart([series("cpu", [0.2, 0.4])], "single");
     const height = draw(lines).get("svg").attributes("height");
     wrapper?.unmount();
-    const thresholds: Threshold[] = [];
+    const thresholds: ChartThreshold[] = [];
     for (let limit = 0; limit < 400; limit += 1)
       thresholds.push({ value: limit / 400, severity: "warning" });
     const chart = draw(lines, thresholds);
@@ -186,11 +222,33 @@ describe("ChartView", () => {
 
   it("cuts a long threshold name to fit the margin, never its value", () => {
     const chart = draw(prepareChart([series("cpu", [0.2])], "single"), [
-      { value: 0.8, severity: "warning", label: "Sustained heavy load" },
+      { value: 0.8, severity: "warning", label: "Sustained heavy load from everything on it" },
     ]);
-    expect(chart.get('[data-margin-label="threshold-warning-0.8"]').text()).toBe(
-      "Sustained h… 80%",
+    const label = chart.get('[data-margin-label="threshold-warning-0.8"]');
+    expect(label.get("text").element.firstChild?.textContent?.trim()).toMatch(
+      /^Sustained heavy load .+… 80%$/,
     );
+    // All of it is in the tooltip.
+    expect(label.get("title").text()).toBe("Sustained heavy load from everything on it 80%");
+  });
+
+  // m1/host-screens AC-10: in a short form where several share it.
+  it("says whose a threshold is where that isn't all of the chart", () => {
+    const chart = draw(prepareChart([series("sda", [0.2])], "single"), [
+      { value: 0.6, severity: "warning", label: "High", sources: ["drivetemp"] },
+      { value: 0.7, severity: "critical", sources: ["drivetemp", "nvme_composite", "nvme_2"] },
+      { value: 0.8, severity: "warning", label: "High", sources: ["x".repeat(500)] },
+    ]);
+    const textOf = (key: string) =>
+      chart
+        .get(`[data-margin-label="threshold-${key}"] text`)
+        .element.firstChild?.textContent?.trim();
+    expect(textOf("warning-0.6")).toBe("High 60% (drivetemp)");
+    expect(textOf("critical-0.7")).toBe("Critical 70% (drivetemp +2)");
+    expect(chart.get('[data-margin-label="threshold-critical-0.7"] title').text()).toBe(
+      "Critical 70% (drivetemp, nvme_composite, nvme_2)",
+    );
+    expect(textOf("warning-0.8")).toMatch(/^High 80% \(x{5,20}…\)$/);
   });
 
   // Spec review S8: the axis and the readout read times the same way.
@@ -207,13 +265,36 @@ describe("ChartView", () => {
     expect(chart.get("[data-readout]").text()).toContain("13:00");
   });
 
+  it("names no minute twice where the axis has room for steps of half a minute", async () => {
+    vi.stubGlobal("ResizeObserver", TestResizeObserver);
+    Resizes.length = 0;
+    const chart = draw(prepareChart([series("cpu", [0.5, 0.5, 0.5, 0.5, 0.5, 0.5])], "single"));
+    Resizes[0]?.(1200);
+    await nextTick();
+    const ticks: string[] = [];
+    for (const tick of chart.findAll('svg text[text-anchor="middle"]:not([data-peak])'))
+      ticks.push(tick.text());
+    expect(ticks).toEqual(["11:00", "11:01", "11:02", "11:03", "11:04", "11:05"]);
+  });
+
+  // m1/host-screens AC-9: a threshold of a whole is for its first part, so free memory never "breaches" one.
+  it("marks a breach in a stack on its first part only", () => {
+    const draws = (used: number, free: number) =>
+      draw(prepareChart([series("used", [used]), series("free", [free])], "partsOfWhole"), [
+        { value: 0.9, severity: "warning" },
+      ]).findAll("[data-peak]").length;
+    expect(draws(0.2, 0.95)).toBe(0);
+    wrapper?.unmount();
+    expect(draws(0.95, 0.05)).toBe(1);
+  });
+
   it("labels each line directly at its end, spread apart", () => {
     const chart = draw(
       prepareChart(
         [
           series("first", [0.5]),
           series("second", [0.5]),
-          series("a very long container name", [0.5]),
+          series("a very long name of a container in a stack", [0.5]),
         ],
         "categories",
       ),
@@ -225,7 +306,9 @@ describe("ChartView", () => {
     positions.sort((first, second) => first - second);
     expect((positions[1] ?? 0) - (positions[0] ?? 0)).toBeGreaterThanOrEqual(16);
     expect((positions[2] ?? 0) - (positions[1] ?? 0)).toBeGreaterThanOrEqual(16);
-    expect(labels[2]?.text()).toBe("a very long con…");
+    expect(labels[2]?.get("text").element.firstChild?.textContent?.trim()).toMatch(
+      /^a very long name of a .*…$/,
+    );
     expect(labels[0]?.get("circle").classes()).toContain("fill-dusty-oxblood");
   });
 
@@ -239,7 +322,7 @@ describe("ChartView", () => {
     expect(readout.text()).toContain("30%");
     expect(readout.text()).toContain("15%–45%");
     // Neither a value and its unit nor a range wraps.
-    const figures = readout.findAll("p:last-child span:not(:first-child):not(:nth-child(2))");
+    const figures = readout.findAll("p:last-child > span:not(:first-child)");
     expect(figures).toHaveLength(2);
     for (const figure of figures) expect(figure.classes()).toContain("whitespace-nowrap");
     await chart.get('[role="group"]').trigger("keydown", { key: "ArrowLeft" });
@@ -253,8 +336,8 @@ describe("ChartView", () => {
   it("reads the moment under the pointer", async () => {
     const chart = draw(prepareChart([series("cpu", [0.2, 0.4, 0.3])], "single"));
     const surface = chart.get("rect");
-    vi.spyOn(surface.element, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 456, 164));
-    // 640 wide less the margins: 456px for two minutes; the first point is at 0.
+    vi.spyOn(surface.element, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 164));
+    // Wherever the plot is on the page, its left edge is the first point's.
     await surface.trigger("pointermove", { clientX: 10 });
     expect(chart.get("[data-readout]").text()).toContain("11:00");
     await surface.trigger("pointerleave");
@@ -330,9 +413,9 @@ describe("a chart with missing data", () => {
   it("reads no data where the pointer is in a gap", async () => {
     const chart = draw(prepareChart([series("cpu", [0.2, ...gap, ...gap, 0.3, 0.3])], "single"));
     const surface = chart.get("rect");
-    vi.spyOn(surface.element, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 456, 164));
-    // 57 px a minute.
-    await surface.trigger("pointermove", { clientX: 57 * 3.5 });
+    vi.spyOn(surface.element, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 164));
+    // Eight minutes are shown: halfway between the third and the fourth.
+    await surface.trigger("pointermove", { clientX: (plotWidth(chart) / 8) * 3.5 });
     expect(chart.get("[data-readout]").text()).toBe("11:03cpuno data");
   });
 });
@@ -374,6 +457,67 @@ describe("mirrored detail", () => {
   });
 });
 
+// m1/host-screens AC-9: the disks' small lines, and charts in a narrow card.
+describe("a chart in little room", () => {
+  beforeEach(() => {
+    Resizes.length = 0;
+    vi.stubGlobal("ResizeObserver", TestResizeObserver);
+  });
+
+  /** The labels of the time axis with where they are. */
+  function timeLabels() {
+    const labels: { x: number; text: string }[] = [];
+    for (const label of wrapper?.findAll('svg text[text-anchor="middle"]:not([data-peak])') ?? [])
+      labels.push({ x: Number(label.attributes("x")), text: label.text() });
+    return labels;
+  }
+
+  it.each([1200, 640, 430, 320, 222])(
+    "keeps the labels of a week's axis apart at %d px, and names days alone",
+    async (width) => {
+      const hours: number[] = [];
+      for (let hour = 0; hour <= 168; hour += 1) hours.push(0.5);
+      const points = hours.map((average, hour) => ({
+        time: start + hour * 3_600_000,
+        average,
+        minimum: average,
+        maximum: average,
+        interval: 3_600_000,
+      }));
+      draw(prepareChart([{ key: "cpu", name: "cpu", points }], "single"));
+      Resizes[0]?.(width);
+      await nextTick();
+      const labels = timeLabels();
+      expect(labels.length).toBeGreaterThan(0);
+      for (const [index, label] of labels.entries()) {
+        // "Wed 25 Nov" is about 66 px wide.
+        expect(label.x - (labels[index - 1]?.x ?? -Infinity)).toBeGreaterThan(70);
+        expect(label.text).toMatch(/^\w{3} \d{1,2} \w{3}$/);
+      }
+    },
+  );
+
+  it("is as narrow as its card when it's small, without axis labels, up to its highest value", async () => {
+    const chart = mount(ChartView, {
+      props: {
+        lines: prepareChart([series("/", [0.5, 0.5])], "single"),
+        unit: "ratio",
+        thresholds: [],
+        label: "Disk usage of /",
+        isCompact: true,
+        highest: 1,
+      },
+    });
+    wrapper = chart;
+    Resizes[0]?.(180);
+    await nextTick();
+    expect(chart.get("svg").attributes("width")).toBe("180");
+    expect(chart.findAll("svg text")).toHaveLength(0);
+    // Halfway up the 32 px, though nothing is above 75%.
+    expect(chart.get("[data-line]").attributes("d")).toMatch(/^M0,16L/);
+  });
+});
+
 // m1/host-screens AC-9: one time axis and one crosshair for a section.
 describe("the charts of a section", () => {
   const now = start + 60 * 60_000;
@@ -385,13 +529,9 @@ describe("the charts of a section", () => {
     vi.useRealTimers();
   });
 
-  function drawSection(range = ref<MetricsRange>("1h")) {
-    // Data from 11:00 to 11:02 only, and from 11:00 to 11:01.
-    const charts = [
-      prepareChart([series("cpu", [0.2, 0.4, 0.3])], "single"),
-      prepareChart([series("load", [0.5, 0.6])], "single"),
-    ];
-    wrapper = mount(
+  /** Mounts a chart of each of these lines, in one section. */
+  function mountSection(charts: ChartLine[][], range = ref<MetricsRange>("1h")): VueWrapper {
+    const section = mount(
       defineComponent({
         setup() {
           provideChartSection(range);
@@ -403,12 +543,22 @@ describe("the charts of a section", () => {
       }),
       { attachTo: document.body },
     );
-    const [first, second] = wrapper.findAll('[role="group"]');
+    wrapper = section;
+    return section;
+  }
+
+  function drawSection(range = ref<MetricsRange>("1h")) {
+    // Data from 11:00 to 11:02 only, and from 11:00 to 11:01.
+    const charts = [
+      prepareChart([series("cpu", [0.2, 0.4, 0.3])], "single"),
+      prepareChart([series("load", [0.5, 0.6])], "single"),
+    ];
+    const [first, second] = mountSection(charts, range).findAll('[role="group"]');
     if (first === undefined || second === undefined) throw new Error("there are two charts");
     return { first, second };
   }
 
-  /** Where a chart's line ends, in pixels of its 456 px plot. */
+  /** Where a chart's line ends, in pixels of its plot. */
   function lineEnd(chart: DOMWrapper<Element>): number {
     const path = chart.get("[data-line]").attributes("d") ?? "";
     return Number(/L([\d.]+),[^L]*$/.exec(path)?.[1]);
@@ -417,14 +567,14 @@ describe("the charts of a section", () => {
   it("show the picked range up to now, also where there's no data", async () => {
     const range = ref<MetricsRange>("1h");
     const { first, second } = drawSection(range);
-    expect(lineEnd(first)).toBeCloseTo((2 / 60) * 456, 1);
-    expect(lineEnd(second)).toBeCloseTo((1 / 60) * 456, 1);
+    expect(lineEnd(first)).toBeCloseTo((2 / 60) * plotWidth(first), 1);
+    expect(lineEnd(second)).toBeCloseTo((1 / 60) * plotWidth(second), 1);
     expect(first.text()).toContain("From 11:00 to 12:00.");
     expect(first.text()).toContain("no data since 11:02");
 
     range.value = "6h";
     await flushPromises();
-    expect(lineEnd(first)).toBeCloseTo((302 / 360) * 456, 1);
+    expect(lineEnd(first)).toBeCloseTo((302 / 360) * plotWidth(first), 1);
   });
 
   it("move on with the clock while no data comes", async () => {
@@ -432,7 +582,7 @@ describe("the charts of a section", () => {
     vi.advanceTimersByTime(60_000);
     await nextTick();
     expect(first.text()).toContain("From 11:01 to 12:01.");
-    expect(lineEnd(first)).toBeCloseTo((1 / 60) * 456, 1);
+    expect(lineEnd(first)).toBeCloseTo((1 / 60) * plotWidth(first), 1);
   });
 
   it("show the same moment, with the readout only on the one that's read", async () => {
@@ -441,8 +591,8 @@ describe("the charts of a section", () => {
     expect(first.find("[data-readout]").exists()).toBe(true);
     expect(second.find("[data-readout]").exists()).toBe(false);
     const crosshairX = (chart: DOMWrapper<Element>) =>
-      chart.get("[data-crosshair] line").attributes("x1");
-    expect(crosshairX(second)).toBe(crosshairX(first));
+      Number(chart.get("[data-crosshair] line").attributes("x1")) / plotWidth(chart);
+    expect(crosshairX(second)).toBeCloseTo(crosshairX(first), 5);
     // 11:02 is one interval past the second's last point: it still has its value there.
     expect(second.findAll("[data-crosshair] circle")).toHaveLength(1);
 
@@ -457,13 +607,52 @@ describe("the charts of a section", () => {
     expect(wrapper?.find("[data-crosshair]").exists()).toBe(false);
   });
 
+  // m1/host-screens AC-9: the plot gets what its labels leave, and the crosshair runs straight through a column.
+  it("start and end their plots where the others of the same width do", async () => {
+    Resizes.length = 0;
+    vi.stubGlobal("ResizeObserver", TestResizeObserver);
+    const short = prepareChart([series("cpu", [0.2])], "single");
+    const long = prepareChart([series("the longest of the labels", [0.2])], "single");
+    const wide = prepareChart([series("cpu", [123_456_789_012])], "single");
+    const shown = mountSection([short, long, wide, short]);
+    for (const [index, width] of [600, 600, 600, 700].entries()) Resizes[index]?.(width);
+    await nextTick();
+    await nextTick();
+    const widthOf = (index: number) => plotWidth(shown.findAll('[role="group"]')[index] ?? shown);
+    const edges: string[] = [];
+    for (const chart of shown.findAll('[role="group"]')) {
+      edges.push(
+        `${chart.get("svg > g").attributes("transform") ?? ""} ${String(plotWidth(chart))}`,
+      );
+    }
+    expect(new Set(edges.slice(0, 3)).size).toBe(1);
+    // "15000000000000%" is far wider than the usual margin, and stays in the chart.
+    const left = Number(/\((\d+),/.exec(edges[0] ?? "")?.[1]);
+    expect(left).toBeGreaterThan(90);
+    // The longest label, about 160 px, has its room at the right.
+    expect(600 - left - widthOf(1)).toBeGreaterThan(160);
+    expect(600 - left - widthOf(1)).toBeLessThan(200);
+    // The wider one is in no column with them, and has only short labels.
+    expect(widthOf(3)).toBeGreaterThan(580);
+
+    // One that's hidden again counts no more.
+    Resizes[1]?.(0);
+    Resizes[2]?.(0);
+    await nextTick();
+    await nextTick();
+    expect(widthOf(0)).toBeGreaterThan(480);
+  });
+
   it("clear the crosshair when the pointer leaves", async () => {
     const { first, second } = drawSection();
     const surface = first.get("rect");
-    vi.spyOn(surface.element, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 456, 164));
-    await surface.trigger("pointermove", { clientX: 228 });
+    vi.spyOn(surface.element, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 164));
+    await surface.trigger("pointermove", { clientX: plotWidth(first) / 2 });
     expect(first.get("[data-readout]").text()).toBe("11:30cpuno data");
-    expect(second.get("[data-crosshair] line").attributes("x1")).toBe("228");
+    expect(Number(second.get("[data-crosshair] line").attributes("x1"))).toBeCloseTo(
+      plotWidth(second) / 2,
+      0,
+    );
     expect(second.find("[data-crosshair] circle").exists()).toBe(false);
     await surface.trigger("pointerleave");
     expect(wrapper?.find("[data-crosshair]").exists()).toBe(false);
