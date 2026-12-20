@@ -141,6 +141,7 @@ Updating agents to the hub's current verified release: the hub tells an agent to
     - **The image of a version that couldn't start** stays until the removal.
     - **A container that has the helper's name but not its label** isn't ours: it stays, and the update fails.
     - **The new agent reports success even if its helper failed afterwards,** because it runs.
+    - **An agent looks for a helper for at most 10 seconds at its start.** If Docker doesn't answer by then it serves without a result, and the hub records `interrupted`: an agent that never serves would be worse. The next update cleans up.
 - **Docs** (AC 12): `docs/updating-agents.md`, made by whichever of c and d comes first, and extended by the other.
 
 ## Acceptance criteria
