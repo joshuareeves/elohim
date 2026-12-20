@@ -335,7 +335,7 @@ Self-managing appliances (e.g. TrueNAS) run the agent for **monitoring only**. T
 ### Self-update
 
 **Hub-directed pull.** The hub decides the target version and tells the agent over the agent connection, sending the signed release manifest. The agent **verifies the signature**, fetches the artifact from the distribution point (§4), checks it against the manifest's hash, then swaps and restarts:
-- container: a helper container pulls the image by digest and recreates the agent from it;
+- container: the agent has Docker pull the image by digest, and a helper container recreates the agent from it;
 - native: a binary swap followed by a service restart.
 
 **Agents fetch only what the hub names,** never on their own initiative and never a version the hub didn't choose.

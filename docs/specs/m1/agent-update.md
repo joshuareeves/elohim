@@ -119,20 +119,28 @@ Updating agents to the hub's current verified release: the hub tells an agent to
     - **`.old` is deleted at the start only by the service,** not by an agent that was started by hand.
     - **If syncing the folder fails after the Linux rename,** the update goes on with a warning: the new program is already in place.
 - **Settled before building task d (ACs 8–10, container)** *(pre-build question pass, 2026-12-19, checked against the sources of Docker, Compose and TrueNAS)*:
-  - **One label changes:** `com.docker.compose.image` gets the new image's ID, as Compose itself would write it. With every label copied, `docker compose up -d` would see no difference and leave the new version, against AC 10. All other labels are copied.
+  - **One label changes:** `com.docker.compose.image` gets the new image's ID. Compose itself writes that or, with Docker's containerd image store, another digest; what counts is that it isn't the old one. With every label copied, `docker compose up -d` would see no difference and leave the new version, against AC 10. All other labels are copied.
   - **TrueNAS** recreates the container on every start of the app, so stopping and starting it there always goes back to the install-time version. The docs say so.
   - **Order** (amends AC 9): rename the old container, create the new one under its name, stop the old one, start the new one, remove the old one. So a container that can't be created never stops the agent.
-  - **Between stopping the old one and starting the new one nothing brings the agent back** if the helper, Docker or the machine dies. It's seconds, part of "No rollback in M1"; the docs name the way out, `docker compose up -d`.
+  - **Between stopping the old one and starting the new one nothing brings the agent back** if the helper, Docker or the machine dies. It's seconds, part of "No rollback in M1"; the docs name the way out: `docker compose down`, then `docker compose up -d`. After such a death `up -d` alone may only remove the new container and leave the old one stopped (found while building).
   - **"Running" means that Docker started it.** A version that starts and then crashes isn't rolled back (M7).
   - **The helper:** a command of the agent's own binary that isn't in its usage text; the image by ID; no network, no environment, no state volume; only the Docker socket, taken from where the agent's own mount has it; a fixed name, so there can't be two; no restart policy; no Compose labels; labels of its own, fixed from now on, with the update's ID.
   - **The result is the helper's exit code.** It isn't removed automatically: the next agent to start, old or new, waits for it to end, reports its result if it's the old one, and removes it and then its image, without force. So the replaced image doesn't stay. What a helper that died left behind is cleaned up when the next update starts.
-  - **`docker compose down` during an update:** the helper looks again for the old container before each step. If it's gone, the helper removes what it made and ends. `down` may leave an image because the helper still uses it; the docs say to run the removal again.
+  - **`docker compose down` during an update:** the helper looks again for the old container before each step. If it's gone, the helper removes what it made and ends. `down` may leave an image because the helper still uses it; the docs say to remove the helper's container if it's still there, since no agent is left that would, and to run the removal again.
   - **The documented removal gets a second command.** `down --rmi all` removes only the image that `compose.yaml` names, never the one an updated agent runs. The image gets a label, and `docker image prune --all --force` with that label as its filter removes what's left, the same on every machine. Amends `m1/install-bundles` AC 13, with its test and the advice in both removal blocks.
   - **What goes into the new container:** everything that inspecting the old one shows, unknown fields included, minus what came from the old image (its environment, command, entrypoint, labels, folder, user), which the new image has its own of, and minus the host name, which Docker fills in. An agent whose container isn't on the host's network refuses: the bundle always is.
   - **Docker's API through the standard library,** not Docker's Go SDK: the SDK would drop the fields it doesn't know. ARCHITECTURE §14's SDK is for the Docker module (M4). The version is the daemon's, at most the highest one tested and at least 1.41 (Docker 20.10); below that the agent refuses.
   - **Pull:** without credentials; 60 s of silence or the 5 minutes end it; every line of the answer is read, because Docker reports failures inside a 200. Then the image `repository@digest` has to list that digest. No size limit: Docker offers none.
   - **An agent that can't find its own container refuses.** It has to be exactly one.
   - **Tests:** the real update, in a test of its own, on both of Docker's image stores; a signed release whose image can't start, so the old agent comes back and the hub shows the reason; and a stand-in for Docker's API for a container that can't be created, containers that vanish at each step, and each way a pull fails.
+  - *Settled while building task d:*
+    - **The refusals** (Docker too old, no container of its own, not on the host's network) come as a failed update with their code, as task c's do.
+    - **Once the helper runs, the 5 minutes no longer end the update:** the agent waits up to 3 more for it, 8 in all, which is within the hub's 10. A stop in those last 3 goes unnoticed, and Docker ends the agent after its 10 seconds.
+    - **The helper ignores a request to stop,** so it finishes what it began.
+    - **Its log,** at most 64 KiB, goes into the agent's log before the helper is removed, when it failed.
+    - **The image of a version that couldn't start** stays until the removal.
+    - **A container that has the helper's name but not its label** isn't ours: it stays, and the update fails.
+    - **The new agent reports success even if its helper failed afterwards,** because it runs.
 - **Docs** (AC 12): `docs/updating-agents.md`, made by whichever of c and d comes first, and extended by the other.
 
 ## Acceptance criteria
