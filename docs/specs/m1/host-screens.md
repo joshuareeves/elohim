@@ -62,12 +62,14 @@ The M1 screens, built on [m1/ui-shell](ui-shell.md): the Overview landing page, 
   - a2 = changing the address and port, and the hub's connection following them (AC 2);
   - b = thresholds, the current values of each host, and the Overview's data (AC 3 and what ACs 5 and 6 need from the hub);
   - c = the agent's four totals, beside a;
-  - d = what changes reaches the live channel, after a;
+  - d = what changes reaches the live channel, and what a declaration needs to follow it: the `fleet` topic, a refetch interval, and one request for panels that ask for the same; after b;
   - e1 = what the charts themselves need, beside the hub's tasks: line breaks, one time axis and crosshair, stacking, mirrored detail (AC 9);
   - e2 = the host Overview as a declared screen, with grouped temperatures, after a1, b, c, d and e1 (ACs 9, 10);
-  - f = Hosts and the Overview (ACs 4–6);
-  - g = the host page's header, banners, Update agent and Settings (ACs 7, 8, 11);
-  - h = Add host and the bundle (AC 12);
+  - f1 = Hosts (ACs 4, 5), after d;
+  - f2 = the Overview (AC 6), after f1;
+  - g1 = the host page's header, banners and Update agent (ACs 7, 8), after e2 and f1;
+  - g2 = Settings without the new token (AC 11), after a2 and g1;
+  - h = Add host, the bundle and Issue new token (ACs 11, 12), after g2;
   - i = the end-to-end tests and screenshot baselines (AC 13).
 - **Settled before building tasks a1 and a2 (ACs 1, 2)** *(pre-build question pass, 2026-12-20)*:
   - **In the API, the host's state is `health`** (`down`, `critical`, `warning`, `informational`, `healthy`), beside the `state` that is already there, which stays what it is: the state of the hub's connection. So do `clockSkewed`, `rejectedBatches`, `droppedSamples` and `update`.
@@ -128,6 +130,78 @@ The M1 screens, built on [m1/ui-shell](ui-shell.md): the Overview landing page, 
     - **Sensor groups:** one table in the UI from the chip's name at the start of the sensor's. CPU: `coretemp`, `k10temp`, `zenpower`, `x86_pkg_temp`, `cpu_thermal` and other `cpu…_thermal`. Storage: `nvme`, `drivetemp`. Network: `iwlwifi` and the network chips in the fixtures. Everything else is board, also a board chip's own reading of the CPU (`nct6791_cputin`), which the CPU's sensors have better. The test reads the names from the collector's fixtures. The demo's made-up group label goes.
     - **A sensor's high line** is drawn only if it's below its critical one; some chips report them the wrong way around.
     - **The page** is screen `host` at `/hosts/:machineId`, with the section Overview. Header, banners and Settings are task g's.
+- **Settled before building task f (ACs 4, 5, 6)** *(pre-build question pass, 2026-12-20)*. How the screens look is a first stab; the owner reacts to it on the screens.
+  - **Two tasks:** f1 = Hosts, f2 = the Overview.
+  - **Both screens:**
+    - **An informational host has a state of its own in the UI:** a grey dot, no tint, after warning and before healthy in the order, and counted by itself as "In progress". On a tile, a row and the page its word is the condition's: "Waiting for agent", "Enrolled" or "Updating". Until now an unknown state was drawn as healthy, which would show a host that never connected in green. "Deliberately off" isn't offered on Hosts before hosts can be paused (M3).
+    - **The reason shown is the hub's `healthCause`,** the condition the host's health comes from. Not simply the first in the list: a host that is yellow for its clock can have a critical disk.
+    - **What's missing never reads as calm.** If the hub couldn't read the metrics, a warning above the content says so and that the states are current. "Nothing needs attention" then says that it's only about connections. A part of the answer that isn't there is a panel that couldn't load, with Retry.
+    - **They follow the `fleet` topic and refetch every 15 seconds.** Panels of one screen that ask for the same thing share one request, so the Overview's counts and its list can't disagree.
+    - **Without hosts:** "No hosts yet. Add one to start monitoring." and **+ Add host**, on both. The Overview shows only that, since "nothing needs attention" beside it would be a false calm.
+    - **Add host is at `/hosts/new`.** No host has the ID "new".
+    - **No badge on the Hosts item of the main navigation** in M1. It comes with alerts (M3).
+  - **Hosts (f1):**
+    - **One internal panel** takes the place of the host tiles panel. It's built on the list pattern and knows the API's machine, so the declaration language doesn't grow for what only hosts need. The list pattern gains what any list can use: a link on the name, sorting by the value and not by its text, a filter beside Status, what the search looks at, a create action on the filter row that also shows when the list is empty, the default layout, and a tile body of its own.
+    - **Tiles are the default layout** here. The style guide's plain tile stays the default elsewhere; things with vital signs may have a richer one.
+    - **Health alone decides** tint, word, order, strip and filter, so a count on the Overview matches what its link opens. Among hosts of the same health, one with a meter past a threshold comes first, worse ones before others.
+    - **The Status and Platform filters are in the address** (`/hosts?status=down`), so links, reload and Back work. An unknown value is ignored. The search isn't. Platform: Docker, Linux, Windows, and Unknown where the host has none. The search looks at name and address.
+    - **A tile** has the icon, name, state word and reason, hardware (model, CPU, cores, memory), OS, three meters, temperature and chips. CPU, memory and disk always have their row, with "—" and an empty bar when there's no current value, so tiles keep their height. The temperature row is left out without one. It's labeled "Temperature", with the sensor's name, and has the state color and word past a mark: the sensor shown is the worst one, which isn't always the hottest.
+    - **Chips:** "Update available", and "Updating to v0.3.0" while one goes on. A failed update is a warning with its reason, not a chip.
+    - **The table** has all of it as columns, meters as a percentage with the state in words past a threshold, and "—" where there's no value. Last seen is relative, with the full time as a tooltip, and "Never" before the first contact.
+    - **The View menu** can hide everything but name, state and reason.
+    - **The name is the one link** and the one tab stop of a tile or row; on a tile its click area is the whole tile. The kind of machine is said in words to a screen reader. Long names are cut with the full text as a tooltip; hardware and OS take two lines at most.
+    - **The order follows every refetch.** Focus stays on the same host's link and the page doesn't scroll. Nothing is announced: a list that speaks every 15 seconds is worse than none. If the hub can't be reached, the notice says from when the data is.
+  - **The Overview (f2):**
+    - **The count card** has the total and a count for each state. The number keeps its status color, and the word beside it is the link, in blue. Zeros link too.
+    - **Needs attention has no limit** on its rows in M1. "… and 4 more" has the severity the hub gives it and links to the host.
+    - **Hot spots:** "Busiest CPU (5 min)", "Fullest disk" with its mount, "Hottest sensor" with its name, each with its host's chip as a link. One without a value says "No data".
+  - **Tests:** f1 and f2 bring component tests for every state named here, tests with a fake clock and channel for both ways of refetching, and one browser run with axe of both screens on an empty hub. The fleet's screenshots are task i's.
+- **Settled before building tasks g and h (ACs 7, 8, 11, 12)** *(pre-build question pass, 2026-12-20)*. How the page looks is a first stab here too.
+  - **How it's built:** the page stays the declared screen `host`. The renderer gains a page for objects: a header, groups in the section list, and panels above every section. Header and banners are internal panel types. Settings and Add host use the form panel in a new mode for stored things (values that follow the hub, Save and Discard, the hub's errors at their fields), with choices that have labels and a swatch; only core screens may bind it to an operation that writes. [m1/settings-screens](settings-screens.md) reuses that form.
+  - **The page:**
+    - **It reads the host first.** An unknown ID is one message with a link to Hosts, and no panels. A first load that failed is one warning with Retry. A later one that fails keeps what's there, with the stale notice. It follows the host's topic and refetches every 15 seconds.
+    - **The header** leaves out facts it doesn't have. The address is `address:port`, an IPv6 one in brackets. A host that isn't up shows "last seen" in place of its uptime. State words, hardware line and chips are the ones f1 makes for Hosts.
+    - **Identity colors** appear on the host's own page only in the color picker, as chips named by their color.
+  - **Banners:**
+    - **One for each condition about the connection** at warning or worse, in the hub's order and words, with "since" where it's known and "last seen" for down. A test goes through the API's list of condition codes, so a new one can't be forgotten.
+    - **None for meters:** the summary strip and the charts show them, and a full disk and ten hot sensors would push the page off the screen. None for an update that is available or goes on: the header shows it.
+    - **Token expired and token rejected are the enrollment banner in another form,** so there's one banner and one button.
+    - **The enrollment banner is neutral grey while nothing is wrong.** A host that's down with a new token shows both: down in red, and the enrollment banner.
+    - **Certificate rejected, incompatible, and down after a failed update** say that a reinstall with a new token from Settings fixes it, and have no button: a button would suggest it's always the fix.
+  - **Update agent:**
+    - Enabled for an available update and after a failed one, while the host is up. Otherwise the tooltip says why: an update goes on, the host isn't up, the agent's version isn't known yet, the hub has no verified release, or the agent already runs the hub's release.
+    - **The dialog** names both versions in words, doesn't call it an upgrade since the hub's release can be the older one, and says that the agent restarts.
+    - **While it goes on:** "Updating to v0.3.0" and since when, beside the state.
+    - **A failure is shown in one place,** its banner, with Retry. The sentences are a table in the UI by the API's failure codes, taken from [updating-agents](../../updating-agents.md), so that a new code fails the build.
+    - A refused request (another tab was first) shows the hub's reason beside the button, and the page refetches.
+  - **Settings:**
+    - **Save sends only the fields that were changed,** so two tabs don't undo each other. Untouched fields follow the hub; a changed one keeps what was typed. The last save wins.
+    - **Leaving with unsaved changes asks,** also when switching to another section of the page.
+    - **The hub checks the address;** its message shows at the field. The page checks only what's required, the length and the port's range. Spaces around name and address are removed. An address another host has: "Another host already has this address and port."
+    - **No confirmation for a new address:** the hint says that the hub reconnects at once and that the port here doesn't change the agent.
+  - **Issue new token:**
+    - **In Settings it has a Platform choice beside it,** preset to the host's. It belongs to this action and not to Save. Without it, a host added with the wrong platform could never be fixed.
+    - **There it always confirms:** a running agent keeps working until a new one enrolls, and a token that wasn't used yet stops working. In a banner it never confirms. It waits while the form has unsaved changes, or the bundle could have the old port.
+  - **The hub says what became of the token:** one more field for each machine, `tokenState`: usable, used, expired or rejected. Without it the page can't tell a token that was used from one that ran out on a host that's enrolled already, and on one that's up the hub says nothing about its token at all. It's part of task h.
+  - **The bundle:**
+    - **It lives in one place in the page's memory,** by host: the bundle or why there is none, when the token expires, and the port in it. The token and the pin that come beside it are dropped at once. Never in the query cache, the URL, the browser's history or storage, a log or an error message. A test looks in all of them.
+    - **It's dropped** when the token is used, expires or is rejected, when the page is left, and when another tab issued a newer one; the banner then says that this one won't work.
+    - **Leaving asks while a bundle shows,** also when closing the tab and after Copy. Switching sections keeps it and doesn't ask.
+    - **If the enrollment was interrupted,** the banner says that the token was used and the agent hasn't answered, with **Issue new token**.
+    - **After a changed port,** a bundle that shows the old one is marked as wrong, with **Issue new token**.
+    - **Only Copy, no download:** a download would leave the token on disk.
+  - **Time left** is in whole minutes ("about 12 minutes left") by the browser's clock, and isn't read aloud. At zero the page waits for the hub. The expiry is tested with a fake clock and hub answers: a hub option for a shorter token would be new surface just for a test.
+  - **No bundle:** a warning banner for each cause. A missing setting is named by its label, with a link to `/settings?section=agent-distribution`; until settings-screens is built, that page is still a placeholder. A hub still fetching its release says to try again in a moment, one that failed gives its reason, and a development build says that it has none. **The page never offers the bare token and pin instead:** that would be a second way to install, with the token on the screen.
+  - **Instructions,** for a first install and a new token alike:
+    - Docker or TrueNAS app: "Save this as `compose.yaml` on the host and run `docker compose up -d` in its folder. On TrueNAS, paste it as a custom app's YAML."
+    - Linux service (systemd): "Paste this into a root shell on the host (`sudo -i`)."
+    - Windows service: "Paste this into Windows PowerShell opened with Run as administrator, not PowerShell 7."
+  - **Add host:**
+    - The Save bar is there from the start, with Save disabled and its reason until name and address are filled. Discard goes back to Hosts.
+    - After Save the host's page takes the place of the empty one in the browser's history, so Back doesn't return to a filled form.
+    - The color is sent only if it was changed, so two hosts added at once don't get the same one.
+    - An address that's taken: "A host with this address and port is already registered. Open it from Hosts and issue a new token there." That also covers a save whose answer got lost.
+  - **Keyboard and screen reader:** the enrollment banner isn't read aloud as a whole, or a screen reader would speak the script with the token in it. Only its status line is: "Waiting for the agent", "Agent enrolled", "Token expired", and at last "Agent is up". After Save and after Issue new token the focus goes to the banner. When it changes while it has the focus, the focus goes to its button.
 - **Later:** fleet graphs and recent events on the Overview (with alerts, M3).
 
 ## Acceptance criteria
@@ -141,9 +215,9 @@ The M1 screens, built on [m1/ui-shell](ui-shell.md): the Overview landing page, 
 ### Screens
 
 4. **Hosts** uses the list pattern in both layouts: a summary strip counting hosts by state, search by name and address, status and platform filters, needs-attention-first by default. **+ Add host** sits on the filter row.
-5. A **host tile** shows the machine-type icon, name, state in words for problems, the hardware line (model, CPU, cores, memory), OS, CPU, memory and fullest-disk meters, the hottest temperature, and an "update available" chip. Problem tiles are tinted and give the reason. The **table** adds address, agent version, uptime and last seen.
+5. A **host tile** shows the machine-type icon, name, state in words for problems, the hardware line (model, CPU, cores, memory), OS, CPU, memory and fullest-disk meters, the temperature of its worst or else hottest sensor, and a chip for an update that is available or goes on. Problem tiles are tinted and give the reason. The **table** adds address, agent version, uptime and last seen.
 6. The **Overview** has a hosts count card by state (each count links to Hosts filtered to it), **Needs attention** (every host or meter condition at warning or worse, worst first, each linking to its host), and **Hot spots** (highest CPU over the last 5 minutes, fullest disk, hottest sensor, each with its host chip). With no hosts it shows one line and **+ Add host**.
-7. The **host page** header shows icon, name, state, hardware, OS, address, agent version and uptime. Each problem condition gets a banner with its fix where there is one (**Issue new token** for token expired, **Retry** for update failed). The section list has **System → Overview** and **Host → Settings**.
+7. The **host page** header shows icon, name, state, hardware, OS, address, agent version and uptime. Each condition about the connection at warning or worse gets a banner with its fix where there is one (**Issue new token** for token expired, **Retry** for update failed). The section list has **System → Overview** and **Host → Settings**.
 8. **Update agent** is a header action, enabled while an update is available and otherwise disabled with the reason as a tooltip. It confirms in a dialog (current → target version), then the header shows progress live, and a failure shows its reason with **Retry**.
 9. The **host Overview** has the range picker, charts, detail on demand, shared crosshair and summary strip from Decisions, each chart bound to the metrics history query. Lines and bands break where data is missing (see Decisions), also between history and the first live sample. 1 h appends live samples and refetches every 5 minutes; the longer ranges refetch every minute.
 10. **Grouped temperatures:** sensors are grouped as CPU, storage, network and board by their reported names, using one mapping table tested against fixture sensor names from Linux. Windows machines send none (`m1/metrics-collection`), so their page has no temperature chart. Each group shows its hottest sensor; expanding shows each sensor with its high and critical lines. Unknown sensors go to board.

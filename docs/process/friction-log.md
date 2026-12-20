@@ -514,3 +514,10 @@ Review entries:
 - **Impact:** two fix rounds. The style guide gained the two rules on axis steps and values.
 - **Triage:** open
 - **Action:** candidate for the spec review: whether someone has to look at every changed baseline before the review.
+
+### 2026-12-20: m1/host-screens question passes, tasks f, g and h
+- **Spec:** m1/host-screens
+- **What happened:** two passes (20 and 16 questions) while the hub tasks they build on were in build. They found that the UI draws an unknown state as healthy, so a host that never connected would have been green; that nothing in the API says which condition a host's state comes from, or whether a token was used or ran out; and that a screen reader would have read the install script aloud, token included. The first gap went to the running hub task as one more field.
+- **Impact:** tasks f and g became two each. The hub gets two more fields, `healthCause` (task b) and `tokenState` (task h).
+- **Triage:** open
+- **Action:** candidate for the spec review: run the questions on the screens before the hub's contract for them is built, not beside it.

@@ -27,11 +27,13 @@ The rules apply to first- and third-party modules alike. Modules don't ship UI c
 | Critical | Orange (amber) | |
 | Warning | Yellow | |
 | Healthy | Green | Usually just a small dot; healthy things stay quiet. |
+| Informational (waiting for its agent, being updated) | Grey | Neither healthy nor a problem: a grey dot, no tint, said in its own words. Sorts after warning. |
 | Deliberately off (a paused host, a disabled module) | Grey | |
 | Links and primary actions | Blue | Reserved: nothing else is blue, so blue always means "clickable". |
 | Exposed zone (faces the internet) | Purple | Reserved: only the zone chip of a zone marked exposed. Not a health state. |
 
 - **Status colors mean health and nothing else.** Health includes Elohim's own view: a panel that can't load is in Warning (§5). No label, tag, chip or decoration uses a status hue or blue. The only exceptions are destructive buttons and field validation errors (below), both in Down red, both meaning "something is wrong or irreversible".
+- **A count that links** keeps its status color on the number, and the word beside it is the blue link.
 - **Color is never the only signal.** The state is always written in words too.
 - **Intensity carries meaning:**
   - **vivid** is status, blue and exposed purple, each with one reserved meaning;
@@ -148,7 +150,7 @@ Every list has the same parts, top to bottom:
 2. **Search** and **filter chips** ("+ Status"). Applied filters show as chips that can be removed.
 3. **Toolbar** at the right of the same row, adapting to the layout (modeled on Arcane):
    - **Paging:** "1–20 of 23" with previous / next.
-   - **Layout toggle:** table and tile icons side by side. A tile shows the row's name as its title and the visible fields as label/value pairs. The choice is remembered per user, per list.
+   - **Layout toggle:** table and tile icons side by side. A tile shows the row's name as its title and the visible fields as label/value pairs; a list of things with vital signs may have a tile of its own, with meters (hosts). The choice is remembered per user, per list.
      - **Both layouts** for lists of things you manage, each with a state and a few vital signs: hosts, projects, containers, certificates.
      - **Table only** for long lists of uniform records read line by line: services, packages, audit entries, alert history. These have no toggle and no Sort by menu.
      - **Logs aren't a list.** They're a log stream: monospace, newest last, filters, live-tail toggle, opened pre-filled.

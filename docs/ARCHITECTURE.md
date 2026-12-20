@@ -315,7 +315,7 @@ Self-managing appliances (e.g. TrueNAS) run the agent for **monitoring only**. T
 ### Registration and enrollment
 
 1. **An admin registers the machine** in the UI: hostname (or IP), agent port, display name, zone label.
-2. **The hub generates an install bundle for that machine's platform,** shown once in the Add host dialog to paste on the machine:
+2. **The hub generates an install bundle for that machine's platform,** shown once on the host's page to paste on the machine:
    - a `compose.yaml` for Docker hosts and container-based appliances, with the agent image pinned by digest;
    - a shell install command for systemd hosts;
    - a PowerShell install command for Windows.
