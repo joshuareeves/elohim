@@ -33,6 +33,12 @@ With a trial hub and two signed trial releases, in Windows Sandbox, before the W
 - **A redirect to a server on the list** was followed, and the update worked.
 - **The agent's lines in the Application log** are there for each update, each failure and the restart.
 
+**2026-12-19, Windows Sandbox, the install command with redirects (AC 14), on the script of task e:** everything passed.
+
+- **Refused, each with its message and with nothing installed:** a server that isn't on the list, one without HTTPS, a name with `İ` in it, an allowed server as the user name of another, a `file:` URL, two `Location` headers, and an endless chain, which ended at the 11th request. Each took 2 to 3 seconds. The second server got no connection.
+- **Followed:** a path on the same server, and a server on the list. Both installed the right program, and the agent connected.
+- **Afterwards** that agent was updated, a new command installed a newer version over it, and the removal left nothing.
+
 **2026-12-19, Windows Sandbox (Windows 11, build 26100), before anything was built, with a stand-in service that swaps its own program as LocalSystem:**
 
 - **No replacement in one step:** renaming the new file over the running program is refused (error 5), with `MoveFileEx` and with POSIX semantics. Renaming the running program away and the new one into place works, within a millisecond.

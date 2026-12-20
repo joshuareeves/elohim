@@ -450,3 +450,10 @@ Review entries:
 - **Impact:** one repeated check.
 - **Triage:** review later
 - **Action:** proposed for the spec review: make the browser tests independent of the host's networks, or have every Docker test and the browser tests take one lock on the machine.
+
+### 2026-12-19: m1/agent-update task e merged
+- **Spec:** m1/agent-update
+- **What happened:** question pass (9 questions), with `curl` and `wget` tried in a container before the rulings, which made the rule much simpler than the one proposed: compare the beginning of the URL instead of taking it apart. Full review: security 0; spec 0 blocking / 2 warnings (a case without a test; part of a message unchecked) / 2 questions; quality 1 blocking (two names) / 2 warnings. Verification: clean. The trial on real Windows passed at the first run, on a kit that had been dry-run under Wine.
+- **Impact:** one fix round.
+- **Triage:** review later
+- **Action:** none yet.
