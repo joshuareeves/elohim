@@ -4,18 +4,18 @@ Five made-up Linux hosts for the collector's tests (spec [m1/metrics-collection]
 
 | Machine | What it stands for | Series |
 |---|---|---|
-| `docker-host` | A small Intel PC with LVM, Docker, Wi-Fi and a USB disk. Left out: overlay, nsfs, squashfs, NFS and FUSE mounts, bridges, `veth*`, WireGuard, loop and device-mapper devices. One core's iowait decreases | 58 |
-| `raspberry-pi` | A Raspberry Pi with eMMC (`cpu_thermal`). Left out: the eMMC's boot partitions and zram. It has no swap | 35 |
-| `many-core-host` | A 32-thread EPYC server with btrfs subvolumes, a bond with a VLAN, two NVMe disks and one of their hidden multipath devices. Left out: bridge, tap, macvtap and dummy interfaces | 85 |
-| `raid-host` | Two SATA disks in two md arrays, LVM on one of them, and an optical drive. Its sensor chip has unconnected inputs | 61 |
-| `zfs-host` | Two ZFS pools with a quota, a bind mount, a mounted snapshot and ZFS volumes | 42 |
+| `docker-host` | A small Intel PC with LVM, Docker, Wi-Fi and a USB disk. Left out: overlay, nsfs, squashfs, NFS and FUSE mounts, bridges, `veth*`, WireGuard, loop and device-mapper devices. One core's iowait decreases | 62 |
+| `raspberry-pi` | A Raspberry Pi with eMMC (`cpu_thermal`). Left out: the eMMC's boot partitions and zram. It has no swap | 39 |
+| `many-core-host` | A 32-thread EPYC server with btrfs subvolumes, a bond with a VLAN, two NVMe disks and one of their hidden multipath devices. Left out: bridge, tap, macvtap and dummy interfaces | 89 |
+| `raid-host` | Two SATA disks in two md arrays, LVM on one of them, and an optical drive. Its sensor chip has unconnected inputs | 65 |
+| `zfs-host` | Two ZFS pools with a quota, a bind mount, a mounted snapshot and ZFS volumes | 46 |
 
 ## Files
 
 - `first.txt`: the machine's files at the first collection. `-- path --` begins a file, and `-- path -> target --` is a link. Files the collector doesn't read are mostly left out.
 - `second.txt`: the files that have changed 15 seconds later.
 - `statfs.txt`: what `statfs` answers: block size, blocks, free blocks, blocks available to users, path. A test fails if any other path is asked.
-- `expected.txt`: every series of the second collection with its value. It was worked out from the spec's rules and the numbers the machines were designed with, not copied from the collector's output. The first collection must have the same series except the CPU's and the rates.
+- `expected.txt`: every series of the second collection with its value. It was worked out from the spec's rules and the numbers the machines were designed with, not copied from the collector's output. The first collection must have the same series except the CPU's and the rates and their totals. A total is the sum of its rates, with each device counted once: in `many-core-host`, the network totals leave out the bond and its VLAN, whose 300000 bytes per second received are those of the two interfaces under it.
 
 ## Sources
 

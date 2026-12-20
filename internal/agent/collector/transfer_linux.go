@@ -81,13 +81,18 @@ func (reader *coreReader) interfaceTransferSamples(elapsedSeconds float64) []*ag
 		// Each interface is a link to its device. The bonding driver adds a
 		// plain file, bonding_masters.
 		isInterface := entry.Type()&fs.ModeSymlink != 0
-		if !isInterface || !reader.isHostInterface(entry.Name()) {
+		if !isInterface {
+			continue
+		}
+		isHost, hasHardware := reader.isHostInterface(entry.Name())
+		if !isHost {
 			continue
 		}
 		received, hasReceived := reader.optionalCounter(path.Join(interfacesPath, entry.Name(), "statistics/rx_bytes"))
 		transmitted, hasTransmitted := reader.optionalCounter(path.Join(interfacesPath, entry.Name(), "statistics/tx_bytes"))
 		if hasReceived && hasTransmitted {
-			reader.previousInterfaces[entry.Name()] = transferredBytes{inbound: received, outbound: transmitted}
+			// A bond's or VLAN's traffic is also its hardware's.
+			reader.previousInterfaces[entry.Name()] = transferredBytes{inbound: received, outbound: transmitted, countedOnAnotherDevice: !hasHardware}
 		}
 	}
 	return interfaceTransferSeries.rates(previous, reader.previousInterfaces, elapsedSeconds)
@@ -95,19 +100,20 @@ func (reader *coreReader) interfaceTransferSamples(elapsedSeconds float64) []*ag
 
 // isHostInterface reports whether an interface carries the machine's own
 // traffic: hardware, a bond or a VLAN. All others are left out: loopback,
-// bridges, containers' interfaces and tunnels.
-func (reader *coreReader) isHostInterface(name string) bool {
+// bridges, containers' interfaces and tunnels. hasHardware says that it is
+// hardware, which has a device entry, and not a bond or a VLAN.
+func (reader *coreReader) isHostInterface(name string) (isHost, hasHardware bool) {
 	if strings.HasPrefix(name, "veth") {
-		return false
+		return false, false
 	}
 	if reader.exists(path.Join(interfacesPath, name, "device")) {
-		return true
+		return true, true
 	}
 	properties, _ := reader.optionalText(path.Join(interfacesPath, name, "uevent"))
 	for property := range strings.SplitSeq(properties, "\n") {
 		if property == "DEVTYPE=bond" || property == "DEVTYPE=vlan" {
-			return true
+			return true, false
 		}
 	}
-	return false
+	return false, false
 }

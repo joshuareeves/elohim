@@ -13,6 +13,7 @@ core.cpu_time_ratio{state="user"} 0.1
 core.cpu_usage_ratio{} 0.13
 core.disk_read_bytes_per_second{device="sda"} 512000
 core.disk_read_bytes_per_second{device="sdb"} 0
+core.disk_read_total_bytes_per_second{} 512000
 core.disk_total_bytes{mount="/"} 46694400000
 core.disk_total_bytes{mount="/boot"} 460800000
 core.disk_total_bytes{mount="/srv"} 3686400000000
@@ -21,6 +22,7 @@ core.disk_used_bytes{mount="/boot"} 102400000
 core.disk_used_bytes{mount="/srv"} 2048000000000
 core.disk_write_bytes_per_second{device="sda"} 1536000
 core.disk_write_bytes_per_second{device="sdb"} 1536000
+core.disk_write_total_bytes_per_second{} 3072000
 core.load_average{window="15m"} 0.3
 core.load_average{window="1m"} 0.5
 core.load_average{window="5m"} 0.4
@@ -29,7 +31,9 @@ core.memory_free_bytes{} 512000000
 core.memory_total_bytes{} 8245796864
 core.memory_used_bytes{} 1917476864
 core.network_receive_bytes_per_second{interface="enp3s0"} 1000000
+core.network_receive_total_bytes_per_second{} 1000000
 core.network_transmit_bytes_per_second{interface="enp3s0"} 20000
+core.network_transmit_total_bytes_per_second{} 20000
 core.swap_total_bytes{} 4294963200
 core.swap_used_bytes{} 0
 core.temperature_celsius{sensor="coretemp_core_0"} 45

@@ -186,9 +186,11 @@ func TestCounterThatWentBackwardsDropsItsRate(test *testing.T) {
 	writeCounters(1000, 1000, 1000, 1000)
 	machine.collect()
 	writeCounters(10, 1030, 1150, 20)
-	wantValues(test, machine.collectAfter(15*time.Second), map[string]float64{writeRate: 1024, receiveRate: 10})
+	wantValues(test, machine.collectAfter(15*time.Second), map[string]float64{writeRate: 1024, receiveRate: 10, diskWriteTotal: 1024, receiveTotal: 10})
 	writeCounters(40, 1060, 1300, 170)
-	wantValues(test, machine.collectAfter(15*time.Second), map[string]float64{readRate: 1024, writeRate: 1024, receiveRate: 10, transmitRate: 10})
+	wantValues(test, machine.collectAfter(15*time.Second), map[string]float64{
+		readRate: 1024, writeRate: 1024, receiveRate: 10, transmitRate: 10, diskReadTotal: 1024, diskWriteTotal: 1024, receiveTotal: 10, transmitTotal: 10,
+	})
 
 	// A device needs to have been there in the collection just before.
 	machine.remove("sys/block/sda")
@@ -212,7 +214,9 @@ func TestNoRatesWithoutElapsedTime(test *testing.T) {
 			writeCounters(1030, 1000, 1000, 1000)
 			wantValues(test, machine.collectAfter(elapsed), map[string]float64{})
 			writeCounters(1060, 1060, 1150, 1300)
-			wantValues(test, machine.collectAfter(15*time.Second), map[string]float64{readRate: 1024, writeRate: 2048, receiveRate: 10, transmitRate: 20})
+			wantValues(test, machine.collectAfter(15*time.Second), map[string]float64{
+				readRate: 1024, writeRate: 2048, receiveRate: 10, transmitRate: 20, diskReadTotal: 1024, diskWriteTotal: 2048, receiveTotal: 10, transmitTotal: 20,
+			})
 			// The limits stage would drop infinite rates too, but with a
 			// warning.
 			if logged := machine.logs.String(); strings.Contains(logged, "dropping") {
@@ -276,6 +280,11 @@ func TestUnreadableSourceCostsOnlyItsOwnSeries(test *testing.T) {
 					machine.write(sourceCase.path, content)
 				}
 				wanted := without(expectedSeries(test, "zfs-host"), sourceCase.lost...)
+				if name == "a disk's statistics" {
+					// The other two disks still add up: without sda's 5120000
+					// read and 1024000 written.
+					wanted[diskReadTotal], wanted[diskWriteTotal] = 5_120_000, 1_536_000
+				}
 				wantValues(test, machine.collectAfter(15*time.Second), wanted)
 				if name == "the mounts" && content != "" {
 					return // not an error: a list without any mount the agent knows
@@ -361,4 +370,96 @@ func TestCancelledCollectionIsNotDelivered(test *testing.T) {
 	if machine.delivered != nil || askedCount != 1 {
 		test.Errorf("delivered %d samples after asking %d file systems, want none after 1", len(machine.delivered), askedCount)
 	}
+}
+
+// addTransferDevices adds disks and interfaces to a machine and sets their
+// counters (see setTransferCounters). An interface whose name starts with
+// "bond" has no hardware, as a bond hasn't.
+func addTransferDevices(machine *testMachine, disks map[string][2]int, interfaces map[string][2]int) {
+	for disk := range disks {
+		machine.write("sys/devices/"+disk+"/device/type", "0\n")
+		machine.link("sys/block/"+disk, "../devices/"+disk)
+	}
+	for name := range interfaces {
+		if strings.HasPrefix(name, "bond") {
+			machine.write("sys/devices/virtual/net/"+name+"/uevent", "DEVTYPE=bond\n")
+			machine.link("sys/class/net/"+name, "../../devices/virtual/net/"+name)
+		} else {
+			machine.write("sys/devices/"+name+"/device/uevent", "")
+			machine.link("sys/class/net/"+name, "../../devices/"+name)
+		}
+	}
+	setTransferCounters(machine, disks, interfaces)
+}
+
+// setTransferCounters sets the counters of devices that are there: a disk's
+// sectors read and written, an interface's bytes received and transmitted.
+func setTransferCounters(machine *testMachine, disks map[string][2]int, interfaces map[string][2]int) {
+	for disk, counters := range disks {
+		machine.write("sys/block/"+disk+"/stat", fmt.Sprintf("1 1 %d 1 1 1 %d 1 0 1 1\n", counters[0], counters[1]))
+	}
+	for name, counters := range interfaces {
+		machine.write("sys/class/net/"+name+"/statistics/rx_bytes", fmt.Sprintf("%d\n", counters[0]))
+		machine.write("sys/class/net/"+name+"/statistics/tx_bytes", fmt.Sprintf("%d\n", counters[1]))
+	}
+}
+
+// AC-4, AC-5 (settled: the totals): a total is the sum of the rates of the
+// devices that have one, in one direction. A device that is new, gone, or
+// whose counter went backwards in one direction adds nothing there, and a
+// bond isn't counted again beside the interfaces under it. Without any rate
+// there is no total.
+func TestTotalsAddTheRatesOfTheDevicesThatHaveOne(test *testing.T) {
+	machine := emptyMachine(test, test.TempDir())
+	addTransferDevices(machine,
+		map[string][2]int{"sda": {1000, 1000}, "sdb": {1000, 1000}, "sdc": {1000, 1000}},
+		map[string][2]int{"eth0": {1000, 1000}, "eth1": {1000, 1000}, "bond0": {1000, 1000}})
+	first := machine.collect()
+	for series := range first {
+		if strings.Contains(series, "_total_") {
+			test.Errorf("the first collection has %s, which nothing measured", series)
+		}
+	}
+	// In bytes per second: sda reads 1024 and writes 2048; sdb's reads went
+	// backwards and it writes 1024; sdc is gone; sdd is new. eth0 receives 10
+	// and transmits 20; eth1 receives 20 and its transmitted went backwards;
+	// the bond receives 20 and transmits 33, and isn't counted.
+	machine.remove("sys/block/sdc")
+	addTransferDevices(machine, map[string][2]int{"sdd": {1, 1}}, nil)
+	setTransferCounters(machine,
+		map[string][2]int{"sda": {1030, 1060}, "sdb": {10, 1030}},
+		map[string][2]int{"eth0": {1150, 1300}, "eth1": {1300, 20}, "bond0": {1300, 1500}})
+	values := machine.collectAfter(15 * time.Second)
+	wantValues(test, only(values, "core.disk_read_total_"), map[string]float64{diskReadTotal: 1024})
+	wantValues(test, only(values, "core.disk_write_total_"), map[string]float64{diskWriteTotal: 2048 + 1024})
+	wantValues(test, only(values, "core.network_receive_total_"), map[string]float64{receiveTotal: 10 + 20})
+	wantValues(test, only(values, "core.network_transmit_total_"), map[string]float64{transmitTotal: 20})
+}
+
+// AC-4 (settled: the totals): a machine whose only interface is a bond has
+// its rates but no network total, and one without any disk has no disk total.
+func TestNoCountedDeviceMakesNoTotal(test *testing.T) {
+	machine := emptyMachine(test, test.TempDir())
+	addTransferDevices(machine, nil, map[string][2]int{"bond0": {0, 0}})
+	machine.collect()
+	setTransferCounters(machine, nil, map[string][2]int{"bond0": {1500, 3000}})
+	wantValues(test, only(machine.collectAfter(15*time.Second), "core."), map[string]float64{
+		`core.network_receive_bytes_per_second{interface="bond0"}`:  100,
+		`core.network_transmit_bytes_per_second{interface="bond0"}`: 200,
+	})
+}
+
+// AC-4, AC-9 (settled: the totals): a device whose label is refused, for a
+// control character in its name, has no series of its own, but counts.
+func TestDeviceWithRefusedLabelStillCounts(test *testing.T) {
+	machine := emptyMachine(test, test.TempDir())
+	addTransferDevices(machine, nil, map[string][2]int{"eth0": {0, 0}, "eth\x1b1": {0, 0}})
+	machine.collect()
+	setTransferCounters(machine, nil, map[string][2]int{"eth0": {1500, 3000}, "eth\x1b1": {3000, 6000}})
+	wantValues(test, machine.collectAfter(15*time.Second), map[string]float64{
+		`core.network_receive_bytes_per_second{interface="eth0"}`:  100,
+		`core.network_transmit_bytes_per_second{interface="eth0"}`: 200,
+		receiveTotal:  300,
+		transmitTotal: 600,
+	})
 }

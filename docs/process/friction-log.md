@@ -486,3 +486,17 @@ Review entries:
 - **Impact:** the user had to push by hand.
 - **Triage:** review later
 - **Action:** none yet. A push runs in the background, without a short limit.
+
+### 2026-12-20: m1/host-screens question passes, and tasks a to e
+- **Spec:** m1/host-screens
+- **What happened:** four question passes ran before any build (11, 28, 23 and 27 questions) for the tasks on the hub, the agent and the charts. They found that a healthy host would have turned grey with every available update, that a backfill could have been published whole to an open page, that the sample that says a host "has metrics" could be from before an outage, and that the chart's "Other" adds up temperatures. Before them, the orchestrator found that a mistyped address could be neither changed nor deleted in M1; the owner added changing the address and port.
+- **Impact:** task a became two (changing the address touches the dialer), and so did task e (the charts need nothing from the hub and could start at once).
+- **Triage:** no action
+- **Action:** none.
+
+### 2026-12-20: m1/host-screens task c merged
+- **Spec:** m1/host-screens
+- **What happened:** the agent's traffic totals. Full review: security 0; spec 0; quality 0 blocking / 5 warnings (a name that read as the opposite of its effect, three comments, one lookup done twice). Verification: clean.
+- **Impact:** one fix round.
+- **Triage:** no action
+- **Action:** none.

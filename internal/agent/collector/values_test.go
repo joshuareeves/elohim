@@ -54,3 +54,11 @@ func without(values map[string]float64, prefixes ...string) map[string]float64 {
 // intervalSeries are the series computed over an interval, which a first
 // collection can't have.
 var intervalSeries = []string{"core.cpu_", "core.disk_read_", "core.disk_write_", "core.network_"}
+
+// The totals: the sums of the rates of the devices that have one.
+const (
+	diskReadTotal  = "core.disk_read_total_bytes_per_second{}"
+	diskWriteTotal = "core.disk_write_total_bytes_per_second{}"
+	receiveTotal   = "core.network_receive_total_bytes_per_second{}"
+	transmitTotal  = "core.network_transmit_total_bytes_per_second{}"
+)

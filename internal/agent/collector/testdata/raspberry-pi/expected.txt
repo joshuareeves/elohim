@@ -12,11 +12,13 @@ core.cpu_time_ratio{state="system"} 0.020833333333333332
 core.cpu_time_ratio{state="user"} 0.10416666666666667
 core.cpu_usage_ratio{} 0.125
 core.disk_read_bytes_per_second{device="mmcblk0"} 51200
+core.disk_read_total_bytes_per_second{} 51200
 core.disk_total_bytes{mount="/"} 29491200000
 core.disk_total_bytes{mount="/boot/firmware"} 534749184
 core.disk_used_bytes{mount="/"} 6144000000
 core.disk_used_bytes{mount="/boot/firmware"} 81920000
 core.disk_write_bytes_per_second{device="mmcblk0"} 102400
+core.disk_write_total_bytes_per_second{} 102400
 core.load_average{window="15m"} 0.09
 core.load_average{window="1m"} 0.21
 core.load_average{window="5m"} 0.14
@@ -26,8 +28,10 @@ core.memory_total_bytes{} 3977572352
 core.memory_used_bytes{} 507236352
 core.network_receive_bytes_per_second{interface="eth0"} 10000
 core.network_receive_bytes_per_second{interface="wlan0"} 0
+core.network_receive_total_bytes_per_second{} 10000
 core.network_transmit_bytes_per_second{interface="eth0"} 2000
 core.network_transmit_bytes_per_second{interface="wlan0"} 0
+core.network_transmit_total_bytes_per_second{} 2000
 core.swap_total_bytes{} 0
 core.swap_used_bytes{} 0
 core.temperature_celsius{sensor="cpu_thermal"} 47.712

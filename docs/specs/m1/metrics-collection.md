@@ -24,7 +24,9 @@ Core host metrics on the agent side: the core collector on Linux and Windows (in
   | `swap_used_bytes`, `swap_total_bytes` | — | Page file on Windows |
   | `disk_used_bytes`, `disk_total_bytes` | `mount` | Real filesystems only (no tmpfs, overlay, squashfs, proc…) |
   | `disk_read_bytes_per_second`, `disk_write_bytes_per_second` | `device` | Whole physical disks (no partitions, loop or device-mapper devices) |
+  | `disk_read_total_bytes_per_second`, `disk_write_total_bytes_per_second` | — | Sum of the rates of the disks above |
   | `network_receive_bytes_per_second`, `network_transmit_bytes_per_second` | `interface` | Physical interfaces, bonds and VLANs (no loopback, `veth*` or bridges) |
+  | `network_receive_total_bytes_per_second`, `network_transmit_total_bytes_per_second` | — | Sum of the rates of the physical interfaces (not bonds or VLANs, which would count twice) |
   | `temperature_celsius`, `temperature_high_celsius`, `temperature_critical_celsius` | `sensor` | Linux only; thresholds only where the OS provides them |
   | `uptime_seconds` | — | |
 
@@ -107,6 +109,16 @@ Core host metrics on the agent side: the core collector on Linux and Windows (in
   - **Disk usage:** fixed volumes with a drive letter, labeled `C:`. Volumes mounted only in a folder are missing (known limit).
   - **Disk traffic:** per physical drive, labeled `PhysicalDrive0`, so `device` means the same as on Linux. Disk images mounted as drives (VHD files) are left out, since the drive they are stored on already counts their traffic. A Storage Spaces disk counts, because Windows hides the drives it is made of (from reports, not tried; if some setup shows both, its traffic counts twice). Reading the counters turns them on for the whole machine where they were off, and the agent leaves them on.
   - **Network:** adapters Windows marks as hardware, without filter interfaces, labeled with their alias (`Ethernet`). Renaming one starts a new series. Teams are left out, since their members are counted.
+
+- **Amended after it was done (2026-12-20), for [m1/host-screens](host-screens.md) (its task c): four totals without labels.** A bond's or VLAN's traffic also shows on the interface under it, so a chart can't add the interfaces up, and adding the peaks of merged points would draw a band that never happened.
+  - **Names:** `network_receive_total_bytes_per_second`, `network_transmit_total_bytes_per_second`, `disk_read_total_bytes_per_second` and `disk_write_total_bytes_per_second`. In the series table each pair has a row right after its per-interface or per-device row, with `—` as its label, which also sets their place in the cap's order.
+  - **A total is the sum of the rates of the counted devices in this collection,** never a difference of added-up counters, which would hide one that went backwards. A device without a rate in an interval (new, gone, its counter went backwards, unreadable) adds nothing, so the total can dip for one interval (known limit).
+  - **Without any such rate there is no total,** rather than a 0 that nobody measured: the first collection, a container guest that has only a virtual interface, a machine whose disks can't be read. Its chart says that there's no data.
+  - **Interfaces that count** are the physical ones: on Linux those with a `device` entry, so bonds and VLANs stay in the detail only; on Windows every adapter that has a series.
+  - **Disks that count** are those with a series. It's what the disks themselves read and write, so a mirror's write counts once per disk.
+  - **Computed before the limits stage:** a device whose own series is dropped for its label still counts.
+  - **Known limits:** a physical interface under a bridge includes its guests' traffic, and a Hyper-V guest with accelerated networking may show two devices for one adapter, which would count twice (not tried).
+  - **No fallback for agents from before:** their charts of totals stay empty until they're updated. None has been released.
 
 ## Acceptance criteria
 

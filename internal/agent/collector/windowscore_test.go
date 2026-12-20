@@ -253,6 +253,10 @@ func workstationSeries() map[string]float64 {
 		transmitRateOf("Ethernet"):                200,
 		receiveRateOf("Wi-Fi"):                    100,
 		transmitRateOf("Wi-Fi"):                   200,
+		diskReadTotal:                             1000,
+		diskWriteTotal:                            2010,
+		receiveTotal:                              200,
+		transmitTotal:                             400,
 		`core.uptime_seconds{}`:                   36*3600 + 15.5,
 	}
 }
@@ -470,7 +474,12 @@ func TestWindowsCallThatFailsCostsOnlyItsOwnSeries(test *testing.T) {
 			machine.collect()
 			machine.advance()
 			sourceCase.setFailure(machine.fakeWindows, errRefused)
-			wantValues(test, machine.collectAfter(15*time.Second), without(workstationSeries(), sourceCase.lost...))
+			want := without(workstationSeries(), sourceCase.lost...)
+			if strings.HasPrefix(name, "a disk") {
+				// The other disk still counts: without PhysicalDrive2's 10.
+				want[diskWriteTotal] = 2000
+			}
+			wantValues(test, machine.collectAfter(15*time.Second), want)
 			machine.collectAfter(15 * time.Second)
 			machine.wantLogLines(1)
 
@@ -530,7 +539,12 @@ func TestWindowsCounterThatWentBackwards(test *testing.T) {
 	disk.transferred.inbound = 5
 	machine.disks[systemDiskPath] = disk
 	machine.adapters[0].sent = 5
-	wantValues(test, machine.collectAfter(15*time.Second), without(workstationSeries(), readRateOf("PhysicalDrive0"), transmitRateOf("Ethernet")))
+	// The total of a direction has the rates that are left: the other disk's
+	// 0 read, the other adapter's 200 transmitted.
+	want := without(workstationSeries(), readRateOf("PhysicalDrive0"), transmitRateOf("Ethernet"))
+	want[diskReadTotal], want[transmitTotal] = 0, 200
+	want[diskWriteTotal], want[receiveTotal] = 2010, 200
+	wantValues(test, machine.collectAfter(15*time.Second), want)
 }
 
 // AC-8 (settled: devices that come and go): a disk that takes over the number
@@ -543,7 +557,10 @@ func TestWindowsDiskNumberPassesToAnotherDisk(test *testing.T) {
 	machine.paths = []string{systemDiskPath, newDiskPath}
 	machine.disks[newDiskPath] = fakeDisk{identity: diskIdentity{number: 2, busType: 7}, transferred: transferredBytes{inbound: 1 << 40, outbound: 1 << 40}}
 	lost := []string{readRateOf("PhysicalDrive2"), writeRateOf("PhysicalDrive2")}
-	wantValues(test, machine.collectAfter(15*time.Second), without(workstationSeries(), lost...))
+	// The new disk adds nothing to the totals in its first interval.
+	want := without(workstationSeries(), lost...)
+	want[diskReadTotal], want[diskWriteTotal] = 1000, 2000
+	wantValues(test, machine.collectAfter(15*time.Second), want)
 	machine.move(newDiskPath, 150, 300)
 	values := machine.collectAfter(15 * time.Second)
 	if values[lost[0]] != 10 || values[lost[1]] != 20 {
@@ -579,15 +596,17 @@ func TestWindowsAdapterIsRenamed(test *testing.T) {
 	wantValues(test, machine.adapterRates(), map[string]float64{})
 	wantValues(test, machine.adapterRates(), map[string]float64{
 		receiveRateOf("Heimnetz Süd"): 100, transmitRateOf("Heimnetz Süd"): 200, receiveRateOf("Ethernet"): 100, transmitRateOf("Ethernet"): 200,
+		receiveTotal: 200, transmitTotal: 400,
 	})
 }
 
 // AC-8 (settled: network): two adapters with one alias are one series with the
-// traffic of both, whatever order Windows lists them in.
+// traffic of both, whatever order Windows lists them in, and the total has it
+// once.
 func TestWindowsAdaptersShareAnAlias(test *testing.T) {
 	calls := workstation(test)
 	calls.adapters = []networkAdapter{hardwareAdapter(1, "Ethernet", 10, 20), hardwareAdapter(2, "Ethernet", 1<<40, 1<<40)}
-	both := map[string]float64{receiveRateOf("Ethernet"): 200, transmitRateOf("Ethernet"): 400}
+	both := map[string]float64{receiveRateOf("Ethernet"): 200, transmitRateOf("Ethernet"): 400, receiveTotal: 200, transmitTotal: 400}
 	machine := newWindowsMachine(calls)
 	machine.collect()
 	wantValues(test, machine.adapterRates(), both)
@@ -596,7 +615,9 @@ func TestWindowsAdaptersShareAnAlias(test *testing.T) {
 	// With one of them gone, the sum isn't of the same adapters any more.
 	calls.adapters = calls.adapters[:1]
 	wantValues(test, machine.adapterRates(), map[string]float64{})
-	wantValues(test, machine.adapterRates(), map[string]float64{receiveRateOf("Ethernet"): 100, transmitRateOf("Ethernet"): 200})
+	wantValues(test, machine.adapterRates(), map[string]float64{
+		receiveRateOf("Ethernet"): 100, transmitRateOf("Ethernet"): 200, receiveTotal: 100, transmitTotal: 200,
+	})
 	// Nor is it with one that joins, whose bytes so far aren't traffic.
 	calls.adapters = append(calls.adapters, hardwareAdapter(3, "Ethernet", 1<<40, 1<<40))
 	wantValues(test, machine.adapterRates(), map[string]float64{})
@@ -621,7 +642,10 @@ func TestWindowsMalformedAliasIsDropped(test *testing.T) {
 			machine := newWindowsMachine(calls)
 			machine.collect()
 			for range 2 {
-				wantValues(test, machine.adapterRates(), map[string]float64{receiveRateOf("Wi-Fi"): 100, transmitRateOf("Wi-Fi"): 200})
+				// The adapter without a series still counts in the totals.
+				wantValues(test, machine.adapterRates(), map[string]float64{
+					receiveRateOf("Wi-Fi"): 100, transmitRateOf("Wi-Fi"): 200, receiveTotal: 200, transmitTotal: 400,
+				})
 			}
 			machine.wantLogLines(2)
 		})

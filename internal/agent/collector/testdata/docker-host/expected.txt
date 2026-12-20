@@ -13,6 +13,7 @@ core.cpu_time_ratio{state="user"} 0.17529215358931552
 core.cpu_usage_ratio{} 0.22537562604340566
 core.disk_read_bytes_per_second{device="nvme0n1"} 1024000
 core.disk_read_bytes_per_second{device="sda"} 0
+core.disk_read_total_bytes_per_second{} 1024000
 core.disk_total_bytes{mount="/"} 194560000000
 core.disk_total_bytes{mount="/boot"} 942080000
 core.disk_total_bytes{mount="/boot/efi"} 535805952
@@ -23,6 +24,7 @@ core.disk_used_bytes{mount="/boot/efi"} 6144000
 core.disk_used_bytes{mount="/mnt/usb backup"} 614400000000
 core.disk_write_bytes_per_second{device="nvme0n1"} 2048000
 core.disk_write_bytes_per_second{device="sda"} 51200
+core.disk_write_total_bytes_per_second{} 2099200
 core.load_average{window="15m"} 0.75
 core.load_average{window="1m"} 1.52
 core.load_average{window="5m"} 0.98
@@ -32,8 +34,10 @@ core.memory_total_bytes{} 16604602368
 core.memory_used_bytes{} 5289402368
 core.network_receive_bytes_per_second{interface="eno1"} 100000
 core.network_receive_bytes_per_second{interface="wlp58s0"} 0
+core.network_receive_total_bytes_per_second{} 100000
 core.network_transmit_bytes_per_second{interface="eno1"} 50000
 core.network_transmit_bytes_per_second{interface="wlp58s0"} 0
+core.network_transmit_total_bytes_per_second{} 50000
 core.swap_total_bytes{} 1023406080
 core.swap_used_bytes{} 125829120
 core.temperature_celsius{sensor="acpitz_temp2"} 27.8

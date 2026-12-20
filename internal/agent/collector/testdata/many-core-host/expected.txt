@@ -41,12 +41,14 @@ core.cpu_time_ratio{state="user"} 0.155
 core.cpu_usage_ratio{} 0.165
 core.disk_read_bytes_per_second{device="nvme0n1"} 0
 core.disk_read_bytes_per_second{device="nvme1n1"} 5120000
+core.disk_read_total_bytes_per_second{} 5120000
 core.disk_total_bytes{mount="/"} 1994752000000
 core.disk_total_bytes{mount="/boot/efi"} 535805952
 core.disk_used_bytes{mount="/"} 770048000000
 core.disk_used_bytes{mount="/boot/efi"} 6144000
 core.disk_write_bytes_per_second{device="nvme0n1"} 10240000
 core.disk_write_bytes_per_second{device="nvme1n1"} 10240000
+core.disk_write_total_bytes_per_second{} 20480000
 core.load_average{window="15m"} 8.5
 core.load_average{window="1m"} 12.4
 core.load_average{window="5m"} 10.05
@@ -58,10 +60,12 @@ core.network_receive_bytes_per_second{interface="bond0"} 300000
 core.network_receive_bytes_per_second{interface="bond0.20"} 100000
 core.network_receive_bytes_per_second{interface="enp69s0f0"} 200000
 core.network_receive_bytes_per_second{interface="enp69s0f1"} 100000
+core.network_receive_total_bytes_per_second{} 300000
 core.network_transmit_bytes_per_second{interface="bond0"} 100000
 core.network_transmit_bytes_per_second{interface="bond0.20"} 50000
 core.network_transmit_bytes_per_second{interface="enp69s0f0"} 100000
 core.network_transmit_bytes_per_second{interface="enp69s0f1"} 0
+core.network_transmit_total_bytes_per_second{} 100000
 core.swap_total_bytes{} 8589930496
 core.swap_used_bytes{} 0
 core.temperature_celsius{sensor="i350bb_loc1"} 50
