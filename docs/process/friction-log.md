@@ -457,3 +457,18 @@ Review entries:
 - **Impact:** one fix round.
 - **Triage:** review later
 - **Action:** none yet.
+
+### 2026-12-20: the limit on rejected certificates, merged
+- **Spec:** m1/agent-enrollment (found while building m1/agent-update)
+- **What happened:** the pre-existing warning from task a, fixed: a new certificate at every redial got an audit entry each time. Full review: security 0 blocking / 1 question that became a change (with one entry a day per machine, a throwaway certificate could keep a telling one out of the audit log); spec 0; quality 1 warning. Verification: 1 warning, a name.
+- **Impact:** one fix round, because the orchestrator's ruling copied the limit on incompatible agents without asking what an attacker could hide with it.
+- **Triage:** review later
+- **Action:** the limit is per reason.
+
+### 2026-12-20: Review: m1/agent-update
+- **Went well:** all 14 ACs, two of them (redirects only to known servers) added by the user during the build. The facts about Windows that the swap depends on were tried before the build, and two assumptions turned out wrong in time. A reviewer found that `gİthub.com` passed as `github.com`. Four runs in Windows Sandbox, the last one passed at the first try.
+- **Didn't:** the orchestrator recommended accepting redirects to any HTTPS server, on an assumption about the user's network that it never checked; the user found the hole and the better design. The first Windows trial couldn't work, because the hub refuses to run there. Browser tests failed twice because Docker tests ran beside them.
+- **Improvement for next spec:** before recommending that the user accept a security risk, the orchestrator gives them the attack step by step, a question about whatever it assumes, and the simplest design that removes the risk. Now a rule in `orchestration.md`.
+- **CLAUDE.md:** no change.
+- **Left as a tooling fix:** browser tests that don't fail when a Docker network comes or goes, and `TestHubExitsCleanlyOnSignals` without its race for a free port.
+- **Left for the first published release:** updates on TrueNAS and on a Raspberry Pi (see `agent-update-trials.md`).

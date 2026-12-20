@@ -1,6 +1,6 @@
 # Spec m1/agent-update
 
-**Status:** In build · **Milestone:** M1 · **Depends on:** [m1/agent-enrollment](agent-enrollment.md), [m1/release-manifest](release-manifest.md) · [M1 index](README.md)
+**Status:** Done · **Milestone:** M1 · **Depends on:** [m1/agent-enrollment](agent-enrollment.md), [m1/release-manifest](release-manifest.md) · [M1 index](README.md)
 
 Updating agents to the hub's current verified release: the hub tells an agent to update, and the agent pulls the artifact from the distribution point, checks it, and swaps and restarts.
 
