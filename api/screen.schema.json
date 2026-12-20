@@ -980,7 +980,7 @@
       ]
     },
     "APIBinding": {
-      "description": "An operation from the hub's OpenAPI contract (api/openapi.yaml). Core screens only.",
+      "description": "An operation from the hub's OpenAPI contract (api/openapi.yaml). Core screens only. The panels of a screen that bind to the same operation with the same parameters share one request, so they always show the same moment; each applies its own pointer to the response.",
       "type": "object",
       "additionalProperties": false,
       "required": ["kind", "operation"],
@@ -1009,6 +1009,12 @@
           "type": "string",
           "maxLength": 256,
           "pattern": "^(/([^~/]|~[01])*)*$"
+        },
+        "refetchIntervalSeconds": {
+          "description": "How often to fetch the response again while the page is shown, in seconds, for what no live topic announces, such as the values of meters. Counted from the last fetch, whatever it was for. Of panels that share a request the shortest interval counts. Without one, only the page's other reasons to refetch count: a live event, a reconnect, or coming back to the page.",
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 3600
         }
       }
     },
@@ -1067,8 +1073,11 @@
       }
     },
     "LiveUpdates": {
-      "description": "A live topic that updates the panel in place, beside its binding: a panel with a live topic has a binding too, since a live topic isn't a data source on its own. Scoped like bindings: a module screen may follow only series in its own namespace and its own events, never machine state.",
+      "description": "A live topic that updates the panel in place, beside its binding: a panel with a live topic has a binding too, since a live topic isn't a data source on its own. Scoped like bindings: a module screen may follow only series in its own namespace and its own events, never machine state or the fleet.",
       "oneOf": [
+        {
+          "$ref": "#/$defs/FleetUpdates"
+        },
         {
           "$ref": "#/$defs/MachineStateUpdates"
         },
@@ -1079,6 +1088,17 @@
           "$ref": "#/$defs/ModuleEventsUpdates"
         }
       ]
+    },
+    "FleetUpdates": {
+      "description": "The fleet topic: any machine was added, removed or changed. For a panel about all machines. Core screens only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["topic"],
+      "properties": {
+        "topic": {
+          "const": "fleet"
+        }
+      }
     },
     "MachineStateUpdates": {
       "description": "The machine-state topic for one machine. Core screens only.",

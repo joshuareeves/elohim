@@ -203,6 +203,7 @@ func (channel *Channel) subscriberCount(topic Topic) int {
 }
 
 var (
+	wholeFleet        = Topic{Kind: Fleet}
 	machineOneState   = Topic{Kind: MachineState, MachineID: "machine-1"}
 	machineTwoState   = Topic{Kind: MachineState, MachineID: "machine-2"}
 	machineOneCPU     = Topic{Kind: MetricSamples, MachineID: "machine-1", Series: "core.cpu_usage_ratio"}
@@ -212,7 +213,8 @@ var (
 // eventDataByKind is valid event data of each topic kind
 // (api/live.schema.json), as the hub encodes it.
 var eventDataByKind = map[TopicKind]string{
-	MachineState:  `{"state":"warning","reason":"Clock 4 minutes behind the hub"}`,
+	Fleet:         `{}`,
+	MachineState:  `{}`,
 	MetricSamples: `{"samples":[{"labels":{},"time":1764590400000,"value":0.42}]}`,
 	ModuleEvents:  `{"module":"backup","event":"snapshot_taken","time":1764590400000,"summary":"Snapshot taken"}`,
 }
@@ -240,13 +242,19 @@ func TestSchemaBoundsMetricLabelNames(test *testing.T) {
 	}
 }
 
-// AC-14: machine state data stays an open object until m1/host-screens
-// defines it; the kinds with payloads still hold to theirs.
-func TestSchemaLeavesMachineStateDataOpen(test *testing.T) {
+// host-screens AC-4 (settled: live updates): machineState and fleet events
+// carry nothing, and the fleet has no machine; the kinds with payloads hold to
+// theirs.
+func TestSchemaHoldsEachTopicToItsShape(test *testing.T) {
 	for message, wantValid := range map[string]bool{
-		`{"type":"event","topic":{"kind":"machineState","machineId":"machine-1"},"data":{"state":"up","since":1764590400000}}`:                                  true,
-		`{"type":"event","topic":{"kind":"metricSamples","machineId":"machine-1","series":"core.cpu_usage_ratio"},"data":{"state":"up","since":1764590400000}}`: false,
-		`{"type":"event","topic":{"kind":"moduleEvents","machineId":"machine-1"},"data":{"state":"up","since":1764590400000}}`:                                  false,
+		`{"type":"event","topic":{"kind":"machineState","machineId":"machine-1"},"data":{}}`:                                  true,
+		`{"type":"event","topic":{"kind":"machineState","machineId":"machine-1"},"data":{"state":"up"}}`:                      false,
+		`{"type":"event","topic":{"kind":"fleet"},"data":{}}`:                                                                 true,
+		`{"type":"event","topic":{"kind":"fleet"},"data":{"machineId":"machine-1"}}`:                                          false,
+		`{"type":"event","topic":{"kind":"fleet","machineId":"machine-1"},"data":{}}`:                                         false,
+		`{"type":"event","topic":{"kind":"metricSamples","machineId":"machine-1","series":"core.cpu_usage_ratio"},"data":{}}`: false,
+		`{"type":"event","topic":{"kind":"moduleEvents","machineId":"machine-1"},"data":{}}`:                                  false,
+		`{"type":"event","topic":{"kind":"moduleEvents","machineId":"machine-1"},"data":{"samples":[]}}`:                      false,
 	} {
 		instance, decodeError := jsonschema.UnmarshalJSON(strings.NewReader(message))
 		if decodeError != nil {
@@ -265,13 +273,13 @@ func TestClientsGetEventsOfTheirTopicsOnly(test *testing.T) {
 	channel, url := startChannel(test)
 	connection := dial(test, url)
 
-	for _, topic := range []Topic{machineOneState, machineOneCPU, machineOneModules} {
+	for _, topic := range []Topic{wholeFleet, machineOneState, machineOneCPU, machineOneModules} {
 		subscribe(test, connection, topic)
 	}
-	if publishError := channel.Publish(machineTwoState, map[string]string{"state": "down"}); publishError != nil {
+	if publishError := channel.Publish(machineTwoState, ChangeData{}); publishError != nil {
 		test.Fatal(publishError)
 	}
-	for _, topic := range []Topic{machineOneState, machineOneCPU, machineOneModules} {
+	for _, topic := range []Topic{wholeFleet, machineOneState, machineOneCPU, machineOneModules} {
 		want := eventDataByKind[topic.Kind]
 		if publishError := channel.Publish(topic, json.RawMessage(want)); publishError != nil {
 			test.Fatal(publishError)
@@ -381,6 +389,7 @@ func TestTopicsTheHubDoesntServeAreRefused(test *testing.T) {
 	}{
 		{"unknown topic kind", `{"kind": "everything", "machineId": "m1"}`},
 		{"series on a machine-state topic", `{"kind": "machineState", "machineId": "m1", "series": "core.uptime_seconds"}`},
+		{"a machine on the fleet's topic", `{"kind": "fleet", "machineId": "m1"}`},
 		{"no series on a samples topic", `{"kind": "metricSamples", "machineId": "m1"}`},
 		{"invalid machine ID", `{"kind": "machineState", "machineId": "../m1"}`},
 		{"machine ID of the wrong type", `{"kind": "machineState", "machineId": 7}`},
@@ -629,7 +638,7 @@ func TestClientsThatCantKeepUpAreDisconnected(test *testing.T) {
 		}
 	}
 
-	if publishError := channel.Publish(machineTwoState, map[string]string{"state": "healthy"}); publishError != nil {
+	if publishError := channel.Publish(machineTwoState, ChangeData{}); publishError != nil {
 		test.Fatal(publishError)
 	}
 	expect(test, otherClient, eventType, machineTwoState)
@@ -647,13 +656,50 @@ func TestPublishRefusesDataThatIsntAnObject(test *testing.T) {
 			test.Errorf("Publish accepted %#v as event data", data)
 		}
 	}
-	if publishError := channel.Publish(machineOneState, struct {
-		State string `json:"state"`
-	}{"healthy"}); publishError != nil {
+	if publishError := channel.Publish(machineOneState, ChangeData{}); publishError != nil {
 		test.Fatal(publishError)
 	}
-	if event := expect(test, connection, eventType, machineOneState); string(event.Data) != `{"state":"healthy"}` {
+	if event := expect(test, connection, eventType, machineOneState); string(event.Data) != "{}" {
 		test.Errorf("event data %s, want the struct's", event.Data)
+	}
+}
+
+// countedData is event data that counts how often it is encoded.
+type countedData struct {
+	encodingCount *int
+}
+
+func (data countedData) MarshalJSON() ([]byte, error) {
+	*data.encodingCount++
+	return []byte("{}"), nil
+}
+
+// host-screens AC-4 (settled: live updates): publishing to a topic that nobody
+// follows does nothing, not even encode the data.
+func TestPublishWithoutSubscribersCostsNothing(test *testing.T) {
+	channel, url := startChannel(test)
+	connection := dial(test, url)
+	subscribe(test, connection, machineOneState)
+
+	encodingCount := 0
+	for _, topic := range []Topic{machineTwoState, wholeFleet} {
+		if publishError := channel.Publish(topic, countedData{&encodingCount}); publishError != nil {
+			test.Fatal(publishError)
+		}
+	}
+	if encodingCount != 0 {
+		test.Errorf("events that nobody gets were encoded %d times, want 0", encodingCount)
+	}
+}
+
+// host-screens AC-4 (settled: live updates): the channel closes after
+// everything that publishes has stopped, so an event after that is an error.
+func TestPublishRefusesEventsOnceClosed(test *testing.T) {
+	channel := newTestChannel(test, slog.New(slog.DiscardHandler))
+	channel.Close(context.Background())
+
+	if publishError := channel.Publish(wholeFleet, ChangeData{}); !errors.Is(publishError, ErrClosed) {
+		test.Errorf("Publish on a closed channel returned %v, want ErrClosed", publishError)
 	}
 }
 

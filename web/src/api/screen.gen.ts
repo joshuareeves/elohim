@@ -230,12 +230,12 @@ export type SeriesList =
  */
 export type SeriesName = string;
 /**
- * A live topic that updates the panel in place, beside its binding: a panel with a live topic has a binding too, since a live topic isn't a data source on its own. Scoped like bindings: a module screen may follow only series in its own namespace and its own events, never machine state.
+ * A live topic that updates the panel in place, beside its binding: a panel with a live topic has a binding too, since a live topic isn't a data source on its own. Scoped like bindings: a module screen may follow only series in its own namespace and its own events, never machine state or the fleet.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "LiveUpdates".
  */
-export type LiveUpdates = MachineStateUpdates | MetricSamplesUpdates | ModuleEventsUpdates;
+export type LiveUpdates = FleetUpdates | MachineStateUpdates | MetricSamplesUpdates | ModuleEventsUpdates;
 /**
  * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
  *
@@ -302,7 +302,7 @@ export interface Section {
   panels: [Panel, ...Panel[]];
 }
 /**
- * An operation from the hub's OpenAPI contract (api/openapi.yaml). Core screens only.
+ * An operation from the hub's OpenAPI contract (api/openapi.yaml). Core screens only. The panels of a screen that bind to the same operation with the same parameters share one request, so they always show the same moment; each applies its own pointer to the response.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "APIBinding".
@@ -323,6 +323,10 @@ export interface APIBinding {
    * The part of the response the panel shows, as a JSON pointer (RFC 6901). The whole response when absent.
    */
   pointer?: string;
+  /**
+   * How often to fetch the response again while the page is shown, in seconds, for what no live topic announces, such as the values of meters. Counted from the last fetch, whatever it was for. Of panels that share a request the shortest interval counts. Without one, only the page's other reasons to refetch count: a live event, a reconnect, or coming back to the page.
+   */
+  refetchIntervalSeconds?: number;
 }
 /**
  * This interface was referenced by `Screen`'s JSON-Schema
@@ -369,6 +373,15 @@ export interface MetricsBinding {
    * The default time range, before the user picks another.
    */
   range?: "1h" | "6h" | "24h" | "7d" | "30d";
+}
+/**
+ * The fleet topic: any machine was added, removed or changed. For a panel about all machines. Core screens only.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "FleetUpdates".
+ */
+export interface FleetUpdates {
+  topic: "fleet";
 }
 /**
  * The machine-state topic for one machine. Core screens only.

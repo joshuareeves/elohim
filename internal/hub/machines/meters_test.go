@@ -604,7 +604,7 @@ func checkLogged(test *testing.T, when string, logs *bytes.Buffer, want ...strin
 		if decodeError := json.Unmarshal([]byte(line), &entry); decodeError != nil {
 			test.Fatal(decodeError)
 		}
-		logged = append(logged, entry.Level+" "+entry.Error)
+		logged = append(logged, fmt.Sprintf("%s %s", entry.Level, entry.Error))
 	}
 	if !slices.Equal(logged, want) {
 		test.Errorf("%s: logged %q, want %q", when, logged, want)

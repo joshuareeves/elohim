@@ -230,7 +230,7 @@ func TestWritesAtOnceDoNotFail(test *testing.T) {
 			var firstError error
 			for batch := range batchCount {
 				sampleTime := testStart.Add(-time.Duration(batch) * 15 * time.Second)
-				_, writeError := store.Write(context.Background(), fmt.Sprint("machine-", machine), numberedSamples(sampleTime, 0, 20))
+				_, _, writeError := store.Write(context.Background(), fmt.Sprint("machine-", machine), numberedSamples(sampleTime, 0, 20))
 				if firstError == nil {
 					firstError = writeError
 				}

@@ -291,7 +291,7 @@ func (run *benchmarkRun) report(format string, values ...any) {
 // write stores a machine's collection, failing the benchmark unless all of it
 // is stored.
 func (run *benchmarkRun) write(machineIndex, collection int) {
-	drops, writeError := run.store.Write(context.Background(), benchmarkMachineID(machineIndex), benchmarkCollection(run.series, machineIndex, collection))
+	_, drops, writeError := run.store.Write(context.Background(), benchmarkMachineID(machineIndex), benchmarkCollection(run.series, machineIndex, collection))
 	if writeError != nil || drops != (Drops{}) {
 		run.Errorf("storing a batch dropped %+v and returned %v", drops, writeError)
 	}

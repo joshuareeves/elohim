@@ -23,6 +23,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * when their kind, machine and series are.
  */
 export function topicKey(topic: Topic): string {
+  if (topic.kind === "fleet") return topic.kind;
   return topic.kind === "metricSamples"
     ? `${topic.kind}/${topic.machineId}/${topic.series}`
     : `${topic.kind}/${topic.machineId}`;
@@ -37,6 +38,8 @@ export function topicKey(topic: Topic): string {
 export function readTopic(value: unknown): Topic | undefined {
   if (!isRecord(value)) return undefined;
   const { kind, machineId, series } = value;
+  // The one topic without a machine.
+  if (kind === "fleet") return { kind };
   if (typeof machineId !== "string" || !MachineIdPattern.test(machineId)) return undefined;
   switch (kind) {
     case "machineState":

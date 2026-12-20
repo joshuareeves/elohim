@@ -29,7 +29,12 @@ type MetricsStore interface {
 	// agent must send it again. Storing a batch twice is safe, since the
 	// samples already stored are dropped as repeated. It's safe for
 	// concurrent use.
-	Write(ctx context.Context, machineID string, samples []*agentprotocol.MetricSample) (Drops, error)
+	//
+	// It returns the samples it stored, in the order they have in samples, so
+	// that only those are passed on as new, and how many it dropped for each
+	// reason.
+	Write(ctx context.Context, machineID string, samples []*agentprotocol.MetricSample) (
+		stored []*agentprotocol.MetricSample, drops Drops, writeError error)
 
 	// ReadHistory returns one metric of one machine over a range of time, for
 	// a chart. Use ReadLatest for the current value, which it reads without

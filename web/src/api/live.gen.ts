@@ -9,9 +9,9 @@ export type LiveMessage = ClientMessage | ServerMessage;
  */
 export type ClientMessage = SubscribeMessage | UnsubscribeMessage;
 /**
- * What a subscription follows. The M1 topics are per machine.
+ * What a subscription follows. All the M1 topics but the fleet's are per machine.
  */
-export type Topic = MachineStateTopic | MetricSamplesTopic | ModuleEventsTopic;
+export type Topic = FleetTopic | MachineStateTopic | MetricSamplesTopic | ModuleEventsTopic;
 export type MachineID = string;
 /**
  * A message from the hub to the client.
@@ -24,12 +24,12 @@ export type EventMessage = EventDataRules & {
   type: "event";
   topic: Topic;
   /**
-   * What changed, in the shape of the topic's kind (EventDataRules). A machineState event's data is still an open object, so it matches the others' too: EventDataRules picks the shape.
+   * What changed, in the shape of the topic's kind (EventDataRules).
    */
-  data: MetricSamplesData | MachineStateData | ModuleEventData;
+  data: MetricSamplesData | ChangeData | ModuleEventData;
 };
 /**
- * Which data each topic kind's events carry (json2ts doesn't follow these if/then rules; tsType is its hint, which validators ignore). M1 has no real producers yet: the demo's fake source (internal/hub/demo) publishes these shapes, and the specs that add producers extend them.
+ * Which data each topic kind's events carry (json2ts doesn't follow these if/then rules; tsType is its hint, which validators ignore). No real module events are published yet, only those of the demo's fake source (internal/hub/demo).
  */
 export type EventDataRules = unknown;
 
@@ -41,14 +41,20 @@ export interface SubscribeMessage {
   topic: Topic;
 }
 /**
- * A machine's state: up or down, enrollment progress, update state.
+ * Every registered machine: which there are, and whatever MachineStateTopic has an event for. One event stands for all the machines that changed at that moment, so a list of them follows this topic rather than each machine's.
+ */
+export interface FleetTopic {
+  kind: "fleet";
+}
+/**
+ * How a machine is shown: its name, address, port, color and icon, its health and the conditions behind it (except those of its meters), and its update. Not the values of its meters, or the wording of a reason.
  */
 export interface MachineStateTopic {
   kind: "machineState";
   machineId: MachineID;
 }
 /**
- * New samples of one of a machine's metric series, as they're stored.
+ * New samples of one of a machine's metric series, as they're stored. A sample taken more than a minute ago, or before the newest one published for the machine, has no event: an agent sends what it collected while it wasn't connected, oldest first, and the page gets that when it refetches.
  */
 export interface MetricSamplesTopic {
   kind: "metricSamples";
@@ -122,11 +128,9 @@ export interface MetricSample {
   value: number;
 }
 /**
- * The machine's health now. Its fields are defined by docs/specs/m1/host-screens.md; until then any object. The UI doesn't read it: a panel following the topic refetches its binding, which holds the state in the shape the panel reads.
+ * The data of machineState and fleet events: nothing. They say that something changed, and a panel following the topic refetches its binding to read what.
  */
-export interface MachineStateData {
-  [k: string]: unknown;
-}
+export interface ChangeData {}
 /**
  * One event a module emitted: which module and event, when, and a one-line summary. A panel following the topic refetches its binding on each event; one narrowed to a module and event (screen.schema.json ModuleEventsUpdates) only on those.
  */

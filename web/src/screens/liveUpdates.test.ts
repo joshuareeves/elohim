@@ -28,6 +28,13 @@ describe("resolveLiveTopics", () => {
     ]);
   });
 
+  // m1/host-screens AC-4 (settled: live updates).
+  it("follows the fleet, which has no machine", () => {
+    expect(resolveLiveTopics(panelWith({ topic: "fleet" }), {}).topics).toEqual([
+      { kind: "fleet" },
+    ]);
+  });
+
   it("keeps a module events topic's narrowing", () => {
     const panel = panelWith({
       topic: "moduleEvents",

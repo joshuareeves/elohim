@@ -5,6 +5,7 @@ import type { Topic } from "../../api/live.gen";
 import type { Panel } from "../../api/screen.gen";
 import { type ScreenDataSources } from "../../screens/dataSources";
 import type { MetricsHistory, MetricsPoint } from "../../screens/metrics";
+import { GatheringMilliseconds } from "../../screens/refetchSoon";
 import { galleryPanel } from "../../testing/gallery";
 import {
   mountWithScreens,
@@ -20,6 +21,10 @@ let wrapper: VueWrapper | undefined;
 let live: TestLiveChannel;
 
 beforeEach(() => {
+  // Refetches wait a moment for more of what asks for them: `settle` has it pass.
+  vi.useFakeTimers({
+    toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+  });
   stubResizeObserver();
   live = testLiveChannel();
 });
@@ -27,20 +32,28 @@ beforeEach(() => {
 afterEach(() => {
   wrapper?.unmount();
   wrapper = undefined;
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 async function host(panel: Panel, sources: ScreenDataSources) {
   wrapper = await mountWithScreens(PanelHost, { screenId: "s", panel }, sources, { live });
+  await settle();
   return wrapper;
+}
+
+/** Waits until what was asked for just now is fetched and shown. */
+async function settle() {
+  await vi.advanceTimersByTimeAsync(GatheringMilliseconds);
+  await flushPromises();
 }
 
 /** The hub drops and the channel comes back: every panel refetches. */
 async function reconnect() {
   live.setState("reconnecting");
   live.setState("live");
-  await flushPromises();
+  await settle();
 }
 
 const NasState: Topic = { kind: "machineState", machineId: "nas" };
@@ -90,7 +103,7 @@ describe("a panel with a live topic", () => {
     expect(shown.text()).toContain("20%");
 
     live.emit(CpuTopic, { samples: [{ labels: {}, time: Date.now(), value: 0.57 }] });
-    await flushPromises();
+    await settle();
     expect(shown.text()).toContain("57%");
     expect(fetchMetrics).toHaveBeenCalledOnce();
   });
@@ -102,7 +115,7 @@ describe("a panel with a live topic", () => {
       testSources({ fetchMetrics: () => Promise.resolve(cpuHistory()) }),
     );
     live.emit(CpuTopic, { samples: [{ labels: {}, time: "now", value: 0.57 }] });
-    await flushPromises();
+    await settle();
     expect(shown.text()).toContain("20%");
     expect(warn).toHaveBeenCalledOnce();
   });
@@ -122,7 +135,7 @@ describe("a panel with a live topic", () => {
         samples: [{ labels: {}, time: hubAhead + second * 1000, value: 0.57 }],
       });
     }
-    await flushPromises();
+    await settle();
     expect(shown.text()).toContain("20%");
     expect(warn).toHaveBeenCalledOnce();
     expect(warn.mock.calls[0]?.[0]).toContain("clock");
@@ -139,13 +152,13 @@ describe("a panel with a live topic", () => {
         }),
       );
     const shown = await host(versionStat, testSources({ fetchOperation }));
-    live.emit(NasState, { state: "down" });
-    await flushPromises();
+    live.emit(NasState, {});
+    await settle();
     expect(fetchOperation).toHaveBeenCalledTimes(2);
     expect(shown.text()).toContain("v1.0.0");
     expect(shown.text()).not.toContain("Loading");
     answerRefetch({ version: "v1.1.0" });
-    await flushPromises();
+    await settle();
     expect(shown.text()).toContain("v1.1.0");
   });
 
@@ -168,7 +181,7 @@ describe("a panel with a live topic", () => {
       testSources({ fetchMetrics }),
     );
     live.emit(uptime, { samples: [{ labels: {}, time: Date.now(), value: 1 }] });
-    await flushPromises();
+    await settle();
     expect(fetchMetrics).toHaveBeenCalledTimes(2);
   });
 
@@ -188,10 +201,10 @@ describe("a panel with a live topic", () => {
     );
     live.emit(NasEvents, { module: "docker", event: "snapshot_taken", time: 1, summary: "" });
     live.emit(NasEvents, { module: "backup", event: "image_pulled", time: 1, summary: "" });
-    await flushPromises();
+    await settle();
     expect(fetchOperation).toHaveBeenCalledOnce();
     live.emit(NasEvents, { module: "backup", event: "snapshot_taken", time: 1, summary: "" });
-    await flushPromises();
+    await settle();
     expect(fetchOperation).toHaveBeenCalledTimes(2);
   });
 });
@@ -224,10 +237,7 @@ describe("a chart with a live topic", () => {
   };
 
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["Date"], now: start + 60_000 });
-  });
-  afterEach(() => {
-    vi.useRealTimers();
+    vi.setSystemTime(start + 60_000);
   });
 
   /** A history of cores, the first the busiest, with a point 0, 15 and 30 s after the start. */
@@ -263,7 +273,7 @@ describe("a chart with a live topic", () => {
         { labels: { core: "0" }, time: start + 83_000, value: 0.5 },
       ],
     });
-    await flushPromises();
+    await settle();
     expect(lineStarts(shown)).toBe(2);
   });
 
@@ -275,7 +285,7 @@ describe("a chart with a live topic", () => {
     live.emit(coreTopic, {
       samples: [{ labels: { core: "0" }, time: start + 45_000, value: 0.5 }],
     });
-    await flushPromises();
+    await settle();
     expect(lineStarts(shown)).toBe(1);
     expect(shown.text()).toContain("latest 50%");
   });
@@ -292,7 +302,7 @@ describe("a chart with a live topic", () => {
     live.emit(coreTopic, {
       samples: [{ labels: { core: "5" }, time: start + 45_000, value: 100 }],
     });
-    await flushPromises();
+    await settle();
     expect([...labels()].sort()).toEqual(before);
     expect(shown.text()).toContain("highest 10000%");
   });
@@ -318,7 +328,7 @@ function answeredByTest() {
   );
   async function answer(call: number, version: string) {
     answers[call]?.({ version });
-    await flushPromises();
+    await settle();
   }
   return { fetchOperation, signals, answer };
 }
@@ -332,15 +342,18 @@ describe("refetches from events", () => {
     const shown = await host(versionStat, testSources({ fetchOperation }));
     await answer(0, "v1.0.0");
 
-    for (let event = 0; event < 5; event += 1) live.emit(NasState, { state: "down" });
-    await flushPromises();
+    for (let event = 0; event < 5; event += 1) live.emit(NasState, {});
+    await settle();
+    expect(fetchOperation).toHaveBeenCalledTimes(2);
+    for (let event = 0; event < 5; event += 1) live.emit(NasState, {});
+    await settle();
     expect(fetchOperation).toHaveBeenCalledTimes(2);
     await answer(1, "v1.1.0");
     expect(shown.text()).toContain("v1.1.0");
-    // The events after the first asked for one more, now under way.
+    // The events during the fetch asked for one more, now under way.
     expect(fetchOperation).toHaveBeenCalledTimes(3);
 
-    for (let event = 0; event < 5; event += 1) live.emit(NasState, { state: "up" });
+    for (let event = 0; event < 5; event += 1) live.emit(NasState, {});
     await answer(2, "v1.2.0");
     expect(shown.text()).toContain("v1.2.0");
     await answer(3, "v1.3.0");
@@ -359,7 +372,7 @@ describe("once its topic's subscription is acknowledged", () => {
     await host(versionStat, testSources({ fetchOperation }));
     expect(fetchOperation).toHaveBeenCalledOnce();
     live.acknowledge(NasState);
-    await flushPromises();
+    await settle();
     expect(fetchOperation).toHaveBeenCalledTimes(2);
   });
 
@@ -367,7 +380,7 @@ describe("once its topic's subscription is acknowledged", () => {
     const { fetchOperation, signals, answer } = answeredByTest();
     const shown = await host(versionStat, testSources({ fetchOperation }));
     live.acknowledge(NasState);
-    await flushPromises();
+    await settle();
     expect(fetchOperation).toHaveBeenCalledOnce();
     await answer(0, "v1.0.0");
     expect(fetchOperation).toHaveBeenCalledTimes(2);
@@ -391,7 +404,7 @@ describe("once its topic's subscription is acknowledged", () => {
       testSources({ runCapability }),
     );
     live.acknowledge(NasEvents);
-    await flushPromises();
+    await settle();
     expect(runCapability).toHaveBeenCalledOnce();
   });
 });
@@ -420,7 +433,7 @@ describe("after the live channel reconnects", () => {
     };
     await host(capabilityStat, testSources({ runCapability }));
     live.emit(NasEvents, { module: "diagnostics", event: "echoed", time: 1, summary: "" });
-    await flushPromises();
+    await settle();
     expect(runCapability).toHaveBeenCalledOnce();
     await reconnect();
     expect(runCapability).toHaveBeenCalledTimes(2);

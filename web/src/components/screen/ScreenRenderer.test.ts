@@ -73,13 +73,17 @@ describe("ScreenRenderer", () => {
   });
 
   it("keeps the other panels when one panel fails", async () => {
+    const failing: Panel = {
+      ...stat("two", 4),
+      binding: { kind: "api", operation: "getSettings", pointer: "/two" },
+    };
     const fetchOperation = vi.fn<ScreenDataSources["fetchOperation"]>((request) =>
-      request.panelId === "two"
+      request.operation === "getSettings"
         ? Promise.reject(new PanelLoadError("The hub answered 500 Internal Server Error."))
         : Promise.resolve({ one: "first", three: "third" }),
     );
     const page = await render(
-      serving(screenOf(stat("one", 4), stat("two", 4), stat("three", 4)), { fetchOperation }),
+      serving(screenOf(stat("one", 4), failing, stat("three", 4)), { fetchOperation }),
     );
     const cells = page.findAll("[data-grid] > div");
     expect(cells[0]?.text()).toBe("ONEfirst");
@@ -87,7 +91,6 @@ describe("ScreenRenderer", () => {
       "The hub answered 500 Internal Server Error.",
     );
     expect(cells[2]?.text()).toBe("THREEthird");
-    expect(fetchOperation).toHaveBeenCalledTimes(3);
   });
 
   it("lists sections when there's more than one, showing the one the address names", async () => {
@@ -182,8 +185,9 @@ describe("ScreenRenderer", () => {
       { kind: "moduleEvents", machineId: "nas" },
       { module: "backup", event: "snapshot_taken", time: 1, summary: "Snapshot 1 taken" },
     );
-    await flushPromises();
-    expect(wrapper.get("[data-grid]").text()).toBe("TWOsecond, updated");
+    await vi.waitFor(() => {
+      expect(wrapper?.get("[data-grid]").text()).toBe("TWOsecond, updated");
+    });
   });
 
   it("says it's loading the screen, then shows it", async () => {

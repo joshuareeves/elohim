@@ -105,7 +105,8 @@ func openTestDatabase(test testing.TB, path string) *sql.DB {
 }
 
 // write stores samples as one batch of machineID, failing the test on an
-// error, and returns what was dropped.
+// error, and returns what was dropped. It also checks that Write returns as
+// stored just the samples it added.
 func (store testStore) write(test *testing.T, machineID string, samples ...*agentprotocol.MetricSample) Drops {
 	test.Helper()
 	for _, sample := range samples {
@@ -113,9 +114,13 @@ func (store testStore) write(test *testing.T, machineID string, samples ...*agen
 			test.Fatalf("the test's sample %v breaks the protocol's limits: %s", sample, rejection)
 		}
 	}
-	drops, writeError := store.Write(context.Background(), machineID, samples)
+	countBefore := store.count(test, "SELECT COUNT(*) FROM samples")
+	stored, drops, writeError := store.Write(context.Background(), machineID, samples)
 	if writeError != nil {
 		test.Fatal(writeError)
+	}
+	if addedCount := store.count(test, "SELECT COUNT(*) FROM samples") - countBefore; len(stored) != addedCount || len(stored) != len(samples)-drops.Count() {
+		test.Errorf("%d samples returned as stored, want the %d added, and all %d but the dropped %+v", len(stored), addedCount, len(samples), drops)
 	}
 	return drops
 }

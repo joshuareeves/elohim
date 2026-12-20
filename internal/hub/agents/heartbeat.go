@@ -335,6 +335,7 @@ func (dialer *Dialer) countHeartbeat(
 	if errors.Is(recordError, errAddressChanged) || ctx.Err() != nil {
 		return nil
 	}
+	dialer.samplePublisher.setClockOffset(machine.id, clockOffset.Int64) // 0 when it wasn't measured
 	if recordError != nil {
 		logger.Error("recording the answered heartbeat failed", "error", recordError)
 	}

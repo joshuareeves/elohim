@@ -264,6 +264,8 @@ type testHub struct {
 	resolver         *fakeResolver
 	// metricsStore is what a dialer made from now on stores metrics in.
 	metricsStore history.MetricsStore
+	// livePublisher is what its dialers publish to.
+	livePublisher *recordingPublisher
 	// streamWaits are the waits before another metric stream.
 	streamWaits *recordedWaits
 	// stopDialer stops the running dialer; nil until start.
@@ -306,7 +308,7 @@ func newTestHub(test *testing.T) *testHub {
 		logs: &lockedBuffer{}, waits: &recordedWaits{}, resolver: &fakeResolver{lookups: map[string]int{}},
 		heartbeats:       &manualHeartbeats{ticks: make(chan time.Time)},
 		certificateWaits: &manualCertificateWaits{},
-		metricsStore:     &fakeMetricsStore{}, streamWaits: &recordedWaits{},
+		metricsStore:     &fakeMetricsStore{}, livePublisher: &recordingPublisher{}, streamWaits: &recordedWaits{},
 	}
 	hub.replaceDialer(test)
 	return hub
@@ -319,7 +321,7 @@ func (hub *testHub) replaceDialer(test *testing.T) {
 	test.Helper()
 	dialer, dialerError := NewDialer(Config{
 		MainDatabase: hub.mainDatabase, AuditLog: hub.auditLog, AgentCA: hub.agentCA, Identity: hub.identity, Now: hub.clock.now,
-		LookupIP: hub.resolver.lookupIP, MetricsStore: hub.metricsStore,
+		LookupIP: hub.resolver.lookupIP, MetricsStore: hub.metricsStore, LivePublisher: hub.livePublisher,
 		Logger: slog.New(slog.NewJSONHandler(hub.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	})
 	if dialerError != nil {
@@ -1024,7 +1026,9 @@ func serveFakeAgent(test *testing.T, fake *fakeAgent, listener net.Listener) (st
 		fake.mutex.Unlock()
 		return handler(service, stream)
 	}
-	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(tlsConfig)),
+	// Stopping waits for the calls that still run, so that a test may change
+	// fake once it has stopped it.
+	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(tlsConfig)), grpc.WaitForHandlers(true),
 		grpc.ChainUnaryInterceptor(countCalls), grpc.ChainStreamInterceptor(countStreams))
 	if !fake.withoutVersionHandshake {
 		agenthandshake.RegisterVersionHandshakeServer(server, fake)

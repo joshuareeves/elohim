@@ -22,12 +22,20 @@ describe("resolveBinding", () => {
     expect(resolved).toEqual({
       kind: "api",
       request: {
-        panelId: "panel",
         operation: "getScreen",
         parameters: { id: "overview", verbose: "yes" },
       },
       pointer: "/title",
     });
+  });
+
+  // m1/host-screens AC-9 (settled: live updates).
+  it("gives an API binding's refetch interval in milliseconds", () => {
+    const resolved = resolveBinding(
+      panelBoundTo({ kind: "api", operation: "getVersion", refetchIntervalSeconds: 15 }),
+      {},
+    );
+    expect(resolved).toMatchObject({ kind: "api", refetchIntervalMilliseconds: 15_000 });
   });
 
   it("takes a metrics binding's machine from the route, with the default range", () => {

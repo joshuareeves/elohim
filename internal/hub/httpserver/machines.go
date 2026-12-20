@@ -127,10 +127,7 @@ func appendInvalidFields(fieldErrors []FieldError, invalidFields []machines.Inva
 // releaseVersion returns the version of the hub's verified release, without a
 // "v", or "" if there is none.
 func (operations operations) releaseVersion() string {
-	if verified := operations.release.Status().Verified; verified != nil {
-		return verified.Manifest.Version
-	}
-	return ""
+	return operations.release.Status().VerifiedVersion()
 }
 
 // ListMachines lists the registered machines, and the chip color that the next

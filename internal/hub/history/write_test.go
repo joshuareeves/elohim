@@ -117,6 +117,20 @@ func TestWriteGivesOneReasonPerSample(test *testing.T) {
 	}
 }
 
+// host-screens AC-9 (settled: live updates): Write says which samples it
+// stored, in the batch's order, so that only those are published.
+func TestWriteReturnsTheStoredSamples(test *testing.T) {
+	store := newTestStore(test)
+	first, second, other := sampleAt("load_average", testStart, 1), sampleAt("load_average", testStart.Add(time.Second), 2), sampleAt("uptime_seconds", testStart, 3)
+
+	stored, _, writeError := store.Write(context.Background(), testMachineID, samplesOf(
+		second, sampleAt("load_average", testStart.Add(-25*time.Hour), 4), first, sampleAt("load_average", testStart, 5), other))
+
+	if writeError != nil || !reflect.DeepEqual(stored, samplesOf(second, first, other)) {
+		test.Errorf("Write returned %v as stored (%v), want the three it stored", stored, writeError)
+	}
+}
+
 // numberedSamples is a sample at sampleTime of each of the series core.disk
 // labelled with a number from first up to and excluding end.
 func numberedSamples(sampleTime time.Time, first, end int) []*agentprotocol.MetricSample {
@@ -209,11 +223,11 @@ func TestWriteStoresABatchWholeOrNotAtAll(test *testing.T) {
 		CREATE TRIGGER refuse BEFORE INSERT ON ten_minute_buckets WHEN new.minimum = 13
 		BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`)
 
-	drops, writeError := store.Write(context.Background(), testMachineID, samplesOf(
+	stored, drops, writeError := store.Write(context.Background(), testMachineID, samplesOf(
 		sampleAt("load_average", testStart, 1), sampleAt("load_average", testStart, 1), sampleAt("uptime_seconds", testStart, 13)))
 
-	if writeError == nil || !strings.Contains(writeError.Error(), "refused by the test") || drops != (Drops{}) {
-		test.Errorf("Write returned %+v and %v, want no drops and the failure", drops, writeError)
+	if writeError == nil || !strings.Contains(writeError.Error(), "refused by the test") || drops != (Drops{}) || len(stored) != 0 {
+		test.Errorf("Write returned %v as stored, %+v and %v, want none, no drops and the failure", stored, drops, writeError)
 	}
 	for _, query := range []string{
 		"SELECT COUNT(*) FROM series", "SELECT COUNT(*) FROM samples",

@@ -39,6 +39,7 @@ const (
 	kindAPI        = "api"
 	kindCapability = "capability"
 
+	topicFleet        = "fleet"
 	topicMachineState = "machineState"
 	topicModuleEvents = "moduleEvents"
 )
@@ -118,7 +119,7 @@ func NewValidator() (*Validator, error) {
 // capabilities, series in its own namespace and its own events, on the
 // machine the page's route names (never a fixed one). Only a form or header
 // action may bind to a capability that isn't read-only. API operations,
-// machine state and links to other pages are the core's.
+// machine state, the fleet and links to other pages are the core's.
 //
 // It returns the declaration to serve: the checked one, re-encoded, so the
 // UI never gets bytes another parser might read differently. Otherwise the
@@ -412,6 +413,8 @@ func (rules moduleRules) checkBinding(panelType string, panelBinding binding) er
 func (rules moduleRules) checkLive(updates liveUpdates) error {
 	problems := rules.checkOwnSeries("follows", updates.Series)
 	switch updates.Topic {
+	case topicFleet:
+		problems = append(problems, errors.New("follows the fleet, which only core screens may"))
 	case topicMachineState:
 		problems = append(problems, errors.New("follows machine state, which only core screens may"))
 	case topicModuleEvents:

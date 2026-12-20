@@ -44,7 +44,7 @@ export const demoSources: ScreenDataSources = {
   fetchOperation: (request, signal) => hubDataSources.fetchOperation(request, signal),
   async fetchMetrics(query, signal) {
     const state = await hubDataSources.fetchOperation(
-      { panelId: query.panelId, operation: "getDemo", parameters: {} },
+      { operation: "getDemo", parameters: {} },
       signal,
     );
     return demoMetrics(state, query);

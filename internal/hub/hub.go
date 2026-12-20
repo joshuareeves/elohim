@@ -70,9 +70,12 @@ func snapshotDirectory(dataDirectory string) string {
 // a verified one (hubrelease), stopping that before it returns. It dials
 // the agents of the registered machines in the background too (agents),
 // storing the metrics they stream, and closes those connections before it
-// returns. It opens metrics.db before dialing and deletes expired metric
-// history in the background (history); when it stops, that ends after the
-// agents' connections have closed, and metrics.db is closed last of the
+// returns. What the live channel's clients follow is published from the
+// background as well: new samples as they are stored (agents), and every few
+// seconds which machines changed (machines.Registry.PublishChanges). Both end
+// before the live channel closes. It opens metrics.db before dialing and deletes
+// expired metric history in the background (history); when it stops, that ends
+// after the agents' connections have closed, and metrics.db is closed last of the
 // three.
 //
 // It returns nil after a clean shutdown, including when ctx is cancelled
@@ -156,12 +159,28 @@ func run(ctx context.Context, config Config, logger *slog.Logger, source release
 	}()
 	stopRetention := startRetention(ctx, metricsStore)
 	defer stopRetention()
+	// Before whatever publishes to it. It closes after serveUntilDone: Shutdown
+	// doesn't wait for live connections.
+	liveChannel, channelError := live.NewChannel(logger)
+	if channelError != nil {
+		return channelError
+	}
+	// Deferred here, so that it runs after the deferred stops below of the
+	// dialer, the comparison of machines and the demo: each waits until nothing
+	// of it runs any more, and whatever still published once the channel is
+	// closed would fail and log that as an error at a normal shutdown.
+	defer func() {
+		// Like the drain, it gets a deadline of its own.
+		closeContext, cancelClose := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
+		defer cancelClose()
+		liveChannel.Close(closeContext)
+	}()
 	agentDialer, dialerError := agents.NewDialer(agents.Config{
 		MainDatabase: mainDatabase, AuditLog: auditLog, AgentCA: agentCA, Identity: identity, Now: time.Now, Logger: logger,
 		LookupIP: func(ctx context.Context, hostname string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", hostname)
 		},
-		MetricsStore: metricsStore,
+		MetricsStore: metricsStore, LivePublisher: liveChannel,
 	})
 	if dialerError != nil {
 		return dialerError
@@ -183,28 +202,15 @@ func run(ctx context.Context, config Config, logger *slog.Logger, source release
 	}
 	stopReleaseFetcher := startReleaseFetcher(ctx, releaseFetcher)
 	defer stopReleaseFetcher()
-
-	// Only the demo publishes to the live channel yet (ELOHIM_DEMO): real
-	// machine state, metric samples and module events join in later specs,
-	// through Publish.
-	liveChannel, channelError := live.NewChannel(logger)
-	if channelError != nil {
-		return channelError
-	}
-	// Deferred, so it runs after serveUntilDone: Shutdown doesn't wait for
-	// live connections. Like the drain, it gets a deadline of its own.
-	defer func() {
-		closeContext, cancelClose := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
-		defer cancelClose()
-		liveChannel.Close(closeContext)
-	}()
+	// After the stored release is loaded, or the machines that can be updated to
+	// it would all change again once it is.
+	stopPublishingChanges := startPublishingChanges(ctx, machineRegistry, liveChannel, releaseFetcher)
+	defer stopPublishingChanges()
 
 	var demoSource *demo.Source
 	if config.Demo {
 		var stopDemo func()
 		demoSource, stopDemo = startDemo(ctx, liveChannel, logger)
-		// Deferred after the live channel's Close, so it runs first: nothing
-		// publishes to a closing channel.
 		defer stopDemo()
 	}
 
@@ -251,6 +257,23 @@ func startReleaseFetcher(ctx context.Context, releaseFetcher *hubrelease.Fetcher
 	}()
 	return func() {
 		cancelFetcher()
+		<-stopped
+	}
+}
+
+// startPublishingChanges publishes which machines changed on liveChannel, in the
+// background, and returns the function that stops it and waits for it to end.
+func startPublishingChanges(
+	ctx context.Context, machineRegistry *machines.Registry, liveChannel *live.Channel, releaseFetcher *hubrelease.Fetcher,
+) func() {
+	publishingContext, cancelPublishing := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		machineRegistry.PublishChanges(publishingContext, liveChannel, func() string { return releaseFetcher.Status().VerifiedVersion() })
+	}()
+	return func() {
+		cancelPublishing()
 		<-stopped
 	}
 }

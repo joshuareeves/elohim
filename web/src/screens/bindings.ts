@@ -12,7 +12,13 @@ export type RouteParameters = Record<string, string | string[] | undefined>;
  */
 export type ResolvedBinding =
   | { kind: "none" }
-  | { kind: "api"; request: OperationRequest; pointer: string }
+  | {
+      kind: "api";
+      request: OperationRequest;
+      pointer: string;
+      /** How long after each answer to fetch again; not by itself when absent. */
+      refetchIntervalMilliseconds?: number;
+    }
   | {
       kind: "metrics";
       machineId: string;
@@ -76,8 +82,12 @@ export function resolveBinding(panel: Panel, route: RouteParameters): ResolvedBi
       }
       return {
         kind: "api",
-        request: { panelId: panel.id, operation: binding.operation, parameters },
+        request: { operation: binding.operation, parameters },
         pointer: binding.pointer ?? "",
+        refetchIntervalMilliseconds:
+          binding.refetchIntervalSeconds === undefined
+            ? undefined
+            : binding.refetchIntervalSeconds * 1000,
       };
     }
     case "metrics": {

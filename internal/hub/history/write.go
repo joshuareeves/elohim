@@ -56,9 +56,11 @@ const (
 )
 
 // Write implements MetricsStore.
-func (store *SQLiteStore) Write(ctx context.Context, machineID string, samples []*agentprotocol.MetricSample) (Drops, error) {
-	var drops Drops
-	writeError := database.InTransaction(ctx, store.writer, func(transaction *sql.Tx) error {
+func (store *SQLiteStore) Write(ctx context.Context, machineID string, samples []*agentprotocol.MetricSample) (
+	stored []*agentprotocol.MetricSample, drops Drops, writeError error,
+) {
+	stored = make([]*agentprotocol.MetricSample, 0, len(samples))
+	writeError = database.InTransaction(ctx, store.writer, func(transaction *sql.Tx) error {
 		batch, prepareError := newBatch(ctx, transaction, machineID)
 		if prepareError != nil {
 			return prepareError
@@ -70,17 +72,21 @@ func (store *SQLiteStore) Write(ctx context.Context, machineID string, samples [
 		batch.oldestTime = now.Add(-maximumSampleAge).UnixMilli()
 		batch.newestTime = now.Add(maximumSampleLead).UnixMilli()
 		for _, sample := range samples {
-			if storeError := batch.store(ctx, sample); storeError != nil {
+			isStored, storeError := batch.store(ctx, sample)
+			if storeError != nil {
 				return storeError
+			}
+			if isStored {
+				stored = append(stored, sample)
 			}
 		}
 		drops = batch.drops
 		return nil
 	})
 	if writeError != nil {
-		return Drops{}, store.explain(fmt.Errorf("storing metric samples of machine %s: %w", machineID, writeError))
+		return nil, Drops{}, store.explain(fmt.Errorf("storing metric samples of machine %s: %w", machineID, writeError))
 	}
-	return drops, nil
+	return stored, drops, nil
 }
 
 // batch is one batch being stored, in one transaction.
@@ -120,26 +126,26 @@ func newBatch(ctx context.Context, transaction *sql.Tx, machineID string) (*batc
 }
 
 // store stores sample and adds it to its two buckets, or counts why it is
-// dropped.
-func (batch *batch) store(ctx context.Context, sample *agentprotocol.MetricSample) error {
+// dropped. isStored says which of the two it was.
+func (batch *batch) store(ctx context.Context, sample *agentprotocol.MetricSample) (isStored bool, storeError error) {
 	// Compared with the bounds and never subtracted: an untrusted timestamp
 	// can be any int64, and a difference could overflow.
 	sampleTime := sample.GetTimestampUnixMilliseconds()
 	if sampleTime < batch.oldestTime {
 		batch.drops.TooOldCount++
-		return nil
+		return false, nil
 	}
 	if sampleTime > batch.newestTime {
 		batch.drops.TooFarAheadCount++
-		return nil
+		return false, nil
 	}
 	seriesID, hasPlace, seriesError := batch.seriesOf(ctx, sample)
 	if seriesError != nil {
-		return seriesError
+		return false, seriesError
 	}
 	if !hasPlace {
 		batch.drops.OverSeriesLimitCount++
-		return nil
+		return false, nil
 	}
 
 	second := startOfPeriod(sampleTime, millisecondsPerSecond)
@@ -151,24 +157,24 @@ func (batch *batch) store(ctx context.Context, sample *agentprotocol.MetricSampl
 		} else {
 			batch.drops.TooFrequentCount++
 		}
-		return nil
+		return false, nil
 	}
 	if !errors.Is(findError, sql.ErrNoRows) {
-		return fmt.Errorf("looking for a stored sample: %w", findError)
+		return false, fmt.Errorf("looking for a stored sample: %w", findError)
 	}
 
 	if _, insertError := batch.insertSample.ExecContext(ctx, seriesID, sampleTime, sample.GetValue()); insertError != nil {
-		return fmt.Errorf("storing a sample: %w", insertError)
+		return false, fmt.Errorf("storing a sample: %w", insertError)
 	}
 	minute := startOfPeriod(sampleTime, millisecondsPerMinute)
 	if _, addError := batch.addToOneMinute.ExecContext(ctx, seriesID, minute, sample.GetValue(), math.MaxFloat64); addError != nil {
-		return fmt.Errorf("updating a one-minute bucket: %w", addError)
+		return false, fmt.Errorf("updating a one-minute bucket: %w", addError)
 	}
 	tenMinutes := startOfPeriod(sampleTime, millisecondsPerTenMinutes)
 	if _, addError := batch.addToTenMinute.ExecContext(ctx, seriesID, tenMinutes, sample.GetValue(), math.MaxFloat64); addError != nil {
-		return fmt.Errorf("updating a ten-minute bucket: %w", addError)
+		return false, fmt.Errorf("updating a ten-minute bucket: %w", addError)
 	}
-	return nil
+	return true, nil
 }
 
 // seriesOf returns the ID of sample's series, which it creates if it's new.

@@ -31,7 +31,7 @@ func newMetricAPI(test *testing.T) metricAPI {
 // storeDiskSample stores one sample of core.disk_used_bytes, taken age ago.
 func (api metricAPI) storeDiskSample(test *testing.T, machineID string, age time.Duration, value float64, labels map[string]string) {
 	test.Helper()
-	drops, writeError := api.metricsStore.Write(context.Background(), machineID, []*agentprotocol.MetricSample{{
+	_, drops, writeError := api.metricsStore.Write(context.Background(), machineID, []*agentprotocol.MetricSample{{
 		Namespace: "core", Name: "disk_used_bytes", Labels: labels, TimestampUnixMilliseconds: api.current.Add(-age).UnixMilli(), Value: value,
 	}})
 	if writeError != nil || drops != (history.Drops{}) {

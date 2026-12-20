@@ -180,7 +180,7 @@ func storeSampleAt(test *testing.T, metricsPath string, sampleTime time.Time) {
 	if openError != nil {
 		test.Fatal(openError)
 	}
-	drops, writeError := store.Write(context.Background(), "machine-1", []*agentprotocol.MetricSample{
+	_, drops, writeError := store.Write(context.Background(), "machine-1", []*agentprotocol.MetricSample{
 		{Namespace: "core", Name: "uptime_seconds", TimestampUnixMilliseconds: sampleTime.UnixMilli(), Value: 1},
 	})
 	if closeError := errors.Join(writeError, store.Close()); closeError != nil || drops != (history.Drops{}) {

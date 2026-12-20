@@ -50,7 +50,7 @@ describe("hub data sources", () => {
   it("puts template parameters in the path and the rest in the query", async () => {
     const sources = sourcesAnswering(() => json({ id: "a b", title: "A", sections: [] }));
     await sources.fetchOperation(
-      { panelId: "panel", operation: "getScreen", parameters: { id: "a b", extra: "1" } },
+      { operation: "getScreen", parameters: { id: "a b", extra: "1" } },
       signal,
     );
     const url = new URL(Requests[0]?.url ?? "");
@@ -63,10 +63,7 @@ describe("hub data sources", () => {
     expect(readOperationPath("getVersion")).toBe("/api/v1/version");
     expect(readOperationPath("toString")).toBeUndefined();
     await expect(
-      sources.fetchOperation(
-        { panelId: "panel", operation: "deleteEverything", parameters: {} },
-        signal,
-      ),
+      sources.fetchOperation({ operation: "deleteEverything", parameters: {} }, signal),
     ).rejects.toThrow("The hub has no operation deleteEverything to read from.");
     expect(Requests).toHaveLength(0);
   });

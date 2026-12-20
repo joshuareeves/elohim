@@ -17,6 +17,7 @@ import { appendSamples, type PanelLiveTopics, resolveLiveTopics } from "../../sc
 import { type MetricsHistory, PointsPerSeries, RangeMilliseconds } from "../../screens/metrics";
 import { isPanelOf } from "../../screens/panelOptions";
 import { resolvePointer } from "../../screens/pointer";
+import { refetchSoon } from "../../screens/refetchSoon";
 import BannerPanel from "../panels/BannerPanel.vue";
 import ChartPanel from "../panels/ChartPanel.vue";
 import CodePanel from "../panels/CodePanel.vue";
@@ -47,11 +48,16 @@ import PanelCard, { type PanelStatus } from "./PanelCard.vue";
  * refetches the panel's binding, keeping what it shows meanwhile. It also
  * refetches once the hub acknowledges its topic's subscription, so a change
  * between its first fetch and the subscription isn't missed. Refetches are
- * coalesced: one in flight, at most one more after it. A capability-bound
- * panel ignores events and acknowledgments: only Retry and the reconnect
- * refetch run a capability again. Every panel that loads on mount refetches
- * once the live channel is back after a drop, to catch up with what it
- * missed; a form's or header action's capability never runs that way.
+ * coalesced (`refetchSoon`). A capability-bound panel ignores events and
+ * acknowledgments: only Retry and the reconnect refetch run a capability
+ * again. Every panel that loads on mount refetches once the live channel is
+ * back after a drop, to catch up with what it missed; a form's or header
+ * action's capability never runs that way.
+ *
+ * The panels of a screen bound to the same operation with the same parameters
+ * share one query: one request, whose answer they all show the same moment of,
+ * each its own part. An API binding can also say how often to refetch while
+ * the page is shown.
  */
 const properties = defineProps<{ screenId: string; panel: Panel }>();
 
@@ -70,6 +76,7 @@ const loadsOnMount = computed(
 );
 
 interface PanelData {
+  /** An operation's whole answer, or a capability's. */
   data?: unknown;
   /** A metrics binding's history, with the live samples since it was fetched. */
   history?: MetricsHistory;
@@ -79,10 +86,8 @@ interface PanelData {
 
 async function load(binding: ResolvedBinding, signal: AbortSignal): Promise<PanelData> {
   switch (binding.kind) {
-    case "api": {
-      const response = await sources.fetchOperation(binding.request, signal);
-      return { data: resolvePointer(response, binding.pointer) };
-    }
+    case "api":
+      return { data: await sources.fetchOperation(binding.request, signal) };
     case "metrics": {
       const to = Date.now();
       const answer = await sources.fetchMetrics(
@@ -112,26 +117,44 @@ async function load(binding: ResolvedBinding, signal: AbortSignal): Promise<Pane
   }
 }
 
-const queryKey = computed(() => [
-  "panel",
-  properties.screenId,
-  properties.panel.id,
-  resolved.value,
-]);
+const queryKey = computed(() => {
+  const binding = resolved.value;
+  if (binding.kind === "api") {
+    // Not the panel, its pointer or its interval: those that ask the same share the answer.
+    const { operation, parameters } = binding.request;
+    return ["operation", properties.screenId, operation, parameters];
+  }
+  return ["panel", properties.screenId, properties.panel.id, binding];
+});
+
+const refetchInterval = computed(() =>
+  resolved.value.kind === "api" ? (resolved.value.refetchIntervalMilliseconds ?? false) : false,
+);
 
 // Capabilities run on the agent: only the user's Retry (and the reconnect
 // refetch, AC 13) runs one again. Options follow the current binding, so a
 // panel whose binding changes gets the options of its new one.
+// TanStack counts the interval from the query's last change, for every panel
+// that shows it at once, so panels that share a query share its refetches. It
+// skips them while the page is hidden, and refetches once it's shown again.
 const query = useQuery(
   computed(() => ({
     queryKey: queryKey.value,
     queryFn: ({ signal }: { signal: AbortSignal }) => load(resolved.value, signal),
     enabled: loadsOnMount.value,
+    refetchInterval: refetchInterval.value,
     ...(resolved.value.kind === "capability"
       ? { retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false }
       : {}),
   })),
 );
+
+/** What the panel shows of a data answer: its own part of it. */
+const panelData = computed(() => {
+  const binding = resolved.value;
+  const answer = query.data.value?.data;
+  return binding.kind === "api" ? resolvePointer(answer, binding.pointer) : answer;
+});
 
 // A failure that isn't a PanelLoadError is a bug, not the hub's answer: the
 // panel shows a plain reason, and the error goes to the console for whoever
@@ -143,33 +166,9 @@ watch(query.error, (failure) => {
 const queryClient = useQueryClient();
 const live = useLiveChannel();
 
-// The refetch refetchInPlace started, while it runs, and whether another
-// was asked for meanwhile.
-let refetchInFlight: Promise<void> | undefined;
-let isRefetchQueued = false;
-
-// Refetches what loads on mount, in place: TanStack keeps the data shown
-// until the answer is in. A disabled query (an action's capability) isn't
-// run by invalidation. Refetches are coalesced, however many events ask for
-// them: a fetch in flight is never aborted, and at most one more follows it,
-// started once it's done, so it has every change asked about.
+// Refetches what loads on mount, and never an action's capability.
 function refetchInPlace() {
-  if (!loadsOnMount.value) return;
-  if (refetchInFlight !== undefined) {
-    isRefetchQueued = true;
-    return;
-  }
-  // A fetch already running (the first load, say) may have been answered
-  // before this change: let it finish, then fetch again.
-  isRefetchQueued = queryClient.isFetching({ queryKey: queryKey.value, exact: true }) > 0;
-  refetchInFlight = queryClient
-    .invalidateQueries({ queryKey: queryKey.value, exact: true }, { cancelRefetch: false })
-    .finally(() => {
-      refetchInFlight = undefined;
-      if (!isRefetchQueued) return;
-      isRefetchQueued = false;
-      refetchInPlace();
-    });
+  if (loadsOnMount.value) refetchSoon(queryClient, queryKey.value);
 }
 
 // What a panel does once a topic's subscribe is acknowledged: refetch, so
@@ -265,12 +264,13 @@ watch(
 onScopeDispose(live.onResubscribed(refetchInPlace));
 
 const ListTypes = new Set<PanelType>(["table", "hostTiles", "needsAttention"]);
-const shapeProblem = computed(() => {
-  const data = query.data.value?.data;
-  return ListTypes.has(properties.panel.type) && data !== undefined && !Array.isArray(data)
+const shapeProblem = computed(() =>
+  ListTypes.has(properties.panel.type) &&
+  panelData.value !== undefined &&
+  !Array.isArray(panelData.value)
     ? "The hub sent something other than a list."
-    : undefined;
-});
+    : undefined,
+);
 
 // A panel that throws while rendering shows its error state instead of
 // breaking the page around it; the error is a bug, so it's logged.
@@ -348,7 +348,7 @@ function retry() {
   <HeaderActionPanel
     v-if="isPanelOf(panel, 'headerAction')"
     :panel="panel"
-    :data="query.data.value?.data"
+    :data="panelData"
     :status="status"
     :error-reason="errorReason"
     :run="run"
@@ -368,21 +368,17 @@ function retry() {
     :data-panel="panel.id"
     @retry="retry"
   >
-    <SummaryStripPanel
-      v-if="isPanelOf(panel, 'summaryStrip')"
-      :panel="panel"
-      :data="query.data.value?.data"
-    />
+    <SummaryStripPanel v-if="isPanelOf(panel, 'summaryStrip')" :panel="panel" :data="panelData" />
     <TablePanel
       v-else-if="isPanelOf(panel, 'table')"
       :panel="panel"
-      :data="query.data.value?.data"
+      :data="panelData"
       :screen-id="screenId"
     />
     <StatPanel
       v-else-if="isPanelOf(panel, 'stat')"
       :panel="panel"
-      :data="query.data.value?.data"
+      :data="panelData"
       :series="query.data.value?.history?.series"
     />
     <ChartPanel
@@ -391,33 +387,16 @@ function retry() {
       :history="query.data.value?.history"
       :fetched="query.data.value?.fetched"
     />
-    <FormPanel
-      v-else-if="isPanelOf(panel, 'form')"
-      :panel="panel"
-      :data="query.data.value?.data"
-      :run="run"
-    />
-    <BannerPanel
-      v-else-if="isPanelOf(panel, 'banner')"
-      :panel="panel"
-      :data="query.data.value?.data"
-    />
-    <CodePanel v-else-if="isPanelOf(panel, 'code')" :panel="panel" :data="query.data.value?.data" />
-    <HostTilesPanel
-      v-else-if="isPanelOf(panel, 'hostTiles')"
-      :panel="panel"
-      :data="query.data.value?.data"
-    />
+    <FormPanel v-else-if="isPanelOf(panel, 'form')" :panel="panel" :data="panelData" :run="run" />
+    <BannerPanel v-else-if="isPanelOf(panel, 'banner')" :panel="panel" :data="panelData" />
+    <CodePanel v-else-if="isPanelOf(panel, 'code')" :panel="panel" :data="panelData" />
+    <HostTilesPanel v-else-if="isPanelOf(panel, 'hostTiles')" :panel="panel" :data="panelData" />
     <NeedsAttentionPanel
       v-else-if="isPanelOf(panel, 'needsAttention')"
       :panel="panel"
-      :data="query.data.value?.data"
+      :data="panelData"
     />
-    <HotSpotsPanel
-      v-else-if="isPanelOf(panel, 'hotSpots')"
-      :panel="panel"
-      :data="query.data.value?.data"
-    />
+    <HotSpotsPanel v-else-if="isPanelOf(panel, 'hotSpots')" :panel="panel" :data="panelData" />
     <GroupedTemperaturesPanel
       v-else-if="isPanelOf(panel, 'groupedTemperatures')"
       :panel="panel"

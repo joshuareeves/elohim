@@ -263,6 +263,11 @@ func TestModuleBindingsOutsideTheModulesScopeAreRejected(test *testing.T) {
 			"follows machine state, which only core screens may",
 		},
 		{
+			"the fleet",
+			panelFollowing("hosts", ownCapability, `{"topic": "fleet"}`),
+			"follows the fleet, which only core screens may",
+		},
+		{
 			"another module's events",
 			panelFollowing("events", ownCapability, `{"topic": "moduleEvents", "machine": {"route": "machineId"}, "module": "docker"}`),
 			`follows the events of module "docker", not its own`,
@@ -336,6 +341,8 @@ func TestCoreBindingsMustNameRealOperationsAndCoreSeries(test *testing.T) {
 			`{"kind": "metrics", "machine": {"route": "machineId"}, "series": ["core.temperature_celsius"]}`,
 			`{"topic": "metricSamples", "machine": {"route": "machineId"}, "series": ["core.temperature_celsius"]}`),
 		panelFollowing("state", `{"kind": "api", "operation": "getVersion"}`, `{"topic": "machineState", "machine": {"value": "fixed-machine"}}`),
+		panelFollowing("fleet", `{"kind": "api", "operation": "getVersion", "refetchIntervalSeconds": 5}`, `{"topic": "fleet"}`),
+		panelBoundTo("hourly", `{"kind": "api", "operation": "getVersion", "refetchIntervalSeconds": 3600}`),
 		panelFollowing("events", `{"kind": "api", "operation": "getVersion"}`, `{"topic": "moduleEvents", "machine": {"route": "machineId"}, "module": "diagnostics"}`),
 		hostTilesPanel,
 		`{"id": "fix", "type": "banner", "options": {"messagePointer": "/problem", "action": {"label": "Open settings", "to": "/settings?section=about"}}, "binding": {"kind": "api", "operation": "getVersion"}, "layout": {"span": 12}}`,
@@ -367,6 +374,31 @@ func TestCoreBindingsMustNameRealOperationsAndCoreSeries(test *testing.T) {
 		{
 			"a live topic without a binding",
 			`{"id": "state", "type": "stat", "live": {"topic": "machineState", "machine": {"value": "fixed-machine"}}, "layout": {"span": 4}}`,
+			"doesn't match the screen schema",
+		},
+		{
+			"a machine on the fleet's topic",
+			panelFollowing("fleet", `{"kind": "api", "operation": "getVersion"}`, `{"topic": "fleet", "machine": {"value": "fixed-machine"}}`),
+			"doesn't match the screen schema",
+		},
+		{
+			"a refetch interval under the minimum",
+			panelBoundTo("version", `{"kind": "api", "operation": "getVersion", "refetchIntervalSeconds": 4}`),
+			"doesn't match the screen schema",
+		},
+		{
+			"a refetch interval over the maximum",
+			panelBoundTo("version", `{"kind": "api", "operation": "getVersion", "refetchIntervalSeconds": 3601}`),
+			"doesn't match the screen schema",
+		},
+		{
+			"a refetch interval that isn't a whole number",
+			panelBoundTo("version", `{"kind": "api", "operation": "getVersion", "refetchIntervalSeconds": 7.5}`),
+			"doesn't match the screen schema",
+		},
+		{
+			"a refetch interval on a metrics binding",
+			panelBoundTo("cpu", `{"kind": "metrics", "machine": {"route": "machineId"}, "series": ["core.cpu_usage_ratio"], "refetchIntervalSeconds": 60}`),
 			"doesn't match the screen schema",
 		},
 		{

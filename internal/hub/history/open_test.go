@@ -383,11 +383,11 @@ func TestLaterCorruptionSaysWhatToDo(test *testing.T) {
 	store, _ := mustOpenAt(test, path, false)
 	defer store.mustClose(test)
 
-	_, writeError := store.Write(context.Background(), testMachineID, nil)
+	_, _, writeError := store.Write(context.Background(), testMachineID, nil)
 	if writeError != nil {
 		test.Fatalf("an empty batch gave %v", writeError)
 	}
-	_, writeError = store.Write(context.Background(), testMachineID, samplesOf(sampleAt("uptime_seconds", testStart, 1)))
+	_, _, writeError = store.Write(context.Background(), testMachineID, samplesOf(sampleAt("uptime_seconds", testStart, 1)))
 
 	if !database.IsUnreadable(writeError) || !strings.Contains(writeError.Error(), "remove or rename "+path) {
 		test.Errorf("Write returned %v, want the corruption and the advice to remove %s", writeError, path)

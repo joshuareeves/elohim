@@ -5,6 +5,11 @@ import { fixtureEnd, syntheticPoints } from "./metricSeries";
 // Data for the panel gallery's panels (internal/hub/screens/core/panel-gallery.json),
 // by panel ID. Made up: names, addresses and versions are examples.
 
+// The declaration gives each panel bound to an operation its own ID as this
+// parameter: the panels of a screen that ask the same share one request, and the
+// gallery's each show something else.
+const PanelParameter = "panel";
+
 const ApiData = new Map<string, unknown>([
   [
     "problem-banner",
@@ -333,8 +338,9 @@ function pending(signal: AbortSignal): Promise<never> {
 export const panelGallerySources: ScreenDataSources = {
   fetchScreen: (id, signal) => hubDataSources.fetchScreen(id, signal),
   fetchOperation(request, signal) {
-    if (request.panelId === "loading-example") return pending(signal);
-    return Promise.resolve(ApiData.get(request.panelId));
+    const panelId = request.parameters[PanelParameter] ?? "";
+    if (panelId === "loading-example") return pending(signal);
+    return Promise.resolve(ApiData.get(panelId));
   },
   fetchMetrics(query, signal) {
     if (query.panelId === "failing-example")

@@ -493,25 +493,9 @@ const selectMachines = `
 // or without a condition, each as it is now. The result is never nil. If the
 // metrics can't be read in time it returns the machines without them.
 func (registry *Registry) read(ctx context.Context, releaseVersion, query string, arguments ...any) ([]Machine, error) {
-	// The statuses first, then the time, then the rows. This is about write
-	// order: the hub writes a machine's rows before it sets the connection
-	// status they lead to, so every status in the snapshot already has its
-	// rows stored, and a machine listed up has its last seen and its agent's
-	// report, unless that report or last seen wasn't stored (logged): the
-	// machine still comes up without it. The reverse order could pair rows
-	// read before a heartbeat was answered with the up it led to. Rows newer
-	// than a status, such as a last seen written just before the machine
-	// went down, are only a moment's lag. A machine registered after the
-	// snapshot isn't in it, and has no connection yet. The one status set
-	// before its row is ConnectionEstablished at a certificate's first
-	// presentation (agents.Dialer.attempt), which counts for nothing without it.
-	connections := registry.dialer.Connections()
-	metricCounts := registry.dialer.MetricCounts()
-	metricTimes := registry.dialer.MetricTimes()
-	now := registry.now()
-	selected, storedFacts, rowsError := registry.readRows(ctx, query, arguments...)
-	if rowsError != nil {
-		return nil, rowsError
+	selected, storedFacts, now, factsError := registry.readFacts(ctx, query, arguments...)
+	if factsError != nil {
+		return nil, factsError
 	}
 	if len(selected) == 0 {
 		return selected, nil
@@ -530,14 +514,6 @@ func (registry *Registry) read(ctx context.Context, releaseVersion, query string
 
 	for machineIndex := range selected {
 		machine, stored := &selected[machineIndex], storedFacts[machineIndex]
-		counts, hasCounts := metricCounts[machine.ID]
-		if !hasCounts {
-			counts = MetricCounts{RejectedBatches: map[MetricRejectionReason]MetricCount{}, DroppedSamples: map[MetricDropReason]MetricCount{}}
-		}
-		machine.MetricCounts = counts
-		stored.connection = connections[machine.ID].statusAt(machine.Address, machine.Port)
-		stored.metricCounts, stored.metricTimes = counts, metricTimes[machine.ID]
-		machine.State = stateOf(stored, now)
 		machine.MetricsUnavailable = metricsError != nil
 		latest, current := metricValuesOf(latestSamples[machine.ID])
 		machine.TotalMemoryBytes = latest.wholeNumber(metrics.MemoryTotalBytes, 1)
@@ -551,17 +527,59 @@ func (registry *Registry) read(ctx context.Context, releaseVersion, query string
 	return selected, nil
 }
 
-// logReadChange logs when the reads of what start to fail, and when they work
-// again. It logs no failure in between, since the UI repeats its requests every
-// few seconds. readError is how the last one ended, and isFailing has how the
-// one before it did.
-func (registry *Registry) logReadChange(isFailing *atomic.Bool, what string, readError error) {
+// readFacts returns the machines that query selects, as read is given it, each
+// with its state and metric counts but without what comes from its metrics, its
+// health and its update; and the facts that those are decided from, as they are
+// at now. It doesn't read the metrics. The machines are never nil.
+func (registry *Registry) readFacts(
+	ctx context.Context, query string, arguments ...any,
+) (selected []Machine, storedFacts []facts, now time.Time, readError error) {
+	// The statuses first, then the time, then the rows. This is about write
+	// order: the hub writes a machine's rows before it sets the connection
+	// status they lead to, so every status in the snapshot already has its
+	// rows stored, and a machine listed up has its last seen and its agent's
+	// report, unless that report or last seen wasn't stored (logged): the
+	// machine still comes up without it. The reverse order could pair rows
+	// read before a heartbeat was answered with the up it led to. Rows newer
+	// than a status, such as a last seen written just before the machine
+	// went down, are only a moment's lag. A machine registered after the
+	// snapshot isn't in it, and has no connection yet. The one status set
+	// before its row is ConnectionEstablished at a certificate's first
+	// presentation (agents.Dialer.attempt), which counts for nothing without it.
+	connections := registry.dialer.Connections()
+	metricCounts := registry.dialer.MetricCounts()
+	metricTimes := registry.dialer.MetricTimes()
+	now = registry.now()
+	selected, storedFacts, readError = registry.readRows(ctx, query, arguments...)
+	if readError != nil {
+		return nil, nil, time.Time{}, readError
+	}
+	for machineIndex := range selected {
+		machine, stored := &selected[machineIndex], &storedFacts[machineIndex]
+		counts, hasCounts := metricCounts[machine.ID]
+		if !hasCounts {
+			counts = MetricCounts{RejectedBatches: map[MetricRejectionReason]MetricCount{}, DroppedSamples: map[MetricDropReason]MetricCount{}}
+		}
+		machine.MetricCounts = counts
+		stored.connection = connections[machine.ID].statusAt(machine.Address, machine.Port)
+		stored.metricCounts, stored.metricTimes = counts, metricTimes[machine.ID]
+		machine.State = stateOf(*stored, now)
+	}
+	return selected, storedFacts, now, nil
+}
+
+// logReadChange logs when the reads of some metrics start to fail, and when
+// they work again. It logs no failure in between, since the UI repeats its
+// requests every few seconds. metricsDescription says which metrics they are,
+// for the log, such as "the machines' current metrics". readError is how the
+// last read ended, and isFailing has how the one before it did.
+func (registry *Registry) logReadChange(isFailing *atomic.Bool, metricsDescription string, readError error) {
 	wasFailing := isFailing.Swap(readError != nil)
 	switch {
 	case readError != nil && !wasFailing:
-		registry.logger.Warn("metrics can't be read; until they can, hosts are shown without them", "metrics", what, "error", readError)
+		registry.logger.Warn("metrics can't be read; until they can, hosts are shown without them", "metrics", metricsDescription, "error", readError)
 	case readError == nil && wasFailing:
-		registry.logger.Info("metrics can be read again", "metrics", what)
+		registry.logger.Info("metrics can be read again", "metrics", metricsDescription)
 	}
 }
 

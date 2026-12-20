@@ -535,3 +535,10 @@ Review entries:
 - **Impact:** one fix round, and one round to combine it with task b, which changed the same two files.
 - **Triage:** no action
 - **Action:** none.
+
+### 2026-12-20: m1/host-screens task d merged
+- **Spec:** m1/host-screens
+- **What happened:** live updates, and what a declaration needs to follow them. Full review: security 0; spec 1 blocking (a test that claimed an order it couldn't show) / 1 question; quality 2 blocking (names, string building) / 1 warning. Verification, with the rebase onto task a2: 0.
+- **Impact:** one fix round and one rebase over three files. Repeating the new tests 100 times under the race detector found a data race in a2's tests that its own repeats had missed.
+- **Triage:** no action
+- **Action:** none.

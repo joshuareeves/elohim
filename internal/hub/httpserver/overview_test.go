@@ -27,7 +27,7 @@ func (api *machineAPI) registerUp(test *testing.T, samples ...*agentprotocol.Met
 		test.Fatal(insertError)
 	}
 	if len(samples) > 0 {
-		if drops, writeError := api.metricsStore.Write(context.Background(), machineID, samples); writeError != nil || drops.Count() != 0 {
+		if _, drops, writeError := api.metricsStore.Write(context.Background(), machineID, samples); writeError != nil || drops.Count() != 0 {
 			test.Fatalf("storing samples dropped %+v and returned %v", drops, writeError)
 		}
 	}

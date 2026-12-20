@@ -1,7 +1,7 @@
 // Package demo is the fake live source behind the demo screen
 // (docs/specs/m1/ui-shell.md AC 14): a made-up machine whose CPU,
 // temperatures, health and module events change every second, published on
-// the live channel like real changes will be, and readable whole over
+// the live channel like real changes are, and readable whole over
 // GET /api/v1/demo for a page's first values and the refetch after a
 // reconnect.
 //
@@ -50,17 +50,12 @@ const (
 	temperatureCriticalSeries = "core.temperature_critical_celsius"
 )
 
-// Publisher is where the source sends its changes: the hub's live channel.
-type Publisher interface {
-	Publish(topic live.Topic, data any) error
-}
-
 // Source is the fake live source. Its whole state is a function of the
 // tick, the number of tickIntervals since start, so what State returns and
 // what Run publishes always agree. It's safe for concurrent use: nothing in
 // it changes after NewSource.
 type Source struct {
-	publisher Publisher
+	publisher live.Publisher
 	logger    *slog.Logger
 	// start is tick 0. NewSource puts it historyTicks before now, so the
 	// first State already has five minutes of history.
@@ -73,7 +68,7 @@ type Source struct {
 
 // NewSource returns a fake source that publishes through publisher, once
 // Run is called. Call it only when the demo was asked for (ELOHIM_DEMO).
-func NewSource(publisher Publisher, logger *slog.Logger) *Source {
+func NewSource(publisher live.Publisher, logger *slog.Logger) *Source {
 	return &Source{
 		publisher: publisher,
 		logger:    logger,
@@ -126,21 +121,17 @@ func (source *Source) timeOf(tick int) int64 {
 func (source *Source) publishTick(tick int) {
 	sampleTime := source.timeOf(tick)
 	source.publish(live.Topic{Kind: live.MetricSamples, MachineID: MachineID, Series: cpuSeries},
-		MetricSamplesData{Samples: []MetricSample{{Labels: map[string]string{}, Time: sampleTime, Value: cpuAt(tick)}}})
+		live.MetricSamplesData{Samples: []live.MetricSample{{Labels: map[string]string{}, Time: sampleTime, Value: cpuAt(tick)}}})
 
-	temperatures := make([]MetricSample, 0, len(sensors))
+	temperatures := make([]live.MetricSample, 0, len(sensors))
 	for _, sensor := range sensors {
-		temperatures = append(temperatures, MetricSample{Labels: sensor.labels(), Time: sampleTime, Value: sensor.temperatureAt(tick)})
+		temperatures = append(temperatures, live.MetricSample{Labels: sensor.labels(), Time: sampleTime, Value: sensor.temperatureAt(tick)})
 	}
 	source.publish(live.Topic{Kind: live.MetricSamples, MachineID: MachineID, Series: temperatureSeries},
-		MetricSamplesData{Samples: temperatures})
+		live.MetricSamplesData{Samples: temperatures})
 
 	if isBusy(tick) != isBusy(tick-1) {
-		state := MachineStateData{State: "healthy"}
-		if isBusy(tick) {
-			state = MachineStateData{State: "warning", Reason: busyReason}
-		}
-		source.publish(live.Topic{Kind: live.MachineState, MachineID: MachineID}, state)
+		source.publish(live.Topic{Kind: live.MachineState, MachineID: MachineID}, live.ChangeData{})
 	}
 
 	if tick%eventEveryTicks == 0 {
@@ -156,26 +147,6 @@ func (source *Source) publish(topic live.Topic, data any) {
 		// the demo carries on with the next change.
 		source.logger.Error("the demo couldn't publish a change", "kind", string(topic.Kind), "error", publishError)
 	}
-}
-
-// MetricSamplesData is a metricSamples event's data (api/live.schema.json).
-type MetricSamplesData struct {
-	Samples []MetricSample `json:"samples"`
-}
-
-// MetricSample is one sample in a MetricSamplesData.
-type MetricSample struct {
-	Labels map[string]string `json:"labels"`
-	Time   int64             `json:"time"`
-	Value  float64           `json:"value"`
-}
-
-// MachineStateData is the demo's machineState event data: the machine's
-// health and why. The schema leaves it an open object until
-// docs/specs/m1/host-screens.md defines it.
-type MachineStateData struct {
-	State  string `json:"state"`
-	Reason string `json:"reason,omitempty"`
 }
 
 // ModuleEventData is a moduleEvents event's data (api/live.schema.json).

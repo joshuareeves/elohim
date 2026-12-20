@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { readMetricSamples, readModuleEvent, readServerMessage, readTopic } from "./liveMessages";
+import {
+  readMetricSamples,
+  readModuleEvent,
+  readServerMessage,
+  readTopic,
+  topicKey,
+} from "./liveMessages";
 
 // AC-13: the hub's messages are read against api/live.schema.json's shapes;
 // anything else is dropped rather than trusted.
@@ -13,6 +19,12 @@ describe("readTopic", () => {
     expect(
       readTopic({ kind: "metricSamples", machineId: "nas", series: "core.cpu_usage_ratio" }),
     ).toEqual({ kind: "metricSamples", machineId: "nas", series: "core.cpu_usage_ratio" });
+  });
+
+  // m1/host-screens AC-4 (settled: live updates).
+  it("reads the fleet's topic, the one without a machine", () => {
+    expect(readTopic({ kind: "fleet", extra: 1 })).toEqual({ kind: "fleet" });
+    expect(topicKey({ kind: "fleet" })).toBe("fleet");
   });
 
   it("refuses what the hub wouldn't serve", () => {
@@ -36,9 +48,11 @@ describe("readServerMessage", () => {
     expect(
       readServerMessage(JSON.stringify({ type: "refused", topic: { kind: 1 }, reason: "No." })),
     ).toEqual({ type: "refused", reason: "No." });
-    expect(
-      readServerMessage(JSON.stringify({ type: "event", topic, data: { state: "down" } })),
-    ).toEqual({ type: "event", topic, data: { state: "down" } });
+    expect(readServerMessage(JSON.stringify({ type: "event", topic, data: {} }))).toEqual({
+      type: "event",
+      topic,
+      data: {},
+    });
   });
 
   it("drops anything else", () => {

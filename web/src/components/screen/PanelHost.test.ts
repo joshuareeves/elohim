@@ -116,7 +116,7 @@ describe("a panel's own fetch", () => {
     const shown = await host(panel, testSources({ fetchOperation }));
     expect(shown.text()).toBe("Hub versionv1.2.3");
     expect(fetchOperation).toHaveBeenCalledWith(
-      { panelId: "version", operation: "getVersion", parameters: {} },
+      { operation: "getVersion", parameters: {} },
       expect.any(AbortSignal),
     );
   });

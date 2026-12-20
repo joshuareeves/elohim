@@ -16,10 +16,12 @@ export class PanelLoadError extends Error {
   override name = "PanelLoadError";
 }
 
-/** An API operation to call, with every parameter already resolved from the route or the declaration. */
+/**
+ * An API operation to call, with every parameter already resolved from the route
+ * or the declaration. It doesn't say which panel asks: the panels of a screen
+ * that ask the same share one request.
+ */
 export interface OperationRequest {
-  /** The panel asking; fixture sources answer by it. */
-  panelId: string;
   operation: string;
   parameters: Record<string, string>;
 }

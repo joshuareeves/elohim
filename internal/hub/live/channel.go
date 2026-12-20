@@ -60,10 +60,13 @@ const liveSchemaURL = "urn:elohim:api:live.schema.json"
 // TopicKind is one of the M1 topic kinds, as live.schema.json spells them.
 type TopicKind string
 
-// The M1 topic kinds, each per machine.
+// The M1 topic kinds. All but Fleet are per machine.
 const (
-	// MachineState is a machine's state: up or down, enrollment progress,
-	// update state.
+	// Fleet is every registered machine: one was added or removed, or
+	// MachineState has an event for one or more of them.
+	Fleet TopicKind = "fleet"
+	// MachineState is how a machine is shown: its name, address, port, color and
+	// icon, its health and the conditions behind it, and its update.
 	MachineState TopicKind = "machineState"
 	// MetricSamples are new samples of one series of a machine, as they're
 	// stored. Topic.Series names the series.
@@ -73,11 +76,12 @@ const (
 )
 
 // Topic is what a subscription follows. Topics are compared whole, so a
-// publisher must fill in exactly the fields its kind has: Series only for
-// MetricSamples (as namespace.name, such as core.cpu_usage_ratio).
+// publisher must fill in exactly the fields its kind has: MachineID for all
+// but Fleet, and Series only for MetricSamples (as namespace.name, such as
+// core.cpu_usage_ratio).
 type Topic struct {
 	Kind      TopicKind `json:"kind"`
-	MachineID string    `json:"machineId"`
+	MachineID string    `json:"machineId,omitempty"`
 	Series    string    `json:"series,omitempty"`
 }
 
@@ -195,15 +199,26 @@ func NewChannel(logger *slog.Logger) (*Channel, error) {
 	}, nil
 }
 
+// ErrClosed is returned by Publish once the channel is closed.
+var ErrClosed = errors.New("the live channel is closed")
+
 // Publish sends data, as an event on topic, to every client subscribed to
 // it. It's the live channel's one way in: the parts of the hub that change
 // machine state, store metric samples or forward module events call it as
 // they do. It never blocks on a client: one whose queue is full is
-// disconnected as too slow, and the others still get the event.
+// disconnected as too slow, and the others still get the event. With no
+// client subscribed to topic it does nothing, so publish without asking
+// whether anyone follows.
 //
-// data must encode as a JSON object, whose fields the topic kind's spec
-// defines. Publish returns an error, and sends nothing, if it doesn't.
+// data must encode as a JSON object, in the shape that live.schema.json has
+// for the topic's kind (see ChangeData and MetricSamplesData). Publish returns
+// an error, and sends nothing, if it doesn't. It returns ErrClosed after Close:
+// stop whatever publishes before that.
 func (channel *Channel) Publish(topic Topic, data any) error {
+	recipients, recipientsError := channel.recipientsOf(topic)
+	if recipientsError != nil || len(recipients) == 0 {
+		return recipientsError
+	}
 	encodedData, marshalError := json.Marshal(data)
 	if marshalError != nil {
 		return fmt.Errorf("encoding %s event data: %w", topic.Kind, marshalError)
@@ -212,19 +227,26 @@ func (channel *Channel) Publish(topic Topic, data any) error {
 		return fmt.Errorf("%s event data must encode as a JSON object, not %.20s", topic.Kind, encodedData)
 	}
 	message := encode(eventMessage{Type: eventType, Topic: topic, Data: encodedData})
-
 	// Sends happen outside the lock; a client that unsubscribes meanwhile
 	// may still get this event (live.schema.json says so).
-	channel.mutex.Lock()
-	recipients := make([]*subscriber, 0, len(channel.subscribers[topic]))
-	for recipient := range channel.subscribers[topic] {
-		recipients = append(recipients, recipient)
-	}
-	channel.mutex.Unlock()
 	for _, recipient := range recipients {
 		recipient.send(message)
 	}
 	return nil
+}
+
+// recipientsOf returns the clients subscribed to topic now, or ErrClosed.
+func (channel *Channel) recipientsOf(topic Topic) ([]*subscriber, error) {
+	channel.mutex.Lock()
+	defer channel.mutex.Unlock()
+	if channel.closed {
+		return nil, ErrClosed
+	}
+	recipients := make([]*subscriber, 0, len(channel.subscribers[topic]))
+	for recipient := range channel.subscribers[topic] {
+		recipients = append(recipients, recipient)
+	}
+	return recipients, nil
 }
 
 // Serve takes over request's connection as a live-channel WebSocket and

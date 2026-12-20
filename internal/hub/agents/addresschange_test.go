@@ -284,8 +284,9 @@ func TestDialInProgressIsGivenUp(test *testing.T) {
 }
 
 // findings is everything an attempt may store about a machine, as text to
-// compare: its row but for the address, its certificates, and how many audit
-// entries and metric batches there are.
+// compare: its row but for the address, its certificates, how many audit entries
+// and metric batches there are, and what was published of its samples and is
+// remembered for that.
 func (hub *testHub) findings(machineID string) (string, error) {
 	var row string
 	scanError := hub.mainDatabase.QueryRowContext(context.Background(), `
@@ -300,8 +301,13 @@ func (hub *testHub) findings(machineID string) (string, error) {
 	if readError != nil {
 		return "", readError
 	}
-	return fmt.Sprintf("%s, %d audit entries, %d batches, %+v", row, len(records), len(hub.metricsStore.(*fakeMetricsStore).recordedWrites()),
-		hub.dialer.MetricCounts()[machineID]), nil
+	publisher := hub.dialer.samplePublisher
+	publisher.mutex.Lock()
+	published := publisher.byMachine[machineID]
+	publisher.mutex.Unlock()
+	return fmt.Sprintf("%s, %d audit entries, %d batches, %+v, %d published events, %+v", row, len(records),
+		len(hub.metricsStore.(*fakeMetricsStore).recordedWrites()), hub.dialer.MetricCounts()[machineID],
+		len(hub.livePublisher.recorded()), published), nil
 }
 
 // hookedListener runs onAccept for each connection before the agent gets it.
@@ -398,6 +404,8 @@ func TestNothingFromTheOldAddressIsKept(test *testing.T) {
 			},
 		},
 		"heartbeat": {arrange: func(fake *fakeAgent, move func()) {
+			// Far from the hub's clock, or its offset would be like none.
+			fake.timeMilliseconds.Store(1)
 			fake.heartbeat = func(context.Context) error {
 				move()
 				return nil
@@ -418,7 +426,9 @@ func TestNothingFromTheOldAddressIsKept(test *testing.T) {
 		"metrics": {arrange: func(fake *fakeAgent, move func()) {
 			fake.streamMetrics = func(stream agentMetricStream) error {
 				move()
-				if sendError := sendBatch(stream, 1, collectionAt(1, time.Now())); sendError != nil {
+				// Late enough by the test's clock, which is ahead, to be published
+				// if it counted.
+				if sendError := sendBatch(stream, 1, collectionAt(1, time.Now().Add(time.Hour))); sendError != nil {
 					return sendError
 				}
 				return untilHubEnds(stream)
@@ -468,11 +478,12 @@ func TestNothingFromTheOldAddressIsKept(test *testing.T) {
 				if acceptError != nil {
 					return // the test has ended
 				}
-				close(dialedSignal)
-				// The dials after the first are refused.
+				// The dials after the first are refused. Before the signal: the test
+				// may end once it has that, and close the listener as well.
 				if closeError := errors.Join(connection.Close(), newListener.Close()); closeError != nil {
 					test.Error(closeError)
 				}
+				close(dialedSignal)
 			})
 			test.Cleanup(func() {
 				// It fails if the listener was closed after its first connection,

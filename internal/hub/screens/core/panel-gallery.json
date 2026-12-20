@@ -34,7 +34,12 @@
           },
           "binding": {
             "kind": "api",
-            "operation": "getVersion"
+            "operation": "getVersion",
+            "parameters": {
+              "panel": {
+                "value": "problem-banner"
+              }
+            }
           },
           "layout": {
             "span": 12
@@ -74,7 +79,12 @@
           },
           "binding": {
             "kind": "api",
-            "operation": "getVersion"
+            "operation": "getVersion",
+            "parameters": {
+              "panel": {
+                "value": "fleet-summary"
+              }
+            }
           },
           "layout": {
             "span": 12
@@ -90,7 +100,12 @@
           },
           "binding": {
             "kind": "api",
-            "operation": "getVersion"
+            "operation": "getVersion",
+            "parameters": {
+              "panel": {
+                "value": "cpu-now"
+              }
+            }
           },
           "layout": {
             "span": 3
@@ -108,7 +123,12 @@
           },
           "binding": {
             "kind": "api",
-            "operation": "getVersion"
+            "operation": "getVersion",
+            "parameters": {
+              "panel": {
+                "value": "var-disk"
+              }
+            }
           },
           "layout": {
             "span": 3
@@ -139,7 +159,12 @@
           },
           "binding": {
             "kind": "api",
-            "operation": "getVersion"
+            "operation": "getVersion",
+            "parameters": {
+              "panel": {
+                "value": "agent-version"
+              }
+            }
           },
           "layout": {
             "span": 3
@@ -284,7 +309,12 @@
           },
           "binding": {
             "kind": "api",
-            "operation": "getVersion"
+            "operation": "getVersion",
+            "parameters": {
+              "panel": {
+                "value": "hosts"
+              }
+            }
           },
           "layout": {
             "span": 12
@@ -342,7 +372,12 @@
           },
           "binding": {
             "kind": "api",
-            "operation": "getVersion"
+            "operation": "getVersion",
+            "parameters": {
+              "panel": {
+                "value": "bundle"
+              }
+            }
           },
           "layout": {
             "span": 6
@@ -392,7 +427,12 @@
           },
           "binding": {
             "kind": "api",
-            "operation": "getVersion"
+            "operation": "getVersion",
+            "parameters": {
+              "panel": {
+                "value": "host-tiles"
+              }
+            }
           },
           "layout": {
             "span": 12
@@ -418,7 +458,12 @@
           },
           "binding": {
             "kind": "api",
-            "operation": "getVersion"
+            "operation": "getVersion",
+            "parameters": {
+              "panel": {
+                "value": "needs-attention"
+              }
+            }
           },
           "layout": {
             "span": 6
@@ -454,7 +499,12 @@
           },
           "binding": {
             "kind": "api",
-            "operation": "getVersion"
+            "operation": "getVersion",
+            "parameters": {
+              "panel": {
+                "value": "hot-spots"
+              }
+            }
           },
           "layout": {
             "span": 6
@@ -495,7 +545,12 @@
           },
           "binding": {
             "kind": "api",
-            "operation": "getVersion"
+            "operation": "getVersion",
+            "parameters": {
+              "panel": {
+                "value": "loading-example"
+              }
+            }
           },
           "layout": {
             "span": 4
@@ -528,7 +583,12 @@
           },
           "binding": {
             "kind": "api",
-            "operation": "getVersion"
+            "operation": "getVersion",
+            "parameters": {
+              "panel": {
+                "value": "empty-example"
+              }
+            }
           },
           "layout": {
             "span": 4

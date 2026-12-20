@@ -17,6 +17,7 @@ import (
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/history"
 	"elohim/internal/hub/hubkeys"
+	"elohim/internal/hub/live"
 	"elohim/internal/hub/machines"
 )
 
@@ -51,7 +52,10 @@ type Config struct {
 	// MetricsStore is where the agents' metric samples go. It must stay open
 	// until Run has returned.
 	MetricsStore history.MetricsStore
-	Logger       *slog.Logger
+	// LivePublisher is where stored samples that are new are published, for
+	// open pages. Close the live channel only once Run has returned.
+	LivePublisher live.Publisher
+	Logger        *slog.Logger
 }
 
 // Dialer keeps the hub connected to the agents of registered machines. It
@@ -61,14 +65,14 @@ type Config struct {
 // version the agent speaks, and an agent that speaks none the hub does is
 // asked nothing more. On a connection with the current certificate it stores
 // the agent's report of itself and sends heartbeats, which decide whether the
-// machine is up, stores the metrics the agent streams to it while it is, tells
-// the agent to update when that is requested and records what becomes of it,
-// and has the agent renew its certificate at two-thirds of its lifetime; once
-// the certificate has expired, a connection is used only to renew it. When a
-// machine's address or port changes, the dialer closes its connection and dials
-// the new one (attemptUntilMoved). Make one
-// with NewDialer, queue the registered machines with WakeAll, and call Run
-// once.
+// machine is up, stores the metrics the agent streams to it while it is,
+// publishing the new ones on the live channel, tells the agent to update when
+// that is requested and records what becomes of it, and has the agent renew its
+// certificate at two-thirds of its lifetime; once the certificate has expired, a
+// connection is used only to renew it. When a machine's address or port changes,
+// the dialer closes its connection and dials the new one (attemptUntilMoved).
+// Make one with NewDialer, queue the registered machines with WakeAll, and call
+// Run once.
 //
 // It is the machines.Dialer the registry is given: Wake, Connections,
 // MetricCounts, MetricTimes and SendUpdate are safe to call from any goroutine
@@ -111,6 +115,9 @@ type Dialer struct {
 	// metricCounters counts the metrics that weren't stored. It has a lock
 	// of its own.
 	metricCounters *metricCounters
+	// samplePublisher publishes the samples that were stored. It has a lock of
+	// its own.
+	samplePublisher *samplePublisher
 
 	// wakeSignal tells Run that pendingWakes isn't empty. It holds one
 	// signal at most, so sending never blocks.
@@ -161,6 +168,7 @@ func NewDialer(config Config) (*Dialer, error) {
 		startCertificateWait: time.NewTimer,
 		startStreamWait:      time.NewTimer,
 		metricCounters:       newMetricCounters(),
+		samplePublisher:      newSamplePublisher(config.LivePublisher),
 		wakeSignal:           make(chan struct{}, 1),
 		pendingWakes:         map[string]struct{}{},
 		connections:          map[string]machines.Connection{},

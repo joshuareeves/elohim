@@ -202,7 +202,8 @@ func (intake *metricIntake) isStopped() bool {
 // storeBatches stores the batches in intake's queue and acknowledges each, in
 // the order they arrived and no faster than the machine's rate allows, until
 // the stream ends or the hub has to end it, and returns which. An
-// acknowledgement is sent only after its batch was committed; one for a
+// acknowledgement is sent only after its batch was committed and what is new in
+// it was published (samplePublisher), which waits for nobody; one for a
 // rejected batch tells the agent to give the batch up. The batch of a failed
 // write gets none.
 //
@@ -212,7 +213,7 @@ func (intake *metricIntake) isStopped() bool {
 // The samples are stored as those of machine, whose certificate the
 // connection's agent presented: nothing in a batch can name another. Right
 // before each batch is written it checks that the machine still is at the dialed
-// address. If it isn't, the batch is neither stored nor counted nor
+// address. If it isn't, the batch is neither stored, published, counted nor
 // acknowledged, so the agent sends it again on its next connection. A batch
 // that is past that check when a change of the address is stored is kept: the
 // metrics are in a database of their own, so the check can't be in the write's
@@ -251,8 +252,9 @@ func (dialer *Dialer) storeBatches(
 		var drops history.Drops
 		if batch.rejection == "" {
 			result = agentprotocol.BatchResult_BATCH_RESULT_ACCEPTED
+			var stored []*agentprotocol.MetricSample
 			var writeError error
-			drops, writeError = dialer.metricsStore.Write(ctx, machine.id, batch.samples)
+			stored, drops, writeError = dialer.metricsStore.Write(ctx, machine.id, batch.samples)
 			if writeError != nil {
 				if ctx.Err() == nil {
 					logger.Error("storing a metric batch failed; the agent will send it again", "error", writeError)
@@ -261,6 +263,7 @@ func (dialer *Dialer) storeBatches(
 			}
 			if drops.Count() < len(batch.samples) {
 				dialer.recordStoredSample(machine.id)
+				dialer.samplePublisher.publish(machine.id, stored, dialer.now(), logger)
 			}
 		}
 		if sendError := intake.agentStream.Send(&agentprotocol.BatchAcknowledgement{BatchNumber: batch.number, Result: result}); sendError != nil {

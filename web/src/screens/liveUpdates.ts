@@ -12,7 +12,7 @@ import {
 
 /**
  * What a panel's `live` field follows on this page: its topics (one per
- * series for metric samples), and for module events the module and event it
+ * series for metric samples, and the fleet's without a machine), and for module events the module and event it
  * narrows them to, if it does.
  */
 export interface PanelLiveTopics {
@@ -30,6 +30,7 @@ export interface PanelLiveTopics {
 export function resolveLiveTopics(panel: Panel, route: RouteParameters): PanelLiveTopics {
   const live = panel.live;
   if (live === undefined) return { topics: [] };
+  if (live.topic === "fleet") return { topics: [{ kind: "fleet" }] };
   const machine = resolveSource(live.machine, route);
   if ("missing" in machine) return { topics: [] };
 

@@ -54,23 +54,26 @@ type fakeMetricsStore struct {
 	// beforeWrite, when it isn't nil, runs first in every Write, which fails
 	// with its error and then stores nothing.
 	beforeWrite func(ctx context.Context) error
-	// drops is what every Write says it dropped.
+	// drops is what every Write says it dropped: as many samples, the first
+	// of the batch.
 	drops history.Drops
 
 	mutex  sync.Mutex // guards writes
 	writes []metricsWrite
 }
 
-func (store *fakeMetricsStore) Write(ctx context.Context, machineID string, samples []*agentprotocol.MetricSample) (history.Drops, error) {
+func (store *fakeMetricsStore) Write(ctx context.Context, machineID string, samples []*agentprotocol.MetricSample) (
+	[]*agentprotocol.MetricSample, history.Drops, error,
+) {
 	if store.beforeWrite != nil {
 		if writeError := store.beforeWrite(ctx); writeError != nil {
-			return history.Drops{}, writeError
+			return nil, history.Drops{}, writeError
 		}
 	}
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
 	store.writes = append(store.writes, metricsWrite{machineID: machineID, samples: samples})
-	return store.drops, nil
+	return samples[min(store.drops.Count(), len(samples)):], store.drops, nil
 }
 
 func (*fakeMetricsStore) ReadLatest(context.Context, history.LatestQuery) ([]history.LatestSample, error) {
@@ -152,7 +155,7 @@ func newBubbleDialer(store history.MetricsStore, logs *lockedBuffer) *Dialer {
 		now: time.Now, metricsStore: store, logger: slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		startHeartbeats: startTicker, heartbeatTimeout: heartbeatTimeout,
 		startCertificateWait: time.NewTimer, startStreamWait: time.NewTimer,
-		metricCounters: newMetricCounters(), metricTimes: map[string]machines.MetricTimes{}, updateMailboxes: map[string]*updateMailbox{},
+		metricCounters: newMetricCounters(), samplePublisher: newSamplePublisher(&recordingPublisher{}), metricTimes: map[string]machines.MetricTimes{}, updateMailboxes: map[string]*updateMailbox{},
 	}
 }
 

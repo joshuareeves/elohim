@@ -112,6 +112,15 @@ type Status struct {
 	Verified *Verified
 }
 
+// VerifiedVersion returns the version of the verified release, without a "v",
+// or "" if there is none: what the machines' agents are compared with.
+func (status Status) VerifiedVersion() string {
+	if status.Verified == nil {
+		return ""
+	}
+	return status.Verified.Manifest.Version
+}
+
 // Config is what a Fetcher needs.
 type Config struct {
 	// MainDatabase is the migrated elohim.db, where verified manifests are

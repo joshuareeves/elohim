@@ -71,7 +71,7 @@ func (publisher *recordingPublisher) recorded() []published {
 }
 
 // fixedSource is a source whose tick 0 is start, on a clock stopped at now.
-func fixedSource(publisher Publisher, start, now time.Time) *Source {
+func fixedSource(publisher live.Publisher, start, now time.Time) *Source {
 	return &Source{
 		publisher: publisher,
 		logger:    slog.New(slog.DiscardHandler),
@@ -160,14 +160,14 @@ func TestPublishTickPublishesWhatChanged(test *testing.T) {
 		}
 	}
 
-	cpu, isSamples := calls[0].data.(MetricSamplesData)
+	cpu, isSamples := calls[0].data.(live.MetricSamplesData)
 	stateAtTick := source.stateAt(firstBusyTick)
 	latest := stateAtTick.Metrics[0].Points[historyTicks-1]
 	if !isSamples || calls[0].topic != cpuTopic() || cpu.Samples[0].Value != latest[1] || float64(cpu.Samples[0].Time) != latest[0] {
 		test.Errorf("CPU sample %+v on %+v, want State's latest point %v", calls[0].data, calls[0].topic, latest)
 	}
-	if state, isState := calls[2].data.(MachineStateData); !isState || state.State != "warning" {
-		test.Errorf("machine state %+v, want warning", calls[2].data)
+	if calls[2].data != (live.ChangeData{}) {
+		test.Errorf("the change of state carries %+v, want nothing: the page refetches", calls[2].data)
 	}
 	if event, isEvent := calls[3].data.(ModuleEventData); !isEvent || event.Summary != stateAtTick.Events[0].Summary {
 		test.Errorf("module event %+v, want State's newest, %+v", calls[3].data, stateAtTick.Events[0])
@@ -256,7 +256,7 @@ func TestRunPublishesTheLatestTicksUntilStopped(test *testing.T) {
 	var cpuTimes []int64
 	for _, call := range publisher.recorded() {
 		if call.topic == cpuTopic() {
-			cpuTimes = append(cpuTimes, call.data.(MetricSamplesData).Samples[0].Time)
+			cpuTimes = append(cpuTimes, call.data.(live.MetricSamplesData).Samples[0].Time)
 		}
 	}
 	// The first wake-up reads tick 1000: it publishes ticks 996 to 1000 only.

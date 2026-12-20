@@ -302,11 +302,13 @@ type heldMetricsStore struct {
 	waitingCount int
 }
 
-func (store *heldMetricsStore) Write(ctx context.Context, machineID string, samples []*agentprotocol.MetricSample) (history.Drops, error) {
+func (store *heldMetricsStore) Write(ctx context.Context, machineID string, samples []*agentprotocol.MetricSample) (
+	[]*agentprotocol.MetricSample, history.Drops, error,
+) {
 	store.mutex.Lock()
 	store.activeCount++
 	store.mutex.Unlock()
-	drops, writeError := store.MetricsStore.Write(ctx, machineID, samples)
+	stored, drops, writeError := store.MetricsStore.Write(ctx, machineID, samples)
 	store.mutex.Lock()
 	releaseSignal := store.releaseSignal
 	if releaseSignal != nil {
@@ -319,7 +321,7 @@ func (store *heldMetricsStore) Write(ctx context.Context, machineID string, samp
 	store.mutex.Lock()
 	store.activeCount--
 	store.mutex.Unlock()
-	return drops, writeError
+	return stored, drops, writeError
 }
 
 // isIdle reports whether every write has returned.
