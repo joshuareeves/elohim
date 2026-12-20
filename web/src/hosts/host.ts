@@ -112,8 +112,8 @@ export function meterAt(answer: unknown, pointer: string): HostMeter | undefined
   return { value, state, name: asText(resolvePointer(answer, `${pointer}/name`)) };
 }
 
-// A value stays in one piece where its line wraps (style guide §2).
-function unbroken(text: string): string {
+/** A value that stays in one piece where its line wraps (style guide §2). */
+export function unbroken(text: string): string {
   return text.replaceAll(" ", "\u00a0");
 }
 
@@ -154,11 +154,12 @@ function conditionsOf(machine: unknown): unknown[] {
   return Array.isArray(conditions) ? (conditions as unknown[]) : [];
 }
 
-function hasCondition(machine: unknown, code: Schemas["MachineConditionCode"]): boolean {
+/** The condition with this code that one of the API's machines has, unread; undefined without one. */
+export function conditionOf(machine: unknown, code: Schemas["MachineConditionCode"]): unknown {
   for (const condition of conditionsOf(machine))
-    if (resolvePointer(condition, "/code") === code) return true;
+    if (resolvePointer(condition, "/code") === code) return condition;
 
-  return false;
+  return undefined;
 }
 
 // An informational condition is no problem, and one of a severity this page
@@ -177,7 +178,8 @@ function problemStatesOf(machine: unknown): ProblemState[] {
 function updateOf(machine: unknown): HostUpdate | undefined {
   const updateState = resolvePointer(machine, "/update/state");
   if (updateState === "available") return { state: "available" };
-  if (updateState !== "updating" && !hasCondition(machine, "updating")) return undefined;
+  if (updateState !== "updating" && conditionOf(machine, "updating") === undefined)
+    return undefined;
   return {
     state: "updating",
     targetVersion:

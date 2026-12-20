@@ -6,25 +6,18 @@ import BreadcrumbTrail, { type Breadcrumb } from "../shell/BreadcrumbTrail.vue";
 import PageFrame from "../shell/PageFrame.vue";
 import type { Section } from "../shell/SectionList.vue";
 import ConfirmDialog from "../shared/ConfirmDialog.vue";
-import type { HealthState } from "../shared/healthState";
-import IconGlyph, { type IconName } from "../shared/IconGlyph.vue";
-import StateLabel from "../shared/StateLabel.vue";
 import SaveBar from "./SaveBar.vue";
 
 /**
  * The one object page (style guide §5): every object, however small, is viewed
- * and edited here. Header (icon, name, state, key facts, actions), banners
- * for problems, then the content. Edits happen in place: set `dirty` once a
- * field changes and the sticky Save / Discard bar appears; leaving with
- * unsaved changes asks first. Slots: `actions` (header, right), `banners`
- * (top), default (the content, given the current section).
+ * and edited here. Banners for problems, the header (`ObjectHeader`), then the
+ * content. Edits happen in place: set `dirty` once a field changes and the
+ * sticky Save / Discard bar appears; leaving with unsaved changes asks first.
+ * Slots: `banners` (top), `header`, which has the page's one h1, and the
+ * default (the content, given the current section).
  */
 const properties = defineProps<{
   title: string;
-  icon: IconName;
-  state: HealthState;
-  /** The key facts in one line under the name, e.g. "Debian 13", "up 12 days". */
-  facts: string[];
   breadcrumbs: Breadcrumb[];
   /** For objects with sub-pages (a host's Overview, Disks...): shows the section list; the default slot gets `currentSection`. */
   sections?: Section[];
@@ -71,17 +64,7 @@ onBeforeUnmount(() => {
       <template #heading>
         <div class="mt-2 flex flex-col gap-6">
           <slot name="banners" />
-          <header class="flex flex-wrap items-center gap-3">
-            <span
-              class="flex size-control items-center justify-center rounded-card border border-border bg-card text-text-secondary"
-            >
-              <IconGlyph :name="icon" />
-            </span>
-            <h1 class="text-title font-semibold text-text">{{ title }}</h1>
-            <StateLabel :state="state" />
-            <p class="text-text-secondary">{{ facts.join(" · ") }}</p>
-            <div class="ml-auto flex items-center gap-2"><slot name="actions" /></div>
-          </header>
+          <slot name="header" />
         </div>
       </template>
       <template #default="{ currentSection }">

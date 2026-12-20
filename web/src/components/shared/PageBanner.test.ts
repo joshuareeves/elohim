@@ -26,4 +26,31 @@ describe("PageBanner", () => {
     expect(banner.attributes("role")).toBe("status");
     expect(banner.classes()).toContain("bg-warning-tint");
   });
+
+  // m1/host-screens: the enrollment banner is grey while nothing is wrong.
+  it("is grey and without a warning sign for what isn't a problem", () => {
+    const banner = mount(PageBanner, {
+      props: { severity: "informational", message: "Waiting.", detail: "Nothing to do." },
+    });
+
+    expect(banner.attributes("role")).toBe("status");
+    expect(banner.classes()).toContain("bg-card");
+    expect(banner.find("svg").exists()).toBe(false);
+    expect(banner.text()).toContain("Nothing to do.");
+  });
+
+  it("gives the reason why its fix doesn't apply now", async () => {
+    const banner = mount(PageBanner, {
+      props: {
+        severity: "warning",
+        message: "The update failed.",
+        actionLabel: "Retry",
+        actionDisabledReason: "The host isn't up.",
+      },
+    });
+
+    await banner.get("button").trigger("click");
+    expect(banner.emitted("action")).toBeUndefined();
+    expect(banner.text()).toContain("The host isn't up.");
+  });
 });

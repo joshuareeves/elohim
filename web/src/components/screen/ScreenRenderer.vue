@@ -2,20 +2,22 @@
 import { useQuery } from "@tanstack/vue-query";
 import { computed, watch } from "vue";
 
-import type { Panel, Screen, Section as DeclaredSection } from "../../api/screen.gen";
+import type { Panel } from "../../api/screen.gen";
 import { PanelLoadError, useScreenDataSources } from "../../screens/dataSources";
 import PageFrame from "../shell/PageFrame.vue";
-import type { Section } from "../shell/SectionList.vue";
+import ObjectScreen from "./ObjectScreen.vue";
 import PanelCard from "./PanelCard.vue";
 import PanelHost from "./PanelHost.vue";
 import ScreenSection from "./ScreenSection.vue";
+import { listedSections, sectionShown } from "./sections";
 
 /**
  * Renders a declared screen (docs/specs/m1/ui-shell.md): fetches its
  * declaration from the hub, and shows its panels by section (`ScreenSection`).
  * A screen with several sections gets the section list, one section
- * showing at a time; header action panels go in the page header. Every
- * panel loads on its own. `fallbackTitle` is the page title until the
+ * showing at a time; header action panels go in the page header. One that is
+ * about an object is that object's page (`ObjectScreen`). Every panel loads on
+ * its own. `fallbackTitle` is the page title until the
  * declaration (and its title) is in.
  */
 const properties = defineProps<{ screenId: string; fallbackTitle: string }>();
@@ -33,13 +35,9 @@ watch(query.error, (failure) => {
 
 const screen = computed(() => query.data.value);
 
-const sectionList = computed(() => {
-  const sections: Section[] = [];
-  for (const section of screen.value?.sections ?? [])
-    sections.push({ id: section.id, label: section.title });
-
-  return sections.length > 1 ? sections : undefined;
-});
+const sectionList = computed(() =>
+  screen.value === undefined ? undefined : listedSections(screen.value),
+);
 
 // Header actions sit in the page header whichever section declares them;
 // every other panel stays in its section's grid.
@@ -50,12 +48,6 @@ const headerActions = computed(() => {
 
   return actions;
 });
-
-function sectionShown(shown: Screen, sectionId: string): DeclaredSection {
-  for (const section of shown.sections) if (section.id === sectionId) return section;
-
-  return shown.sections[0];
-}
 
 function retry() {
   void query.refetch();
@@ -68,7 +60,13 @@ const errorReason = computed(() => {
 </script>
 
 <template>
-  <PageFrame :title="screen?.title ?? fallbackTitle" :sections="sectionList">
+  <ObjectScreen
+    v-if="screen?.object"
+    :screen-id="screenId"
+    :screen="screen"
+    :object="screen.object"
+  />
+  <PageFrame v-else :title="screen?.title ?? fallbackTitle" :sections="sectionList">
     <template #heading>
       <div class="flex flex-wrap items-center gap-3">
         <h1 class="text-title font-semibold text-text">{{ screen?.title ?? fallbackTitle }}</h1>

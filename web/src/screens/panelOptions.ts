@@ -6,7 +6,10 @@ import type {
   FormOptions,
   GroupedTemperaturesOptions,
   HeaderActionOptions,
+  HostBannersOptions,
+  HostHeaderOptions,
   HostListOptions,
+  NoteOptions,
   OverviewOptions,
   Panel,
   PanelType,
@@ -26,6 +29,9 @@ export interface PanelOptionsByType {
   code: CodeOptions;
   headerAction: HeaderActionOptions;
   hostList: HostListOptions;
+  hostHeader: HostHeaderOptions;
+  hostBanners: HostBannersOptions;
+  note: NoteOptions;
   overview: OverviewOptions;
   groupedTemperatures: GroupedTemperaturesOptions;
   diskUsage: DiskUsageOptions;

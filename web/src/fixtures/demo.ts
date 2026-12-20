@@ -50,4 +50,5 @@ export const demoSources: ScreenDataSources = {
     return demoMetrics(state, query);
   },
   runCapability: (request) => hubDataSources.runCapability(request),
+  requestMachineUpdate: (machineId) => hubDataSources.requestMachineUpdate(machineId),
 };

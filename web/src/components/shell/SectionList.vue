@@ -45,7 +45,7 @@ const groups = computed(() => {
 </script>
 
 <template>
-  <nav aria-label="Sections" class="w-section-list shrink-0 bg-inset p-2">
+  <nav aria-label="Sections" class="w-section-list shrink-0 bg-inset p-2 max-md:w-full">
     <div v-for="group in groups" :key="group.heading ?? ''" class="mb-3">
       <h2
         v-if="group.heading"

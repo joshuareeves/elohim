@@ -1,0 +1,183 @@
+<script setup lang="ts">
+import { type Query, useQuery } from "@tanstack/vue-query";
+import { computed, ref, useTemplateRef, watch } from "vue";
+import { useRoute } from "vue-router";
+
+import type { Screen, ScreenObject } from "../../api/screen.gen";
+import { resolveBinding } from "../../screens/bindings";
+import { NotFoundError, PanelLoadError, useScreenDataSources } from "../../screens/dataSources";
+import { type OperationAnswer, operationKey, untilRefetch } from "../../screens/operationQueries";
+import { resolvePointer } from "../../screens/pointer";
+import { hasGivenUp } from "../../screens/queryClient";
+import { asText } from "../../screens/values";
+import ObjectPage from "../object/ObjectPage.vue";
+import { useFocusHandover } from "../shared/focusHandover";
+import { useDocumentTitle } from "../shell/documentTitle";
+import PageFrame from "../shell/PageFrame.vue";
+import PanelCard from "./PanelCard.vue";
+import PanelHost from "./PanelHost.vue";
+import { provideObjectQuery } from "./screenObject";
+import ScreenSection from "./ScreenSection.vue";
+import { listedSections, sectionShown } from "./sections";
+import StaleNotice from "./StaleNotice.vue";
+
+/**
+ * A declared screen that is the page of one object (`Screen.object`): the
+ * object page pattern with a header and banners that stay whichever section is
+ * shown. It reads the object first, through the query that its panels share. An
+ * object that doesn't exist is one message with a link to its list, and one
+ * that couldn't be read a warning with Retry; neither has any panel. Once the
+ * object is there, a read that fails leaves it, and says so once for the whole
+ * page. `object` is the screen's own, which the caller has checked is there.
+ */
+const properties = defineProps<{ screenId: string; screen: Screen; object: ScreenObject }>();
+
+const route = useRoute();
+const sources = useScreenDataSources();
+
+const binding = computed(() => {
+  const resolved = resolveBinding(properties.object.header, route.params);
+  return resolved.kind === "api" ? resolved : undefined;
+});
+const queryKey = computed(() =>
+  operationKey(
+    properties.screenId,
+    binding.value?.request ?? { operation: "none", parameters: {} },
+  ),
+);
+provideObjectQuery(() => queryKey.value);
+
+const query = useQuery(
+  computed(() => ({
+    queryKey: queryKey.value,
+    queryFn: async ({ signal }: { signal: AbortSignal }): Promise<OperationAnswer> => {
+      if (binding.value === undefined) throw new Error("there is no object to read");
+      return { data: await sources.fetchOperation(binding.value.request, signal) };
+    },
+    enabled: binding.value !== undefined,
+    refetchInterval: (shown: Query<OperationAnswer>) =>
+      untilRefetch(shown, binding.value?.refetchIntervalMilliseconds),
+    refetchOnWindowFocus: ({ state }: Query<OperationAnswer>) => !hasGivenUp(state),
+  })),
+);
+
+const hasObject = computed(() => query.data.value !== undefined);
+
+// The last failure, until the object is there: TanStack forgets it as it tries
+// again, and the warning and its Retry would come and go every 15 seconds.
+const failure = ref<Error>();
+watch(
+  [query.error, hasObject],
+  ([latest, isThere]) => {
+    if (isThere) failure.value = undefined;
+    else if (latest !== null) failure.value = latest;
+  },
+  { immediate: true },
+);
+
+// As in PanelHost: anything but the hub's answer is a bug, for the console.
+watch(query.error, (latest) => {
+  if (latest !== null && !(latest instanceof PanelLoadError)) console.error(latest);
+});
+
+function reasonOf(loadFailure: Error | null | undefined): string {
+  return loadFailure instanceof PanelLoadError
+    ? loadFailure.message
+    : "Something went wrong loading it.";
+}
+
+// An address without an ID that could be one names no object either.
+const isUnknown = computed(
+  () => binding.value === undefined || failure.value instanceof NotFoundError,
+);
+const staleReason = computed(() =>
+  hasObject.value && query.isError.value ? reasonOf(query.error.value) : undefined,
+);
+
+const name = computed(() => {
+  const answer = query.data.value?.data;
+  const object = resolvePointer(answer, binding.value?.pointer ?? "");
+  return asText(resolvePointer(object, properties.object.namePointer));
+});
+useDocumentTitle(() => name.value);
+
+const breadcrumbs = computed(() => [
+  properties.object.list,
+  { label: name.value ?? properties.screen.title },
+]);
+
+function retry() {
+  void query.refetch();
+}
+
+const page = useTemplateRef("page");
+
+// Where the Retry of a notice was pressed that is gone once it has worked.
+function isRetryFocused(): boolean {
+  const focused = document.activeElement;
+  return focused !== null && focused.closest("[data-object-notice]") !== null;
+}
+function focusHeading() {
+  page.value?.querySelector("h1")?.focus();
+}
+useFocusHandover(() => failure.value !== undefined, isRetryFocused, focusHeading);
+useFocusHandover(() => staleReason.value !== undefined, isRetryFocused, focusHeading);
+</script>
+
+<template>
+  <div ref="page" class="flex min-h-full flex-col">
+    <PageFrame v-if="isUnknown" class="flex-1" :title="screen.title">
+      <p>{{ object.notFoundMessage }}</p>
+      <p>
+        <RouterLink :to="object.list.to" class="text-link hover:text-link-hover hover:underline"
+          >Go to {{ object.list.label }}</RouterLink
+        >
+      </p>
+    </PageFrame>
+    <PageFrame v-else-if="!hasObject" class="flex-1" :title="screen.title">
+      <PanelCard
+        data-object-notice
+        :title="failure === undefined ? undefined : object.header.title"
+        :status="failure === undefined ? 'loading' : 'error'"
+        :error-reason="reasonOf(failure)"
+        :retry-disabled-reason="query.isFetching.value ? 'Trying again…' : undefined"
+        :framed="false"
+        @retry="retry"
+      />
+    </PageFrame>
+    <ObjectPage
+      v-else
+      class="flex-1"
+      :title="name ?? screen.title"
+      :breadcrumbs="breadcrumbs"
+      :sections="listedSections(screen)"
+      :dirty="false"
+    >
+      <template #banners>
+        <StaleNotice
+          v-if="staleReason"
+          data-object-notice
+          :reason="staleReason"
+          :loaded-at="query.dataUpdatedAt.value"
+          @retry="retry"
+        />
+        <PanelHost
+          v-for="panel in object.banners"
+          :key="panel.id"
+          :screen-id="screenId"
+          :panel="panel"
+        />
+      </template>
+      <template #header>
+        <PanelHost :screen-id="screenId" :panel="object.header" />
+      </template>
+      <template #default="{ currentSection }">
+        <ScreenSection
+          :key="currentSection"
+          :screen-id="screenId"
+          :section="sectionShown(screen, currentSection)"
+        />
+      </template>
+    </ObjectPage>
+  </div>
+</template>

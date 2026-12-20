@@ -563,3 +563,10 @@ Review entries:
 - **Impact:** three rounds on the same numbers, and changes to the hub, Hosts and the fixtures after they were merged.
 - **Triage:** candidate for the spec review
 - **Action:** none yet. The question pass asked whether counts match what their links open, never whether they match the list beside them. A picture with numbers in it, before the hub's rules were built, would have shown it.
+
+### 2026-12-20: m1/host-screens task g1 merged
+- **Spec:** m1/host-screens
+- **What happened:** The host page's header, banners and Update agent. The owner saw pictures before the review and liked them. Full review: security 0 / 1 question; spec 1 blocking (a missing test) / 3 warnings (choices without a ruling) / 2 questions; quality 2 blocking (a name, a map for a fixed list) / 7 warnings. Verification: 0.
+- **Impact:** one fix round, and a rebase on the Overview before the review, so that the reviewers read the code as it was merged.
+- **Triage:** no action
+- **Action:** none.

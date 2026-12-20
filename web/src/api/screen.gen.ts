@@ -55,7 +55,7 @@ export type Panel = PanelTypeRules & {
  */
 export type PanelTypeRules = unknown;
 /**
- * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, overview, groupedTemperatures and diskUsage are internal, for core screens only.
+ * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, note, overview, groupedTemperatures and diskUsage are internal, for core screens only.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "PanelType".
@@ -70,6 +70,9 @@ export type PanelType =
   | "code"
   | "headerAction"
   | "hostList"
+  | "hostHeader"
+  | "hostBanners"
+  | "note"
   | "overview"
   | "groupedTemperatures"
   | "diskUsage";
@@ -293,19 +296,19 @@ export type Unit = "number" | "ratio" | "bytes" | "bytesPerSecond" | "celsius" |
  */
 export type ProblemSeverity = "down" | "critical" | "warning";
 /**
- * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
- *
- * This interface was referenced by `Screen`'s JSON-Schema
- * via the `definition` "Pointer".
- */
-export type Pointer = string;
-/**
  * A path in the UI, with an optional query: never another site or scheme.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "InternalPath".
  */
 export type InternalPath = string;
+/**
+ * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "Pointer".
+ */
+export type Pointer = string;
 
 /**
  * A screen declared from the panel catalog (docs/specs/m1/ui-shell.md): sections, and in each a list of panels with their catalog type, options, data binding, live topic and layout. Core screens and module screens use this one format. The hub checks every declaration against this schema and its bindings (internal/hub/screens); the UI's types are generated from it (task generate).
@@ -313,6 +316,7 @@ export type InternalPath = string;
 export interface Screen {
   id: Identifier;
   title: Label;
+  object?: ScreenObject;
   /**
    * In display order. A screen with more than one section shows the section list.
    *
@@ -322,23 +326,28 @@ export interface Screen {
   sections: [Section, ...Section[]];
 }
 /**
+ * Makes the screen the page of one object, such as a host (docs/design/ui-style-guide.md §5): a header, and panels above every section. The object is what the header, a hostHeader panel, is bound to. The page reads it first, and shows no panel before it's there. list is the list that has the object, which the breadcrumbs begin with. Header action panels have no place on such a page. Core screens only.
+ *
  * This interface was referenced by `Screen`'s JSON-Schema
- * via the `definition` "Section".
+ * via the `definition` "ScreenObject".
  */
-export interface Section {
-  id: Identifier;
-  title: Label;
+export interface ScreenObject {
+  header: Panel;
   /**
-   * Whether the section has a range picker above its panels: 1 h, 6 h, 24 h, 7 d or 30 d, 1 h until the user picks another, remembered for the screen. It counts for every metrics binding in the section, so none of them may have a range of its own.
-   */
-  hasRangePicker?: boolean;
-  /**
-   * In display order, laid out on a 12-column grid.
+   * Panels above the header and every section, at the full width, such as what is wrong with the object.
    *
-   * @minItems 1
    * @maxItems 64
    */
-  panels: [Panel, ...Panel[]];
+  banners?: Panel[];
+  /**
+   * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+   */
+  namePointer: string;
+  list: LinkAction;
+  /**
+   * Text shown to the user.
+   */
+  notFoundMessage: string;
 }
 /**
  * An operation from the hub's OpenAPI contract (api/openapi.yaml). Core screens only. The panels of a screen that bind to the same operation with the same parameters share one request, so they always show the same moment; each applies its own pointer to the response.
@@ -547,6 +556,29 @@ export interface Threshold {
 export interface LinkAction {
   label: Label;
   to: InternalPath;
+}
+/**
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "Section".
+ */
+export interface Section {
+  id: Identifier;
+  title: Label;
+  /**
+   * The small heading that the section stands under in the section list. Sections with the same one stand together. Core screens only.
+   */
+  group?: string;
+  /**
+   * Whether the section has a range picker above its panels: 1 h, 6 h, 24 h, 7 d or 30 d, 1 h until the user picks another, remembered for the screen. It counts for every metrics binding in the section, so none of them may have a range of its own.
+   */
+  hasRangePicker?: boolean;
+  /**
+   * In display order, laid out on a 12-column grid.
+   *
+   * @minItems 1
+   * @maxItems 64
+   */
+  panels: [Panel, ...Panel[]];
 }
 /**
  * A value picked from the data and its label.
@@ -1370,6 +1402,29 @@ export interface HostListOptions {
    * Keeps the chosen filters in the page's address, so that links, reload and Back work. Only for the list its screen is about: two lists would share them.
    */
   keepsFiltersInAddress?: boolean;
+}
+/**
+ * Internal. The header of a host's page: its icon, name, state and key facts, and the update of its agent. The panel knows the API's machine, so the data is one of those (getMachine). It takes no options.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "HostHeaderOptions".
+ */
+export interface HostHeaderOptions {}
+/**
+ * Internal. A banner for each condition about a host's connection at warning or worse, with its fix where there is one. The data is the API's machine (getMachine). It takes no options.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "HostBannersOptions".
+ */
+export interface HostBannersOptions {}
+/**
+ * Internal. A line of plain text, for a section that isn't built yet.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "NoteOptions".
+ */
+export interface NoteOptions {
+  text: Label;
 }
 /**
  * Internal. The fleet summed up: the hosts counted by state, what needs attention, and the hot spots. The panel knows the API's overview, so the data is one of those (getOverview), and there is nothing to choose.

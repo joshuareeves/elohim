@@ -168,12 +168,16 @@ The M1 screens, built on [m1/ui-shell](ui-shell.md): the Overview landing page, 
     - **It reads the host first.** An unknown ID is one message with a link to Hosts, and no panels. A first load that failed is one warning with Retry. A later one that fails keeps what's there, with the stale notice. It follows the host's topic and refetches every 15 seconds.
     - **The header** leaves out facts it doesn't have. The address is `address:port`, an IPv6 one in brackets. A host that isn't up shows "last seen" in place of its uptime, with the full time reachable by keyboard, which it isn't in the table, where the name is the only tab stop. State words, hardware line and chips are the ones f1 makes for Hosts. If the state comes from a meter, the header gives its reason ("/var 93% full") beside it, since meters have no banner.
     - **Identity colors** appear on the host's own page only in the color picker, as chips named by their color.
+    - **The browser's tab** has the host's name too ("pi1 · Elohim"), so several open hosts can be told apart.
+    - **In a narrow window the section list stands above the content,** on every page with sections, until the phone layout has its own pass.
+    - **Only the core groups sections:** a module that declares a group is refused. Allowing it later is compatible, taking it away isn't.
+    - **The `note` panel type goes with task g2,** which gives Settings its content.
   - **Banners:**
-    - **One for each condition about the connection** at warning or worse, in the hub's order and words, with "since" where it's known and "last seen" for down. A test goes through the API's list of condition codes, so a new one can't be forgotten.
+    - **One for each condition about the connection** at warning or worse, in the hub's order and words, with "since" where it's known and "last seen" for the condition `down`. A test goes through the API's list of condition codes, so a new one can't be forgotten.
     - **None for meters:** the summary strip and the charts show them, and a full disk and ten hot sensors would push the page off the screen. None for an update that is available or goes on: the header shows it.
     - **Token expired and token rejected are the enrollment banner in another form,** so there's one banner and one button.
     - **The enrollment banner is neutral grey while nothing is wrong.** A host that's down with a new token shows both: down in red, and the enrollment banner.
-    - **Certificate rejected, incompatible, and down after a failed update** say that a reinstall with a new token from Settings fixes it, and have no button: a button would suggest it's always the fix.
+    - **Certificate rejected, incompatible, and down after a failed update** say that a reinstall with a new token from Settings fixes it, and have no button: a button would suggest it's always the fix. The failed update itself is told only in its own banner.
   - **Update agent:**
     - Enabled for an available update and after a failed one, while the host is up. Otherwise the tooltip says why: an update goes on, the host isn't up, the agent's version isn't known yet, the hub has no verified release, or the agent already runs the hub's release.
     - **The dialog** names both versions in words, doesn't call it an upgrade since the hub's release can be the older one, and says that the agent restarts.

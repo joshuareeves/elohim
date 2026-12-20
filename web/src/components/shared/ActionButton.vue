@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useId } from "vue";
+import { useId, useTemplateRef } from "vue";
 
 import AppTooltip from "./AppTooltip.vue";
 
@@ -26,6 +26,12 @@ const emit = defineEmits<{ click: [] }>();
 
 const reasonId = useId();
 
+const button = useTemplateRef("button");
+defineExpose({
+  /** Moves the focus to the button, which takes it also while it's disabled. */
+  focus: () => button.value?.focus(),
+});
+
 const VariantClass = {
   default: "border-border bg-card text-text-2 hover:border-border-strong",
   // The blue fill, with page-grey text like text on a status solid.
@@ -44,6 +50,7 @@ function activate(event: MouseEvent) {
 <template>
   <AppTooltip :text="disabledReason ?? ''" :disabled="disabledReason === undefined">
     <button
+      ref="button"
       v-bind="$attrs"
       :type="type"
       class="inline-flex h-control items-center gap-2 rounded-control border px-3 text-body"

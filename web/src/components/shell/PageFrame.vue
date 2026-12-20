@@ -9,7 +9,8 @@ import SectionList, { type Section } from "./SectionList.vue";
  * with sections, the section list beside the content. The default slot
  * receives the current section's id (the first one when the URL names none
  * or an unknown one). Object pages fill `breadcrumbs` and replace the plain
- * title with their own header through `heading`.
+ * title with their own header through `heading`. In a narrow window the section
+ * list stands above the content instead.
  */
 const properties = defineProps<{ title: string; sections?: Section[] }>();
 
@@ -25,7 +26,7 @@ const currentSection = computed(() => {
 </script>
 
 <template>
-  <div class="flex min-h-full">
+  <div class="flex min-h-full max-md:flex-col">
     <SectionList v-if="sections" :sections="sections" :current="currentSection" />
     <div class="min-w-0 flex-1 p-6">
       <slot name="breadcrumbs" />

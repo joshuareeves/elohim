@@ -8,6 +8,7 @@ import {
   createHubDataSources,
   failureReason,
   MetricsTimeoutError,
+  NotFoundError,
   PanelLoadError,
   readOperationPath,
 } from "./dataSources";
@@ -88,6 +89,44 @@ describe("hub data sources", () => {
       "The hub answered 404 Not Found.",
     );
     expect(failureReason(502, "Bad gateway")).toBe("The hub answered with status 502.");
+  });
+
+  // m1/host-screens: the page of a host that doesn't exist says so.
+  it("tells what doesn't exist from what couldn't be read", async () => {
+    const getMachine = { operation: "getMachine", parameters: { id: "m" } };
+    for (const [status, wantKind] of [
+      [404, NotFoundError],
+      [500, PanelLoadError],
+    ] as const) {
+      const sources = sourcesAnswering(() => json({ title: "Title", status }, status));
+      const failure: unknown = await sources
+        .fetchOperation(getMachine, signal)
+        .catch((loadError: unknown) => loadError);
+      expect((failure as Error).constructor).toBe(wantKind);
+    }
+  });
+
+  // openapi-fetch gives no error for a failure with an empty body.
+  it("reads a failure without a body as one", async () => {
+    const sources = sourcesAnswering(
+      () => new Response(null, { status: 502, headers: { "Content-Length": "0" } }),
+    );
+    await expect(sources.fetchScreen("overview", signal)).rejects.toThrow(
+      "The hub answered with status 502.",
+    );
+  });
+
+  it("asks for a machine's update, and says why the hub refuses it", async () => {
+    let answer = new Response(null, { status: 202 });
+    const sources = sourcesAnswering(() => answer);
+    await sources.requestMachineUpdate("a/b");
+    expect(Requests[0]?.method).toBe("POST");
+    expect(new URL(Requests[0]?.url ?? "").pathname).toBe("/api/v1/machines/a%2Fb/update");
+
+    answer = json({ title: "Conflict", status: 409, detail: "The machine isn't up." }, 409);
+    await expect(sources.requestMachineUpdate("m")).rejects.toThrow(
+      new PanelLoadError("The hub answered 409 Conflict: The machine isn't up."),
+    );
   });
 
   it("says when the hub can't be reached", async () => {

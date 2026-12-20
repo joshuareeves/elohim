@@ -1,10 +1,69 @@
 {
   "id": "host",
   "title": "Host",
+  "object": {
+    "header": {
+      "id": "header",
+      "type": "hostHeader",
+      "title": "This host",
+      "binding": {
+        "kind": "api",
+        "operation": "getMachine",
+        "parameters": {
+          "id": {
+            "route": "machineId"
+          }
+        },
+        "refetchIntervalSeconds": 15
+      },
+      "live": {
+        "topic": "machineState",
+        "machine": {
+          "route": "machineId"
+        }
+      },
+      "layout": {
+        "span": 12
+      }
+    },
+    "banners": [
+      {
+        "id": "problems",
+        "type": "hostBanners",
+        "title": "This host's problems",
+        "binding": {
+          "kind": "api",
+          "operation": "getMachine",
+          "parameters": {
+            "id": {
+              "route": "machineId"
+            }
+          },
+          "refetchIntervalSeconds": 15
+        },
+        "live": {
+          "topic": "machineState",
+          "machine": {
+            "route": "machineId"
+          }
+        },
+        "layout": {
+          "span": 12
+        }
+      }
+    ],
+    "namePointer": "/displayName",
+    "list": {
+      "label": "Hosts",
+      "to": "/hosts"
+    },
+    "notFoundMessage": "There is no host with this ID."
+  },
   "sections": [
     {
       "id": "overview",
       "title": "Overview",
+      "group": "System",
       "hasRangePicker": true,
       "panels": [
         {
@@ -436,6 +495,23 @@
             "series": ["core.temperature_celsius"]
           },
           "omittedWithoutData": true,
+          "layout": {
+            "span": 12
+          }
+        }
+      ]
+    },
+    {
+      "id": "settings",
+      "title": "Settings",
+      "group": "Host",
+      "panels": [
+        {
+          "id": "settings-note",
+          "type": "note",
+          "options": {
+            "text": "This host's settings come next."
+          },
           "layout": {
             "span": 12
           }

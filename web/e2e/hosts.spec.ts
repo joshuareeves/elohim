@@ -52,7 +52,8 @@ test("a click anywhere on a tile opens its host, and Back returns to the filtere
   // The corner farthest from the name.
   await tile.click({ position: { x: (box?.width ?? 0) - 5, y: (box?.height ?? 0) - 5 } });
   await expect(page).toHaveURL("/hosts/example-01");
-  await expect(page.getByRole("heading", { level: 1, name: "Host", exact: true })).toBeVisible();
+  // This hub has no such host.
+  await expect(page.getByText("There is no host with this ID.")).toBeVisible();
 
   await page.goBack();
   await expect(page).toHaveURL("/hosts?status=healthy");

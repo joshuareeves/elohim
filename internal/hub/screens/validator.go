@@ -45,11 +45,14 @@ const (
 	topicModuleEvents = "moduleEvents"
 )
 
+// headerActionPanelType is the button in the header of a page.
+const headerActionPanelType = "headerAction"
+
 // actionPanelTypes are the panel types that run a capability only when
 // clicked: every other type runs its binding as the page loads.
 var actionPanelTypes = map[string]struct{}{
-	"form":         {},
-	"headerAction": {},
+	"form":                {},
+	headerActionPanelType: {},
 }
 
 // internalPanelTypes are the catalog types only core screens may use
@@ -57,6 +60,9 @@ var actionPanelTypes = map[string]struct{}{
 // them.
 var internalPanelTypes = map[string]struct{}{
 	"hostList":            {},
+	"hostHeader":          {},
+	"hostBanners":         {},
+	"note":                {},
 	"overview":            {},
 	"groupedTemperatures": {},
 	"diskUsage":           {},
@@ -123,7 +129,8 @@ func NewValidator() (*Validator, error) {
 // capabilities, series in its own namespace and its own events, on the
 // machine the page's route names (never a fixed one). Only a form or header
 // action may bind to a capability that isn't read-only. API operations,
-// machine state, the fleet and links to other pages are the core's.
+// machine state, the fleet, links to other pages, the page of an object and
+// groups of sections are the core's.
 //
 // It returns the declaration to serve: the checked one, re-encoded, so the
 // UI never gets bytes another parser might read differently. Otherwise the
@@ -184,11 +191,19 @@ func boundedReason(rejection error) error {
 // screen is the part of a declaration the binding checks read. The schema
 // has already checked the whole.
 type screen struct {
-	Sections []section `json:"sections"`
+	Object   *screenObject `json:"object"`
+	Sections []section     `json:"sections"`
+}
+
+// screenObject is what makes a screen the page of one object.
+type screenObject struct {
+	Header  panel   `json:"header"`
+	Banners []panel `json:"banners"`
 }
 
 type section struct {
 	ID             string  `json:"id"`
+	Group          string  `json:"group"`
 	HasRangePicker bool    `json:"hasRangePicker"`
 	Panels         []panel `json:"panels"`
 }
@@ -288,6 +303,10 @@ func (validator *Validator) parse(declaration []byte) (screen, []byte, error) {
 // bindingRules decide which panel types, bindings and live topics a
 // declaration's author may use: the core, or one module.
 type bindingRules interface {
+	// checkObject returns why a screen can't be the page of an object, or nil.
+	checkObject() error
+	// checkGroup returns why a section can't stand under a group, or nil.
+	checkGroup() error
 	// checkPanelType returns why panelType isn't allowed, or nil.
 	checkPanelType(panelType string) error
 	// checkBinding returns why the binding isn't allowed on a panel of
@@ -300,25 +319,45 @@ type bindingRules interface {
 	checkOptions(options panelOptions) error
 }
 
-// checkPanels checks section and panel IDs for uniqueness, and every panel
-// against rules. It reports every problem found, not just the first, so a
+// checkPanels checks section and panel IDs for uniqueness, and the object that
+// the screen is the page of, every section's group and every panel against
+// rules. On an object's page it rejects header actions too: the object's header
+// has no place for them, so they'd never show. It reports every problem found, not just the first, so a
 // module author can fix them in one pass.
 func checkPanels(parsed screen, rules bindingRules) error {
 	var problems []error
 	sectionIDs := make(map[string]struct{}, len(parsed.Sections))
 	panelIDs := map[string]struct{}{}
+	checkAll := func(panels []panel, hasRangePicker bool) {
+		for _, checked := range panels {
+			problems = append(problems, checkPanel(checked, hasRangePicker, panelIDs, rules)...)
+			if parsed.Object != nil && checked.Type == headerActionPanelType {
+				problems = append(problems, fmt.Errorf("panel %q: is a header action, which an object's page doesn't show", checked.ID))
+			}
+			for _, detail := range checked.Details {
+				detail.Type = detailPanelType
+				problems = append(problems, checkPanel(detail, hasRangePicker, panelIDs, rules)...)
+			}
+		}
+	}
+	if parsed.Object != nil {
+		if objectError := rules.checkObject(); objectError != nil {
+			problems = append(problems, objectError)
+		}
+		checkAll([]panel{parsed.Object.Header}, false)
+		checkAll(parsed.Object.Banners, false)
+	}
 	for _, screenSection := range parsed.Sections {
 		if _, duplicate := sectionIDs[screenSection.ID]; duplicate {
 			problems = append(problems, fmt.Errorf("section %q: another section has the same ID", screenSection.ID))
 		}
 		sectionIDs[screenSection.ID] = struct{}{}
-		for _, sectionPanel := range screenSection.Panels {
-			problems = append(problems, checkPanel(sectionPanel, screenSection.HasRangePicker, panelIDs, rules)...)
-			for _, detail := range sectionPanel.Details {
-				detail.Type = detailPanelType
-				problems = append(problems, checkPanel(detail, screenSection.HasRangePicker, panelIDs, rules)...)
+		if screenSection.Group != "" {
+			if groupError := rules.checkGroup(); groupError != nil {
+				problems = append(problems, fmt.Errorf("section %q: %w", screenSection.ID, groupError))
 			}
 		}
+		checkAll(screenSection.Panels, screenSection.HasRangePicker)
 	}
 	return errors.Join(problems...)
 }
@@ -374,6 +413,14 @@ type coreRules struct {
 	operations map[string]struct{}
 }
 
+func (coreRules) checkObject() error {
+	return nil
+}
+
+func (coreRules) checkGroup() error {
+	return nil
+}
+
 func (coreRules) checkPanelType(string) error {
 	return nil
 }
@@ -420,6 +467,18 @@ func checkCoreSeries(verb string, series []string) []error {
 // machine.
 type moduleRules struct {
 	module Module
+}
+
+// checkObject rejects the page of an object: its header and the object it's
+// about are the core's, and it links to a list, which is another page.
+func (moduleRules) checkObject() error {
+	return errors.New("the screen is the page of an object, which only core screens may be")
+}
+
+// checkGroup rejects a group: allowing modules one later is compatible, taking
+// it away again isn't.
+func (moduleRules) checkGroup() error {
+	return errors.New("stands under a group, which only core screens may use")
 }
 
 func (moduleRules) checkPanelType(panelType string) error {

@@ -6,9 +6,9 @@ export type PanelStatus = "loading" | "error" | "ready";
 <script setup lang="ts">
 import { useId } from "vue";
 
-import { formatMoment } from "../../screens/values";
 import ActionButton from "../shared/ActionButton.vue";
 import IconGlyph from "../shared/IconGlyph.vue";
+import StaleNotice from "./StaleNotice.vue";
 
 /**
  * The frame every grid panel shares: its title, and its loading and error
@@ -80,7 +80,7 @@ const headingId = useId();
        headings, and a table panel's list is already a region of its own. -->
   <section
     v-else-if="status === 'ready' || !quietWhileLoading"
-    class="flex flex-col gap-3"
+    class="flex flex-col gap-3 empty:hidden"
     :class="framed ? 'h-full rounded-card border border-border bg-card p-4' : ''"
   >
     <h3 v-if="title && isDetail" class="text-body font-medium text-text">{{ title }}</h3>
@@ -89,18 +89,12 @@ const headingId = useId();
     </h2>
     <p v-if="status === 'loading'" role="status" class="text-text-secondary">Loading…</p>
     <template v-else>
-      <div v-if="staleReason" class="flex flex-wrap items-center gap-2" data-stale>
-        <p role="status" class="flex items-start gap-1.5 text-secondary text-text-secondary">
-          <IconGlyph name="alert" class="mt-0.5 text-warning" />
-          <span
-            >Couldn't refresh, so this may be out of date.
-            <template v-if="loadedAt !== undefined"
-              >It's from {{ formatMoment(loadedAt) }}. </template
-            >{{ staleReason }}</span
-          >
-        </p>
-        <ActionButton @click="$emit('retry')">Retry</ActionButton>
-      </div>
+      <StaleNotice
+        v-if="staleReason"
+        :reason="staleReason"
+        :loaded-at="loadedAt"
+        @retry="$emit('retry')"
+      />
       <slot />
     </template>
   </section>

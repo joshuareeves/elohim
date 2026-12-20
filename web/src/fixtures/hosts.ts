@@ -294,7 +294,17 @@ const FullMemory: Condition = {
 /** The fixture hosts as `getMachine` answers them, by ID. */
 export const fixtureMachines: Record<FixtureHost, Machine> = {
   server: exampleMachine({
-    agent: undefined,
+    agent: {
+      version: "v0.3.0",
+      os: "linux",
+      osVersion: "13",
+      osId: "debian",
+      architecture: "amd64",
+      hostname: "server1",
+      hardwareModel: "Example Rack Server R2",
+      cpuModel: "AMD EPYC 7302P 16-Core Processor",
+      cpuCoreCount: 32,
+    },
     id: "server",
     displayName: "server1",
     address: "server1.example",
@@ -316,7 +326,16 @@ export const fixtureMachines: Record<FixtureHost, Machine> = {
     },
   }),
   raspberryPi: exampleMachine({
-    agent: undefined,
+    agent: {
+      version: "v0.3.0",
+      os: "linux",
+      osVersion: "13",
+      osId: "raspbian",
+      architecture: "arm64",
+      hostname: "pi1",
+      hardwareModel: "Raspberry Pi 4 Model B Rev 1.4",
+      cpuCoreCount: 4,
+    },
     id: "raspberryPi",
     displayName: "pi1",
     address: "pi1.example",
@@ -333,7 +352,16 @@ export const fixtureMachines: Record<FixtureHost, Machine> = {
   }),
   windows: exampleMachine({
     platform: "windows",
-    agent: undefined,
+    agent: {
+      version: "v0.3.0",
+      os: "windows",
+      osVersion: "10.0.26100",
+      architecture: "amd64",
+      hostname: "DESKTOP1",
+      hardwareModel: "Example Desktop Tower",
+      cpuModel: "AMD Ryzen 5 5600X 6-Core Processor",
+      cpuCoreCount: 12,
+    },
     id: "windows",
     displayName: "desktop1",
     address: "desktop1.example",

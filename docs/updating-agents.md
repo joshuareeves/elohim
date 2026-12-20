@@ -1,6 +1,6 @@
 # Updating agents
 
-An agent is updated when you ask Elohim for it, one machine at a time. It never updates itself. There is no button for it yet, so this page uses Elohim's API.
+An agent is updated when you ask Elohim for it, one machine at a time. It never updates itself. Open the machine's page under **Hosts** and press **Update agent**.
 
 The target is always the version that Elohim itself runs: update Elohim first, then its agents. Agents that are behind go on working until you get to them.
 
@@ -8,7 +8,17 @@ The target is always the version that Elohim itself runs: update Elohim first, t
 
 ## Update a machine
 
-Run these on the machine that Elohim runs on, where `http://127.0.0.1:8080` is its address unless you changed that.
+1. Open the machine's page. "Update available" stands beside its name if Elohim has another version for its agent. That can also be an older version than the agent's, after you went back to an earlier Elohim.
+2. Press **Update agent**. Elohim names both versions and asks before it starts.
+3. "Updating to" and the version stand beside the name while it goes on, usually for less than two minutes. Then the page shows the agent's new version, or says why the update failed, with **Retry**.
+
+If the button is disabled, point at it or move to it with Tab: it says why. The machine has to be up, for example.
+
+The agent downloads the new version from the same place as the first install did, so the machine has to go on reaching that address. It checks that what it got is what Elohim's signed release names, and only then puts it in place and restarts. If anything goes wrong before that, the old agent simply goes on. For an agent in Docker, Docker downloads the new version, as an image, and the agent's container is replaced.
+
+## Update a machine with the API
+
+This does the same as the button, for a script of your own. Run these on the machine that Elohim runs on, where `http://127.0.0.1:8080` is its address unless you changed that.
 
 1. List the machines and find the one to update:
 
@@ -28,11 +38,9 @@ Run these on the machine that Elohim runs on, where `http://127.0.0.1:8080` is i
 
 3. List the machines again. The state is `updating`, usually for less than two minutes. Then `update` is gone and `version` is the new one, or the state is `failed` with a `failureReason`.
 
-The agent downloads the new version from the same place as the first install did, so the machine has to go on reaching that address. It checks that what it got is what Elohim's signed release names, and only then puts it in place and restarts. If anything goes wrong before that, the old agent simply goes on. For an agent in Docker, Docker downloads the new version, as an image, and the agent's container is replaced.
-
 ## If it fails
 
-The agent's own log has the details, see below for [Linux](#linux), [Windows](#windows) and [Docker](#docker). After a failure you can ask again at any time.
+The machine's page says what went wrong and what to do, and **Retry** there asks again. This table has more about it, by the code that the API gives. The agent's own log has the details, see below for [Linux](#linux), [Windows](#windows) and [Docker](#docker). After a failure you can ask again at any time.
 
 | `failureReason` | What to do |
 |---|---|

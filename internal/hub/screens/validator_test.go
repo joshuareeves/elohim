@@ -502,9 +502,9 @@ func TestChartLabelValuesKeepTheirOrder(test *testing.T) {
 }
 
 // AC-9: the module validator rejects links by reading options.action
-// (moduleRules.checkOptions). A link reachable anywhere else in the schema
-// would slip past that check, so the link definitions may be referenced only
-// where it reads them.
+// (moduleRules.checkOptions), and an object's page as a whole. A link reachable
+// anywhere else in the schema would slip past that check, so the link
+// definitions may be referenced only where it reads them.
 func TestLinksAreDeclarableOnlyWhereTheModuleCheckReadsThem(test *testing.T) {
 	var schema any
 	if decodeError := json.Unmarshal(api.ScreenSchema(), &schema); decodeError != nil {
@@ -537,9 +537,10 @@ func TestLinksAreDeclarableOnlyWhereTheModuleCheckReadsThem(test *testing.T) {
 	want := map[string]string{
 		"/$defs/LinkAction/properties/to":              "#/$defs/InternalPath",
 		"/$defs/BannerOptions/properties/action":       "#/$defs/LinkAction",
+		"/$defs/ScreenObject/properties/list":          "#/$defs/LinkAction",
 		"/$defs/HeaderActionOptions/properties/action": "#/$defs/LinkAction",
 	}
 	if !reflect.DeepEqual(foundReferences, want) {
-		test.Errorf("link definitions are referenced at:\n%v\nwant only:\n%v\n(a new place needs a check in moduleRules.checkOptions)", foundReferences, want)
+		test.Errorf("link definitions are referenced at:\n%v\nwant only:\n%v\n(a new place needs a check in moduleRules)", foundReferences, want)
 	}
 }

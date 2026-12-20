@@ -5,8 +5,11 @@ import type { MetricsHistory, MetricsQuery } from "../screens/metrics";
 import { testSources } from "./screenTesting";
 import declaration from "../../../internal/hub/screens/core/host.json";
 
-/** The declaration that the hub embeds and validates, so tests render what it serves. */
-export const HostScreen = declaration as Screen;
+/**
+ * The declaration that the hub embeds and validates, so tests render what it
+ * serves. The hub's own tests check it: TypeScript can't tell for a JSON file.
+ */
+export const HostScreen = declaration as unknown as Screen;
 
 // Far fewer points than the page asks for: jsdom draws every chart again each
 // time the clock moves on, which takes seconds with all of them.
@@ -39,12 +42,16 @@ export function hostSources(overrides: Partial<ScreenDataSources> = {}): ScreenD
       if (operation === "getMachine")
         return Promise.resolve(fixtureMachines[parameters.id as FixtureHost]);
       if (operation === "getMeterThresholds") return Promise.resolve(FixtureThresholds);
+      if (operation === "getRelease") return Promise.resolve(VerifiedRelease);
       return Promise.reject(new Error(`The host screen asked for ${operation}.`));
     },
     fetchMetrics: (query) => Promise.resolve(fixtureMetrics(query)),
     ...overrides,
   });
 }
+
+/** What GET /api/v1/release answers once the hub has its release. */
+export const VerifiedRelease = { status: "verified", version: "v0.3.0", artifacts: [] };
 
 /** What GET /api/v1/metrics/thresholds answers, with numbers that aren't the hub's, so that a copy of those in the UI shows. */
 export const FixtureThresholds = {

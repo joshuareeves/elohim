@@ -26,6 +26,14 @@ export class MetricsTimeoutError extends PanelLoadError {
 }
 
 /**
+ * What an operation was asked for doesn't exist: the hub answered 404. As with
+ * `MetricsTimeoutError`, nothing asks again by itself while there's nothing to show.
+ */
+export class NotFoundError extends PanelLoadError {
+  override name = "NotFoundError";
+}
+
+/**
  * An API operation to call, with every parameter already resolved from the route
  * or the declaration. It doesn't say which panel asks: the panels of a screen
  * that ask the same share one request.
@@ -59,6 +67,11 @@ export interface ScreenDataSources {
   /** A MetricsHistory as it arrives: untrusted until `checkedMetricsHistory` has read it. */
   fetchMetrics(query: MetricsQuery, signal: AbortSignal): Promise<unknown>;
   runCapability(request: CapabilityRequest): Promise<unknown>;
+  /**
+   * Asks the hub to update a machine's agent. That it resolves says only that
+   * the hub took the request: what becomes of it shows in the machine.
+   */
+  requestMachineUpdate(machineId: string): Promise<void>;
 }
 
 // Bounds on a metrics answer. A machine has at most 500 series (the shared
@@ -218,24 +231,30 @@ type UntypedGet = (
 
 // The status of a metrics query that took too long (api/openapi.yaml).
 const TimeoutStatus = 503;
+const NotFoundStatus = 404;
 
 function metricsError(status: number, reason: string): PanelLoadError {
   return status === TimeoutStatus ? new MetricsTimeoutError(reason) : new PanelLoadError(reason);
 }
 
+function operationError(status: number, reason: string): PanelLoadError {
+  return status === NotFoundStatus ? new NotFoundError(reason) : new PanelLoadError(reason);
+}
+
 async function call<Result>(
-  signal: AbortSignal,
-  get: () => Promise<{ data?: Result; error?: unknown; response: Response }>,
+  signal: AbortSignal | undefined,
+  send: () => Promise<{ data?: Result; error?: unknown; response: Response }>,
   errorOf = (_: number, reason: string) => new PanelLoadError(reason),
 ): Promise<Result | undefined> {
-  let result: Awaited<ReturnType<typeof get>>;
+  let result: Awaited<ReturnType<typeof send>>;
   try {
-    result = await get();
+    result = await send();
   } catch (fetchError) {
-    if (signal.aborted) throw fetchError;
+    if (signal?.aborted) throw fetchError;
     throw new PanelLoadError("Couldn't reach the hub.", { cause: fetchError });
   }
-  if (result.error !== undefined) {
+  // Not whether there's an error: a failure without a body has none.
+  if (!result.response.ok) {
     const { status } = result.response;
     throw errorOf(status, failureReason(status, result.error));
   }
@@ -271,11 +290,14 @@ export function createHubDataSources(client: Client<paths>): ScreenDataSources {
         if (path.includes(`{${name}}`)) pathParameters[name] = value;
         else queryParameters[name] = value;
       }
-      return call(signal, () =>
-        (client.GET as UntypedGet)(path, {
-          params: { path: pathParameters, query: queryParameters },
-          signal,
-        }),
+      return call(
+        signal,
+        () =>
+          (client.GET as UntypedGet)(path, {
+            params: { path: pathParameters, query: queryParameters },
+            signal,
+          }),
+        operationError,
       );
     },
     async fetchMetrics(query, signal) {
@@ -328,6 +350,11 @@ export function createHubDataSources(client: Client<paths>): ScreenDataSources {
     },
     runCapability() {
       return Promise.reject(new PanelLoadError("The hub can't run module capabilities yet."));
+    },
+    async requestMachineUpdate(machineId) {
+      await call(undefined, () =>
+        client.POST("/api/v1/machines/{id}/update", { params: { path: { id: machineId } } }),
+      );
     },
   };
 }

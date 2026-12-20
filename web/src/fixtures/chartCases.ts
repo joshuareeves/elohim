@@ -153,4 +153,6 @@ export const chartCasesSources: ScreenDataSources = {
       series: seriesByPanel.get(query.panelId) ?? [],
     }),
   runCapability: () => Promise.reject(new PanelLoadError("The chart cases only have metrics.")),
+  requestMachineUpdate: () =>
+    Promise.reject(new PanelLoadError("The chart cases only have metrics.")),
 };

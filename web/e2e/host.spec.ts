@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
+import { exampleMachine, notUp } from "../src/fixtures/exampleMachines";
 import { type FixtureHost, fixtureMachines, hostHistory } from "../src/fixtures/hosts";
 import { fixtureEnd } from "../src/fixtures/metricSeries";
 import {
@@ -8,13 +9,17 @@ import {
   watchPage,
 } from "./support";
 
-// m1/host-screens AC-9 and AC-10: the host Overview, declared by the hub, with
-// the hub's thresholds and made-up hosts behind its operations.
+// m1/host-screens AC-7 to AC-10: the host's page, declared by the hub, with the
+// hub's thresholds and made-up hosts behind its operations.
 
 /** Answers for one host in the hub's place, and a live channel that is quiet. */
 async function serveHost(page: Page, host: FixtureHost, machine: object = fixtureMachines[host]) {
   await page.clock.setFixedTime(fixtureEnd);
   await page.route(`**/api/v1/machines/${host}`, (route) => route.fulfill({ json: machine }));
+  // The test hub is a development build, which has no release.
+  await page.route("**/api/v1/release", (route) =>
+    route.fulfill({ json: { status: "verified", version: "v0.3.0", artifacts: [] } }),
+  );
   await page.route(`**/api/v1/machines/${host}/metrics?*`, (route) => {
     const parameters = new URL(route.request().url()).searchParams;
     return route.fulfill({
@@ -109,7 +114,7 @@ function overlappingTimeLabels(main: Element): string[] {
   return found;
 }
 
-const Heights: Record<FixtureHost, number> = { server: 1700, raspberryPi: 1500, windows: 1300 };
+const Heights: Record<FixtureHost, number> = { server: 1740, raspberryPi: 1540, windows: 1340 };
 
 test.describe("host Overview", () => {
   for (const host of ["server", "raspberryPi", "windows"] as const) {
@@ -130,7 +135,7 @@ test.describe("host Overview", () => {
 
   test("opens every chart's details in its card, with the keyboard too", async ({ page }) => {
     await serveHost(page, "server");
-    await page.setViewportSize({ width: 1280, height: 3450 });
+    await page.setViewportSize({ width: 1280, height: 3490 });
     await openHost(page, "server");
     const closed = page.getByRole("button", { name: /^Show / });
     const buttonCount = await closed.count();
@@ -184,7 +189,7 @@ test.describe("host Overview", () => {
     await page.addInitScript(() => {
       localStorage.setItem("elohim.range.host", "7d");
     });
-    await page.setViewportSize({ width: 520, height: 2900 });
+    await page.setViewportSize({ width: 520, height: 3200 });
     await openHost(page, "server");
     await expect(page.locator("main")).toHaveScreenshot("host-server-narrow.png");
     await expectNoAccessibilityViolations(page);
@@ -228,4 +233,153 @@ test.describe("host Overview", () => {
       expect(await main.evaluate(labelsOutsideTheirCard)).toEqual([]);
     });
   }
+});
+
+type Machine = (typeof fixtureMachines)[FixtureHost];
+
+const Down = {
+  code: "down",
+  severity: "down",
+  reason: "The agent doesn't answer the hub.",
+} as const;
+const FailedUpdate = {
+  code: "updateFailed",
+  severity: "warning",
+  reason: "The last update of the agent failed.",
+  since: fixtureEnd - 3_600_000,
+} as const;
+
+const outdatedPi: Machine = {
+  ...fixtureMachines.raspberryPi,
+  agent: { ...exampleMachine().agent, version: "v0.2.1" } as Machine["agent"],
+  update: { state: "available", targetVersion: "v0.3.0" },
+};
+/** Down after a failed update. */
+const brokenPi: Machine = {
+  ...outdatedPi,
+  ...notUp("down", Down),
+  conditions: [Down, FailedUpdate],
+  update: {
+    state: "failed",
+    targetVersion: "v0.3.0",
+    startedAt: fixtureEnd - 3_700_000,
+    failureReason: "timeout",
+  },
+};
+
+test.describe("host header, banners and Update agent", () => {
+  test("pass axe with several banners, and in the dialog", async ({ page, baseURL }) => {
+    const watch = await watchPage(page);
+    await serveHost(page, "raspberryPi", brokenPi);
+    await openHost(page, "raspberryPi");
+    await expect(page.getByRole("alert")).toContainText("Last seen 1 Dec 2026, 11:59.");
+    await expect(page).toHaveTitle("pi1 · Elohim");
+    await expectNoAccessibilityViolations(page);
+
+    await serveHost(page, "raspberryPi", outdatedPi);
+    await openHost(page, "raspberryPi");
+    await page.getByRole("button", { name: "Update agent" }).click();
+    await expect(page.getByRole("alertdialog")).toContainText("from v0.2.1 to v0.3.0");
+    await expectNoAccessibilityViolations(page);
+    expectPageStayedWithinTheHub(watch, new URL(baseURL ?? "").origin);
+  });
+
+  // A live region has to be there before its text is, or a screen reader can miss that.
+  test("has its status region before an update starts, without a gap", async ({
+    page,
+    browserName,
+  }) => {
+    await serveHost(page, "raspberryPi", outdatedPi);
+    await openHost(page, "raspberryPi");
+    const region = page.locator('[data-panel="header"]').getByRole("status");
+    await expect(region).toHaveCount(1);
+    await expect(region).toBeEmpty();
+    const chip = page.getByText("Update available", { exact: true }).locator("..");
+    const regionLeft = await region.evaluate((element) => element.getBoundingClientRect().left);
+    const chipRight = await chip.evaluate((element) => element.getBoundingClientRect().right);
+    expect(Math.abs(regionLeft - chipRight)).toBeLessThan(0.5);
+    // Playwright works roles out by itself; only Chromium can be asked for its own tree.
+    if (browserName !== "chromium") return;
+    const session = await page.context().newCDPSession(page);
+    const { root } = await session.send("DOM.getDocument");
+    const { nodeId } = await session.send("DOM.querySelector", {
+      nodeId: root.nodeId,
+      selector: '[data-panel="header"] [role="status"]',
+    });
+    const { nodes } = await session.send("Accessibility.queryAXTree", { nodeId, role: "status" });
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0]?.ignored).toBe(false);
+  });
+
+  test("gives the full time of last seen to the keyboard", async ({ page }) => {
+    await serveHost(page, "raspberryPi", brokenPi);
+    await openHost(page, "raspberryPi");
+    const header = page.locator('[data-panel="header"]');
+    await header.getByRole("button", { name: "Update agent" }).focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(header.locator("time")).toBeFocused();
+    await expect(page.getByRole("tooltip")).toHaveText("1 Dec 2026, 11:59");
+  });
+
+  // The hub itself answers the request, and has no such host.
+  test("updates with the keyboard, and shows the hub's refusal", async ({ page }) => {
+    await serveHost(page, "raspberryPi", outdatedPi);
+    await openHost(page, "raspberryPi");
+    const button = page.getByRole("button", { name: "Update agent" });
+    await button.focus();
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(button).toBeFocused();
+
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    await expect(dialog.getByRole("button", { name: "Update agent" })).toBeFocused();
+    const refused = page.waitForResponse("**/api/v1/machines/raspberryPi/update");
+    await page.keyboard.press("Enter");
+    expect((await refused).status()).toBe(404);
+    await expect(page.locator('[data-panel="header"]')).toContainText("The hub answered 404");
+    await expect(button).toBeFocused();
+  });
+
+  test("leaves no tooltip open after a click", async ({ page }) => {
+    await serveHost(page, "raspberryPi", outdatedPi);
+    await page.route("**/api/v1/machines/raspberryPi/update", (route) =>
+      route.fulfill({ status: 202 }),
+    );
+    await openHost(page, "raspberryPi");
+    await page.getByRole("button", { name: "Update agent" }).click();
+    const updating = { ...outdatedPi.update, state: "updating", startedAt: fixtureEnd };
+    await page.route("**/api/v1/machines/raspberryPi", (route) =>
+      route.fulfill({ json: { ...outdatedPi, update: updating } }),
+    );
+    await page.getByRole("alertdialog").getByRole("button", { name: "Update agent" }).click();
+    await expect(page.getByText("Updating to v0.3.0")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Update agent" })).toBeFocused();
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+  });
+
+  test("keep long names and addresses within a narrow window", async ({ page }) => {
+    const longTexts = {
+      displayName: "a-name-without-any-place-to-break-".padEnd(64, "x"),
+      address: "2001:db8:85a3:8d3:1319:8a2e:370:7348",
+      agent: { ...outdatedPi.agent, hardwareModel: "M".repeat(256), osVersion: "9".repeat(64) },
+    };
+    await serveHost(page, "raspberryPi", { ...brokenPi, ...longTexts });
+    await page.setViewportSize({ width: 360, height: 1200 });
+    await openHost(page, "raspberryPi");
+    const main = page.locator("main");
+    await expect(main.getByRole("heading", { level: 1 })).toHaveText(longTexts.displayName);
+    const sideways = await main.evaluate((element) => {
+      const found: string[] = [];
+      const { right } = element.getBoundingClientRect();
+      for (const inner of element.querySelectorAll("[data-panel='header'] *, [role] p, nav *"))
+        if (inner.getBoundingClientRect().right > right + 0.5) found.push(inner.outerHTML);
+      return found;
+    });
+    expect(sideways).toEqual([]);
+    expect(await main.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+  });
 });

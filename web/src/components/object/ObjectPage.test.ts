@@ -4,6 +4,8 @@ import { defineComponent, h, ref } from "vue";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 
 import type { Section } from "../shell/SectionList.vue";
+import StateLabel from "../shared/StateLabel.vue";
+import ObjectHeader from "./ObjectHeader.vue";
 import ObjectPage from "./ObjectPage.vue";
 
 const Breadcrumbs = [
@@ -30,9 +32,6 @@ async function mountPage(initial: {
         ObjectPage,
         {
           title: "example-01",
-          icon: "host",
-          state: initial.state ?? "healthy",
-          facts: ["Server", "Uptime 3 days"],
           breadcrumbs: Breadcrumbs,
           dirty: dirty.value,
           saveBlockedReason: initial.saveBlockedReason,
@@ -41,7 +40,16 @@ async function mountPage(initial: {
           onDiscard: () => (events.discards += 1),
         },
         {
-          actions: () => h("button", "Restart"),
+          header: () =>
+            h(
+              ObjectHeader,
+              { title: "example-01", icon: "host" },
+              {
+                state: () => h(StateLabel, { state: initial.state ?? "healthy" }),
+                facts: () => "Server · Uptime 3 days",
+                actions: () => h("button", "Restart"),
+              },
+            ),
           banners: () => h("p", "Banner here"),
           default: ({ currentSection }: { currentSection: string }) =>
             h("p", `Content ${currentSection}`),

@@ -39,6 +39,19 @@ describe("ActionButton", () => {
     expect(button.get(`[id="${describedBy ?? ""}"]`).text()).toBe("Another update is running.");
   });
 
+  // m1/host-screens: Update agent is disabled as soon as it has been confirmed.
+  it("stays the same element, with the focus, as it becomes disabled and enabled", async () => {
+    const button = mount(ActionButton, { slots: { default: "Update" }, attachTo: document.body });
+    Mounted.push(button);
+    const element = button.get("button").element;
+    element.focus();
+    for (const disabledReason of ["An update goes on.", undefined]) {
+      await button.setProps({ disabledReason });
+      expect(button.get("button").element).toBe(element);
+      expect(document.activeElement).toBe(element);
+    }
+  });
+
   it("passes attributes to the button", () => {
     const button = mount(ActionButton, {
       attrs: { "data-testid": "go" },

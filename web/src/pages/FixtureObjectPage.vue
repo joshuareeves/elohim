@@ -2,11 +2,13 @@
 import { computed, ref } from "vue";
 import { useRoute } from "vue-router";
 
+import ObjectHeader from "../components/object/ObjectHeader.vue";
 import ObjectPage from "../components/object/ObjectPage.vue";
 import ActionButton from "../components/shared/ActionButton.vue";
 import ConfirmDialog from "../components/shared/ConfirmDialog.vue";
 import { isProblem } from "../components/shared/healthState";
 import PageBanner from "../components/shared/PageBanner.vue";
+import StateLabel from "../components/shared/StateLabel.vue";
 import TextField from "../components/shared/TextField.vue";
 import PageFrame from "../components/shell/PageFrame.vue";
 import { exampleRows } from "../fixtures/exampleRows";
@@ -56,9 +58,6 @@ function discard() {
   <ObjectPage
     v-if="example"
     :title="savedName"
-    icon="host"
-    :state="example.state"
-    :facts="[example.values.kind ?? '', `Uptime ${example.values.uptime ?? ''}`]"
     :breadcrumbs="[
       { label: 'Fixtures' },
       { label: 'List', to: '/fixtures/list' },
@@ -78,14 +77,20 @@ function discard() {
         @action="bannerVisible = false"
       />
     </template>
-    <template #actions>
-      <ActionButton @click="confirmingRestart = true">Restart</ActionButton>
-      <ActionButton
-        variant="destructive"
-        disabled-reason="Deleting is not available in this fixture."
-      >
-        Delete
-      </ActionButton>
+    <template #header>
+      <ObjectHeader :title="savedName" icon="host">
+        <template #state><StateLabel :state="example.state" /></template>
+        <template #facts> {{ example.values.kind }} · Uptime {{ example.values.uptime }} </template>
+        <template #actions>
+          <ActionButton @click="confirmingRestart = true">Restart</ActionButton>
+          <ActionButton
+            variant="destructive"
+            disabled-reason="Deleting is not available in this fixture."
+          >
+            Delete
+          </ActionButton>
+        </template>
+      </ObjectHeader>
     </template>
     <section class="flex max-w-lg flex-col gap-4 rounded-card border border-border bg-card p-4">
       <h2 class="text-heading font-semibold text-text">Settings</h2>

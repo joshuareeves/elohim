@@ -337,4 +337,5 @@ export const panelGallerySources: ScreenDataSources = {
     });
   },
   runCapability: () => Promise.reject(new PanelLoadError("The gallery runs no capabilities.")),
+  requestMachineUpdate: () => Promise.reject(new PanelLoadError("The gallery updates no agents.")),
 };

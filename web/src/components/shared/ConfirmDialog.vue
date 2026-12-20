@@ -15,7 +15,9 @@ import ActionButton from "./ActionButton.vue";
 /**
  * A confirmation or one-shot action dialog (never a form). Name the action in
  * `confirmLabel` ("Delete host", not "OK"). `open` is controlled by the
- * caller; closing by Escape or Cancel emits `cancel`.
+ * caller; closing by Escape or Cancel emits `cancel`. The focus then goes back
+ * to what had it before: `returnFocus` comes just before that, and preventing
+ * its default leaves the focus to the caller.
  */
 defineProps<{
   open: boolean;
@@ -26,7 +28,7 @@ defineProps<{
   destructive?: boolean;
 }>();
 
-const emit = defineEmits<{ confirm: []; cancel: [] }>();
+const emit = defineEmits<{ confirm: []; cancel: []; returnFocus: [event: Event] }>();
 
 // The confirm button also closes the dialog, and Reka reports that as
 // "closed" before or after our click handler runs. The flag, checked after
@@ -53,11 +55,12 @@ function closed(isOpen: boolean) {
       <AlertDialogOverlay class="fixed inset-0 z-40 bg-rail/80" />
       <AlertDialogContent
         class="fixed left-1/2 top-1/3 z-50 w-dialog max-w-[90vw] -translate-x-1/2 rounded-card border border-border bg-card p-4 shadow-floating"
+        @close-auto-focus="$emit('returnFocus', $event)"
       >
-        <AlertDialogTitle class="text-heading font-semibold text-text">{{
+        <AlertDialogTitle class="text-heading font-semibold wrap-anywhere text-text">{{
           title
         }}</AlertDialogTitle>
-        <AlertDialogDescription class="mt-2 text-body text-text-2">{{
+        <AlertDialogDescription class="mt-2 text-body wrap-anywhere text-text-2">{{
           description
         }}</AlertDialogDescription>
         <div class="mt-4 flex justify-end gap-2">

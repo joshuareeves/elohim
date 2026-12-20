@@ -21,7 +21,8 @@ import {
   PointsPerSeries,
   RangeMilliseconds,
 } from "../../screens/metrics";
-import { isPanelOf } from "../../screens/panelOptions";
+import { operationKey, untilRefetch } from "../../screens/operationQueries";
+import { isPanelOf, optionsOf } from "../../screens/panelOptions";
 import { resolvePointer } from "../../screens/pointer";
 import { hasGivenUp } from "../../screens/queryClient";
 import { CurrentStateRange, LiveRange, RefetchMilliseconds } from "../../screens/ranges";
@@ -36,6 +37,8 @@ import DiskUsagePanel from "../panels/DiskUsagePanel.vue";
 import FormPanel from "../panels/FormPanel.vue";
 import GroupedTemperaturesPanel from "../panels/GroupedTemperaturesPanel.vue";
 import HeaderActionPanel from "../panels/HeaderActionPanel.vue";
+import HostBannersPanel from "../panels/HostBannersPanel.vue";
+import HostHeaderPanel from "../panels/HostHeaderPanel.vue";
 import HostListPanel from "../panels/HostListPanel.vue";
 import OverviewPanel from "../panels/OverviewPanel.vue";
 import StatPanel from "../panels/StatPanel.vue";
@@ -43,6 +46,7 @@ import SummaryStripPanel from "../panels/SummaryStripPanel.vue";
 import TablePanel from "../panels/TablePanel.vue";
 import PanelCard, { type PanelStatus } from "./PanelCard.vue";
 import PanelDetails from "./PanelDetails.vue";
+import { useIsObjectQuery } from "./screenObject";
 
 /**
  * One declared panel: resolves its binding against the page's route, fetches
@@ -77,7 +81,9 @@ import PanelDetails from "./PanelDetails.vue";
  * The panels of a screen bound to the same operation with the same parameters
  * share one query: one request, whose answer they all show the same moment of,
  * each its own part. An API binding can also say how often to refetch while
- * the page is shown. `isDetail` is for a chart in another panel's card
+ * the page is shown. On an object's page, what is bound to the object neither
+ * reads it again as it mounts nor says that it couldn't be refreshed: the page
+ * does both for all. `isDetail` is for a chart in another panel's card
  * (`PanelDetails`).
  *
  * It emits whether its card is left out, and whether its details are open,
@@ -167,17 +173,17 @@ async function load(binding: ResolvedBinding, signal: AbortSignal): Promise<Pane
 
 const queryKey = computed<QueryKey>(() => {
   const binding = resolved.value;
-  if (binding.kind === "api") {
-    // Not the panel, its pointer or its interval: those that ask the same share the answer.
-    const { operation, parameters } = binding.request;
-    return ["operation", properties.screenId, operation, parameters];
-  }
+  // Not the panel, its pointer or its interval: those that ask the same share the answer.
+  if (binding.kind === "api") return operationKey(properties.screenId, binding.request);
   if (binding.kind === "metrics") {
     const { range, ...asked } = binding;
     return ["metrics", properties.screenId, properties.panel.id, asked, range];
   }
   return ["panel", properties.screenId, properties.panel.id, binding];
 });
+
+const isObjectQuery = useIsObjectQuery();
+const showsObject = computed(() => isObjectQuery(queryKey.value));
 
 /** Whether two keys ask for the same, but for the range of a metrics binding. */
 function differInRangeOnly(first: QueryKey, second: QueryKey): boolean {
@@ -190,25 +196,9 @@ function differInRangeOnly(first: QueryKey, second: QueryKey): boolean {
 
 const refetchInterval = computed(() => {
   const binding = resolved.value;
-  if (binding.kind === "api") return binding.refetchIntervalMilliseconds ?? false;
-  return binding.kind === "metrics" ? RefetchMilliseconds[binding.range] : false;
+  if (binding.kind === "api") return binding.refetchIntervalMilliseconds;
+  return binding.kind === "metrics" ? RefetchMilliseconds[binding.range] : undefined;
 });
-
-/** The shortest wait for a refetch that's due. */
-const MinimumRefetchDelayMilliseconds = 1000;
-
-/**
- * How long until the query is fetched again by itself. It counts from the last
- * answer or failure, and not from the query's last change as TanStack does: a
- * live sample is a change too, and there's one every 15 seconds.
- */
-function untilRefetch({ state }: Query<PanelData>): number | false {
-  const interval = refetchInterval.value;
-  if (interval === false || hasGivenUp(state)) return false;
-  if (state.fetchStatus !== "idle") return interval;
-  const settledTime = Math.max(state.dataUpdatedAt, state.errorUpdatedAt);
-  return Math.max(MinimumRefetchDelayMilliseconds, settledTime + interval - Date.now());
-}
 
 // Capabilities run on the agent: only the user's Retry (and the reconnect
 // refetch, AC 13) runs one again. Options follow the current binding, so a
@@ -221,7 +211,8 @@ const query = useQuery(
     queryKey: queryKey.value,
     queryFn: ({ signal }: { signal: AbortSignal }) => load(resolved.value, signal),
     enabled: loadsOnMount.value,
-    refetchInterval: untilRefetch,
+    refetchInterval: (shown: Query<PanelData>) => untilRefetch(shown, refetchInterval.value),
+    refetchOnMount: !showsObject.value,
     refetchOnWindowFocus: ({ state }: Query<PanelData>) => !hasGivenUp(state),
     // The same chart over the range before, and never another host's.
     placeholderData: (shown: PanelData | undefined, shownQuery?: Query<PanelData>) =>
@@ -433,7 +424,9 @@ const errorReason = computed(() => {
 
 // A refetch that failed after a load: the panel keeps its data and says so.
 const staleReason = computed(() =>
-  query.isError.value && hasData.value ? loadReason(query.error.value) : undefined,
+  query.isError.value && hasData.value && !showsObject.value
+    ? loadReason(query.error.value)
+    : undefined,
 );
 
 const run = computed(() => {
@@ -452,9 +445,15 @@ const FramedTypes = new Set<PanelType>([
 ]);
 
 // A banner says what's wrong in its own words, the host list is what its page
-// is about, and the overview is made of cards with theirs: none has a heading
-// of its own.
-const UntitledTypes = new Set<PanelType>(["banner", "hostList", "overview"]);
+// is about, a host's header is the heading, and the overview is made of cards
+// with theirs: none has a heading of its own.
+const UntitledTypes = new Set<PanelType>([
+  "banner",
+  "hostList",
+  "hostHeader",
+  "hostBanners",
+  "overview",
+]);
 const shownTitle = computed(() =>
   UntitledTypes.has(properties.panel.type) && status.value !== "error"
     ? undefined
@@ -533,6 +532,13 @@ function retry() {
       :screen-id="screenId"
       :loaded-at="query.dataUpdatedAt.value"
     />
+    <HostHeaderPanel
+      v-else-if="isPanelOf(panel, 'hostHeader')"
+      :data="panelData"
+      :loaded-at="query.dataUpdatedAt.value"
+    />
+    <HostBannersPanel v-else-if="isPanelOf(panel, 'hostBanners')" :data="panelData" />
+    <p v-else-if="isPanelOf(panel, 'note')">{{ optionsOf(panel).text }}</p>
     <OverviewPanel v-else-if="overview !== undefined" :overview="overview" />
     <GroupedTemperaturesPanel
       v-else-if="isPanelOf(panel, 'groupedTemperatures')"

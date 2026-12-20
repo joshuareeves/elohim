@@ -6,12 +6,17 @@ import IconGlyph from "./IconGlyph.vue";
 /**
  * A problem on a page: a banner at the top with its fix action inside it
  * (e.g. "Retry now"). `severity` is the problem's health state; the message
- * says it in words, so color is never the only signal.
+ * says it in words, so color is never the only signal. An informational banner
+ * is for what isn't a problem: grey, without the warning sign.
  */
 defineProps<{
-  severity: ProblemState;
+  severity: ProblemState | "informational";
   message: string;
+  /** More about it, such as what to do, on a line of its own. */
+  detail?: string;
   actionLabel?: string;
+  /** Why the action doesn't apply now: its button is disabled with it. */
+  actionDisabledReason?: string;
 }>();
 
 defineEmits<{ action: [] }>();
@@ -23,8 +28,16 @@ defineEmits<{ action: [] }>();
     class="flex items-center gap-3 rounded-card border px-4 py-3 text-body"
     :class="StateTintClass[severity]"
   >
-    <IconGlyph name="alert" :class="StateTextClass[severity]" />
-    <p class="flex-1 text-text">{{ message }}</p>
-    <ActionButton v-if="actionLabel" @click="$emit('action')">{{ actionLabel }}</ActionButton>
+    <IconGlyph v-if="severity !== 'informational'" name="alert" :class="StateTextClass[severity]" />
+    <div class="min-w-0 flex-1 wrap-anywhere">
+      <p class="text-text">{{ message }}</p>
+      <p v-if="detail" class="mt-0.5 text-text-2">{{ detail }}</p>
+    </div>
+    <ActionButton
+      v-if="actionLabel"
+      :disabled-reason="actionDisabledReason"
+      @click="$emit('action')"
+      >{{ actionLabel }}</ActionButton
+    >
   </div>
 </template>

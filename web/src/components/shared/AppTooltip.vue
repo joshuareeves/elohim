@@ -17,7 +17,7 @@ import { ref, useTemplateRef } from "vue";
 const properties = defineProps<{
   text: string;
   side?: "top" | "right" | "bottom" | "left";
-  /** Skips the tooltip, e.g. when the label is already visible. */
+  /** Keeps the tooltip away, e.g. when the label is already visible. The element stays the same one, so it keeps the focus when this changes. */
   disabled?: boolean;
   /** Shows the tooltip only while the element's own text is cut, for text that has as much room as the layout leaves it. */
   onlyWhenCut?: boolean;
@@ -40,9 +40,9 @@ function setOpen(wantsOpen: boolean) {
 </script>
 
 <template>
-  <slot v-if="disabled" />
-  <TooltipProvider v-else :delay-duration="300">
-    <TooltipRoot :open="isOpen" @update:open="setOpen">
+  <TooltipProvider :delay-duration="300">
+    <!-- Focus that code gives back after a click, as a dialog does, opens none. -->
+    <TooltipRoot :open="isOpen && !disabled" ignore-non-keyboard-focus @update:open="setOpen">
       <TooltipTrigger ref="trigger" as-child><slot /></TooltipTrigger>
       <TooltipPortal>
         <TooltipContent

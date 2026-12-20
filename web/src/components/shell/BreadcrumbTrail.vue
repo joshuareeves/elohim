@@ -14,11 +14,11 @@ defineProps<{ breadcrumbs: Breadcrumb[] }>();
 
 <template>
   <nav aria-label="Breadcrumb">
-    <ol class="flex items-center gap-2 text-secondary text-text-secondary">
+    <ol class="flex flex-wrap items-center gap-2 text-secondary text-text-secondary">
       <li
         v-for="(breadcrumb, breadcrumbIndex) in breadcrumbs"
         :key="breadcrumbIndex"
-        class="flex items-center gap-2"
+        class="flex min-w-0 items-center gap-2"
       >
         <span v-if="breadcrumbIndex > 0" aria-hidden="true">/</span>
         <RouterLink
@@ -31,7 +31,7 @@ defineProps<{ breadcrumbs: Breadcrumb[] }>();
         <span
           v-else
           :aria-current="breadcrumbIndex === breadcrumbs.length - 1 ? 'page' : undefined"
-          class="text-text-2"
+          class="min-w-0 wrap-anywhere text-text-2"
         >
           {{ breadcrumb.label }}
         </span>
