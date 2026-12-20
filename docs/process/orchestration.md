@@ -54,3 +54,4 @@ The orchestrator plans with the user, writes and splits specs, dispatches agents
 
 - **The homelab is read-only.** Never act on any machine, DNS record or firewall rule without the user's explicit approval for that specific action.
 - **Ask the user before pushing anything.**
+- **Before you recommend accepting a security risk,** give the user: the attack, step by step; a question about whatever you're assuming about their network or habits; and the simplest design that would remove the risk, with its cost.
