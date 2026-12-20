@@ -1,6 +1,6 @@
 # Spec m1/host-screens
 
-**Status:** In build · **Milestone:** M1 · **Depends on:** [m1/ui-shell](ui-shell.md), [m1/install-bundles](install-bundles.md), [m1/metrics-collection](metrics-collection.md), [m1/metrics-store](metrics-store.md) · [M1 index](README.md)
+**Status:** Done · **Milestone:** M1 · **Depends on:** [m1/ui-shell](ui-shell.md), [m1/install-bundles](install-bundles.md), [m1/metrics-collection](metrics-collection.md), [m1/metrics-store](metrics-store.md) · [M1 index](README.md)
 
 The M1 screens, built on [m1/ui-shell](ui-shell.md): the Overview landing page, Hosts (tiles and table), the host page with its history, and the Add host flow. It ends in the real thing: add a host, paste its bundle, watch it come up and see its history.
 

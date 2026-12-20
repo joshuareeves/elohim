@@ -591,3 +591,9 @@ Review entries:
 - **Impact:** One round, on the test harness rather than the product.
 - **Triage:** None beyond the pre-build pass, which paid off: every architecture question was settled before the developer started.
 - **Action:** None.
+
+### 2026-12-20: Review: m1/host-screens
+- **Went well:** Settling the questions before building: task i's architecture was decided up front and its review took one round. Pictures to the owner during the build caught what reviewers don't judge (the address message, the Overview counts). Security found nothing to accept in any task.
+- **Didn't:** Settings (g2) and Add host (h) took seven fix rounds between them, nearly all on answers that arrive after the situation changed (typing during a save, an answer after the page was left, an answer while a leave question is open), each round finding a narrower case of the same kind. The Overview counts went back and forth three times; the owner sees that as a legitimate design discussion, not friction.
+- **Improvement for next spec:** none. Candidate kept open: for a page that saves or shows something once, list its in-flight cases as rulings before building. The owner wants to see the pattern in more than one spec before changing the process, and not make a change only because the review asks for one.
+- **CLAUDE.md:** no change.
