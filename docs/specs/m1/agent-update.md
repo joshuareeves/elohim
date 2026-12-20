@@ -88,6 +88,13 @@ Updating agents to the hub's current verified release: the hub tells an agent to
   - **What the list shows,** whether or not the machine is up: `updating`, else `failed`, else `available`, else nothing. `failed` goes away with a new request, when the agent runs the target version after all, or when the hub's release is no longer the recorded target. Without a verified release or a report there is no update state.
   - **Protocol major:** stored at the handshake, and listed beside the agent's report. The version that counts here is the report's.
   - **Nothing is published on the live channel,** and there is no progress beyond `updating` since when: that's for `m1/host-screens`.
+  - *Settled while building task b:*
+    - **A lost answer:** if the agent accepts and its answer doesn't arrive, the hub records `notDelivered` although the agent may go on. `failed` then goes away when it arrives on the target version.
+    - **`StartUpdate` may go out on the connection after the one that dropped,** if that's made at once, as after a renewal. Once the hub waits to redial, it's `notDelivered`.
+    - **Being on the target version comes before the 10 minutes,** and those before `interrupted` and the agent's codes. While the hub has no report, "no update" isn't judged.
+    - **A failed update whose agent reaches the target after all** is cleared for good; its audited outcome stays.
+    - **The agent checks its packaging first, then the signature,** and both addresses whenever they're set.
+    - **The codes** are one list, in `api/proto`. The hub adds its own: `unsupported`, `notDelivered`, `manifestTooLarge`, `interrupted`, `timeout` and `other`.
 - **Settled before building task c (ACs 5–7, native)** *(pre-build question pass, 2026-12-19)*:
   - **Download:** at most 200 MiB, as in the installers; 30 s until the answer begins; 5 minutes for everything. The hub's redirect policy (HTTPS only, at most 10) moves to `internal/shared` and serves both. AC 5 is about native updates; task d has its own list.
   - **Temporary file,** beside the binary: `<binary>.new.update` on Linux, which the removal's pattern covers, and `<binary>.new` on Windows. A fixed name, removed first and created exclusively, so an agent that dies leaves one file at most. The agent deletes no other file of that kind: an installer may be writing one.
