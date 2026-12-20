@@ -16,6 +16,17 @@ With a trial hub and two signed trial releases, in Windows Sandbox, before the W
 
 ## Results
 
+**2026-12-19, Windows Sandbox (Windows 11, build 26100), the reviewed agent of task c with a trial hub and four signed trial releases, all inside the sandbox and without a network:** every step of the checklist passed.
+
+- **Updates:** three in a row, each with a new process, the same enrollment, only `elohim-agent.exe` left, and no update shown afterwards. The first was back after 7 seconds, the second after 54 and the third after 109: Windows waits 60 seconds from the third failure on, and the hub redials more and more slowly.
+- **Permissions:** the new program lets ordinary users read and run it, as the installed one does. Only its primary group differs (SYSTEM), which plays no part in access.
+- **A wrong hash and a download that breaks off** changed nothing; the hub showed `hashMismatch` and `downloadFailed`.
+- **Stopping during a download** took 0.3 seconds and left no file. Windows hadn't started the service again 75 seconds later. After it was started by hand, the hub showed `interrupted`.
+- **An agent started by hand** failed with `notRestartable` and left `.old` alone; the service deleted it at its next start.
+- **The removal block** left nothing, during a download and 0.3 seconds after a swap. During the download it found the agent's process still there after waiting for it to stop, and ended it by force. Probable cause, not shown: `Wait-Process` may not be allowed to watch a process of LocalSystem, so it returns at once. The installer waits the same way.
+- **Not shown:** Microsoft Defender and Smart App Control, and the agent's lines in the Application log, whose source the removal had deleted before the trial read it.
+- **The trial hub** was a patched build: the hub is for Linux only and refuses to start on Windows.
+
 **2026-12-19, Windows Sandbox (Windows 11, build 26100), before anything was built, with a stand-in service that swaps its own program as LocalSystem:**
 
 - **No replacement in one step:** renaming the new file over the running program is refused (error 5), with `MoveFileEx` and with POSIX semantics. Renaming the running program away and the new one into place works, within a millisecond.
