@@ -238,6 +238,19 @@ The M1 screens, built on [m1/ui-shell](ui-shell.md): the Overview landing page, 
     - **The live channel starts before the dialer and closes after it.** Publishing to a topic that nobody follows costs nothing.
   - **"Enrolled" may be too short to see** (AC 13): the agent's first heartbeat follows within a moment. The end-to-end test asserts waiting for agent, then up, and never red in between.
   - **The page doesn't trust its own clock for the token (h):** at zero it waits for the hub to say that the token expired.
+- **Settled before building task i (AC 13)** *(pre-build question pass, 2026-12-20)*:
+  - **Nothing for tests goes into the programs we ship:** no flag, setting or build tag. Where a test needs a program that the shipped one can't be, it's a Go test binary (`go test -c`) that calls the package's own code:
+    - **The hub** with a release signed by a test key, as the installation tests already run it. The shipped hub trusts only the keys built into it, and a development build has no release, so it can't show a bundle.
+    - **The agent** with a collector that sends made-up values, all below the marks, so a nearly full disk on the machine that runs the test can't turn the host critical. Enrollment, heartbeat and streaming are the shipped code. The real collectors have their own tests ([m1/metrics-collection](metrics-collection.md)).
+  - **The bundle is the Docker one,** and the test starts the agent as a process, with the pin, the token and the port read from the text that **Copy** wrote. So a wrong value in the bundle fails the test. Running the bundle itself would change the real machine; the installation tests do that inside containers ([m1/install-bundles](install-bundles.md)). The agent listens on loopback only.
+  - **Each browser has a hub, a data folder and an agent of its own,** so the counts are exact and the tests that need an empty hub aren't disturbed. Everything started is stopped by process ID, also after a failure, and the namespace that the browsers run in takes all of it down if the run is killed.
+  - **Never red in between** is checked in every answer the page got and in every state word it showed, from Save until it's up. The check is strict. If the moment between the hub's two writes ever makes it fail, the hub is corrected and not the test.
+  - **Charts fill in:** CPU, memory and network each get a line of at least two points without a reload. Samples come every 15 seconds, so that's about half a minute.
+  - **Turns red:** the agent is stopped with SIGTERM, and Hosts, the Overview and the host's page, all open before that, show it down within 15 seconds. An agent that freezes takes up to a minute, which the heartbeat's own tests cover with a fake clock.
+  - **Copy works in both browsers** by recording what the page gives to the clipboard, since Firefox lets no test read it. Chromium reads the real clipboard too.
+  - **The fleet's pictures come from made-up answers and a fixed clock:** a real hub can't have an expired certificate or a fixed time. One host in each state, for Hosts as tiles and as table and for the Overview. For the host's page: down, critical, warning, and waiting for its agent; the healthy ones exist. Conditions beyond that have component tests. Pictures that show the same as one of the panel gallery replace it. No picture of a filtered list, since the counting rule may still change.
+  - **axe runs on:** Settings (untouched, changed, with an error at a field), Add host (empty, with the bundle, expired, without a bundle), Issue new token, the question before leaving, an unknown host, Hosts with no match, and the live flow while waiting, up and down. Task i adds what the earlier tasks haven't.
+  - **Pictures are compared on the machine they were made on,** as now. `task e2e-update` makes new ones the same way that `task e2e` compares them. Which machine counts once GitHub runs the checks is decided then.
 - **Later:** fleet graphs and recent events on the Overview (with alerts, M3).
 
 ## Acceptance criteria
@@ -262,7 +275,7 @@ The M1 screens, built on [m1/ui-shell](ui-shell.md): the Overview landing page, 
 
 ### End-to-end
 
-13. Playwright, in Chromium and Firefox, against a hub with agents built from this repo running fixture collectors: add a host, copy its bundle, start the agent with it, and watch the page go waiting for agent → up, never red in between (enrolled may be too short to see); the host's charts fill in; stopping the agent turns it red on Hosts, the Overview and its page within one heartbeat window plus the reconnect check. Every screen passes axe-core, and screenshot baselines cover a fleet fixture with one host in each state.
+13. Playwright, in Chromium and Firefox, against a hub and an agent built from this repo, the agent with made-up metrics: add a host, copy its bundle, start the agent with the bundle's values, and watch the page go waiting for agent → up, never red in between (enrolled may be too short to see); the host's charts fill in; stopping the agent turns it red on Hosts, the Overview and its page within 15 seconds. Every screen passes axe-core, and screenshot baselines cover a fleet fixture with one host in each state.
 
 ## Out of scope
 
