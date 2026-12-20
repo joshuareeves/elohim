@@ -421,3 +421,18 @@ Review entries:
 - **Impact:** one fix round.
 - **Triage:** review later
 - **Action:** none yet. The untested decision was one that the orchestrator wrote into the spec after the build, from the developer's report: such a line needs its test named at the same time.
+
+### 2026-12-19: m1/agent-update task c merged
+- **Spec:** m1/agent-update
+- **What happened:** the native update itself: full review with 0 blocking, small warnings, verification clean. Then the owner questioned a risk the orchestrator had recommended accepting (an agent follows redirects to any HTTPS server), first with a counterexample (guessable internal names with valid certificates), then with a better design than the orchestrator's (a configured list, as OAuth does). Built as AC 13 with a review of its own: security 1 blocking (a redirect to `gİthub.com` passed as `github.com`, because lowering the case is Unicode-aware and the connection isn't) / 1 pre-existing warning; spec 1 warning / 2 questions; quality 1 warning. Verification: 1 warning, a missing comment.
+- **The Windows trial** took three runs. The first failed before any agent was installed, since the hub refuses to start on Windows, which its code shows. Then everything passed, twice.
+- **Impact:** one more build and review, and a much smaller risk than the one first recommended.
+- **Triage:** review later
+- **Action:** none yet. The orchestrator argued that home devices rarely have trusted certificates, without asking what the owner's network looks like. A trial kit is started once on the platform it's for, or under Wine, before the owner is asked to run it.
+
+### 2026-12-19: two checks that fail when something else runs
+- **Spec:** m1/agent-update
+- **What happened:** (1) a browser test lost its stylesheet with `ERR_NETWORK_CHANGED`, because a Docker test in another worktree removed its network in that second. (2) `TestHubExitsCleanlyOnSignals` found its port taken: `freeLoopbackAddress` picks a free port and gives it up before the hub takes it.
+- **Impact:** one repeated check run each; both passed unchanged.
+- **Triage:** review later
+- **Action:** none yet. Not running `task check` in two worktrees at once avoids the first. The second needs the hub to listen on port 0 and say which port it got.

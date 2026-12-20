@@ -155,7 +155,7 @@ Updating agents to the hub's current verified release: the hub tells an agent to
   - **The agent takes the list as it's sent:** an entry that isn't a server matches nothing and doesn't fail the update.
   - **No failed download logs a redirect's URL,** whatever the reason: GitHub's has a short-lived token in it.
   - *Settled while building it:* an eleventh redirect stays `downloadFailed` (or `unreachable`), since the list isn't what to look at then. A list equal to the default is stored as the default, so it follows a later version's.
-  - **Docker isn't covered:** it fetches images itself, and an agent can't tell it which redirects to follow.
+  - **Docker isn't covered:** it fetches images itself, and an agent can't tell it which redirects to follow. Accepted by the owner (2026-12-19): whoever takes over the server that the images come from could make Docker open an address in the network, without credentials or an answer, when an agent is installed or updated. The digest keeps any other image out. Every image pulled with Docker carries the same risk, and avoiding it would mean that the agent downloads images itself.
   - **The install commands get the same rule** in a task of their own, e, after c: it amends `m1/install-bundles`, whose `curl`, `wget` and PowerShell downloads follow any redirect today.
 - **Docs** (AC 12): `docs/updating-agents.md`, made by whichever of c and d comes first, and extended by the other.
 

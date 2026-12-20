@@ -23,9 +23,15 @@ With a trial hub and two signed trial releases, in Windows Sandbox, before the W
 - **A wrong hash and a download that breaks off** changed nothing; the hub showed `hashMismatch` and `downloadFailed`.
 - **Stopping during a download** took 0.3 seconds and left no file. Windows hadn't started the service again 75 seconds later. After it was started by hand, the hub showed `interrupted`.
 - **An agent started by hand** failed with `notRestartable` and left `.old` alone; the service deleted it at its next start.
-- **The removal block** left nothing, during a download and 0.3 seconds after a swap. During the download it found the agent's process still there after waiting for it to stop, and ended it by force. Probable cause, not shown: `Wait-Process` may not be allowed to watch a process of LocalSystem, so it returns at once. The installer waits the same way.
-- **Not shown:** Microsoft Defender and Smart App Control, and the agent's lines in the Application log, whose source the removal had deleted before the trial read it.
+- **The removal block** left nothing, during a download and 0.3 seconds after a swap. "Removed the agent's process" in its output only means that the process was there at first: the script lists everything before it stops the service, and it can wait for a process of LocalSystem.
+- **Not shown:** Microsoft Defender and Smart App Control.
 - **The trial hub** was a patched build: the hub is for Linux only and refuses to start on Windows.
+
+**2026-12-19, the same in a fresh sandbox with the final agent of task c, which has the redirect list:** every step passed again, with about the same times.
+
+- **A redirect to a server that isn't on the list** failed with `redirectRefused` and changed nothing. The second server got no request, and the agent's log names it.
+- **A redirect to a server on the list** was followed, and the update worked.
+- **The agent's lines in the Application log** are there for each update, each failure and the restart.
 
 **2026-12-19, Windows Sandbox (Windows 11, build 26100), before anything was built, with a stand-in service that swaps its own program as LocalSystem:**
 
