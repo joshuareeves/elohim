@@ -36,15 +36,24 @@ const (
 	// listSeriesStatement gives a metric's series on one machine in the order
 	// of their labels, which is the unique index's.
 	listSeriesStatement = "SELECT id, labels FROM series WHERE namespace = ? AND name = ? AND machine_id = ? ORDER BY labels"
-	// readLatestStatement finds the newest sample of each series of a metric
-	// at the end of the series' rows, without reading the others (CROSS JOIN
-	// has SQLite start from the series).
+	// readLatestStatement finds the newest sample of each series of the
+	// metrics in ?2, a JSON array of their names, at the end of the series'
+	// rows, without reading the others (CROSS JOIN has SQLite start from the
+	// series). ?3 is the machine, or empty for all.
 	readLatestStatement = `
-		SELECT series.machine_id, series.labels, samples.time, samples.value
+		SELECT series.machine_id, series.name, series.labels, samples.time, samples.value
 		FROM series CROSS JOIN samples ON samples.series_id = series.id
 			AND samples.time = (SELECT MAX(time) FROM samples WHERE series_id = series.id)
-		WHERE series.namespace = ? AND series.name = ?
-		ORDER BY series.machine_id, series.labels`
+		WHERE series.namespace = ?1 AND series.name IN (SELECT value FROM json_each(?2)) AND (?3 = '' OR series.machine_id = ?3)
+		ORDER BY series.machine_id, series.name, series.labels`
+	// readAveragesStatement reads the last ?5 milliseconds of each machine's
+	// series without labels, from the end of its rows too.
+	readAveragesStatement = `
+		SELECT series.machine_id, AVG(max(?3, min(?4, samples.value)))
+		FROM series CROSS JOIN samples ON samples.series_id = series.id
+			AND samples.time > (SELECT MAX(time) FROM samples WHERE series_id = series.id) - ?5
+		WHERE series.namespace = ?1 AND series.name = ?2 AND series.labels = '{}'
+		GROUP BY series.machine_id`
 )
 
 // ReadHistory implements MetricsStore.
@@ -318,19 +327,23 @@ func (bucket bucket) point() Point {
 }
 
 // ReadLatest implements MetricsStore.
-func (store *SQLiteStore) ReadLatest(ctx context.Context, namespace, name string) ([]LatestSample, error) {
+func (store *SQLiteStore) ReadLatest(ctx context.Context, query LatestQuery) ([]LatestSample, error) {
 	timeoutContext, cancel := context.WithTimeoutCause(ctx, store.readTimeout, ErrReadTimeout)
 	defer cancel()
-	samples, readError := store.readLatest(timeoutContext, namespace, name)
+	samples, readError := store.readLatest(timeoutContext, query)
 	if readError != nil {
-		return nil, store.explainRead(timeoutContext, fmt.Errorf("reading the latest samples of %s.%s: %w", namespace, name, readError))
+		return nil, store.explainRead(timeoutContext, fmt.Errorf("reading the latest samples of %v in %s: %w", query.Names, query.Namespace, readError))
 	}
 	return samples, nil
 }
 
 // readLatest is ReadLatest without its timeout and the context of its errors.
-func (store *SQLiteStore) readLatest(ctx context.Context, namespace, name string) (_ []LatestSample, readError error) {
-	rows, queryError := store.reader.QueryContext(ctx, readLatestStatement, namespace, name)
+func (store *SQLiteStore) readLatest(ctx context.Context, query LatestQuery) (_ []LatestSample, readError error) {
+	encodedNames, encodeError := json.Marshal(query.Names)
+	if encodeError != nil {
+		return nil, fmt.Errorf("encoding the metrics' names: %w", encodeError)
+	}
+	rows, queryError := store.reader.QueryContext(ctx, readLatestStatement, query.Namespace, string(encodedNames), query.MachineID)
 	if queryError != nil {
 		return nil, queryError
 	}
@@ -339,7 +352,7 @@ func (store *SQLiteStore) readLatest(ctx context.Context, namespace, name string
 	for rows.Next() {
 		var sample LatestSample
 		var labels string
-		if scanError := rows.Scan(&sample.MachineID, &labels, &sample.Time, &sample.Value); scanError != nil {
+		if scanError := rows.Scan(&sample.MachineID, &sample.Name, &labels, &sample.Time, &sample.Value); scanError != nil {
 			return nil, scanError
 		}
 		var decodeError error
@@ -349,4 +362,36 @@ func (store *SQLiteStore) readLatest(ctx context.Context, namespace, name string
 		samples = append(samples, sample)
 	}
 	return samples, rows.Err()
+}
+
+// ReadAverages implements MetricsStore.
+func (store *SQLiteStore) ReadAverages(ctx context.Context, query AverageQuery) (map[string]float64, error) {
+	timeoutContext, cancel := context.WithTimeoutCause(ctx, store.readTimeout, ErrReadTimeout)
+	defer cancel()
+	averages, readError := store.readAverages(timeoutContext, query)
+	if readError != nil {
+		return nil, store.explainRead(timeoutContext, fmt.Errorf("reading the averages of %s.%s: %w", query.Namespace, query.Name, readError))
+	}
+	return averages, nil
+}
+
+// readAverages is ReadAverages without its timeout and the context of its
+// errors.
+func (store *SQLiteStore) readAverages(ctx context.Context, query AverageQuery) (_ map[string]float64, readError error) {
+	rows, queryError := store.reader.QueryContext(ctx, readAveragesStatement,
+		query.Namespace, query.Name, query.Minimum, query.Maximum, query.Period.Milliseconds())
+	if queryError != nil {
+		return nil, queryError
+	}
+	defer func() { readError = errors.Join(readError, rows.Close()) }()
+	averages := map[string]float64{}
+	for rows.Next() {
+		var machineID string
+		var average float64
+		if scanError := rows.Scan(&machineID, &average); scanError != nil {
+			return nil, scanError
+		}
+		averages[machineID] = average
+	}
+	return averages, rows.Err()
 }

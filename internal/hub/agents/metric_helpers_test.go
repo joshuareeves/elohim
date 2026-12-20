@@ -43,7 +43,8 @@ type metricsWrite struct {
 }
 
 // fakeMetricsStore is a MetricsStore that remembers what it was given. Set
-// its fields before it is used. Only Write works: the dialer reads nothing.
+// its fields before it is used. The dialer reads nothing, and the registry that
+// tests list machines with finds nothing.
 type fakeMetricsStore struct {
 	history.MetricsStore
 	// beforeWrite, when it isn't nil, runs first in every Write, which fails
@@ -66,6 +67,10 @@ func (store *fakeMetricsStore) Write(ctx context.Context, machineID string, samp
 	defer store.mutex.Unlock()
 	store.writes = append(store.writes, metricsWrite{machineID: machineID, samples: samples})
 	return store.drops, nil
+}
+
+func (*fakeMetricsStore) ReadLatest(context.Context, history.LatestQuery) ([]history.LatestSample, error) {
+	return []history.LatestSample{}, nil
 }
 
 // recordedWrites returns the batches stored so far.

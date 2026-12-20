@@ -50,7 +50,7 @@ export interface paths {
         };
         /**
          * Every registered machine, with its connection state.
-         * @description Ordered by display name (case-insensitive), then ID. Not paginated. It never carries a token or a token's hash.
+         * @description Ordered by display name (case-insensitive), then ID. Not paginated. Served within seconds also if the hub's metrics can't be read: the machines then have metricsUnavailable set, and no meters. It never carries a token or a token's hash.
          */
         get: operations["listMachines"];
         put?: never;
@@ -158,6 +158,46 @@ export interface paths {
          * @description The newest by timestamp, whatever its age: a machine that is down, or a disk that was unplugged, keeps its last sample for as long as raw samples are kept. An unknown parameter, or one given twice, is refused. A read that takes the hub longer than 10 seconds is given up with 503.
          */
         get: operations["getLatestMetrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/metrics/thresholds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The marks at which a machine's meters change their state.
+         * @description Constants of the hub, by meter, as MachineMeters names them. cpu has none. A temperature sensor has its own, which are metrics of its machine: core.temperature_high_celsius is its warning mark and core.temperature_critical_celsius its critical one, each only if the sensor has it.
+         */
+        get: operations["getMeterThresholds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * All machines summed up, for the landing page.
+         * @description Made from the machines as the machine list has them at the same moment.
+         */
+        get: operations["getOverview"];
         put?: never;
         post?: never;
         delete?: never;
@@ -318,7 +358,9 @@ export interface components {
             iconOverride?: components["schemas"]["MachineIcon"];
             state: components["schemas"]["MachineState"];
             health: components["schemas"]["MachineHealth"];
-            /** @description Everything there is to know about the machine now, worst first and then in the order of MachineConditionCode. */
+            /** @description The one of conditions that health comes from, whose severity it is; absent for a healthy machine. It isn't always the first: a critical disk is listed before a warning that health comes from. */
+            healthCause?: components["schemas"]["MachineCondition"];
+            /** @description Everything there is to know about the machine now, worst first and then in the order of MachineConditionCode. Those with the same code are in the order of their disk's or sensor's name. */
             conditions: components["schemas"]["MachineCondition"][];
             /**
              * Format: int64
@@ -348,6 +390,97 @@ export interface components {
             rejectedBatches: components["schemas"]["RejectedBatchCount"][];
             /** @description The single metric samples the hub has dropped since it started, from batches it accepted, by reason, ordered by it. Only reasons that happened are listed. */
             droppedSamples: components["schemas"]["DroppedSampleCount"][];
+            meters: components["schemas"]["MachineMeters"];
+            /**
+             * Format: int64
+             * @description How long the machine had been running at its newest sample; absent if that isn't current, as in meters.
+             */
+            uptimeSeconds?: number;
+            /**
+             * Format: int64
+             * @description The machine's memory as it last reported it, whether or not it's up. Absent if it never has, and once that sample is deleted, which by default is a day later.
+             */
+            totalMemoryBytes?: number;
+            /** @description True if the hub couldn't read its metrics in time. Then meters is empty, and uptimeSeconds, totalMemoryBytes and the conditions of meters are missing, which says nothing about the machine. */
+            metricsUnavailable: boolean;
+        };
+        /** @description The machine's current values. A value is current if the machine is up, the hub stored a sample of it in the last 2 minutes, and the value is at most a minute older than its newest sample. Any other is absent, so a machine that isn't up has none. */
+        MachineMeters: {
+            /** @description How busy the CPU is, as a ratio. Always healthy. */
+            cpu?: components["schemas"]["Meter"];
+            /** @description The memory in use, without caches, as a ratio. */
+            memory?: components["schemas"]["Meter"];
+            /** @description The machine's fullest disk, as a ratio. Its name is the mount. */
+            disk?: components["schemas"]["Meter"];
+            /** @description The temperature sensor in the worst state, and the hottest of those in the same state, in °C. Its name is the sensor's. */
+            temperature?: components["schemas"]["Meter"];
+        };
+        Meter: {
+            /**
+             * Format: double
+             * @description A ratio from 0 to 1, or a temperature in °C from -40 to 125.
+             */
+            value: number;
+            state: components["schemas"]["MeterState"];
+            /** @description The disk or the sensor; absent for the others. Agent data, so untrusted: render it as text only. */
+            name?: string;
+        };
+        /**
+         * @description By the thresholds of GET /api/v1/metrics/thresholds, or the sensor's own: a value that reaches the critical mark is critical, and any other that reaches the warning mark is a warning.
+         * @enum {string}
+         */
+        MeterState: "critical" | "warning" | "healthy";
+        MeterThresholds: {
+            memory: components["schemas"]["RatioThresholds"];
+            /** @description For each disk. */
+            disk: components["schemas"]["RatioThresholds"];
+        };
+        /** @description The marks of a meter, as ratios. A value that reaches one is past it. */
+        RatioThresholds: {
+            /** Format: double */
+            warning: number;
+            /** Format: double */
+            critical: number;
+        };
+        Overview: {
+            counts: components["schemas"]["MachineCounts"];
+            /** @description Every condition at warning or worse, one entry each: the worst first, then by machine as the machine list orders them, then as the machine lists its conditions. */
+            needsAttention: components["schemas"]["MachineProblem"][];
+            hotSpots: components["schemas"]["HotSpots"];
+            /** @description True if the hub couldn't read its metrics in time. Then any of the hot spots may be missing, and the conditions of meters too, which says nothing about the machines. */
+            metricsUnavailable: boolean;
+        };
+        /** @description The machines by health. Their meters don't count for it: one with a full disk can be healthy. */
+        MachineCounts: {
+            total: number;
+            down: number;
+            critical: number;
+            warning: number;
+            informational: number;
+            healthy: number;
+        };
+        MachineProblem: {
+            machine: components["schemas"]["MachineReference"];
+            condition: components["schemas"]["MachineCondition"];
+        };
+        /** @description What a machine's reference chip needs. */
+        MachineReference: {
+            id: string;
+            displayName: string;
+            chipColor: components["schemas"]["ChipColor"];
+        };
+        /** @description The highest current value of each kind among all machines; absent if no machine has one. Of equal ones it's the first machine's in the machine list. */
+        HotSpots: {
+            /** @description The busiest CPU, by the average over the 5 minutes before each machine's newest sample, which is the meter's value. */
+            cpu?: components["schemas"]["HotSpot"];
+            /** @description The fullest disk. */
+            disk?: components["schemas"]["HotSpot"];
+            /** @description The sensor with the highest temperature, whatever its state. It can be another one than in its machine's meters. */
+            temperature?: components["schemas"]["HotSpot"];
+        };
+        HotSpot: {
+            machine: components["schemas"]["MachineReference"];
+            meter: components["schemas"]["Meter"];
         };
         /**
          * @description The color of the machine's reference chip, one of the identity palette, here in its default order.
@@ -360,14 +493,14 @@ export interface components {
          */
         MachineIcon: "raspberryPi" | "linuxServer" | "windows" | "nas";
         /**
-         * @description How the machine is doing, by its worst condition: down, critical or warning. Informational conditions don't count while the machine is up, so one without a worse condition is healthy then. informational: it isn't up, and nothing is wrong, since the hub waits for its agent or the agent is being updated.
+         * @description How the machine is doing, by its worst condition: down, critical or warning. Informational conditions don't count while the machine is up, so one without a worse condition is healthy then. informational: it isn't up, and nothing is wrong, since the hub waits for its agent or the agent is being updated. The conditions of meters never count: a healthy machine can have a full disk.
          * @enum {string}
          */
         MachineHealth: "down" | "critical" | "warning" | "informational" | "healthy";
         MachineCondition: {
             code: components["schemas"]["MachineConditionCode"];
             severity: components["schemas"]["MachineConditionSeverity"];
-            /** @description The condition as a sentence of the hub's, for the user. It never holds text from the agent. */
+            /** @description The condition in the hub's words, for the user. For diskHigh and temperatureHigh it holds the name of the disk or the sensor, at most 40 characters of it: agent data, so untrusted. Render it as text only. */
             reason: string;
             /**
              * Format: int64
@@ -391,6 +524,12 @@ export interface components {
          *     - metricsDropped: up, and in the last 5 minutes the hub rejected a batch of metrics, or dropped samples as overSeriesLimit, tooFrequent or tooFarAhead. The last doesn't count beside clockSkewed, which has the same cause.
          *     - updateFailed: the last update failed, as update has it.
          *
+         *     Severity critical or warning, by the threshold that was reached, and last in their severity. Only for current values, as in MachineMeters:
+         *     - memoryHigh: the memory in use.
+         *     - diskHigh: one disk, with a condition for each.
+         *     - temperatureHigh: one sensor, by its own marks, with a condition for each.
+         *     - moreMetersHigh: a machine has at most 10 of the three above, the worst first. This one says how many others there are, and is as severe as the worst of those.
+         *
          *     Severity informational:
          *     - waitingForAgent: not up, with a token that an agent can still enroll with.
          *     - enrolled: the agent's certificate was issued and the agent hasn't presented it yet, or it has, is connected, and is about to answer its first heartbeat ever.
@@ -398,7 +537,7 @@ export interface components {
          *     - updateAvailable: the agent's version differs from the hub's release.
          * @enum {string}
          */
-        MachineConditionCode: "down" | "certificateRejected" | "tokenExpired" | "tokenRejected" | "incompatible" | "certificateExpired" | "noMetrics" | "clockSkewed" | "metricsDropped" | "updateFailed" | "waitingForAgent" | "enrolled" | "updating" | "updateAvailable";
+        MachineConditionCode: "down" | "certificateRejected" | "tokenExpired" | "tokenRejected" | "incompatible" | "certificateExpired" | "noMetrics" | "clockSkewed" | "metricsDropped" | "updateFailed" | "memoryHigh" | "diskHigh" | "temperatureHigh" | "moreMetersHigh" | "waitingForAgent" | "enrolled" | "updating" | "updateAvailable";
         RejectedBatchCount: {
             reason: components["schemas"]["MetricRejectionReason"];
             /** Format: int64 */
@@ -990,6 +1129,48 @@ export interface operations {
             };
             400: components["responses"]["Problem"];
             503: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getMeterThresholds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The thresholds. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeterThresholds"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getOverview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The overview. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Overview"];
+                };
+            };
             default: components["responses"]["Problem"];
         };
     };

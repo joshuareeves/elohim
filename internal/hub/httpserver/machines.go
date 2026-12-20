@@ -204,6 +204,13 @@ func machineEntry(machine machines.Machine) Machine {
 		Icon:                    MachineIcon(machine.Icon),
 		Health:                  MachineHealth(machine.Health),
 		Conditions:              machineConditions(machine.Conditions),
+		Meters:                  machineMeters(machine.Meters),
+		UptimeSeconds:           machine.UptimeSeconds,
+		TotalMemoryBytes:        machine.TotalMemoryBytes,
+		MetricsUnavailable:      machine.MetricsUnavailable,
+	}
+	if machine.HealthCause != nil {
+		entry.HealthCause = new(machineCondition(*machine.HealthCause))
 	}
 	if machine.IconOverride != "" {
 		iconOverride := MachineIcon(machine.IconOverride)
@@ -239,16 +246,21 @@ func machineEntry(machine machines.Machine) Machine {
 func machineConditions(conditions []machines.Condition) []MachineCondition {
 	entries := make([]MachineCondition, 0, len(conditions))
 	for _, condition := range conditions {
-		entry := MachineCondition{
-			Code: MachineConditionCode(condition.Code), Severity: MachineConditionSeverity(condition.Severity), Reason: condition.Reason,
-		}
-		if !condition.Since.IsZero() {
-			since := condition.Since.UnixMilli()
-			entry.Since = &since
-		}
-		entries = append(entries, entry)
+		entries = append(entries, machineCondition(condition))
 	}
 	return entries
+}
+
+// machineCondition returns condition as the API has it.
+func machineCondition(condition machines.Condition) MachineCondition {
+	entry := MachineCondition{
+		Code: MachineConditionCode(condition.Code), Severity: MachineConditionSeverity(condition.Severity), Reason: condition.Reason,
+	}
+	if !condition.Since.IsZero() {
+		since := condition.Since.UnixMilli()
+		entry.Since = &since
+	}
+	return entry
 }
 
 // machineUpdate returns status as the API lists it: versions have their "v",

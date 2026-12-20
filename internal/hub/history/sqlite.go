@@ -19,7 +19,7 @@ import (
 // aside.
 const setAsideTimeLayout = "20060102T150405Z"
 
-// Bounds on ReadHistory and ReadLatest. An agent within its limits can store
+// Bounds on the store's reads. An agent within its limits can store
 // 43 million samples under one name, which would take minutes to read.
 const (
 	// readTimeout is how long one may take, waiting for its turn included.

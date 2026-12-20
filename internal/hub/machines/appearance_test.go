@@ -80,7 +80,7 @@ func TestRegisterAssignsTheLeastUsedChipColor(test *testing.T) {
 func TestRegistrationsAtOnceGetDifferentChipColors(test *testing.T) {
 	registry := newTestRegistry(test)
 	// The fake dialer isn't for concurrent use.
-	registry.Registry = NewRegistry(registry.mainDatabase, registry.auditLog, registry.clock.now, quietDialer{registry.dialer})
+	registry.Registry = NewRegistry(registry.mainDatabase, registry.auditLog, registry.clock.now, quietDialer{registry.dialer}, registry.metricsStore, registry.logger)
 	var registrations sync.WaitGroup
 	for portOffset := range len(chipColors) {
 		registrations.Go(func() {

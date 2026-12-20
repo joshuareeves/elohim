@@ -135,7 +135,7 @@ The M1 screens, built on [m1/ui-shell](ui-shell.md): the Overview landing page, 
   - **Both screens:**
     - **An informational host has a state of its own in the UI:** a grey dot, no tint, after warning and before healthy in the order, and counted by itself as "In progress". On a tile, a row and the page its word is the condition's: "Waiting for agent", "Enrolled" or "Updating". Until now an unknown state was drawn as healthy, which would show a host that never connected in green. "Deliberately off" isn't offered on Hosts before hosts can be paused (M3).
     - **The reason shown is the hub's `healthCause`,** the condition the host's health comes from. Not simply the first in the list: a host that is yellow for its clock can have a critical disk.
-    - **What's missing never reads as calm.** If the hub couldn't read the metrics, a warning above the content says so and that the states are current. "Nothing needs attention" then says that it's only about connections. A part of the answer that isn't there is a panel that couldn't load, with Retry.
+    - **What's missing never reads as calm.** If the hub couldn't read the metrics, a warning above the content says so and that the states are current. "Nothing needs attention" then says that it's only about connections. A hot spot that's missing then says "Couldn't be read" and not "No data". An answer that fails as a whole is a panel that couldn't load, with Retry.
     - **They follow the `fleet` topic and refetch every 15 seconds.** Panels of one screen that ask for the same thing share one request, so the Overview's counts and its list can't disagree.
     - **Without hosts:** "No hosts yet. Add one to start monitoring." and **+ Add host**, on both. The Overview shows only that, since "nothing needs attention" beside it would be a false calm.
     - **Add host is at `/hosts/new`.** No host has the ID "new".
@@ -202,6 +202,32 @@ The M1 screens, built on [m1/ui-shell](ui-shell.md): the Overview landing page, 
     - The color is sent only if it was changed, so two hosts added at once don't get the same one.
     - An address that's taken: "A host with this address and port is already registered. Open it from Hosts and issue a new token there." That also covers a save whose answer got lost.
   - **Keyboard and screen reader:** the enrollment banner isn't read aloud as a whole, or a screen reader would speak the script with the token in it. Only its status line is: "Waiting for the agent", "Agent enrolled", "Token expired", and at last "Agent is up". After Save and after Issue new token the focus goes to the banner. When it changes while it has the focus, the focus goes to its button.
+- **Settled before building tasks b and d (AC 3, and what the screens need from the hub)** *(pre-build question pass, 2026-12-20)*:
+  - **One more rule for `metricsDropped`:** while the clock is skewed, samples dropped as too far ahead don't count for it: it's the same cause.
+  - **Current values (b):**
+    - **Where they are:** each machine in the list, and the single one, has its meters (CPU, memory, its fullest disk, its sensor), each a value with a state, plus uptime, and `healthCause`, the condition its health comes from. What isn't current is absent. One place in the hub joins the machines with their latest samples, for the list, the single machine and the Overview.
+    - **"Has metrics"** means that the hub stored a sample of the host within the last 2 minutes, by its own clock. Without that a host that just came back would show its values from before the outage. Known limits: for up to 15 s after it comes back, a backfilled sample can be its newest, and after an outage of under 2 minutes its values are the ones from before it. Waiting for a sample of the new connection would blank every host's meters at each reconnect.
+    - **If the metrics can't be read in time,** the machines are still served, without meters and with a flag that says so. Hosts must not disappear because a chart's database is slow.
+    - **Only the series the collector sends count:** CPU and memory without labels, disks with exactly `mount`, sensors with exactly `sensor`. An agent can send anything under these names. A disk needs both used and total, and a total above 0. Ratios are kept within 0 and 1, and temperatures outside −40 to 125 °C are ignored.
+    - **At most 10 meter conditions for each host,** the worst first, and one more that says how many others there are. Long mount and sensor names are shortened in the reason. These are the only reasons with text from the agent in them.
+    - **Total memory** in the hardware line is a fact about the machine, so it's the latest sample whatever its age. It goes a day after the last sample.
+  - **Thresholds (b):** reached counts as past, on the exact ratio; the reason rounds the percentage down, so it never claims one that wasn't reached. The lower mark and a sensor's high are warnings, the higher one and a sensor's critical are critical, and critical is checked first. A sensor's marks have to be current, as its value has. `GET /api/v1/metrics/thresholds` has the constants. A chart's declaration names the meter whose thresholds it draws, never the numbers, and the page reads them from there (task e).
+  - **The Overview (b)** is one operation, `getOverview`: the counts, Needs attention and the hot spots. Only a hot spot can be missing, and one flag says whether the metrics couldn't be read.
+    - **Counts** are by health only, with a total: a healthy host with a full disk counts as healthy.
+    - **Needs attention has a row for each condition** at warning or worse: worst first, then by host name, then by code and label. A host with two problems has two rows.
+    - **The busiest CPU** is the average of a host's samples in the 5 minutes before its newest one. By the highest single sample, some host would be near 100% most of the time.
+    - **The hottest sensor is the highest temperature.** A tile shows the sensor in the worst state instead, and the hottest when none is worse, or it would look fine while Needs attention reports another sensor.
+  - **Live updates (d):**
+    - **The store says which samples it stored,** and only those are published and count as the newest published. A sample counts as new if it isn't older than the newest one published before its batch, since all samples of a collection have one time.
+    - **Only samples taken in the last minute are published,** by the agent's clock as the hub knows it. A backfill comes oldest first, so without this its beginning would be published whole, and could get a slow page disconnected.
+    - **They go out after they're stored and before they're acknowledged,** one event for each series name in a batch, split at 256 samples.
+    - **The topic for the fleet** is called `fleet` and has no machine. Core screens only.
+    - **What is compared every 2 seconds:** which machines there are, their names, colors and icons, health, the codes of their conditions and their update. Not the meters, not their conditions and not the reasons' text, which come with the refetch every 15 seconds, so the comparison never reads the metrics database. Each changed machine gets one event on its own topic, and the fleet one for all of them, so a host that flaps can't flood a page.
+    - **Events of both topics are empty objects,** in the schema too, and the demo's follow.
+    - **The comparison runs with or without a page open.** If it can't read the machines, it keeps what it knew and logs once.
+    - **The live channel starts before the dialer and closes after it.** Publishing to a topic that nobody follows costs nothing.
+  - **"Enrolled" may be too short to see** (AC 13): the agent's first heartbeat follows within a moment. The end-to-end test asserts waiting for agent, then up, and never red in between.
+  - **The page doesn't trust its own clock for the token (h):** at zero it waits for the hub to say that the token expired.
 - **Later:** fleet graphs and recent events on the Overview (with alerts, M3).
 
 ## Acceptance criteria
@@ -226,7 +252,7 @@ The M1 screens, built on [m1/ui-shell](ui-shell.md): the Overview landing page, 
 
 ### End-to-end
 
-13. Playwright, in Chromium and Firefox, against a hub with agents built from this repo running fixture collectors: add a host, copy its bundle, start the agent with it, and watch the page go waiting for agent → enrolled → up; the host's charts fill in; stopping the agent turns it red on Hosts, the Overview and its page within one heartbeat window plus the reconnect check. Every screen passes axe-core, and screenshot baselines cover a fleet fixture with one host in each state.
+13. Playwright, in Chromium and Firefox, against a hub with agents built from this repo running fixture collectors: add a host, copy its bundle, start the agent with it, and watch the page go waiting for agent → up, never red in between (enrolled may be too short to see); the host's charts fill in; stopping the agent turns it red on Hosts, the Overview and its page within one heartbeat window plus the reconnect check. Every screen passes axe-core, and screenshot baselines cover a fleet fixture with one host in each state.
 
 ## Out of scope
 

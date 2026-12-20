@@ -32,7 +32,8 @@ const (
 
 // ConditionCode says what a condition is, with the values of the API's
 // MachineConditionCode, which describes them. The constants are in the order
-// conditions are listed in.
+// conditions are listed in, except that those of meters are critical or
+// warnings, and come last among the conditions of their severity.
 type ConditionCode string
 
 // The conditions.
@@ -47,6 +48,10 @@ const (
 	ConditionClockSkewed         ConditionCode = "clockSkewed"
 	ConditionMetricsDropped      ConditionCode = "metricsDropped"
 	ConditionUpdateFailed        ConditionCode = "updateFailed"
+	ConditionMemoryHigh          ConditionCode = "memoryHigh"
+	ConditionDiskHigh            ConditionCode = "diskHigh"
+	ConditionTemperatureHigh     ConditionCode = "temperatureHigh"
+	ConditionMoreMetersHigh      ConditionCode = "moreMetersHigh"
 	ConditionWaitingForAgent     ConditionCode = "waitingForAgent"
 	ConditionEnrolled            ConditionCode = "enrolled"
 	ConditionUpdating            ConditionCode = "updating"
@@ -58,21 +63,28 @@ type Condition struct {
 	Code ConditionCode
 	// Severity is never HealthHealthy.
 	Severity Health
-	// Reason is a fixed sentence for the user, with nothing from the agent.
+	// Reason is the condition in the hub's words, for the user. Those of meters
+	// hold numbers, and for a disk or a sensor its name, shortened: agent data,
+	// so untrusted, to be shown as text only.
 	Reason string
 	// Since is when it began; the zero time where the hub doesn't know.
 	Since time.Time
 }
 
 // healthOf is the one place a machine's conditions and its health are decided,
-// from the facts its state is decided from too, the hub's verified release
-// ("" if it has none) and the time, so nothing stale is ever stored. The
-// conditions are never nil, and come worst first.
+// from the facts its state is decided from too, its current meters, the hub's
+// verified release ("" if it has none) and the time, so nothing stale is ever
+// stored. The conditions are never nil, and come worst first.
 //
 // The health is the severity of the worst condition. Informational ones don't
 // count while the machine is up: an update that is available doesn't make a
-// healthy machine any less so.
-func healthOf(stored facts, releaseVersion string, now time.Time) (Health, []Condition) {
+// healthy machine any less so. Those of meters never do: the health is about
+// the connection, and a full disk needs attention without being a part of it.
+//
+// cause is the condition that the health comes from, nil if it's
+// HealthHealthy. It needn't be the first: a critical disk is listed before the
+// skewed clock that makes the machine a warning.
+func healthOf(stored facts, releaseVersion string, now time.Time) (health Health, cause *Condition, conditions []Condition) {
 	state := stateOf(stored, now)
 	isUp := state == StateUp
 	update := updateStatusOf(stored.lastUpdate, stored.agentVersion, releaseVersion, now)
@@ -82,9 +94,22 @@ func healthOf(stored facts, releaseVersion string, now time.Time) (Health, []Con
 	// Connected for the first time, with the first heartbeat on its way.
 	isArriving := !stored.hasBeenSeen && stored.connection == ConnectionEstablished
 
-	conditions := []Condition{}
+	health, conditions = HealthInformational, []Condition{}
 	add := func(code ConditionCode, severity Health, reason string, since time.Time) {
-		conditions = append(conditions, Condition{Code: code, Severity: severity, Reason: reason, Since: since})
+		condition := Condition{Code: code, Severity: severity, Reason: reason, Since: since}
+		// Worst first, so it's the first one added.
+		if cause == nil {
+			health, cause = severity, &condition
+		}
+		conditions = append(conditions, condition)
+	}
+	conditionsOfMeters := meterConditions(stored.meters)
+	addConditionsOfMeters := func(severity Health) {
+		for _, condition := range conditionsOfMeters {
+			if condition.Severity == severity {
+				conditions = append(conditions, condition)
+			}
+		}
 	}
 	// Severity by severity, worst first, so that the order needs no sorting.
 	switch state {
@@ -108,6 +133,9 @@ func healthOf(stored facts, releaseVersion string, now time.Time) (Health, []Con
 		if hasNone, since := stored.metricTimes.hasNoMetrics(now); hasNone {
 			add(ConditionNoMetrics, HealthCritical, "The agent is connected, but no metrics arrive from it.", since)
 		}
+	}
+	addConditionsOfMeters(HealthCritical)
+	if isUp {
 		if stored.clockSkewed {
 			add(ConditionClockSkewed, HealthWarning, "The host's clock is too far off the hub's.", time.Time{})
 		}
@@ -118,6 +146,7 @@ func healthOf(stored facts, releaseVersion string, now time.Time) (Health, []Con
 	if update != nil && update.State == UpdateFailed {
 		add(ConditionUpdateFailed, HealthWarning, "The last update of the agent failed.", stored.lastUpdate.failedAt())
 	}
+	addConditionsOfMeters(HealthWarning)
 	if !isUp && stored.hasUsableToken(now) {
 		add(ConditionWaitingForAgent, HealthInformational, "The hub waits for an agent to enroll with the token.", time.Time{})
 	}
@@ -131,19 +160,24 @@ func healthOf(stored facts, releaseVersion string, now time.Time) (Health, []Con
 		add(ConditionUpdateAvailable, HealthInformational, "The hub can update the agent to its own release.", time.Time{})
 	}
 
-	if len(conditions) > 0 && conditions[0].Severity != HealthInformational {
-		return conditions[0].Severity, conditions
+	if isUp && health == HealthInformational {
+		return HealthHealthy, nil, conditions
 	}
-	if isUp {
-		return HealthHealthy, conditions
-	}
-	return HealthInformational, conditions
+	return health, cause, conditions
 }
 
 // hasUsableToken reports whether an agent could enroll with the machine's
 // token at now.
 func (facts facts) hasUsableToken(now time.Time) bool {
 	return !facts.tokenUsed && !facts.tokenRejected && now.Before(facts.tokenExpiresAt)
+}
+
+// hasMetrics reports whether the hub stored a sample of the machine within
+// metricsGracePeriod before now. It isn't the opposite of hasNoMetrics, which
+// waits that long for a machine that just came up: until it has sent something,
+// its newest samples are from before it went away.
+func (times MetricTimes) hasMetrics(now time.Time) bool {
+	return !times.SampleStoredAt.IsZero() && now.Sub(times.SampleStoredAt) < metricsGracePeriod
 }
 
 // hasNoMetrics reports whether a machine that is up has been so for

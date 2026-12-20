@@ -521,3 +521,10 @@ Review entries:
 - **Impact:** tasks f and g became two each. The hub gets two more fields, `healthCause` (task b) and `tokenState` (task h).
 - **Triage:** open
 - **Action:** candidate for the spec review: run the questions on the screens before the hub's contract for them is built, not beside it.
+
+### 2026-12-20: m1/host-screens task b merged
+- **Spec:** m1/host-screens
+- **What happened:** each host's current values, the thresholds and the Overview's data. Full review: security 0; spec 0 blocking / 1 warning / 3 questions; quality 3 blocking / 3 warnings, all names and comments. Verification: 0 blocking / 2 warnings, left to task d, which changes the same file.
+- **Impact:** one fix round. The question pass for the Hosts screen, run beside the build, added one field.
+- **Triage:** no action
+- **Action:** none.

@@ -165,7 +165,7 @@ func (operations operations) GetLatestMetrics(ctx context.Context, request GetLa
 			ProblemApplicationProblemPlusJSONResponse(newProblem(http.StatusBadRequest, detail)),
 		}, nil
 	}
-	latestSamples, readError := operations.metrics.ReadLatest(ctx, namespace, name)
+	latestSamples, readError := operations.metrics.ReadLatest(ctx, history.LatestQuery{Namespace: namespace, Names: []string{name}})
 	if readError != nil {
 		return nil, readError
 	}

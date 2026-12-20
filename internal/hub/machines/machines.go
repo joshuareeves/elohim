@@ -1,9 +1,10 @@
 // Package machines is the hub's record of registered machines (spec
 // m1/agent-enrollment): registering one, issuing its one-time enrollment
-// token, listing them with their connection state and their health, changing
-// how they are shown (both spec m1/host-screens), and requesting updates of
-// their agents (spec m1/agent-update). It owns the rules for
-// what a user enters about a machine, and audits what it changes.
+// token, listing them with their connection state, their health and their
+// current values, summing all of them up for the overview, changing how they
+// are shown (these spec m1/host-screens), and requesting updates of their
+// agents (spec m1/agent-update). It owns the rules for what a user enters about
+// a machine, and audits what it changes.
 package machines
 
 import (
@@ -14,13 +15,17 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
+	"elohim/internal/hub/history"
+	"elohim/internal/shared/metrics"
 )
 
 // tokenLifetime is how long an enrollment token can be used: a user installs
@@ -190,9 +195,11 @@ type Machine struct {
 	Icon         Icon
 	IconOverride Icon
 	State        State
-	// Health is the severity of the worst of Conditions, which come worst
-	// first and are never nil (healthOf).
+	// Health is the severity of the worst of Conditions that count for it,
+	// which is HealthCause: nil for a healthy machine, and not always the first
+	// of Conditions, which come worst first and are never nil (healthOf).
 	Health         Health
+	HealthCause    *Condition
 	Conditions     []Condition
 	TokenExpiresAt time.Time
 	// LastSeen is when the agent last answered a heartbeat, by the hub's
@@ -216,25 +223,52 @@ type Machine struct {
 	// MetricCounts is what the hub hasn't stored of the machine's metrics
 	// since it started. Its maps are empty, never nil, if that is nothing.
 	MetricCounts MetricCounts
+	// Meters are the current values of a machine that is up and sends metrics;
+	// all nil for any other.
+	Meters Meters
+	// UptimeSeconds is how long the machine had been running at its newest
+	// sample; nil without a current value, as in Meters.
+	UptimeSeconds *int64
+	// TotalMemoryBytes is the machine's memory as it last reported it, however
+	// long ago; nil once the hub no longer has that sample.
+	TotalMemoryBytes *int64
+	// MetricsUnavailable says that the hub's metrics couldn't be read in time,
+	// so Meters, UptimeSeconds and TotalMemoryBytes say nothing.
+	MetricsUnavailable bool
 }
 
 // Registry registers and lists machines in elohim.db. It's safe for
-// concurrent use: its fields never change, and each change is one
-// transaction.
+// concurrent use: its fields never change, but for the two atomic ones, and
+// each change is one transaction.
 type Registry struct {
 	mainDatabase *sql.DB
 	auditLog     *audit.Log
 	now          func() time.Time
 	dialer       Dialer
+	metricsStore history.MetricsStore
+	// metricsTimeout is the constant, but for tests of it.
+	metricsTimeout time.Duration
+	logger         *slog.Logger
+	// isLatestReadFailing and isAveragesReadFailing say how the last read of
+	// the newest samples and that of the CPU averages went, for logReadChange.
+	isLatestReadFailing, isAveragesReadFailing atomic.Bool
 }
 
 // NewRegistry returns the registry stored in mainDatabase, which must
 // already be migrated, auditing to auditLog. now is the clock that token
 // expiry and machine state are judged by: time.Now outside tests. dialer is
 // woken for every machine that is registered or gets a new token, and
-// supplies the connection status that List turns into a state.
-func NewRegistry(mainDatabase *sql.DB, auditLog *audit.Log, now func() time.Time, dialer Dialer) *Registry {
-	return &Registry{mainDatabase: mainDatabase, auditLog: auditLog, now: now, dialer: dialer}
+// supplies the connection status that List turns into a state. metricsStore is
+// where the machines' current values come from. When reading it starts to fail,
+// and when it works again, goes to logger. A failure never keeps the machines
+// from being listed.
+func NewRegistry(
+	mainDatabase *sql.DB, auditLog *audit.Log, now func() time.Time, dialer Dialer, metricsStore history.MetricsStore, logger *slog.Logger,
+) *Registry {
+	return &Registry{
+		mainDatabase: mainDatabase, auditLog: auditLog, now: now, dialer: dialer,
+		metricsStore: metricsStore, metricsTimeout: metricsTimeout, logger: logger,
+	}
 }
 
 // Register validates registration, stores the machine with a new ID and
@@ -438,8 +472,9 @@ const selectMachines = `
 		ON current_certificate.machine_id = machines.id AND current_certificate.role = 'current'`
 
 // read returns the machines that query selects, which is selectMachines with
-// or without a condition, each as it is now. The result is never nil.
-func (registry *Registry) read(ctx context.Context, releaseVersion, query string, arguments ...any) (_ []Machine, readError error) {
+// or without a condition, each as it is now. The result is never nil. If the
+// metrics can't be read in time it returns the machines without them.
+func (registry *Registry) read(ctx context.Context, releaseVersion, query string, arguments ...any) ([]Machine, error) {
 	// The statuses first, then the time, then the rows. This is about write
 	// order: the hub writes a machine's rows before it sets the connection
 	// status they lead to, so every status in the snapshot already has its
@@ -456,9 +491,67 @@ func (registry *Registry) read(ctx context.Context, releaseVersion, query string
 	metricCounts := registry.dialer.MetricCounts()
 	metricTimes := registry.dialer.MetricTimes()
 	now := registry.now()
+	selected, storedFacts, rowsError := registry.readRows(ctx, query, arguments...)
+	if rowsError != nil {
+		return nil, rowsError
+	}
+	if len(selected) == 0 {
+		return selected, nil
+	}
+	onlyMachineID := ""
+	if len(selected) == 1 {
+		onlyMachineID = selected[0].ID
+	}
+	// After the times too: a machine that they say has metrics must not get
+	// its meters from before those were stored.
+	latestSamples, metricsError := registry.readLatestSamples(ctx, onlyMachineID)
+	if metricsError != nil && ctx.Err() != nil {
+		return nil, fmt.Errorf("reading the machines' metrics: %w", metricsError)
+	}
+	registry.logReadChange(&registry.isLatestReadFailing, "the machines' current metrics", metricsError)
+
+	for machineIndex := range selected {
+		machine, stored := &selected[machineIndex], storedFacts[machineIndex]
+		counts, hasCounts := metricCounts[machine.ID]
+		if !hasCounts {
+			counts = MetricCounts{RejectedBatches: map[MetricRejectionReason]MetricCount{}, DroppedSamples: map[MetricDropReason]MetricCount{}}
+		}
+		machine.MetricCounts = counts
+		stored.connection, stored.metricCounts, stored.metricTimes = connections[machine.ID], counts, metricTimes[machine.ID]
+		machine.State = stateOf(stored, now)
+		machine.MetricsUnavailable = metricsError != nil
+		latest, current := metricValuesOf(latestSamples[machine.ID])
+		machine.TotalMemoryBytes = latest.wholeNumber(metrics.MemoryTotalBytes, 1)
+		if machine.State == StateUp && stored.metricTimes.hasMetrics(now) {
+			stored.meters = current.meters()
+			machine.Meters, machine.UptimeSeconds = chooseMeters(stored.meters), current.wholeNumber(metrics.UptimeSeconds, 0)
+		}
+		machine.Update = updateStatusOf(stored.lastUpdate, stored.agentVersion, releaseVersion, now)
+		machine.Health, machine.HealthCause, machine.Conditions = healthOf(stored, releaseVersion, now)
+	}
+	return selected, nil
+}
+
+// logReadChange logs when the reads of what start to fail, and when they work
+// again. It logs no failure in between, since the UI repeats its requests every
+// few seconds. readError is how the last one ended, and isFailing has how the
+// one before it did.
+func (registry *Registry) logReadChange(isFailing *atomic.Bool, what string, readError error) {
+	wasFailing := isFailing.Swap(readError != nil)
+	switch {
+	case readError != nil && !wasFailing:
+		registry.logger.Warn("metrics can't be read; until they can, hosts are shown without them", "metrics", what, "error", readError)
+	case readError == nil && wasFailing:
+		registry.logger.Info("metrics can be read again", "metrics", what)
+	}
+}
+
+// readRows returns the machines that query selects as scanMachine reads them,
+// and the facts stored about each. The machines are never nil.
+func (registry *Registry) readRows(ctx context.Context, query string, arguments ...any) (_ []Machine, _ []facts, readError error) {
 	rows, queryError := registry.mainDatabase.QueryContext(ctx, query, arguments...)
 	if queryError != nil {
-		return nil, fmt.Errorf("reading machines: %w", queryError)
+		return nil, nil, fmt.Errorf("reading machines: %w", queryError)
 	}
 	defer func() {
 		if closeError := rows.Close(); closeError != nil {
@@ -467,26 +560,18 @@ func (registry *Registry) read(ctx context.Context, releaseVersion, query string
 	}()
 
 	selected := []Machine{}
+	var storedFacts []facts
 	for rows.Next() {
 		machine, stored, scanError := scanMachine(rows)
 		if scanError != nil {
-			return nil, scanError
+			return nil, nil, scanError
 		}
-		counts, hasCounts := metricCounts[machine.ID]
-		if !hasCounts {
-			counts = MetricCounts{RejectedBatches: map[MetricRejectionReason]MetricCount{}, DroppedSamples: map[MetricDropReason]MetricCount{}}
-		}
-		machine.MetricCounts = counts
-		stored.connection, stored.metricCounts, stored.metricTimes = connections[machine.ID], counts, metricTimes[machine.ID]
-		machine.State = stateOf(stored, now)
-		machine.Update = updateStatusOf(stored.lastUpdate, stored.agentVersion, releaseVersion, now)
-		machine.Health, machine.Conditions = healthOf(stored, releaseVersion, now)
-		selected = append(selected, machine)
+		selected, storedFacts = append(selected, machine), append(storedFacts, stored)
 	}
 	if rowsError := rows.Err(); rowsError != nil {
-		return nil, fmt.Errorf("reading machines: %w", rowsError)
+		return nil, nil, fmt.Errorf("reading machines: %w", rowsError)
 	}
-	return selected, nil
+	return selected, storedFacts, nil
 }
 
 // scanMachine reads one row of selectMachines: the machine without its state
@@ -585,6 +670,9 @@ type facts struct {
 	clockSkewed  bool
 	metricCounts MetricCounts
 	metricTimes  MetricTimes
+	// meters are all the machine's current ones, none unless it's up and has
+	// metrics.
+	meters []Meter
 }
 
 // stateOf is the one place a machine's state is decided, from stored facts,

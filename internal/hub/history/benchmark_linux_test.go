@@ -469,7 +469,7 @@ func (run *benchmarkRun) reportViews() {
 	}
 	for _, name := range []string{metrics.CPUUsageRatio, metrics.CPUCoreUsageRatio} {
 		uncachedMilliseconds, cachedMilliseconds := run.measure(func() error {
-			samples, readError := run.store.ReadLatest(context.Background(), metrics.CoreNamespace, name)
+			samples, readError := run.store.ReadLatest(context.Background(), LatestQuery{Namespace: metrics.CoreNamespace, Names: []string{name}})
 			if readError == nil && len(samples) != benchmarkMachineCount*seriesCountByName[name] {
 				return fmt.Errorf("%d latest samples", len(samples))
 			}

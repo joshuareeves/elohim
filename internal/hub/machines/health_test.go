@@ -309,7 +309,16 @@ func TestHealthOf(test *testing.T) {
 		case noRelease:
 			release = ""
 		}
-		health, conditions := healthOf(testCase.stored, release, now)
+		health, cause, conditions := healthOf(testCase.stored, release, now)
+		// Without meters the cause is the first condition, if any counts.
+		switch {
+		case testCase.want == HealthHealthy:
+			if cause != nil {
+				test.Errorf("%s: healthy because of %+v, want no cause", name, cause)
+			}
+		case len(conditions) == 0 || cause == nil || *cause != conditions[0] || cause.Severity != health:
+			test.Errorf("%s: the cause is %+v, want the first of %+v", name, cause, conditions)
+		}
 		got := make([]listedCondition, 0, len(conditions))
 		for _, condition := range conditions {
 			got = append(got, listedCondition{condition.Code, condition.Since})

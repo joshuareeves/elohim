@@ -17,6 +17,7 @@ import (
 
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
+	"elohim/internal/hub/history"
 	"elohim/internal/hub/machines"
 	"elohim/internal/hub/settings"
 	"elohim/internal/shared/agentprotocol"
@@ -41,6 +42,10 @@ type machineAPI struct {
 	metricCounts map[string]machines.MetricCounts
 	// connections is what the dialer says it last saw.
 	connections map[string]machines.ConnectionStatus
+	// metricTimes is what the dialer says of when metrics were stored.
+	metricTimes map[string]machines.MetricTimes
+	// metricsStore is where the registry and the metric operations read.
+	metricsStore *history.SQLiteStore
 	// updateOrders are the updates the dialer was given, by machine ID.
 	updateOrders map[string]machines.UpdateOrder
 }
@@ -60,7 +65,9 @@ func (dialing notDialing) MetricCounts() map[string]machines.MetricCounts {
 	return dialing.api.metricCounts
 }
 
-func (notDialing) MetricTimes() map[string]machines.MetricTimes { return nil }
+func (dialing notDialing) MetricTimes() map[string]machines.MetricTimes {
+	return dialing.api.metricTimes
+}
 
 func (dialing notDialing) SendUpdate(machineID string, order machines.UpdateOrder) {
 	dialing.api.updateOrders[machineID] = order
@@ -84,9 +91,23 @@ func newMachineAPI(test *testing.T) *machineAPI {
 		current: time.Date(2026, 12, 17, 9, 30, 0, 0, time.UTC), mainDatabase: mainDatabase, auditLog: audit.New(auditDatabase),
 		updateOrders: map[string]machines.UpdateOrder{},
 	}
-	registry := machines.NewRegistry(mainDatabase, api.auditLog, func() time.Time { return api.current }, notDialing{api: api})
+	now := func() time.Time { return api.current }
+	settingsStore := settings.NewStore(mainDatabase, api.auditLog, make(chan struct{}, 1))
+	metricsStore, openError := history.Open(testContext, history.Config{
+		Path: filepath.Join(directory, "metrics.db"), IsFirstStart: true, Settings: settingsStore, Now: now, Logger: logger,
+	})
+	if openError != nil {
+		test.Fatal(openError)
+	}
+	test.Cleanup(func() {
+		if closeError := metricsStore.Close(); closeError != nil {
+			test.Error(closeError)
+		}
+	})
+	api.metricsStore = metricsStore
 	api.operations = operations{
-		machines: registry, hubPin: fixturePin, settings: settings.NewStore(mainDatabase, api.auditLog, make(chan struct{}, 1)),
+		machines: machines.NewRegistry(mainDatabase, api.auditLog, now, notDialing{api: api}, metricsStore, logger),
+		hubPin:   fixturePin, settings: settingsStore, metrics: metricsStore,
 		release: loadedFetcher(test, mainDatabase, api.auditLog, "dev", releasetest.NewSigner(test), nil, nil),
 	}
 	return api

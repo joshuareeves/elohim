@@ -6,12 +6,13 @@ package history
 import (
 	"context"
 	"errors"
+	"time"
 
 	"elohim/internal/shared/agentprotocol"
 )
 
-// ErrReadTimeout is returned by ReadHistory and ReadLatest when a read took
-// longer than the store gives one. A context of the caller's that ends first
+// ErrReadTimeout is returned by the store's reads when one took longer than
+// the store gives it. A context of the caller's that ends first
 // gives that context's error instead.
 var ErrReadTimeout = errors.New("the read took too long")
 
@@ -37,15 +38,45 @@ type MetricsStore interface {
 	// takes too long. It's safe for concurrent use and doesn't hold up Write.
 	ReadHistory(ctx context.Context, query Query) (Answer, error)
 
-	// ReadLatest returns the newest stored sample of each series of one
-	// metric on every machine, ordered by machine and labels, never nil.
+	// ReadLatest returns the newest stored sample of each series that query
+	// selects, ordered by machine, metric and labels, never nil. Ask for all
+	// the metrics you need at once: that is one read, of one moment.
 	//
 	// It's the newest whatever its age: a machine that is down, or a disk
 	// that was unplugged, keeps its last sample until the raw samples'
 	// retention ends. Whether one still counts as current is for the caller
 	// to decide, from its time. It returns ErrReadTimeout if it takes too
 	// long. It's safe for concurrent use and doesn't hold up Write.
-	ReadLatest(ctx context.Context, namespace, name string) ([]LatestSample, error)
+	ReadLatest(ctx context.Context, query LatestQuery) ([]LatestSample, error)
+
+	// ReadAverages returns the average of a metric's most recent samples on
+	// every machine, by machine ID: of those less than query.Period older than
+	// the machine's newest one, whatever that one's age. Only the series
+	// without labels counts, and a machine without one isn't in the map, which
+	// is never nil. Use it to compare machines; a chart of one is ReadHistory's.
+	// It returns ErrReadTimeout if it takes too long. It's safe for concurrent
+	// use and doesn't hold up Write.
+	ReadAverages(ctx context.Context, query AverageQuery) (map[string]float64, error)
+}
+
+// LatestQuery is what ReadLatest is asked for.
+type LatestQuery struct {
+	// MachineID is the one machine to read, or "" for every machine.
+	MachineID string
+	// Namespace is the one that all the metrics in Names are in.
+	Namespace string
+	// Names are the metrics', such as cpu_usage_ratio.
+	Names []string
+}
+
+// AverageQuery is what ReadAverages is asked for.
+type AverageQuery struct {
+	// Namespace and Name are the metric's, such as core and cpu_usage_ratio.
+	Namespace, Name string
+	Period          time.Duration
+	// Minimum and Maximum are what a value below or above them counts as, so
+	// that one absurd sample of an agent doesn't decide the average.
+	Minimum, Maximum float64
 }
 
 // Query is what ReadHistory is asked for. The caller has checked it: From is
@@ -102,6 +133,8 @@ type Point struct {
 // LatestSample is the newest sample of one series.
 type LatestSample struct {
 	MachineID string
+	// Name is the metric's, without its namespace.
+	Name string
 	// Labels is never nil.
 	Labels map[string]string
 	// Time is the sample's timestamp in Unix milliseconds, by the agent's

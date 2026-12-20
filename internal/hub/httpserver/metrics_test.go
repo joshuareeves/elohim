@@ -4,53 +4,34 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"elohim/internal/hub/history"
-	"elohim/internal/hub/settings"
 	"elohim/internal/shared/agentprotocol"
 )
 
 // Tests for spec m1/metrics-store; AC numbers refer to it.
 
-// metricAPI is the real operations over a registry with one machine and a
-// metric store, both fresh.
+// metricAPI is a machineAPI with one machine.
 type metricAPI struct {
 	*machineAPI
 	machineID string
-	store     *history.SQLiteStore
 }
 
 func newMetricAPI(test *testing.T) metricAPI {
 	test.Helper()
 	api := newMachineAPI(test)
-	store, openError := history.Open(context.Background(), history.Config{
-		Path: filepath.Join(test.TempDir(), "metrics.db"), IsFirstStart: true,
-		Settings: settings.NewStore(api.mainDatabase, api.auditLog, make(chan struct{}, 1)),
-		Now:      func() time.Time { return api.current }, Logger: slog.New(slog.DiscardHandler),
-	})
-	if openError != nil {
-		test.Fatal(openError)
-	}
-	test.Cleanup(func() {
-		if closeError := store.Close(); closeError != nil {
-			test.Error(closeError)
-		}
-	})
-	api.operations.metrics = store
-	return metricAPI{machineAPI: api, machineID: api.register(test, `{"address": "nas.example.com", "displayName": "NAS", "platform": "docker"}`).MachineID, store: store}
+	return metricAPI{machineAPI: api, machineID: api.register(test, `{"address": "nas.example.com", "displayName": "NAS", "platform": "docker"}`).MachineID}
 }
 
 // storeDiskSample stores one sample of core.disk_used_bytes, taken age ago.
 func (api metricAPI) storeDiskSample(test *testing.T, machineID string, age time.Duration, value float64, labels map[string]string) {
 	test.Helper()
-	drops, writeError := api.store.Write(context.Background(), machineID, []*agentprotocol.MetricSample{{
+	drops, writeError := api.metricsStore.Write(context.Background(), machineID, []*agentprotocol.MetricSample{{
 		Namespace: "core", Name: "disk_used_bytes", Labels: labels, TimestampUnixMilliseconds: api.current.Add(-age).UnixMilli(), Value: value,
 	}})
 	if writeError != nil || drops != (history.Drops{}) {
@@ -248,7 +229,7 @@ func (store failingMetricsStore) ReadHistory(context.Context, history.Query) (hi
 	return history.Answer{}, store.readError
 }
 
-func (store failingMetricsStore) ReadLatest(context.Context, string, string) ([]history.LatestSample, error) {
+func (store failingMetricsStore) ReadLatest(context.Context, history.LatestQuery) ([]history.LatestSample, error) {
 	return nil, store.readError
 }
 
@@ -275,7 +256,7 @@ func TestFailedMetricReadsAreLoggedByWhatEndedThem(test *testing.T) {
 			failingMetricsStore{readError: fmt.Errorf("reading: %w", context.Canceled)}, http.StatusInternalServerError, "ERROR",
 		},
 		{"something else timed out", context.Background(), failingMetricsStore{readError: context.DeadlineExceeded}, http.StatusInternalServerError, "ERROR"},
-		{"client gave up", canceledContext, api.store, statusClientClosedRequest, "INFO"},
+		{"client gave up", canceledContext, api.metricsStore, statusClientClosedRequest, "INFO"},
 		{"client gave up on a slow read", canceledContext, failingMetricsStore{readError: timeoutError}, statusClientClosedRequest, "INFO"},
 	} {
 		api.operations.metrics = example.store

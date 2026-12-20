@@ -166,7 +166,7 @@ func run(ctx context.Context, config Config, logger *slog.Logger, source release
 	if dialerError != nil {
 		return dialerError
 	}
-	machineRegistry := machines.NewRegistry(mainDatabase, auditLog, time.Now, agentDialer)
+	machineRegistry := machines.NewRegistry(mainDatabase, auditLog, time.Now, agentDialer, metricsStore, logger)
 	// The machines registered in earlier runs; later ones are woken by the
 	// registry.
 	if wakeError := agentDialer.WakeAll(ctx); wakeError != nil {

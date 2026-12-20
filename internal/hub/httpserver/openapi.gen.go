@@ -80,11 +80,15 @@ const (
 	MachineConditionCodeCertificateExpired  MachineConditionCode = "certificateExpired"
 	MachineConditionCodeCertificateRejected MachineConditionCode = "certificateRejected"
 	MachineConditionCodeClockSkewed         MachineConditionCode = "clockSkewed"
+	MachineConditionCodeDiskHigh            MachineConditionCode = "diskHigh"
 	MachineConditionCodeDown                MachineConditionCode = "down"
 	MachineConditionCodeEnrolled            MachineConditionCode = "enrolled"
 	MachineConditionCodeIncompatible        MachineConditionCode = "incompatible"
+	MachineConditionCodeMemoryHigh          MachineConditionCode = "memoryHigh"
 	MachineConditionCodeMetricsDropped      MachineConditionCode = "metricsDropped"
+	MachineConditionCodeMoreMetersHigh      MachineConditionCode = "moreMetersHigh"
 	MachineConditionCodeNoMetrics           MachineConditionCode = "noMetrics"
+	MachineConditionCodeTemperatureHigh     MachineConditionCode = "temperatureHigh"
 	MachineConditionCodeTokenExpired        MachineConditionCode = "tokenExpired"
 	MachineConditionCodeTokenRejected       MachineConditionCode = "tokenRejected"
 	MachineConditionCodeUpdateAvailable     MachineConditionCode = "updateAvailable"
@@ -102,15 +106,23 @@ func (e MachineConditionCode) Valid() bool {
 		return true
 	case MachineConditionCodeClockSkewed:
 		return true
+	case MachineConditionCodeDiskHigh:
+		return true
 	case MachineConditionCodeDown:
 		return true
 	case MachineConditionCodeEnrolled:
 		return true
 	case MachineConditionCodeIncompatible:
 		return true
+	case MachineConditionCodeMemoryHigh:
+		return true
 	case MachineConditionCodeMetricsDropped:
 		return true
+	case MachineConditionCodeMoreMetersHigh:
+		return true
 	case MachineConditionCodeNoMetrics:
+		return true
+	case MachineConditionCodeTemperatureHigh:
 		return true
 	case MachineConditionCodeTokenExpired:
 		return true
@@ -255,6 +267,27 @@ func (e MachineUpdateState) Valid() bool {
 	case MachineUpdateStateFailed:
 		return true
 	case MachineUpdateStateUpdating:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MeterState.
+const (
+	MeterStateCritical MeterState = "critical"
+	MeterStateHealthy  MeterState = "healthy"
+	MeterStateWarning  MeterState = "warning"
+)
+
+// Valid indicates whether the value is a known member of the MeterState enum.
+func (e MeterState) Valid() bool {
+	switch e {
+	case MeterStateCritical:
+		return true
+	case MeterStateHealthy:
+		return true
+	case MeterStateWarning:
 		return true
 	default:
 		return false
@@ -658,6 +691,25 @@ type FieldError struct {
 	Pointer string `json:"pointer"`
 }
 
+// HotSpot defines model for HotSpot.
+type HotSpot struct {
+	// Machine What a machine's reference chip needs.
+	Machine MachineReference `json:"machine"`
+	Meter   Meter            `json:"meter"`
+}
+
+// HotSpots The highest current value of each kind among all machines; absent if no machine has one. Of equal ones it's the first machine's in the machine list.
+type HotSpots struct {
+	// Cpu The busiest CPU, by the average over the 5 minutes before each machine's newest sample, which is the meter's value.
+	Cpu *HotSpot `json:"cpu,omitempty"`
+
+	// Disk The fullest disk.
+	Disk *HotSpot `json:"disk,omitempty"`
+
+	// Temperature The sensor with the highest temperature, whatever its state. It can be another one than in its machine's meters.
+	Temperature *HotSpot `json:"temperature,omitempty"`
+}
+
 // LatestMetricSample defines model for LatestMetricSample.
 type LatestMetricSample struct {
 	// Labels A series' labels. Agent data, so untrusted: render it as text only.
@@ -693,15 +745,18 @@ type Machine struct {
 	// ClockSkewed Whether clockOffsetMilliseconds is more than 30,000 either way; false when it is absent.
 	ClockSkewed bool `json:"clockSkewed"`
 
-	// Conditions Everything there is to know about the machine now, worst first and then in the order of MachineConditionCode.
+	// Conditions Everything there is to know about the machine now, worst first and then in the order of MachineConditionCode. Those with the same code are in the order of their disk's or sensor's name.
 	Conditions  []MachineCondition `json:"conditions"`
 	DisplayName string             `json:"displayName"`
 
 	// DroppedSamples The single metric samples the hub has dropped since it started, from batches it accepted, by reason, ordered by it. Only reasons that happened are listed.
 	DroppedSamples []DroppedSampleCount `json:"droppedSamples"`
 
-	// Health How the machine is doing, by its worst condition: down, critical or warning. Informational conditions don't count while the machine is up, so one without a worse condition is healthy then. informational: it isn't up, and nothing is wrong, since the hub waits for its agent or the agent is being updated.
+	// Health How the machine is doing, by its worst condition: down, critical or warning. Informational conditions don't count while the machine is up, so one without a worse condition is healthy then. informational: it isn't up, and nothing is wrong, since the hub waits for its agent or the agent is being updated. The conditions of meters never count: a healthy machine can have a full disk.
 	Health MachineHealth `json:"health"`
+
+	// HealthCause The one of conditions that health comes from, whose severity it is; absent for a healthy machine. It isn't always the first: a critical disk is listed before a warning that health comes from.
+	HealthCause *MachineCondition `json:"healthCause,omitempty"`
 
 	// Icon The icon to show: iconOverride, or without one the hub's guess from the agent's report, and from the platform before there is one.
 	Icon MachineIcon `json:"icon"`
@@ -712,6 +767,12 @@ type Machine struct {
 
 	// LastSeenAt When the agent last answered, in Unix milliseconds; absent until it has.
 	LastSeenAt *int64 `json:"lastSeenAt,omitempty"`
+
+	// Meters The machine's current values. A value is current if the machine is up, the hub stored a sample of it in the last 2 minutes, and the value is at most a minute older than its newest sample. Any other is absent, so a machine that isn't up has none.
+	Meters MachineMeters `json:"meters"`
+
+	// MetricsUnavailable True if the hub couldn't read its metrics in time. Then meters is empty, and uptimeSeconds, totalMemoryBytes and the conditions of meters are missing, which says nothing about the machine.
+	MetricsUnavailable bool `json:"metricsUnavailable"`
 
 	// Platform What the agent is installed on, which decides the form of the install bundle. docker: a compose.yaml for a Docker host with systemd. linux: a shell command for any other Linux machine with systemd. windows: a PowerShell command for a Windows machine.
 	Platform *Platform `json:"platform,omitempty"`
@@ -726,8 +787,14 @@ type Machine struct {
 	// TokenExpiresAt When the machine's newest token expires or expired, in Unix milliseconds.
 	TokenExpiresAt int64 `json:"tokenExpiresAt"`
 
+	// TotalMemoryBytes The machine's memory as it last reported it, whether or not it's up. Absent if it never has, and once that sample is deleted, which by default is a day later.
+	TotalMemoryBytes *int64 `json:"totalMemoryBytes,omitempty"`
+
 	// Update Where the machine's agent stands against the hub's current release, whether or not the machine is up. Absent when the agent runs that release, when its version isn't known, and while the hub has no verified release.
 	Update *MachineUpdate `json:"update,omitempty"`
+
+	// UptimeSeconds How long the machine had been running at its newest sample; absent if that isn't current, as in meters.
+	UptimeSeconds *int64 `json:"uptimeSeconds,omitempty"`
 }
 
 // MachineChange What to change of a machine. An absent field is left as it is.
@@ -748,6 +815,12 @@ type MachineCondition struct {
 	// - metricsDropped: up, and in the last 5 minutes the hub rejected a batch of metrics, or dropped samples as overSeriesLimit, tooFrequent or tooFarAhead. The last doesn't count beside clockSkewed, which has the same cause.
 	// - updateFailed: the last update failed, as update has it.
 	//
+	// Severity critical or warning, by the threshold that was reached, and last in their severity. Only for current values, as in MachineMeters:
+	// - memoryHigh: the memory in use.
+	// - diskHigh: one disk, with a condition for each.
+	// - temperatureHigh: one sensor, by its own marks, with a condition for each.
+	// - moreMetersHigh: a machine has at most 10 of the three above, the worst first. This one says how many others there are, and is as severe as the worst of those.
+	//
 	// Severity informational:
 	// - waitingForAgent: not up, with a token that an agent can still enroll with.
 	// - enrolled: the agent's certificate was issued and the agent hasn't presented it yet, or it has, is connected, and is about to answer its first heartbeat ever.
@@ -755,7 +828,7 @@ type MachineCondition struct {
 	// - updateAvailable: the agent's version differs from the hub's release.
 	Code MachineConditionCode `json:"code"`
 
-	// Reason The condition as a sentence of the hub's, for the user. It never holds text from the agent.
+	// Reason The condition in the hub's words, for the user. For diskHigh and temperatureHigh it holds the name of the disk or the sensor, at most 40 characters of it: agent data, so untrusted. Render it as text only.
 	Reason   string                   `json:"reason"`
 	Severity MachineConditionSeverity `json:"severity"`
 
@@ -776,6 +849,12 @@ type MachineCondition struct {
 // - metricsDropped: up, and in the last 5 minutes the hub rejected a batch of metrics, or dropped samples as overSeriesLimit, tooFrequent or tooFarAhead. The last doesn't count beside clockSkewed, which has the same cause.
 // - updateFailed: the last update failed, as update has it.
 //
+// Severity critical or warning, by the threshold that was reached, and last in their severity. Only for current values, as in MachineMeters:
+// - memoryHigh: the memory in use.
+// - diskHigh: one disk, with a condition for each.
+// - temperatureHigh: one sensor, by its own marks, with a condition for each.
+// - moreMetersHigh: a machine has at most 10 of the three above, the worst first. This one says how many others there are, and is as severe as the worst of those.
+//
 // Severity informational:
 // - waitingForAgent: not up, with a token that an agent can still enroll with.
 // - enrolled: the agent's certificate was issued and the agent hasn't presented it yet, or it has, is connected, and is about to answer its first heartbeat ever.
@@ -786,7 +865,17 @@ type MachineConditionCode string
 // MachineConditionSeverity defines model for MachineConditionSeverity.
 type MachineConditionSeverity string
 
-// MachineHealth How the machine is doing, by its worst condition: down, critical or warning. Informational conditions don't count while the machine is up, so one without a worse condition is healthy then. informational: it isn't up, and nothing is wrong, since the hub waits for its agent or the agent is being updated.
+// MachineCounts The machines by health. Their meters don't count for it: one with a full disk can be healthy.
+type MachineCounts struct {
+	Critical      int `json:"critical"`
+	Down          int `json:"down"`
+	Healthy       int `json:"healthy"`
+	Informational int `json:"informational"`
+	Total         int `json:"total"`
+	Warning       int `json:"warning"`
+}
+
+// MachineHealth How the machine is doing, by its worst condition: down, critical or warning. Informational conditions don't count while the machine is up, so one without a worse condition is healthy then. informational: it isn't up, and nothing is wrong, since the hub waits for its agent or the agent is being updated. The conditions of meters never count: a healthy machine can have a full disk.
 type MachineHealth string
 
 // MachineIcon The kind of machine that its icon shows.
@@ -798,6 +887,37 @@ type MachineList struct {
 
 	// NextChipColor The chip color that a machine registered now gets, unless its registration names one.
 	NextChipColor ChipColor `json:"nextChipColor"`
+}
+
+// MachineMeters The machine's current values. A value is current if the machine is up, the hub stored a sample of it in the last 2 minutes, and the value is at most a minute older than its newest sample. Any other is absent, so a machine that isn't up has none.
+type MachineMeters struct {
+	// Cpu How busy the CPU is, as a ratio. Always healthy.
+	Cpu *Meter `json:"cpu,omitempty"`
+
+	// Disk The machine's fullest disk, as a ratio. Its name is the mount.
+	Disk *Meter `json:"disk,omitempty"`
+
+	// Memory The memory in use, without caches, as a ratio.
+	Memory *Meter `json:"memory,omitempty"`
+
+	// Temperature The temperature sensor in the worst state, and the hottest of those in the same state, in °C. Its name is the sensor's.
+	Temperature *Meter `json:"temperature,omitempty"`
+}
+
+// MachineProblem defines model for MachineProblem.
+type MachineProblem struct {
+	Condition MachineCondition `json:"condition"`
+
+	// Machine What a machine's reference chip needs.
+	Machine MachineReference `json:"machine"`
+}
+
+// MachineReference What a machine's reference chip needs.
+type MachineReference struct {
+	// ChipColor The color of the machine's reference chip, one of the identity palette, here in its default order.
+	ChipColor   ChipColor `json:"chipColor"`
+	DisplayName string    `json:"displayName"`
+	Id          string    `json:"id"`
 }
 
 // MachineRegistration defines model for MachineRegistration.
@@ -864,6 +984,30 @@ type MachineUpdate struct {
 // MachineUpdateState available: the agent's version differs from the hub's release, which may be the newer or the older one. updating: an update was requested and hasn't ended; it has 10 minutes. failed: the last update failed, for failureReason. It can be requested again, and it ends when the agent runs the release after all or the hub's release changes.
 type MachineUpdateState string
 
+// Meter defines model for Meter.
+type Meter struct {
+	// Name The disk or the sensor; absent for the others. Agent data, so untrusted: render it as text only.
+	Name *string `json:"name,omitempty"`
+
+	// State By the thresholds of GET /api/v1/metrics/thresholds, or the sensor's own: a value that reaches the critical mark is critical, and any other that reaches the warning mark is a warning.
+	State MeterState `json:"state"`
+
+	// Value A ratio from 0 to 1, or a temperature in °C from -40 to 125.
+	Value float64 `json:"value"`
+}
+
+// MeterState By the thresholds of GET /api/v1/metrics/thresholds, or the sensor's own: a value that reaches the critical mark is critical, and any other that reaches the warning mark is a warning.
+type MeterState string
+
+// MeterThresholds defines model for MeterThresholds.
+type MeterThresholds struct {
+	// Disk For each disk.
+	Disk RatioThresholds `json:"disk"`
+
+	// Memory The marks of a meter, as ratios. A value that reaches one is past it.
+	Memory RatioThresholds `json:"memory"`
+}
+
 // MetricDropReason Why a single metric sample was dropped. tooOld: more than 24 hours older than the hub's clock, as some are after a long outage. tooFarAhead: more than 60 seconds ahead of it. overSeriesLimit: of a new series on a machine that already has 500. repeated: stored before, which is normal after a reconnect or a certificate renewal. tooFrequent: a second one of its series in the same second.
 type MetricDropReason string
 
@@ -894,6 +1038,21 @@ type MetricSeries struct {
 	Points [][]float64 `json:"points"`
 }
 
+// Overview defines model for Overview.
+type Overview struct {
+	// Counts The machines by health. Their meters don't count for it: one with a full disk can be healthy.
+	Counts MachineCounts `json:"counts"`
+
+	// HotSpots The highest current value of each kind among all machines; absent if no machine has one. Of equal ones it's the first machine's in the machine list.
+	HotSpots HotSpots `json:"hotSpots"`
+
+	// MetricsUnavailable True if the hub couldn't read its metrics in time. Then any of the hot spots may be missing, and the conditions of meters too, which says nothing about the machines.
+	MetricsUnavailable bool `json:"metricsUnavailable"`
+
+	// NeedsAttention Every condition at warning or worse, one entry each: the worst first, then by machine as the machine list orders them, then as the machine lists its conditions.
+	NeedsAttention []MachineProblem `json:"needsAttention"`
+}
+
 // Platform What the agent is installed on, which decides the form of the install bundle. docker: a compose.yaml for a Docker host with systemd. linux: a shell command for any other Linux machine with systemd. windows: a PowerShell command for a Windows machine.
 type Platform string
 
@@ -906,6 +1065,12 @@ type Problem struct {
 	Status int           `json:"status"`
 	Title  string        `json:"title"`
 	Type   string        `json:"type"`
+}
+
+// RatioThresholds The marks of a meter, as ratios. A value that reaches one is past it.
+type RatioThresholds struct {
+	Critical float64 `json:"critical"`
+	Warning  float64 `json:"warning"`
 }
 
 // RejectedBatchCount defines model for RejectedBatchCount.
@@ -1113,6 +1278,12 @@ type ServerInterface interface {
 	// GetLatestMetrics The newest sample of a metric, for every machine and series.
 	// (GET /api/v1/metrics/latest)
 	GetLatestMetrics(w http.ResponseWriter, r *http.Request, params GetLatestMetricsParams)
+	// GetMeterThresholds The marks at which a machine's meters change their state.
+	// (GET /api/v1/metrics/thresholds)
+	GetMeterThresholds(w http.ResponseWriter, r *http.Request)
+	// GetOverview All machines summed up, for the landing page.
+	// (GET /api/v1/overview)
+	GetOverview(w http.ResponseWriter, r *http.Request)
 	// GetRelease The hub's release, and whether it has a verified manifest for it.
 	// (GET /api/v1/release)
 	GetRelease(w http.ResponseWriter, r *http.Request)
@@ -1412,6 +1583,34 @@ func (siw *ServerInterfaceWrapper) GetLatestMetrics(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// GetMeterThresholds operation middleware
+func (siw *ServerInterfaceWrapper) GetMeterThresholds(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMeterThresholds(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOverview operation middleware
+func (siw *ServerInterfaceWrapper) GetOverview(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOverview(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetRelease operation middleware
 func (siw *ServerInterfaceWrapper) GetRelease(w http.ResponseWriter, r *http.Request) {
 
@@ -1624,6 +1823,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/machines/{id}/update", wrapper.RequestMachineUpdate)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/machines/{id}/metrics", wrapper.GetMachineMetrics)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/metrics/latest", wrapper.GetLatestMetrics)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/metrics/thresholds", wrapper.GetMeterThresholds)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/overview", wrapper.GetOverview)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/settings", wrapper.GetSettings)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/settings", wrapper.UpdateSettings)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/release", wrapper.GetRelease)
@@ -2233,6 +2434,82 @@ func (response GetLatestMetricsdefaultApplicationProblemPlusJSONResponse) VisitG
 	return err
 }
 
+type GetMeterThresholdsRequestObject struct {
+}
+
+type GetMeterThresholdsResponseObject interface {
+	VisitGetMeterThresholdsResponse(w http.ResponseWriter) error
+}
+
+type GetMeterThresholds200JSONResponse MeterThresholds
+
+func (response GetMeterThresholds200JSONResponse) VisitGetMeterThresholdsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMeterThresholdsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetMeterThresholdsdefaultApplicationProblemPlusJSONResponse) VisitGetMeterThresholdsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOverviewRequestObject struct {
+}
+
+type GetOverviewResponseObject interface {
+	VisitGetOverviewResponse(w http.ResponseWriter) error
+}
+
+type GetOverview200JSONResponse Overview
+
+func (response GetOverview200JSONResponse) VisitGetOverviewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOverviewdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetOverviewdefaultApplicationProblemPlusJSONResponse) VisitGetOverviewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetReleaseRequestObject struct {
 }
 
@@ -2488,6 +2765,12 @@ type StrictServerInterface interface {
 	// GetLatestMetrics The newest sample of a metric, for every machine and series.
 	// (GET /api/v1/metrics/latest)
 	GetLatestMetrics(ctx context.Context, request GetLatestMetricsRequestObject) (GetLatestMetricsResponseObject, error)
+	// GetMeterThresholds The marks at which a machine's meters change their state.
+	// (GET /api/v1/metrics/thresholds)
+	GetMeterThresholds(ctx context.Context, request GetMeterThresholdsRequestObject) (GetMeterThresholdsResponseObject, error)
+	// GetOverview All machines summed up, for the landing page.
+	// (GET /api/v1/overview)
+	GetOverview(ctx context.Context, request GetOverviewRequestObject) (GetOverviewResponseObject, error)
 	// GetRelease The hub's release, and whether it has a verified manifest for it.
 	// (GET /api/v1/release)
 	GetRelease(ctx context.Context, request GetReleaseRequestObject) (GetReleaseResponseObject, error)
@@ -2790,6 +3073,54 @@ func (sh *strictHandler) GetLatestMetrics(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetLatestMetricsResponseObject); ok {
 		if err := validResponse.VisitGetLatestMetricsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMeterThresholds operation middleware
+func (sh *strictHandler) GetMeterThresholds(w http.ResponseWriter, r *http.Request) {
+	var request GetMeterThresholdsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetMeterThresholds(ctx, request.(GetMeterThresholdsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMeterThresholds")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMeterThresholdsResponseObject); ok {
+		if err := validResponse.VisitGetMeterThresholdsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetOverview operation middleware
+func (sh *strictHandler) GetOverview(w http.ResponseWriter, r *http.Request) {
+	var request GetOverviewRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetOverview(ctx, request.(GetOverviewRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetOverview")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetOverviewResponseObject); ok {
+		if err := validResponse.VisitGetOverviewResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

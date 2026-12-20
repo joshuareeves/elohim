@@ -212,6 +212,7 @@ func TestStatementsDoNotScanTheDataTables(test *testing.T) {
 		findSeriesStatement, createSeriesStatement, findSampleStatement, addToOneMinuteStatement, addToTenMinuteStatement,
 		expireSamplesStatement, expireOneMinuteBucketsStatement, expireTenMinuteBucketsStatement, deleteEmptySeriesStatement,
 		readSamplesStatement, readOneMinuteBucketsStatement, readTenMinuteBucketsStatement, listSeriesStatement, readLatestStatement,
+		readAveragesStatement,
 	} {
 		// EXPLAIN runs nothing, so any value will do for the parameters.
 		arguments := make([]any, parameterCount(statement))
@@ -219,8 +220,10 @@ func TestStatementsDoNotScanTheDataTables(test *testing.T) {
 			var id, parent, unusedColumn int
 			var detail string
 			scanError := rows.Scan(&id, &parent, &unusedColumn, &detail)
-			// A CONSTANT ROW is a SELECT without a table.
-			if strings.HasPrefix(detail, "SCAN") && !strings.HasPrefix(detail, "SCAN series") && detail != "SCAN CONSTANT ROW" {
+			// A CONSTANT ROW is a SELECT without a table, and json_each reads
+			// what it's given.
+			if strings.HasPrefix(detail, "SCAN") && !strings.HasPrefix(detail, "SCAN series") && !strings.HasPrefix(detail, "SCAN json_each") &&
+				detail != "SCAN CONSTANT ROW" {
 				test.Errorf("%s\nreads a whole table: %s", statement, detail)
 			}
 			return scanError

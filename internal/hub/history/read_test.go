@@ -393,7 +393,7 @@ func TestHistoryReturnsTheMatchingSeries(test *testing.T) {
 // arrive, of each series of the metric on every machine, whatever its age.
 func TestLatestIsTheNewestSampleOfEachSeries(test *testing.T) {
 	store := newTestStore(test)
-	if samples, readError := store.ReadLatest(context.Background(), "core", "disk_used_bytes"); readError != nil || samples == nil || len(samples) != 0 {
+	if samples, readError := store.ReadLatest(context.Background(), LatestQuery{Namespace: "core", Names: []string{"disk_used_bytes"}}); readError != nil || samples == nil || len(samples) != 0 {
 		test.Errorf("nothing stored gave %v (%v), want an empty list", samples, readError)
 	}
 	store.write(test, "machine-2",
@@ -409,15 +409,64 @@ func TestLatestIsTheNewestSampleOfEachSeries(test *testing.T) {
 	// Later than the retention, whose job hasn't run.
 	store.clock.advance(30 * time.Hour)
 
-	samples, readError := store.ReadLatest(context.Background(), "core", "disk_used_bytes")
+	samples, readError := store.ReadLatest(context.Background(), LatestQuery{Namespace: "core", Names: []string{"disk_used_bytes"}})
 
 	want := []LatestSample{
-		{testMachineID, map[string]string{"mount": "/"}, testStart.Add(-15 * time.Second).UnixMilli(), 2},
-		{testMachineID, map[string]string{"mount": "/unplugged"}, testStart.Add(-20 * time.Hour).UnixMilli(), 3},
-		{"machine-2", map[string]string{"mount": "/"}, testStart.Add(30 * time.Second).UnixMilli(), 6},
+		{testMachineID, "disk_used_bytes", map[string]string{"mount": "/"}, testStart.Add(-15 * time.Second).UnixMilli(), 2},
+		{testMachineID, "disk_used_bytes", map[string]string{"mount": "/unplugged"}, testStart.Add(-20 * time.Hour).UnixMilli(), 3},
+		{"machine-2", "disk_used_bytes", map[string]string{"mount": "/"}, testStart.Add(30 * time.Second).UnixMilli(), 6},
 	}
 	if readError != nil || !reflect.DeepEqual(samples, want) {
 		test.Errorf("the latest samples are %v (%v), want %v", samples, readError, want)
+	}
+}
+
+// AC-3 (m1/host-screens): several metrics are read at once, of every machine
+// or of one, without the others of the namespace.
+func TestLatestOfSeveralMetrics(test *testing.T) {
+	store := newTestStore(test)
+	for _, machineID := range []string{"machine-2", testMachineID} {
+		store.write(test, machineID, sampleAt("uptime_seconds", testStart, 3), sampleAt("load_average", testStart, 2),
+			labeled(sampleAt("disk_used_bytes", testStart, 1), "mount", "/"))
+	}
+	for wantedMachineID, wantMachineIDs := range map[string][]string{"": {testMachineID, "machine-2"}, "machine-2": {"machine-2"}, "' OR 1=1 --": {}} {
+		samples, readError := store.ReadLatest(context.Background(),
+			LatestQuery{MachineID: wantedMachineID, Namespace: "core", Names: []string{"uptime_seconds", "disk_used_bytes", "unknown"}})
+		want := make([]LatestSample, 0, 2*len(wantMachineIDs))
+		for _, machineID := range wantMachineIDs {
+			want = append(want,
+				LatestSample{machineID, "disk_used_bytes", map[string]string{"mount": "/"}, testStart.UnixMilli(), 1},
+				LatestSample{machineID, "uptime_seconds", map[string]string{}, testStart.UnixMilli(), 3})
+		}
+		if readError != nil || !reflect.DeepEqual(samples, want) {
+			test.Errorf("the latest samples of %q are %v (%v), want %v", wantedMachineID, samples, readError, want)
+		}
+	}
+}
+
+// AC-6 (m1/host-screens): the average is of each machine's samples in the
+// period up to its own newest one, however old that is, each kept within the
+// bounds, and only of the series without labels.
+func TestAveragesAreOfTheLastPeriodOfEachMachine(test *testing.T) {
+	store := newTestStore(test)
+	sample := func(age time.Duration, value float64) *agentprotocol.MetricSample {
+		return sampleAt("cpu_usage_ratio", testStart.Add(-age), value)
+	}
+	store.write(test, testMachineID,
+		sample(0, 0.25), sample(5*time.Minute-time.Millisecond, 0.75), labeled(sample(0, 1), "core", "0"))
+	store.write(test, "machine-5", sample(0, 0.25), sample(5*time.Minute, 1))
+	store.write(test, "machine-2", sample(time.Hour, 0.5), sample(time.Hour+time.Minute, 1))
+	// Summed up as they are, these would be infinite and then not a number.
+	store.write(test, "machine-3", sample(0, math.MaxFloat64), sample(time.Minute, math.MaxFloat64),
+		sample(2*time.Minute, -math.MaxFloat64), sample(3*time.Minute, -math.MaxFloat64))
+	store.write(test, "machine-4", sampleAt("load_average", testStart, 1), labeled(sample(0, 1), "core", "0"))
+
+	averages, readError := store.ReadAverages(context.Background(),
+		AverageQuery{Namespace: "core", Name: "cpu_usage_ratio", Period: 5 * time.Minute, Minimum: 0, Maximum: 1})
+
+	want := map[string]float64{testMachineID: 0.5, "machine-2": 0.75, "machine-3": 0.5, "machine-5": 0.25}
+	if readError != nil || !reflect.DeepEqual(averages, want) {
+		test.Errorf("the averages are %v (%v), want %v", averages, readError, want)
 	}
 }
 
@@ -439,7 +488,11 @@ func TestReadsWaitForTheirTurnUntilTheTimeout(test *testing.T) {
 			return readError
 		},
 		"ReadLatest": func(ctx context.Context) error {
-			_, readError := store.ReadLatest(ctx, "core", "load_average")
+			_, readError := store.ReadLatest(ctx, LatestQuery{Namespace: "core", Names: []string{"load_average"}})
+			return readError
+		},
+		"ReadAverages": func(ctx context.Context) error {
+			_, readError := store.ReadAverages(ctx, AverageQuery{Namespace: "core", Name: "load_average", Period: time.Minute, Maximum: 1})
 			return readError
 		},
 	}

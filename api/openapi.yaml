@@ -58,6 +58,8 @@ paths:
       summary: Every registered machine, with its connection state.
       description: >-
         Ordered by display name (case-insensitive), then ID. Not paginated.
+        Served within seconds also if the hub's metrics can't be read: the
+        machines then have metricsUnavailable set, and no meters.
         It never carries a token or a token's hash.
       responses:
         "200":
@@ -292,6 +294,41 @@ paths:
           $ref: "#/components/responses/Problem"
         "503":
           $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/metrics/thresholds:
+    get:
+      operationId: getMeterThresholds
+      summary: The marks at which a machine's meters change their state.
+      description: >-
+        Constants of the hub, by meter, as MachineMeters names them. cpu has
+        none. A temperature sensor has its own, which are metrics of its
+        machine: core.temperature_high_celsius is its warning mark and
+        core.temperature_critical_celsius its critical one, each only if the
+        sensor has it.
+      responses:
+        "200":
+          description: The thresholds.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeterThresholds"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/overview:
+    get:
+      operationId: getOverview
+      summary: All machines summed up, for the landing page.
+      description: >-
+        Made from the machines as the machine list has them at the same
+        moment.
+      responses:
+        "200":
+          description: The overview.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Overview"
         default:
           $ref: "#/components/responses/Problem"
   /api/v1/settings:
@@ -564,6 +601,8 @@ components:
         - clockSkewed
         - rejectedBatches
         - droppedSamples
+        - meters
+        - metricsUnavailable
       properties:
         id: { type: string }
         displayName: { type: string }
@@ -588,10 +627,18 @@ components:
           $ref: "#/components/schemas/MachineState"
         health:
           $ref: "#/components/schemas/MachineHealth"
+        healthCause:
+          description: >-
+            The one of conditions that health comes from, whose severity it
+            is; absent for a healthy machine. It isn't always the first: a
+            critical disk is listed before a warning that health comes from.
+          allOf:
+            - $ref: "#/components/schemas/MachineCondition"
         conditions:
           description: >-
             Everything there is to know about the machine now, worst first
-            and then in the order of MachineConditionCode.
+            and then in the order of MachineConditionCode. Those with the same
+            code are in the order of their disk's or sensor's name.
           type: array
           items:
             $ref: "#/components/schemas/MachineCondition"
@@ -645,6 +692,178 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/DroppedSampleCount"
+        meters:
+          $ref: "#/components/schemas/MachineMeters"
+        uptimeSeconds:
+          description: >-
+            How long the machine had been running at its newest sample; absent
+            if that isn't current, as in meters.
+          type: integer
+          format: int64
+          minimum: 0
+        totalMemoryBytes:
+          description: >-
+            The machine's memory as it last reported it, whether or not it's
+            up. Absent if it never has, and once that sample is deleted, which
+            by default is a day later.
+          type: integer
+          format: int64
+          minimum: 1
+        metricsUnavailable:
+          description: >-
+            True if the hub couldn't read its metrics in time. Then meters is
+            empty, and uptimeSeconds, totalMemoryBytes and the conditions of
+            meters are missing, which says nothing about the machine.
+          type: boolean
+    MachineMeters:
+      description: >-
+        The machine's current values. A value is current if the machine is
+        up, the hub stored a sample of it in the last 2 minutes, and the value
+        is at most a minute older than its newest sample. Any other is absent,
+        so a machine that isn't up has none.
+      type: object
+      properties:
+        cpu:
+          description: How busy the CPU is, as a ratio. Always healthy.
+          allOf:
+            - $ref: "#/components/schemas/Meter"
+        memory:
+          description: The memory in use, without caches, as a ratio.
+          allOf:
+            - $ref: "#/components/schemas/Meter"
+        disk:
+          description: The machine's fullest disk, as a ratio. Its name is the mount.
+          allOf:
+            - $ref: "#/components/schemas/Meter"
+        temperature:
+          description: >-
+            The temperature sensor in the worst state, and the hottest of those
+            in the same state, in °C. Its name is the sensor's.
+          allOf:
+            - $ref: "#/components/schemas/Meter"
+    Meter:
+      type: object
+      required: [value, state]
+      properties:
+        value:
+          description: A ratio from 0 to 1, or a temperature in °C from -40 to 125.
+          type: number
+          format: double
+        state:
+          $ref: "#/components/schemas/MeterState"
+        name:
+          description: >-
+            The disk or the sensor; absent for the others. Agent data, so
+            untrusted: render it as text only.
+          type: string
+          maxLength: 256
+    MeterState:
+      description: >-
+        By the thresholds of GET /api/v1/metrics/thresholds, or the sensor's
+        own: a value that reaches the critical mark is critical, and any other
+        that reaches the warning mark is a warning.
+      type: string
+      enum: [critical, warning, healthy]
+    MeterThresholds:
+      type: object
+      required: [memory, disk]
+      properties:
+        memory:
+          $ref: "#/components/schemas/RatioThresholds"
+        disk:
+          description: For each disk.
+          allOf:
+            - $ref: "#/components/schemas/RatioThresholds"
+    RatioThresholds:
+      description: The marks of a meter, as ratios. A value that reaches one is past it.
+      type: object
+      required: [warning, critical]
+      properties:
+        warning: { type: number, format: double }
+        critical: { type: number, format: double }
+    Overview:
+      type: object
+      required: [counts, needsAttention, hotSpots, metricsUnavailable]
+      properties:
+        counts:
+          $ref: "#/components/schemas/MachineCounts"
+        needsAttention:
+          description: >-
+            Every condition at warning or worse, one entry each: the worst
+            first, then by machine as the machine list orders them, then as the
+            machine lists its conditions.
+          type: array
+          items:
+            $ref: "#/components/schemas/MachineProblem"
+        hotSpots:
+          $ref: "#/components/schemas/HotSpots"
+        metricsUnavailable:
+          description: >-
+            True if the hub couldn't read its metrics in time. Then any of the
+            hot spots may be missing, and the conditions of meters too, which
+            says nothing about the machines.
+          type: boolean
+    MachineCounts:
+      description: >-
+        The machines by health. Their meters don't count for it: one with a
+        full disk can be healthy.
+      type: object
+      required: [total, down, critical, warning, informational, healthy]
+      properties:
+        total: { type: integer, minimum: 0 }
+        down: { type: integer, minimum: 0 }
+        critical: { type: integer, minimum: 0 }
+        warning: { type: integer, minimum: 0 }
+        informational: { type: integer, minimum: 0 }
+        healthy: { type: integer, minimum: 0 }
+    MachineProblem:
+      type: object
+      required: [machine, condition]
+      properties:
+        machine:
+          $ref: "#/components/schemas/MachineReference"
+        condition:
+          $ref: "#/components/schemas/MachineCondition"
+    MachineReference:
+      description: What a machine's reference chip needs.
+      type: object
+      required: [id, displayName, chipColor]
+      properties:
+        id: { type: string }
+        displayName: { type: string }
+        chipColor:
+          $ref: "#/components/schemas/ChipColor"
+    HotSpots:
+      description: >-
+        The highest current value of each kind among all machines; absent if
+        no machine has one. Of equal ones it's the first machine's in the
+        machine list.
+      type: object
+      properties:
+        cpu:
+          description: >-
+            The busiest CPU, by the average over the 5 minutes before each
+            machine's newest sample, which is the meter's value.
+          allOf:
+            - $ref: "#/components/schemas/HotSpot"
+        disk:
+          description: The fullest disk.
+          allOf:
+            - $ref: "#/components/schemas/HotSpot"
+        temperature:
+          description: >-
+            The sensor with the highest temperature, whatever its state. It can
+            be another one than in its machine's meters.
+          allOf:
+            - $ref: "#/components/schemas/HotSpot"
+    HotSpot:
+      type: object
+      required: [machine, meter]
+      properties:
+        machine:
+          $ref: "#/components/schemas/MachineReference"
+        meter:
+          $ref: "#/components/schemas/Meter"
     ChipColor:
       description: >-
         The color of the machine's reference chip, one of the identity
@@ -661,7 +880,8 @@ components:
         warning. Informational conditions don't count while the machine is
         up, so one without a worse condition is healthy then. informational:
         it isn't up, and nothing is wrong, since the hub waits for its agent
-        or the agent is being updated.
+        or the agent is being updated. The conditions of meters never count:
+        a healthy machine can have a full disk.
       type: string
       enum: [down, critical, warning, informational, healthy]
     MachineCondition:
@@ -673,7 +893,11 @@ components:
         severity:
           $ref: "#/components/schemas/MachineConditionSeverity"
         reason:
-          description: The condition as a sentence of the hub's, for the user. It never holds text from the agent.
+          description: >-
+            The condition in the hub's words, for the user. For diskHigh and
+            temperatureHigh it holds the name of the disk or the sensor, at
+            most 40 characters of it: agent data, so untrusted. Render it as
+            text only.
           type: string
         since:
           description: >-
@@ -699,6 +923,12 @@ components:
         - metricsDropped: up, and in the last 5 minutes the hub rejected a batch of metrics, or dropped samples as overSeriesLimit, tooFrequent or tooFarAhead. The last doesn't count beside clockSkewed, which has the same cause.
         - updateFailed: the last update failed, as update has it.
 
+        Severity critical or warning, by the threshold that was reached, and last in their severity. Only for current values, as in MachineMeters:
+        - memoryHigh: the memory in use.
+        - diskHigh: one disk, with a condition for each.
+        - temperatureHigh: one sensor, by its own marks, with a condition for each.
+        - moreMetersHigh: a machine has at most 10 of the three above, the worst first. This one says how many others there are, and is as severe as the worst of those.
+
         Severity informational:
         - waitingForAgent: not up, with a token that an agent can still enroll with.
         - enrolled: the agent's certificate was issued and the agent hasn't presented it yet, or it has, is connected, and is about to answer its first heartbeat ever.
@@ -716,6 +946,10 @@ components:
         - clockSkewed
         - metricsDropped
         - updateFailed
+        - memoryHigh
+        - diskHigh
+        - temperatureHigh
+        - moreMetersHigh
         - waitingForAgent
         - enrolled
         - updating

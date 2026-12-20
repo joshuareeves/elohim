@@ -1,7 +1,6 @@
 package httpserver
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -88,14 +87,7 @@ func TestGetMachineHasTheShapeOfAListEntry(test *testing.T) {
 // AC-1: a machine without conditions has an empty list, never null.
 func TestHealthyMachineHasNoConditions(test *testing.T) {
 	api := newMachineAPI(test)
-	machineID := api.registerWithAgent(test, "v0.2.0")
-	_, insertError := api.mainDatabase.ExecContext(context.Background(), `
-		INSERT INTO agent_cas (id, algorithm, certificate, created_at) VALUES ('ca', 'ed25519', x'00', '');
-		INSERT INTO agent_certificates (machine_id, role, certificate, fingerprint, serial, not_before, not_after, agent_ca_id, first_presented_at)
-		VALUES (?, 'current', x'00', '', '', 0, 0, 'ca', 1)`, machineID)
-	if insertError != nil {
-		test.Fatal(insertError)
-	}
+	api.registerUp(test)
 	if body, _ := api.list(test); !strings.Contains(body, `"health":"healthy"`) || !strings.Contains(body, `"conditions":[]`) {
 		test.Errorf("listed %s, want it healthy with an empty list of conditions", body)
 	}

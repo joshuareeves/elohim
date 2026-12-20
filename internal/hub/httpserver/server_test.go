@@ -64,6 +64,14 @@ func (failingOperations) GetLatestMetrics(context.Context, GetLatestMetricsReque
 	return nil, errors.New(internalErrorText)
 }
 
+func (failingOperations) GetMeterThresholds(context.Context, GetMeterThresholdsRequestObject) (GetMeterThresholdsResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) GetOverview(context.Context, GetOverviewRequestObject) (GetOverviewResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
 func (failingOperations) RegisterMachine(context.Context, RegisterMachineRequestObject) (RegisterMachineResponseObject, error) {
 	return nil, errors.New(internalErrorText)
 }
@@ -121,6 +129,14 @@ func (panickingOperations) GetMachineMetrics(context.Context, GetMachineMetricsR
 }
 
 func (panickingOperations) GetLatestMetrics(context.Context, GetLatestMetricsRequestObject) (GetLatestMetricsResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) GetMeterThresholds(context.Context, GetMeterThresholdsRequestObject) (GetMeterThresholdsResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) GetOverview(context.Context, GetOverviewRequestObject) (GetOverviewResponseObject, error) {
 	panic(internalErrorText)
 }
 

@@ -325,7 +325,7 @@ func (hub *testHub) replaceDialer(test *testing.T) {
 	dialer.startCertificateWait = hub.certificateWaits.start
 	dialer.startStreamWait = hub.streamWaits.start
 	hub.dialer = dialer
-	hub.registry = machines.NewRegistry(hub.mainDatabase, hub.auditLog, hub.clock.now, dialer)
+	hub.registry = machines.NewRegistry(hub.mainDatabase, hub.auditLog, hub.clock.now, dialer, hub.metricsStore, slog.New(slog.DiscardHandler))
 }
 
 // restart stops the running dialer and starts a new one, which dials every

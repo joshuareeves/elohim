@@ -77,6 +77,7 @@ type testRegistry struct {
 	*Registry
 	clock         *testClock
 	dialer        *fakeDialer
+	metricsStore  *fakeMetricsStore
 	mainDatabase  *sql.DB
 	auditDatabase *sql.DB
 	auditLog      *audit.Log
@@ -98,9 +99,10 @@ func newTestRegistry(test *testing.T) testRegistry {
 	}
 	clock := &testClock{current: time.Date(2026, 12, 17, 9, 30, 0, 0, time.UTC)}
 	auditLog := audit.New(auditDatabase)
-	dialer := &fakeDialer{connections: map[string]ConnectionStatus{}}
+	dialer := &fakeDialer{connections: map[string]ConnectionStatus{}, metricTimes: map[string]MetricTimes{}}
+	metricsStore := &fakeMetricsStore{}
 	return testRegistry{
-		Registry: NewRegistry(mainDatabase, auditLog, clock.now, dialer), clock: clock, dialer: dialer,
+		Registry: NewRegistry(mainDatabase, auditLog, clock.now, dialer, metricsStore, logger), clock: clock, dialer: dialer, metricsStore: metricsStore,
 		mainDatabase: mainDatabase, auditDatabase: auditDatabase, auditLog: auditLog,
 	}
 }

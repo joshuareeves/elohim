@@ -107,6 +107,11 @@ func TestRunStoresTheMetricsAgentsStream(test *testing.T) {
 			test.Fatalf("the list is %s, want one repeated sample dropped; logs:\n%s", body, hub.logs.String())
 		}
 	}
+	// The list has the machine's current values from the same store (AC 3 of
+	// m1/host-screens).
+	if !strings.Contains(body, `"uptimeSeconds":1`) {
+		test.Errorf("the list is %s, want the uptime that the agent sent", body)
+	}
 	sampledAt := sample.GetTimestampUnixMilliseconds()
 	for path, want := range map[string]string{
 		fmt.Sprintf("/api/v1/machines/%s/metrics?name=core.uptime_seconds&from=%d&to=%d", issued.MachineID, sampledAt, sampledAt+1): fmt.Sprintf(
