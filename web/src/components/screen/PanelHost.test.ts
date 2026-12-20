@@ -55,7 +55,7 @@ const panelsByType: [type: string, panel: Panel, shows: string][] = [
   ["form", boundForm, "Host"],
   ["banner", galleryPanel("problem-banner"), "install bundles can't be made"],
   ["code", galleryPanel("bundle"), "ELOHIM-BUNDLE-1"],
-  ["hostTiles", galleryPanel("host-tiles"), "TrueNAS Mini"],
+  ["hostList", galleryPanel("host-tiles"), "TrueNAS Mini"],
   ["needsAttention", galleryPanel("needs-attention"), "/var 93% full"],
   ["hotSpots", galleryPanel("hot-spots"), "Fullest disk"],
   ["groupedTemperatures", galleryPanel("temperatures"), "Show each sensor"],
@@ -233,19 +233,22 @@ describe("a panel whose refetch fails", () => {
     focusManager.setFocused(true);
   }
 
-  it("keeps what it loaded, with a quiet notice saying why it's not fresh", async () => {
+  it("keeps what it loaded, with a quiet notice saying from when it is and why", async () => {
+    const loadedAt = vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 11, 1, 12));
     const fetchOperation = vi
       .fn<ScreenDataSources["fetchOperation"]>()
       .mockResolvedValueOnce({ version: "v1.2.3" })
       .mockRejectedValueOnce(new PanelLoadError("The hub answered 503 Busy."));
     const shown = await host(galleryPanel("agent-version"), testSources({ fetchOperation }));
+    // The moment of the data, not of the refetch that failed.
+    loadedAt.mockReturnValue(Date.UTC(2026, 11, 1, 12, 30));
     focusAgain();
     await flushPromises();
     expect(fetchOperation).toHaveBeenCalledTimes(2);
     expect(shown.text()).toContain("v1.2.3");
     expect(shown.find('[role="alert"]').exists()).toBe(false);
     expect(shown.get('[data-stale] [role="status"]').text()).toBe(
-      "Couldn't refresh, so this may be out of date. The hub answered 503 Busy.",
+      "Couldn't refresh, so this may be out of date. It's from 1 Dec 2026, 12:00. The hub answered 503 Busy.",
     );
   });
 

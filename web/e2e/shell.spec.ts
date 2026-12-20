@@ -9,6 +9,7 @@ import {
 const Pages = [
   { path: "/", title: "Overview" },
   { path: "/hosts", title: "Hosts" },
+  { path: "/hosts/new", title: "Add host" },
   { path: "/settings", title: "Settings" },
   { path: "/settings?section=about", title: "Settings" },
   { path: "/fixtures/list", title: "List pattern fixture" },

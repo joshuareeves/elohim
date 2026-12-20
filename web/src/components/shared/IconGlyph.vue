@@ -5,6 +5,10 @@ export type IconName =
   | "hosts"
   | "settings"
   | "host"
+  | "raspberry-pi"
+  | "linux-server"
+  | "windows"
+  | "nas"
   | "search"
   | "close"
   | "table"
@@ -24,6 +28,12 @@ const Paths: Record<IconName, string> = {
   hosts: "M4 5h16v5H4zM4 14h16v5H4zM7 7.5h.01M7 16.5h.01",
   settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6",
   host: "M4 5h16v14H4zM8 19v2M16 19v2M8 9h8",
+  // The kinds of machine, drawn by what they look like and without a vendor's
+  // mark: a small board, a server's tower, a window, and a box of drives.
+  "raspberry-pi": "M3 6h18v12H3zM9 11h5v4H9zM6 8.5h.01M9 8.5h.01M12 8.5h.01M15 8.5h.01M18 12v3",
+  "linux-server": "M6 3h12v18H6zM9 7h6M9 11h6M12 17h.01",
+  windows: "M3 5h18v14H3zM3 9h18M6 7h.01M9 7h.01",
+  nas: "M3 5h18v12H3zM8 8v6M12 8v6M16 8v6M6 17v2M18 17v2",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l4 4",
   close: "M6 6l12 12M18 6L6 18",
   table: "M4 5h16v14H4zM4 10h16M4 15h16",

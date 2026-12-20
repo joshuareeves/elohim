@@ -542,3 +542,10 @@ Review entries:
 - **Impact:** one fix round and one rebase over three files. Repeating the new tests 100 times under the race detector found a data race in a2's tests that its own repeats had missed.
 - **Triage:** no action
 - **Action:** none.
+
+### 2026-12-20: m1/host-screens task f1 merged
+- **Spec:** m1/host-screens
+- **What happened:** Hosts, as tiles and a table. The owner saw pictures before the review was over, and had the idea of two lines for a row with a reason, which shows three more columns at the same width. Full review: security 0; spec 1 blocking (a test that couldn't fail) / 2 questions; quality 0 blocking / 4 warnings / 1 question. Verification: spec 1 blocking (a ruling written during the review without a test) / 2 warnings; a second one: 0.
+- **Impact:** two fix rounds. Looking at the pictures found what no reviewer did: percentages that could seem to reach a mark, and an empty column.
+- **Triage:** no action
+- **Action:** none. For the spec review: pictures to the owner before the review ends.

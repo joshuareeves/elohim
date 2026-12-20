@@ -1,0 +1,32 @@
+{
+  "id": "hosts",
+  "title": "Hosts",
+  "sections": [
+    {
+      "id": "hosts",
+      "title": "Hosts",
+      "panels": [
+        {
+          "id": "hosts",
+          "type": "hostList",
+          "title": "Hosts",
+          "options": {
+            "keepsFiltersInAddress": true
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "listMachines",
+            "pointer": "/machines",
+            "refetchIntervalSeconds": 15
+          },
+          "live": {
+            "topic": "fleet"
+          },
+          "layout": {
+            "span": 12
+          }
+        }
+      ]
+    }
+  ]
+}

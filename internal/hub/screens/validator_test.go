@@ -47,8 +47,8 @@ func panelFollowing(id, binding, live string) string {
 	return fmt.Sprintf(`{"id": %q, "type": "stat", "binding": %s, "live": %s, "layout": {"span": 4}}`, id, binding, live)
 }
 
-// hostTilesPanel is a valid panel of an internal type, for core screens only.
-const hostTilesPanel = `{"id": "tiles", "type": "hostTiles", "options": {"idPointer": "/id", "namePointer": "/name"}, "binding": {"kind": "api", "operation": "getVersion"}, "layout": {"span": 12}}`
+// hostListPanel is a valid panel of an internal type, for core screens only.
+const hostListPanel = `{"id": "hosts", "type": "hostList", "binding": {"kind": "api", "operation": "getVersion"}, "layout": {"span": 12}}`
 
 // ownCapability is a binding within the fixture module's scope.
 const ownCapability = `{"kind": "capability", "module": "diagnostics", "capability": "echo", "machine": {"route": "machineId"}}`
@@ -289,8 +289,8 @@ func TestModuleBindingsOutsideTheModulesScopeAreRejected(test *testing.T) {
 		},
 		{
 			"an internal panel type",
-			hostTilesPanel,
-			`uses panel type "hostTiles", which only core screens may use`,
+			hostListPanel,
+			`uses panel type "hostList", which only core screens may use`,
 		},
 		{
 			"a banner linking to another page",
@@ -344,7 +344,7 @@ func TestCoreBindingsMustNameRealOperationsAndCoreSeries(test *testing.T) {
 		panelFollowing("fleet", `{"kind": "api", "operation": "getVersion", "refetchIntervalSeconds": 5}`, `{"topic": "fleet"}`),
 		panelBoundTo("hourly", `{"kind": "api", "operation": "getVersion", "refetchIntervalSeconds": 3600}`),
 		panelFollowing("events", `{"kind": "api", "operation": "getVersion"}`, `{"topic": "moduleEvents", "machine": {"route": "machineId"}, "module": "diagnostics"}`),
-		hostTilesPanel,
+		hostListPanel,
 		`{"id": "fix", "type": "banner", "options": {"messagePointer": "/problem", "action": {"label": "Open settings", "to": "/settings?section=about"}}, "binding": {"kind": "api", "operation": "getVersion"}, "layout": {"span": 12}}`,
 		`{"id": "open", "type": "headerAction", "title": "Open hosts", "options": {"action": {"label": "Open hosts", "to": "/hosts"}}, "layout": {"span": 2}}`,
 		`{"id": "attention", "type": "needsAttention", "options": {"severityPointer": "/severity", "reasonPointer": "/reason", "host": {"namePointer": "/host"}, "link": {"path": "/hosts/{id}", "parameters": {"id": "/machineId"}}}, "binding": {"kind": "api", "operation": "getVersion"}, "layout": {"span": 6}}`,
@@ -533,7 +533,6 @@ func TestLinksAreDeclarableOnlyWhereTheModuleCheckReadsThem(test *testing.T) {
 		"/$defs/LinkAction/properties/to":              "#/$defs/InternalPath",
 		"/$defs/BannerOptions/properties/action":       "#/$defs/LinkAction",
 		"/$defs/HeaderActionOptions/properties/action": "#/$defs/LinkAction",
-		"/$defs/HostTilesOptions/properties/link":      "#/$defs/ItemLink",
 		"/$defs/NeedsAttentionOptions/properties/link": "#/$defs/ItemLink",
 	}
 	if !reflect.DeepEqual(foundReferences, want) {

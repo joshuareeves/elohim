@@ -55,6 +55,43 @@ describe("sortRows", () => {
     expect(ids(sortRows(rows, "load", "descending"))).toEqual(["b", "a", "c"]);
   });
 
+  // m1/host-screens, "Both screens" and "Hosts (f1)".
+  it("puts what is in progress after the problems and before what is healthy", () => {
+    const rows = [...mixed, row("informational-a", "informational")];
+    expect(ids(sortRows(rows, AttentionSortKey, "ascending")).slice(2, 5)).toEqual([
+      "warning-a",
+      "informational-a",
+      "healthy-a",
+    ]);
+  });
+
+  it("puts the worse vital signs first among rows of the same state, and only there", () => {
+    const rows: ListRow[] = [
+      row("a", "healthy"),
+      { ...row("b", "healthy"), vitalState: "warning" },
+      { ...row("c", "healthy"), vitalState: "critical" },
+      { ...row("d", "informational"), vitalState: "healthy" },
+      { ...row("e", "healthy"), vitalState: "critical" },
+    ];
+    expect(ids(sortRows(rows, AttentionSortKey, "ascending"))).toEqual(["d", "c", "e", "b", "a"]);
+    expect(ids(sortRows(rows, "name", "ascending"))).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
+  it("sorts by a row's values where it has them, with none last in both directions", () => {
+    const uptimes: [id: string, text: string, seconds: number | undefined][] = [
+      ["a", "2 days", 172_800],
+      ["b", "3 h", 10_800],
+      ["c", "—", undefined],
+      ["d", "40 min", 2_400],
+    ];
+    const rows: ListRow[] = [];
+    for (const [id, uptime, seconds] of uptimes)
+      rows.push({ ...row(id, "healthy", { uptime }), sortValues: { uptime: seconds } });
+
+    expect(ids(sortRows(rows, "uptime", "ascending"))).toEqual(["d", "b", "a", "c"]);
+    expect(ids(sortRows(rows, "uptime", "descending"))).toEqual(["a", "b", "d", "c"]);
+  });
+
   it("does not change the rows it is given", () => {
     const before = ids(mixed);
     sortRows(mixed, AttentionSortKey, "ascending");
@@ -65,7 +102,14 @@ describe("sortRows", () => {
 // AC-4: the summary strip's counts by state; search and filter chips.
 describe("countByState and filterRows", () => {
   it("counts every state, including zero", () => {
-    expect(countByState(mixed)).toEqual({ down: 1, critical: 1, warning: 1, healthy: 2, off: 1 });
+    expect(countByState(mixed)).toEqual({
+      down: 1,
+      critical: 1,
+      warning: 1,
+      informational: 0,
+      healthy: 2,
+      off: 1,
+    });
   });
 
   it("searches names, reasons and cells, ignoring case", () => {
@@ -75,13 +119,39 @@ describe("countByState and filterRows", () => {
       row("gamma", "healthy"),
     ];
 
-    expect(ids(filterRows(rows, "ROUTER", new Set()))).toEqual(["alpha"]);
-    expect(ids(filterRows(rows, " heartbeat ", new Set()))).toEqual(["beta"]);
-    expect(ids(filterRows(rows, "", new Set()))).toEqual(["alpha", "beta", "gamma"]);
+    expect(ids(filterRows(rows, "ROUTER", {}))).toEqual(["alpha"]);
+    expect(ids(filterRows(rows, " heartbeat ", {}))).toEqual(["beta"]);
+    expect(ids(filterRows(rows, "", {}))).toEqual(["alpha", "beta", "gamma"]);
   });
 
   it("keeps only the chosen states", () => {
-    expect(ids(filterRows(mixed, "", new Set(["down", "off"])))).toEqual(["off-a", "down-a"]);
+    expect(ids(filterRows(mixed, "", { status: ["down", "off"] }))).toEqual(["off-a", "down-a"]);
+  });
+});
+
+// m1/host-screens, "Hosts (f1)": what the list pattern gained.
+describe("filterRows with filters and search text of the list's own", () => {
+  const rows: ListRow[] = [
+    { ...row("a", "down"), filterValues: { platform: "linux" } },
+    { ...row("b", "healthy"), filterValues: { platform: "linux" } },
+    { ...row("c", "down"), filterValues: { platform: "windows" } },
+    row("d", "down"),
+  ];
+
+  it("keeps rows with one of the values chosen of every filter that has a choice", () => {
+    expect(ids(filterRows(rows, "", { platform: ["linux"] }))).toEqual(["a", "b"]);
+    expect(ids(filterRows(rows, "", { platform: ["linux"], status: ["down"] }))).toEqual(["a"]);
+    expect(ids(filterRows(rows, "", { platform: ["linux", "windows"], status: [] }))).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+  });
+
+  it("searches only the search text of a row that has one", () => {
+    const worded = [{ ...row("a", "down", { kind: "Router" }), searchText: "a\n192.0.2.1" }];
+    expect(ids(filterRows(worded, "192.0", {}))).toEqual(["a"]);
+    expect(ids(filterRows(worded, "router", {}))).toEqual([]);
   });
 });
 
@@ -141,6 +211,12 @@ describe("preferences", () => {
     expect(loadPreferences("hosts", ["kind"]).hiddenColumns).toEqual(new Set(["kind"]));
     expect(loadPreferences("hosts", ["kind"]).textWrapped).toBe(true);
     expect(loadPreferences("projects", ["kind"])).toEqual(defaultPreferences);
+  });
+
+  it("starts from the list's own layout until one is chosen", () => {
+    expect(loadPreferences("hosts", [], "tiles").layout).toBe("tiles");
+    savePreferences("hosts", { ...defaultPreferences, layout: "table" });
+    expect(loadPreferences("hosts", [], "tiles").layout).toBe("table");
   });
 
   it("distrusts what storage holds", () => {

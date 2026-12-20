@@ -1,11 +1,13 @@
-<script setup lang="ts">
-import { computed, reactive, ref, useId, watch } from "vue";
+<script setup lang="ts" generic="TRow extends ListRow">
+import { computed, reactive, ref, type Ref, useId, watch } from "vue";
 
 import {
   AttentionSortKey,
+  type ChosenFilters,
   filterRows,
   HealthStates,
   type ListColumn,
+  type ListFilter,
   type ListLayout,
   type ListRow,
   loadPreferences,
@@ -14,10 +16,13 @@ import {
   PageSizes,
   savePreferences,
   sortRows,
+  statusFilterOf,
 } from "../../lists/listModel";
+import { useAddressFilters } from "../../lists/addressFilters";
 import ActionButton from "../shared/ActionButton.vue";
+import ActionLink from "../shared/ActionLink.vue";
 import DisclosureMenu from "../shared/DisclosureMenu.vue";
-import { type HealthState, StateWords } from "../shared/healthState";
+import type { HealthState } from "../shared/healthState";
 import IconGlyph, { type IconName } from "../shared/IconGlyph.vue";
 import ListTable from "./ListTable.vue";
 import ListTiles from "./ListTiles.vue";
@@ -28,7 +33,9 @@ import SummaryStrip from "./SummaryStrip.vue";
  * chips, a toolbar (paging, table/tile toggle, Sort by for tiles, View) and
  * the list. Every list uses it; pass `tilesAllowed` false for long lists of
  * uniform records, which are table-only. Choices are remembered per `listId`.
- * The caller owns the data and its loading and error states.
+ * The caller owns the data and its loading and error states. The slots `cell`
+ * (a table's) and `tile` (a part of a tile's body, see `tileParts`) are those
+ * of `ListTable` and `ListTiles`.
  */
 const properties = withDefaults(
   defineProps<{
@@ -36,18 +43,51 @@ const properties = withDefaults(
     /** What the rows are, plural, for the search box and messages ("hosts"). */
     itemName: string;
     columns: ListColumn[];
-    rows: ListRow[];
+    rows: TRow[];
     loading?: boolean;
     /** The reason a load failed, as a sentence ("The hub didn't answer within 10 s."): makes the list show its load-error state, titled "Couldn't load <items>", with a Retry button. */
     errorMessage?: string;
     emptyMessage: string;
     tilesAllowed?: boolean;
+    /** The layout until the user chooses one. */
+    defaultLayout?: ListLayout;
+    /** The icon on tiles whose row has no `kind`. */
     tileIcon?: IconName;
+    /** The states a row can be in, worst first, for the strip and the Status filter. */
+    states?: HealthState[];
+    /** The filters beside Status; rows say what they have of each in `filterValues`. */
+    filters?: ListFilter[];
+    /** Creating one: a link to the page that does, on the filter row and where the list is empty. */
+    createAction?: { label: string; to: string };
+    /**
+     * Keeps the chosen filters in the page's address, for the list that its
+     * page is about: any other one would share them. It can't change while
+     * the list shows.
+     */
+    keepsFiltersInAddress?: boolean;
+    /** The parts of a tile's body, if it has one of its own (`ListTiles`). */
+    tileParts?: string[];
   }>(),
-  { loading: false, errorMessage: undefined, tilesAllowed: true, tileIcon: "host" },
+  {
+    loading: false,
+    errorMessage: undefined,
+    tilesAllowed: true,
+    defaultLayout: "table",
+    tileIcon: "host",
+    states: () => HealthStates,
+    filters: () => [],
+    createAction: undefined,
+    keepsFiltersInAddress: false,
+    tileParts: undefined,
+  },
 );
 
-defineEmits<{ retry: []; rowAction: [row: ListRow] }>();
+defineEmits<{ retry: []; rowAction: [row: TRow] }>();
+
+defineSlots<{
+  cell?: (properties: { row: TRow; column: ListColumn; textWrapped: boolean }) => unknown;
+  tile?: (properties: { row: TRow; columns: ListColumn[]; part: string }) => unknown;
+}>();
 
 const columnKeys = computed(() => {
   const keys: string[] = [];
@@ -55,7 +95,9 @@ const columnKeys = computed(() => {
   return keys;
 });
 
-const preferences = reactive(loadPreferences(properties.listId, columnKeys.value));
+const preferences = reactive(
+  loadPreferences(properties.listId, columnKeys.value, properties.defaultLayout),
+);
 watch(preferences, () => {
   savePreferences(properties.listId, preferences);
 });
@@ -63,7 +105,6 @@ watch(preferences, () => {
 const layout = computed<ListLayout>(() => (properties.tilesAllowed ? preferences.layout : "table"));
 
 const search = ref("");
-const statusFilter = ref(new Set<HealthState>());
 const page = ref(1);
 
 const hiddenKeys = computed(() =>
@@ -75,15 +116,31 @@ const sortKeyGroup = useId();
 const sortDirectionGroup = useId();
 const pageSizeGroup = useId();
 
+// What the View menu offers to hide in this layout.
+const offeredColumns = computed(() => {
+  const offered: ListColumn[] = [];
+  for (const column of properties.columns)
+    if (layout.value === "table" || !column.tableOnly) offered.push(column);
+
+  return offered;
+});
+
 const visibleColumns = computed(() => {
   const visible: ListColumn[] = [];
-  for (const column of properties.columns)
+  for (const column of offeredColumns.value)
     if (!hiddenKeys.value.has(column.key)) visible.push(column);
 
   return visible;
 });
 
-const matching = computed(() => filterRows(properties.rows, search.value, statusFilter.value));
+const allFilters = computed(() => [statusFilterOf(properties.states), ...properties.filters]);
+
+/** The values chosen of each filter. */
+const chosenFilters: Ref<ChosenFilters> = properties.keepsFiltersInAddress
+  ? useAddressFilters(() => allFilters.value)
+  : ref({});
+
+const matching = computed(() => filterRows(properties.rows, search.value, chosenFilters.value));
 const sorted = computed(() =>
   sortRows(matching.value, preferences.sortKey, preferences.sortDirection),
 );
@@ -91,26 +148,45 @@ const sorted = computed(() =>
 const shown = computed(() => pageOf(sorted.value, page.value, preferences.pageSize));
 
 // A new search, filter or page size starts again at page 1, so problem rows (which sort first) are never hidden on a later page.
-watch(
-  [search, statusFilter, () => preferences.pageSize],
-  () => {
-    page.value = 1;
-  },
-  { deep: true },
-);
+watch([search, chosenFilters, () => preferences.pageSize], () => {
+  page.value = 1;
+});
 
-const hasFilters = computed(() => search.value.trim() !== "" || statusFilter.value.size > 0);
+const chosenByKey = computed(() => {
+  const chosen = new Map<string, Set<string>>();
+  for (const [key, values] of Object.entries(chosenFilters.value)) chosen.set(key, new Set(values));
+  return chosen;
+});
 
-function toggleStatus(state: HealthState) {
-  const next = new Set(statusFilter.value);
-  if (next.has(state)) next.delete(state);
-  else next.add(state);
-  statusFilter.value = next;
+/** The values chosen now, each a chip that can be removed, in the order the menus list them. */
+const chosenChips = computed(() => {
+  const chips: { key: string; value: string; text: string }[] = [];
+  for (const { key, label, options } of allFilters.value) {
+    const chosen = chosenByKey.value.get(key);
+    for (const option of options) {
+      if (chosen?.has(option.value))
+        chips.push({ key, value: option.value, text: `${label}: ${option.label}` });
+    }
+  }
+  return chips;
+});
+
+const hasFilters = computed(() => search.value.trim() !== "" || chosenChips.value.length > 0);
+
+const hasActions = computed(() => {
+  for (const row of properties.rows) if (row.actionLabel !== undefined) return true;
+  return false;
+});
+
+function toggleFilter(filterKey: string, value: string) {
+  const chosen = new Set(chosenByKey.value.get(filterKey));
+  if (!chosen.delete(value)) chosen.add(value);
+  chosenFilters.value = { ...chosenFilters.value, [filterKey]: [...chosen] };
 }
 
 function clearFilters() {
   search.value = "";
-  statusFilter.value = new Set();
+  chosenFilters.value = {};
 }
 
 function sortBy(columnKey: string) {
@@ -154,10 +230,16 @@ const sortOptions = computed(() => {
       <ActionButton @click="$emit('retry')">Retry</ActionButton>
     </div>
     <p v-else-if="loading" role="status" class="text-text-secondary">Loading {{ itemName }}…</p>
-    <p v-else-if="rows.length === 0" class="text-text-secondary">{{ emptyMessage }}</p>
+    <div v-else-if="rows.length === 0" class="flex flex-col items-start gap-3">
+      <p class="text-text-secondary">{{ emptyMessage }}</p>
+      <ActionLink v-if="createAction" :to="createAction.to">
+        <IconGlyph name="plus" />
+        {{ createAction.label }}
+      </ActionLink>
+    </div>
 
     <template v-else>
-      <SummaryStrip :rows="rows" />
+      <SummaryStrip :rows="rows" :states="states" />
 
       <div class="flex flex-wrap items-center gap-2">
         <label class="relative">
@@ -173,31 +255,36 @@ const sortOptions = computed(() => {
             class="h-control w-search rounded-control border border-border bg-card pl-8 pr-3 text-body text-text placeholder:text-text-secondary"
           />
         </label>
-        <DisclosureMenu label="Status" icon="plus">
+        <DisclosureMenu
+          v-for="filter in allFilters"
+          :key="filter.key"
+          :label="filter.label"
+          icon="plus"
+        >
           <label
-            v-for="state in HealthStates"
-            :key="state"
+            v-for="option in filter.options"
+            :key="option.value"
             class="flex h-8 items-center gap-2 px-2 text-body text-text-2"
           >
             <input
               type="checkbox"
-              :checked="statusFilter.has(state)"
-              @change="toggleStatus(state)"
+              :checked="chosenByKey.get(filter.key)?.has(option.value)"
+              @change="toggleFilter(filter.key, option.value)"
             />
-            {{ StateWords[state] }}
+            {{ option.label }}
           </label>
         </DisclosureMenu>
         <ActionButton
-          v-for="state in statusFilter"
-          :key="state"
-          :aria-label="`Remove filter Status: ${StateWords[state]}`"
-          @click="toggleStatus(state)"
+          v-for="chip in chosenChips"
+          :key="`${chip.key}/${chip.value}`"
+          :aria-label="`Remove filter ${chip.text}`"
+          @click="toggleFilter(chip.key, chip.value)"
         >
-          Status: {{ StateWords[state] }}
+          {{ chip.text }}
           <IconGlyph name="close" />
         </ActionButton>
 
-        <div class="ml-auto flex items-center gap-2">
+        <div class="ml-auto flex flex-wrap items-center gap-2">
           <span class="text-secondary text-text-secondary" aria-live="polite">
             {{ shown.firstShown }}–{{ shown.lastShown }} of {{ shown.total }}
           </span>
@@ -296,7 +383,7 @@ const sortOptions = computed(() => {
               {{ layout === "table" ? "Columns" : "Show on tiles" }}
             </p>
             <label
-              v-for="column in columns"
+              v-for="column in offeredColumns"
               :key="column.key"
               class="flex h-8 items-center gap-2 px-2 text-body text-text-2"
             >
@@ -320,6 +407,11 @@ const sortOptions = computed(() => {
               Wrap text
             </label>
           </DisclosureMenu>
+
+          <ActionLink v-if="createAction" :to="createAction.to">
+            <IconGlyph name="plus" />
+            {{ createAction.label }}
+          </ActionLink>
         </div>
       </div>
 
@@ -336,7 +428,7 @@ const sortOptions = computed(() => {
       </div>
       <div
         v-else-if="layout === 'table'"
-        class="overflow-x-auto rounded-card border border-border bg-card"
+        class="@container overflow-x-auto rounded-card border border-border bg-card"
       >
         <ListTable
           :columns="visibleColumns"
@@ -344,17 +436,23 @@ const sortOptions = computed(() => {
           :sort-key="preferences.sortKey"
           :sort-direction="preferences.sortDirection"
           :text-wrapped="preferences.textWrapped"
+          :has-actions="hasActions"
           @sort="sortBy"
           @row-action="$emit('rowAction', $event)"
-        />
+        >
+          <template v-if="$slots.cell" #cell="cell"><slot name="cell" v-bind="cell" /></template>
+        </ListTable>
       </div>
       <ListTiles
         v-else
         :columns="visibleColumns"
         :rows="shown.rows"
         :icon="tileIcon"
+        :tile-parts="tileParts"
         @row-action="$emit('rowAction', $event)"
-      />
+      >
+        <template v-if="$slots.tile" #tile="tile"><slot name="tile" v-bind="tile" /></template>
+      </ListTiles>
     </template>
   </section>
 </template>

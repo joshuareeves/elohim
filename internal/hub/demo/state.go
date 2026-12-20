@@ -32,22 +32,60 @@ type Banner struct {
 	Severity string `json:"severity"`
 }
 
-// Host is one host of the made-up fleet. The ratios and the temperature are
-// zero, and so left out, for a host with no live data (a paused one).
+// Host is one host of the made-up fleet, with the fields of the API's Machine
+// that the host list shows.
 type Host struct {
-	ID              string  `json:"id"`
-	Name            string  `json:"name"`
-	State           string  `json:"state"`
-	Reason          string  `json:"reason,omitempty"`
-	Hardware        string  `json:"hardware"`
-	OS              string  `json:"os"`
-	CPU             float64 `json:"cpu,omitempty"`
-	Memory          float64 `json:"memory,omitempty"`
-	Disk            float64 `json:"disk,omitempty"`
-	DiskState       string  `json:"diskState,omitempty"`
-	Temperature     float64 `json:"temperature,omitempty"`
-	UpdateAvailable bool    `json:"updateAvailable,omitempty"`
-	ChipColor       string  `json:"chipColor"`
+	ID          string `json:"id"`
+	DisplayName string `json:"displayName"`
+	Address     string `json:"address"`
+	Platform    string `json:"platform"`
+	ChipColor   string `json:"chipColor"`
+	Icon        string `json:"icon"`
+	Health      string `json:"health"`
+	// HealthCause is nil for a healthy host.
+	HealthCause      *HealthCause `json:"healthCause,omitempty"`
+	Agent            AgentReport  `json:"agent"`
+	TotalMemoryBytes int64        `json:"totalMemoryBytes"`
+	Meters           Meters       `json:"meters"`
+	// Update is nil for a host whose agent is up to date.
+	Update *Update `json:"update,omitempty"`
+}
+
+// HealthCause is why a host isn't healthy.
+type HealthCause struct {
+	// Code is set for a host whose state has words of its own.
+	Code   string `json:"code,omitempty"`
+	Reason string `json:"reason"`
+}
+
+// AgentReport is what a host's agent says about its machine.
+type AgentReport struct {
+	HardwareModel string `json:"hardwareModel"`
+	CPUCoreCount  int    `json:"cpuCoreCount"`
+	OSID          string `json:"osId"`
+	OSVersion     string `json:"osVersion"`
+}
+
+// Meters are a host's current values; all nil for a host with no live data.
+type Meters struct {
+	CPU         *Meter `json:"cpu,omitempty"`
+	Memory      *Meter `json:"memory,omitempty"`
+	Disk        *Meter `json:"disk,omitempty"`
+	Temperature *Meter `json:"temperature,omitempty"`
+}
+
+// Meter is one of Meters: a ratio, or a temperature in °C.
+type Meter struct {
+	Value float64 `json:"value"`
+	State string  `json:"state"`
+	// Name is the disk or the sensor.
+	Name string `json:"name,omitempty"`
+}
+
+// Update says that an agent update is available.
+type Update struct {
+	State         string `json:"state"`
+	TargetVersion string `json:"targetVersion"`
 }
 
 // Problem is one entry of Needs attention.
@@ -92,53 +130,78 @@ type Series struct {
 	Points [][4]float64      `json:"points"`
 }
 
-// The made-up machine's host entry, without what changes with the tick.
+// The states of hosts and meters the made-up fleet has.
+const (
+	stateHealthy       = "healthy"
+	stateInformational = "informational"
+	stateWarning       = "warning"
+	stateCritical      = "critical"
+)
+
 const (
 	demoChipColor = "aqua"
-	demoHardware  = "Made-up machine · 4 cores · 8 GiB"
-	demoMemory    = 0.41
-	demoDisk      = 0.37
+	gibibyte      = 1 << 30
 )
+
+// demoMachine is the made-up machine's host entry, without what changes with
+// the tick.
+var demoMachine = Host{
+	ID: MachineID, DisplayName: MachineID, Address: "192.0.2.10", Platform: "linux", ChipColor: demoChipColor, Icon: "linuxServer",
+	Health: stateHealthy,
+	Agent:  AgentReport{HardwareModel: "Made-up machine", CPUCoreCount: 4, OSID: "debian", OSVersion: "13"}, TotalMemoryBytes: 8 * gibibyte,
+	Meters: Meters{Memory: &Meter{Value: 0.41, State: stateHealthy}, Disk: &Meter{Value: 0.37, State: stateHealthy, Name: "/"}},
+}
 
 // otherHosts are the rest of the made-up fleet, which never change: one of
 // each kind of state a tile can show beside the made-up machine's.
 var otherHosts = []Host{
 	{
-		ID: "nas", Name: "nas", State: "healthy", Hardware: "TrueNAS Mini · 4 cores · 16 GiB", OS: "TrueNAS SCALE 25.04",
-		CPU: 0.12, Memory: 0.62, Disk: 0.71, Temperature: 44, ChipColor: "pink",
+		ID: "nas", DisplayName: "nas", Address: "192.0.2.11", Platform: "docker", ChipColor: "pink", Icon: "nas",
+		Health: stateHealthy,
+		Agent:  AgentReport{HardwareModel: "TrueNAS Mini", CPUCoreCount: 4, OSID: "debian", OSVersion: "12"}, TotalMemoryBytes: 16 * gibibyte,
+		Meters: Meters{
+			CPU: &Meter{Value: 0.12, State: stateHealthy}, Memory: &Meter{Value: 0.62, State: stateHealthy},
+			Disk: &Meter{Value: 0.71, State: stateHealthy, Name: "/mnt/tank"}, Temperature: &Meter{Value: 44, State: stateHealthy, Name: "drivetemp"},
+		},
 	},
 	{
-		ID: "docker1", Name: "docker1", State: "critical", Reason: "/var 93% full", Hardware: "Intel NUC · 8 cores · 32 GiB", OS: "Debian 13",
-		CPU: 0.22, Memory: 0.55, Disk: 0.93, DiskState: "critical", Temperature: 48, UpdateAvailable: true, ChipColor: "violet",
+		ID: "docker1", DisplayName: "docker1", Address: "192.0.2.12", Platform: "docker", ChipColor: "violet", Icon: "linuxServer",
+		Health: stateCritical, HealthCause: &HealthCause{Reason: "/var 93% full"},
+		Agent: AgentReport{HardwareModel: "Intel NUC", CPUCoreCount: 8, OSID: "debian", OSVersion: "13"}, TotalMemoryBytes: 32 * gibibyte,
+		Meters: Meters{
+			CPU: &Meter{Value: 0.22, State: stateHealthy}, Memory: &Meter{Value: 0.55, State: stateHealthy},
+			Disk: &Meter{Value: 0.93, State: stateCritical, Name: "/var"}, Temperature: &Meter{Value: 48, State: stateHealthy, Name: "coretemp"},
+		},
+		Update: &Update{State: "available", TargetVersion: "v0.3.0"},
 	},
 	{
-		ID: "backup", Name: "backup", State: "off", Reason: "Paused since 3 March", Hardware: "Raspberry Pi 4 · 4 cores · 4 GiB", OS: "Raspberry Pi OS 13",
-		ChipColor: "teal",
+		ID: "backup", DisplayName: "backup", Address: "192.0.2.13", Platform: "linux", ChipColor: "teal", Icon: "raspberryPi",
+		Health: stateInformational, HealthCause: &HealthCause{Code: "updating", Reason: "The agent is being updated."},
+		Agent: AgentReport{HardwareModel: "Raspberry Pi 4", CPUCoreCount: 4, OSID: "debian", OSVersion: "13"}, TotalMemoryBytes: 4 * gibibyte,
 	},
 }
 
 // stateAt builds the State at tick.
 func (source *Source) stateAt(tick int) State {
 	busy := isBusy(tick)
-	demoHost := Host{
-		ID: MachineID, Name: MachineID, State: "healthy", Hardware: demoHardware, OS: "Debian 13",
-		CPU: cpuAt(tick), Memory: demoMemory, Disk: demoDisk, Temperature: sensors[0].temperatureAt(tick), ChipColor: demoChipColor,
-	}
+	demoHost := demoMachine
+	demoHost.Meters.CPU = &Meter{Value: cpuAt(tick), State: stateHealthy}
+	demoHost.Meters.Temperature = &Meter{Value: sensors[0].temperatureAt(tick), State: stateHealthy, Name: sensors[0].name}
 	state := State{
 		Fleet:          Fleet{Total: len(otherHosts) + 1, Critical: 1},
 		Hosts:          make([]Host, 0, len(otherHosts)+1),
 		NeedsAttention: []Problem{{Severity: "critical", Reason: "/var 93% full", Host: "docker1", ChipColor: "violet", MachineID: "docker1"}},
 		HotSpots: HotSpots{
 			// The made-up machine always works hardest and runs hottest.
-			CPU:         HotSpot{Value: demoHost.CPU, Host: MachineID, ChipColor: demoChipColor},
+			CPU:         HotSpot{Value: demoHost.Meters.CPU.Value, Host: MachineID, ChipColor: demoChipColor},
 			Disk:        HotSpot{Value: 0.93, Host: "docker1", ChipColor: "violet"},
-			Temperature: HotSpot{Value: demoHost.Temperature, Host: MachineID, ChipColor: demoChipColor},
+			Temperature: HotSpot{Value: demoHost.Meters.Temperature.Value, Host: MachineID, ChipColor: demoChipColor},
 		},
 		Events:  source.eventsUpTo(tick),
 		Metrics: source.seriesUpTo(tick),
 	}
 	if busy {
-		demoHost.State, demoHost.Reason = "warning", busyReason
+		demoHost.Health, demoHost.HealthCause = stateWarning, &HealthCause{Reason: busyReason}
 		state.Fleet.Warning = 1
 		state.Banner = &Banner{Message: fmt.Sprintf("%s is busy: %s.", MachineID, busyReason), Severity: "warning"}
 		state.NeedsAttention = append(state.NeedsAttention,

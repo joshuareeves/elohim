@@ -55,7 +55,7 @@ var actionPanelTypes = map[string]struct{}{
 // (ARCHITECTURE.md §8): they can change freely, so no module may depend on
 // them.
 var internalPanelTypes = map[string]struct{}{
-	"hostTiles":           {},
+	"hostList":            {},
 	"needsAttention":      {},
 	"hotSpots":            {},
 	"groupedTemperatures": {},

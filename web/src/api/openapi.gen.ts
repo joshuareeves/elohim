@@ -778,27 +778,30 @@ export interface components {
                 /** @enum {string} */
                 severity: "down" | "critical" | "warning";
             };
+            /** @description The made-up fleet, with the fields of a Machine that the host list shows. */
             hosts: {
                 id: string;
-                name: string;
-                /** @enum {string} */
-                state: "healthy" | "warning" | "critical" | "down" | "off";
-                reason?: string;
-                hardware: string;
-                os: string;
-                /** @description A ratio; absent for a host with no live data. */
-                cpu?: number;
-                /** @description A ratio; absent for a host with no live data. */
-                memory?: number;
-                /** @description A ratio; absent for a host with no live data. */
-                disk?: number;
-                /** @enum {string} */
-                diskState?: "warning" | "critical";
-                /** @description °C; absent for a host with no live data. */
-                temperature?: number;
-                updateAvailable?: boolean;
-                /** @description The host's identity color, by name. */
-                chipColor: string;
+                displayName: string;
+                address: string;
+                platform: components["schemas"]["Platform"];
+                chipColor: components["schemas"]["ChipColor"];
+                icon: components["schemas"]["MachineIcon"];
+                health: components["schemas"]["MachineHealth"];
+                /** @description Absent for a healthy host. */
+                healthCause?: {
+                    code?: components["schemas"]["MachineConditionCode"];
+                    reason: string;
+                };
+                agent: {
+                    hardwareModel: string;
+                    cpuCoreCount: number;
+                    osId: string;
+                    osVersion: string;
+                };
+                /** Format: int64 */
+                totalMemoryBytes: number;
+                meters: components["schemas"]["MachineMeters"];
+                update?: components["schemas"]["MachineUpdate"];
             }[];
             needsAttention: {
                 /** @enum {string} */

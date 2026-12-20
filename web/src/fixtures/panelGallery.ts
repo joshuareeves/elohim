@@ -1,5 +1,6 @@
 import { hubDataSources, PanelLoadError, type ScreenDataSources } from "../screens/dataSources";
 import type { MetricsSeries } from "../screens/metrics";
+import { exampleMachine, notUp } from "./exampleMachines";
 import { fixtureEnd, syntheticPoints } from "./metricSeries";
 
 // Data for the panel gallery's panels (internal/hub/screens/core/panel-gallery.json),
@@ -10,7 +11,7 @@ import { fixtureEnd, syntheticPoints } from "./metricSeries";
 // gallery's each show something else.
 const PanelParameter = "panel";
 
-const ApiData = new Map<string, unknown>([
+const apiData = new Map<string, unknown>([
   [
     "problem-banner",
     {
@@ -68,38 +69,54 @@ const ApiData = new Map<string, unknown>([
   [
     "host-tiles",
     [
-      {
+      exampleMachine({
         id: "example-05",
-        name: "docker1",
-        state: "down",
-        reason: "No heartbeat for 12 minutes",
-        hardware: "Intel NUC · 8 cores · 32 GiB",
-        os: "Debian 13",
-      },
-      {
+        displayName: "docker1",
+        ...notUp("down", {
+          code: "down",
+          severity: "down",
+          reason: "The agent doesn't answer the hub.",
+        }),
+      }),
+      exampleMachine({
         id: "example-03",
-        name: "nas",
-        state: "healthy",
-        hardware: "TrueNAS Mini · 4 cores · 16 GiB",
-        os: "TrueNAS SCALE 25.04",
-        cpu: 0.18,
-        memory: 0.62,
-        disk: 0.93,
-        diskState: "critical",
-        temperature: 48,
-        updateAvailable: true,
-      },
-      {
+        displayName: "nas",
+        platform: "docker",
+        icon: "nas",
+        agent: {
+          version: "v0.2.1",
+          os: "linux",
+          osVersion: "12",
+          osId: "debian",
+          architecture: "amd64",
+          hostname: "nas",
+          hardwareModel: "TrueNAS Mini",
+          cpuCoreCount: 4,
+        },
+        meters: {
+          cpu: { value: 0.18, state: "healthy" },
+          memory: { value: 0.62, state: "healthy" },
+          disk: { value: 0.93, state: "critical", name: "/mnt/tank" },
+          temperature: { value: 48, state: "healthy", name: "drivetemp sda" },
+        },
+        update: { state: "available", targetVersion: "v0.3.0" },
+      }),
+      exampleMachine({
         id: "example-01",
-        name: "pihole",
-        state: "healthy",
-        hardware: "Raspberry Pi 4 · 4 cores · 4 GiB",
-        os: "Raspberry Pi OS 13",
-        cpu: 0.04,
-        memory: 0.31,
-        disk: 0.22,
-        temperature: 51,
-      },
+        displayName: "pihole",
+        icon: "raspberryPi",
+        agent: {
+          version: "v0.3.0",
+          os: "linux",
+          osVersion: "13",
+          osId: "debian",
+          architecture: "arm64",
+          hostname: "pihole",
+          hardwareModel: "Raspberry Pi 4",
+          cpuCoreCount: 4,
+        },
+        totalMemoryBytes: 4 * 1024 ** 3,
+      }),
     ],
   ],
   [
@@ -340,7 +357,7 @@ export const panelGallerySources: ScreenDataSources = {
   fetchOperation(request, signal) {
     const panelId = request.parameters[PanelParameter] ?? "";
     if (panelId === "loading-example") return pending(signal);
-    return Promise.resolve(ApiData.get(panelId));
+    return Promise.resolve(apiData.get(panelId));
   },
   fetchMetrics(query, signal) {
     if (query.panelId === "failing-example")

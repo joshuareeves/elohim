@@ -392,7 +392,7 @@ Every integration and module sits behind a Go interface from day one. In v1 firs
 - **Panel types are public or internal.** Public types are part of the versioned module contract: adding one is backward compatible, changing or removing one breaks modules. Internal types are built and declared the same way, but only the core may use them, so they can change freely. A type becomes public deliberately, once its shape has settled or a module needs it.
 - **Hand-built exceptions:** the app shell (nav rail, header, alert badge), sign-in, first-run setup and step-up prompts. They have to work before, or without, the module system, so they depend on as little as possible.
 - **Public panel types in v1** (each used by a v1 module, so the modules prove it through the contract): summary strip, table, stat, chart, log stream, terminal, form, code editor (with a side list of related objects, e.g. the host's networks and volumes), review and apply (the diff and its consequences, then Apply), banner (a problem, its cause and a fix action), timeline, header action.
-- **Internal in v1** (only the core uses them): host tiles, Needs attention, Hot spots, grouped temperatures.
+- **Internal in v1** (only the core uses them): the host list, Needs attention, Hot spots, grouped temperatures.
 
 **DNS boundary:**
 - **Public DNS (via `DNSProvider`):** Elohim writes **only records it owns**: ACME challenge TXT records and the DDNS records. Nothing else in the zone is touched.

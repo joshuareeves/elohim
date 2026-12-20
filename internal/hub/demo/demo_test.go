@@ -119,7 +119,7 @@ func TestStateFollowsTheMachinesHealth(test *testing.T) {
 
 	busy := source.stateAt(busyTick)
 	if busy.Banner == nil || busy.Fleet.Warning != 1 || len(busy.NeedsAttention) != 2 ||
-		busy.Hosts[0].State != "warning" || busy.Hosts[0].Reason != busyReason {
+		busy.Hosts[0].Health != stateWarning || busy.Hosts[0].HealthCause.Reason != busyReason {
 		test.Errorf("busy state %+v, want a banner, one warning, two problems and the demo host in warning", busy)
 	}
 	if busy.HotSpots.CPU.Value != cpuAt(busyTick) || cpuAt(busyTick) < 0.8 {
@@ -127,7 +127,7 @@ func TestStateFollowsTheMachinesHealth(test *testing.T) {
 	}
 
 	healthy := source.stateAt(healthyTick)
-	if healthy.Banner != nil || healthy.Fleet.Warning != 0 || len(healthy.NeedsAttention) != 1 || healthy.Hosts[0].State != "healthy" {
+	if healthy.Banner != nil || healthy.Fleet.Warning != 0 || len(healthy.NeedsAttention) != 1 || healthy.Hosts[0].Health != stateHealthy || healthy.Hosts[0].HealthCause != nil {
 		test.Errorf("healthy state %+v, want no banner, no warning, one problem and the demo host healthy", healthy)
 	}
 	if healthy.Fleet.Total != len(healthy.Hosts) {

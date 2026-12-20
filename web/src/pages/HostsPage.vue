@@ -1,11 +1,9 @@
 <script setup lang="ts">
-import PageFrame from "../components/shell/PageFrame.vue";
+import ScreenRenderer from "../components/screen/ScreenRenderer.vue";
 
-/** The Hosts page: a placeholder until the host screens build the fleet-wide hosts list. */
+/** The Hosts page: the hub's `hosts` screen, the fleet-wide list of hosts. */
 </script>
 
 <template>
-  <PageFrame title="Hosts">
-    <p>The hosts list arrives with the host screens.</p>
-  </PageFrame>
+  <ScreenRenderer screen-id="hosts" fallback-title="Hosts" />
 </template>

@@ -1,9 +1,12 @@
+import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it } from "vitest";
 import { createMemoryHistory } from "vue-router";
 
 import App from "./App.vue";
 import { createAppRouter } from "./router";
+import { screenDataSourcesKey } from "./screens/dataSources";
+import { testSources } from "./testing/screenTesting";
 
 const Mounted: VueWrapper[] = [];
 
@@ -15,7 +18,14 @@ afterEach(() => {
 async function mountAt(path: string) {
   const router = createAppRouter(createMemoryHistory());
   await router.push(path);
-  const wrapper = mount(App, { global: { plugins: [router] }, attachTo: document.body });
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = mount(App, {
+    global: {
+      plugins: [router, [VueQueryPlugin, { queryClient }]],
+      provide: { [screenDataSourcesKey as symbol]: testSources() },
+    },
+    attachTo: document.body,
+  });
   Mounted.push(wrapper);
   await flushPromises();
   return { wrapper, router };
@@ -51,6 +61,12 @@ describe("App shell", () => {
     await router.push("/hosts");
     await flushPromises();
     expect(wrapper.get("h1").text()).toBe("Hosts");
+  });
+
+  it("has a page at the address that + Add host leads to", async () => {
+    const { wrapper } = await mountAt("/hosts/new");
+
+    expect(wrapper.get("h1").text()).toBe("Add host");
   });
 
   it("lets keyboard users skip the nav", async () => {

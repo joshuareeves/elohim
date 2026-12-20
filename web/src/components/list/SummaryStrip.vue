@@ -1,25 +1,26 @@
 <script setup lang="ts">
-import { HealthStates, type ListRow, countByState } from "../../lists/listModel";
+import { type ListRow, countByState } from "../../lists/listModel";
 import { computed } from "vue";
-import { type HealthState, StateTextClass, StateWords } from "../shared/healthState";
+import { type HealthState, isProblem, StateTextClass, StateWords } from "../shared/healthState";
 
 /**
- * Counts by state, the strip at the top of every list. Deliberately-off
- * items are counted separately, so a forgotten one stays visible without alerting.
+ * Counts by state, the strip at the top of every list, of the states its rows
+ * can be in. Deliberately-off items are counted separately, so a forgotten one
+ * stays visible without alerting; so are informational ones.
  */
-const properties = defineProps<{ rows: ListRow[] }>();
+const properties = defineProps<{ rows: ListRow[]; states: HealthState[] }>();
 
 const counts = computed(() => countByState(properties.rows));
 
-// Only problem counts take their status color; healthy and off stay quiet.
+// Only problem counts take their status color; the others stay quiet.
 function highlighted(state: HealthState): boolean {
-  return counts.value[state] > 0 && state !== "healthy" && state !== "off";
+  return counts.value[state] > 0 && isProblem(state);
 }
 </script>
 
 <template>
   <ul aria-label="Summary" class="flex flex-wrap gap-x-6 gap-y-2 text-body">
-    <li v-for="state in HealthStates" :key="state" class="flex items-baseline gap-2">
+    <li v-for="state in states" :key="state" class="flex items-baseline gap-2">
       <span
         class="text-title font-semibold"
         :class="highlighted(state) ? StateTextClass[state] : 'text-text'"

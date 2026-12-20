@@ -109,6 +109,8 @@
   --spacing-menu: 208px;
   --spacing-dialog: 384px;
   --spacing-tooltip: 288px;
+  --spacing-cell: 240px;
+  --spacing-cell-wide: 384px;
 
   --font-sans: Roboto, system-ui, sans-serif;
   --font-mono: "Roboto Mono", ui-monospace, monospace;

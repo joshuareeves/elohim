@@ -14,7 +14,7 @@ test.describe("list pattern", () => {
   }) => {
     const watch = await watchPage(page);
     await page.goto("/fixtures/list");
-    const rows = page.locator("tbody tr");
+    const rows = page.locator("tbody");
 
     await expect(rows.first()).toContainText("Down");
     await expect(rows.first()).toContainText("No heartbeat for 12 minutes");
@@ -47,11 +47,11 @@ test.describe("list pattern", () => {
     await page.getByRole("button", { name: "Status" }).click();
     await page.getByLabel("Down", { exact: true }).check();
     await expect(page.getByRole("button", { name: "Remove filter Status: Down" })).toBeVisible();
-    await expect(page.locator("tbody tr")).toHaveCount(2);
+    await expect(page.locator("tbody")).toHaveCount(2);
 
     await page.getByRole("button", { name: "Remove filter Status: Down" }).click();
     await page.getByRole("searchbox", { name: "Search examples" }).fill("example-0");
-    await expect(page.locator("tbody tr")).toHaveCount(9);
+    await expect(page.locator("tbody")).toHaveCount(9);
     expectPageStayedWithinTheHub(watch, new URL(baseURL ?? "").origin);
   });
 
@@ -66,7 +66,7 @@ test.describe("list pattern", () => {
     await expect(alert).not.toHaveClass(/down/);
     await expectNoAccessibilityViolations(page);
     await alert.getByRole("button", { name: "Retry" }).click();
-    await expect(page.locator("tbody tr").first()).toBeVisible();
+    await expect(page.locator("tbody").first()).toBeVisible();
     expectPageStayedWithinTheHub(watch, new URL(baseURL ?? "").origin);
   });
 

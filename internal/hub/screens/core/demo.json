@@ -220,33 +220,8 @@
         },
         {
           "id": "host-tiles",
-          "type": "hostTiles",
+          "type": "hostList",
           "title": "Hosts",
-          "options": {
-            "idPointer": "/id",
-            "namePointer": "/name",
-            "statePointer": "/state",
-            "reasonPointer": "/reason",
-            "hardwarePointer": "/hardware",
-            "osPointer": "/os",
-            "meters": [
-              {
-                "label": "CPU",
-                "pointer": "/cpu"
-              },
-              {
-                "label": "Memory",
-                "pointer": "/memory"
-              },
-              {
-                "label": "Disk",
-                "pointer": "/disk",
-                "statePointer": "/diskState"
-              }
-            ],
-            "temperaturePointer": "/temperature",
-            "updateAvailablePointer": "/updateAvailable"
-          },
           "binding": {
             "kind": "api",
             "operation": "getDemo",
@@ -294,29 +269,29 @@
           "type": "table",
           "title": "Host list",
           "options": {
-            "itemName": "hosts",
+            "itemName": "made-up hosts",
             "idPointer": "/id",
-            "namePointer": "/name",
-            "statePointer": "/state",
-            "reasonPointer": "/reason",
+            "namePointer": "/displayName",
+            "statePointer": "/health",
+            "reasonPointer": "/healthCause/reason",
             "columns": [
               {
-                "label": "OS",
-                "pointer": "/os"
+                "label": "Hardware",
+                "pointer": "/agent/hardwareModel"
               },
               {
                 "label": "CPU",
-                "pointer": "/cpu",
+                "pointer": "/meters/cpu/value",
                 "unit": "ratio"
               },
               {
                 "label": "Memory",
-                "pointer": "/memory",
+                "pointer": "/meters/memory/value",
                 "unit": "ratio"
               },
               {
                 "label": "Disk",
-                "pointer": "/disk",
+                "pointer": "/meters/disk/value",
                 "unit": "ratio"
               }
             ]

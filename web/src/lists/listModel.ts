@@ -1,14 +1,29 @@
-import { AttentionRank, type HealthState } from "../components/shared/healthState";
+import { AttentionRank, type HealthState, StateWords } from "../components/shared/healthState";
+import type { IconName } from "../components/shared/IconGlyph.vue";
 
 /** One row of a list: what every layout (table, tiles) needs to show it and sort it. */
 export interface ListRow {
   id: string;
   name: string;
+  /** What kind of thing it is, where that differs by row: its icon, and the kind in words for a screen reader. */
+  kind?: { icon: IconName; name?: string };
+  /** The page the name links to. The name is then the row's one link, and a tile is clickable as a whole. */
+  link?: string;
   state: HealthState;
+  /** The state in the row's own words ("Waiting for agent") in place of the usual one. */
+  stateWord?: string;
+  /** The worst state of the row's vital signs, where they aren't part of `state`: it orders the rows of one state. */
+  vitalState?: HealthState;
   /** The one-line reason a problem row gives, or why and since when a deliberately-off one is off. */
   reason?: string;
   /** Cell text by column key. */
   values: Record<string, string>;
+  /** What sorting by a column compares, in place of the cells' text. A column without a value here sorts last, in both directions. */
+  sortValues?: Record<string, string | number | undefined>;
+  /** What the search looks at; the name, the reason and every cell when absent. */
+  searchText?: string;
+  /** What the list's own filters compare (`ListFilter`), by the filter's key. */
+  filterValues?: Record<string, string>;
   /** The row action, named for what it does in this row's state. */
   actionLabel?: string;
 }
@@ -17,7 +32,22 @@ export interface ListRow {
 export interface ListColumn {
   key: string;
   label: string;
+  /** Left off the tiles and their View menu: a detail for who compares rows. Tiles can be sorted by it all the same. */
+  tableOnly?: boolean;
 }
+
+/** A filter chip of a list ("+ Status"): what can be chosen of it. */
+export interface ListFilter {
+  key: string;
+  label: string;
+  options: { value: string; label: string }[];
+}
+
+/** What is chosen of each filter, by its key. A filter without a choice lets every row through. */
+export type ChosenFilters = Record<string, string[]>;
+
+/** The key of the one filter every list has, which compares `state`. */
+export const StatusFilterKey = "status";
 
 /** How a list shows its rows; a list can be table-only. */
 export type ListLayout = "table" | "tiles";
@@ -46,9 +76,9 @@ export interface ListPreferences {
 export const PageSizes = [10, 20, 50];
 
 /**
- * What a list starts with. Treat it as read-only: `loadPreferences` returns
- * fresh copies, and mutating this object (or its sets) would change the
- * defaults of every list.
+ * What a list starts with, unless it has a default layout of its own. Treat it
+ * as read-only: `loadPreferences` returns fresh copies, and mutating this
+ * object (or its sets) would change the defaults of every list.
  */
 export const defaultPreferences: ListPreferences = {
   layout: "table",
@@ -61,7 +91,21 @@ export const defaultPreferences: ListPreferences = {
 };
 
 /** The states in the order the summary strip and the Status filter list them. */
-export const HealthStates: HealthState[] = ["down", "critical", "warning", "healthy", "off"];
+export const HealthStates: HealthState[] = [
+  "down",
+  "critical",
+  "warning",
+  "informational",
+  "healthy",
+  "off",
+];
+
+/** The filter every list has, offering the states its rows can be in. */
+export function statusFilterOf(states: HealthState[]): ListFilter {
+  const options: ListFilter["options"] = [];
+  for (const state of states) options.push({ value: state, label: StateWords[state] });
+  return { key: StatusFilterKey, label: "Status", options };
+}
 
 /** Rows per state, for the summary strip; every state is present, possibly as 0. */
 export function countByState(rows: ListRow[]): Record<HealthState, number> {
@@ -69,6 +113,7 @@ export function countByState(rows: ListRow[]): Record<HealthState, number> {
     down: 0,
     critical: 0,
     warning: 0,
+    informational: 0,
     healthy: 0,
     off: 0,
   };
@@ -76,16 +121,32 @@ export function countByState(rows: ListRow[]): Record<HealthState, number> {
   return counts;
 }
 
-/** Rows matching the search text (name, reason and every cell, case-insensitive) and, when any are given, one of the states. */
-export function filterRows(rows: ListRow[], search: string, states: Set<HealthState>): ListRow[] {
+/** Rows matching the search text (case-insensitive) and, of every filter with a choice, one of the values chosen. */
+export function filterRows<TRow extends ListRow>(
+  rows: TRow[],
+  search: string,
+  chosen: ChosenFilters,
+): TRow[] {
   const needle = search.trim().toLowerCase();
-  const matching: ListRow[] = [];
+  const chosenByKey = new Map<string, Set<string>>();
+  for (const [key, values] of Object.entries(chosen))
+    if (values.length > 0) chosenByKey.set(key, new Set(values));
+
+  const matching: TRow[] = [];
   for (const row of rows) {
-    if (states.size > 0 && !states.has(row.state)) continue;
+    if (!passesFilters(row, chosenByKey)) continue;
     if (needle !== "" && !rowText(row).includes(needle)) continue;
     matching.push(row);
   }
   return matching;
+}
+
+function passesFilters(row: ListRow, chosenByKey: Map<string, Set<string>>): boolean {
+  for (const [key, chosenValues] of chosenByKey) {
+    const value = key === StatusFilterKey ? row.state : row.filterValues?.[key];
+    if (value === undefined || !chosenValues.has(value)) return false;
+  }
+  return true;
 }
 
 /** The text a row shows under a column; the name is the one column every list has. */
@@ -94,6 +155,7 @@ export function cellText(row: ListRow, columnKey: string): string {
 }
 
 function rowText(row: ListRow): string {
+  if (row.searchText !== undefined) return row.searchText.toLowerCase();
   const parts = [row.name, row.reason ?? ""];
   for (const value of Object.values(row.values)) parts.push(value);
   return parts.join("\n").toLowerCase();
@@ -101,17 +163,43 @@ function rowText(row: ListRow): string {
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
+function sortValue(row: ListRow, columnKey: string): string | number | undefined {
+  if (columnKey === NameColumnKey || row.sortValues === undefined) return cellText(row, columnKey);
+  return row.sortValues[columnKey];
+}
+
+function compareColumn(first: ListRow, second: ListRow, columnKey: string, sign: number): number {
+  const firstValue = sortValue(first, columnKey);
+  const secondValue = sortValue(second, columnKey);
+  // No value is neither the lowest nor the highest one.
+  if (firstValue === undefined || secondValue === undefined)
+    return Number(firstValue === undefined) - Number(secondValue === undefined);
+  if (typeof firstValue === "number" && typeof secondValue === "number")
+    return sign * (firstValue - secondValue);
+  return sign * collator.compare(String(firstValue), String(secondValue));
+}
+
+function vitalRank(row: ListRow): number {
+  return AttentionRank[row.vitalState ?? "healthy"];
+}
+
 /**
  * Orders rows. "Needs attention first" puts the worst state first and
- * deliberately-off rows last, then by name; sorting by a column is a plain
- * ordering by that column's text, in the chosen direction.
+ * deliberately-off rows last, then those with the worse vital signs, then by
+ * name; sorting by a column is a plain ordering by that column's value (its
+ * text, unless the rows say otherwise), in the chosen direction.
  */
-export function sortRows(rows: ListRow[], sortKey: string, direction: SortDirection): ListRow[] {
+export function sortRows<TRow extends ListRow>(
+  rows: TRow[],
+  sortKey: string,
+  direction: SortDirection,
+): TRow[] {
   const sorted = [...rows];
   if (sortKey === AttentionSortKey) {
     sorted.sort(
       (first, second) =>
         AttentionRank[first.state] - AttentionRank[second.state] ||
+        vitalRank(first) - vitalRank(second) ||
         collator.compare(first.name, second.name),
     );
     return sorted;
@@ -119,8 +207,7 @@ export function sortRows(rows: ListRow[], sortKey: string, direction: SortDirect
   const sign = direction === "ascending" ? 1 : -1;
   sorted.sort(
     (first, second) =>
-      sign * collator.compare(cellText(first, sortKey), cellText(second, sortKey)) ||
-      collator.compare(first.name, second.name),
+      compareColumn(first, second, sortKey, sign) || collator.compare(first.name, second.name),
   );
   return sorted;
 }
@@ -130,7 +217,7 @@ export function sortRows(rows: ListRow[], sortKey: string, direction: SortDirect
  * clamped into range, so rows that shrink under the user (filtering, a
  * refetch) never leave an empty page; the page actually shown is returned.
  */
-export function pageOf(rows: ListRow[], page: number, pageSize: number) {
+export function pageOf<TRow extends ListRow>(rows: TRow[], page: number, pageSize: number) {
   const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
   const shownPage = Math.min(Math.max(page, 1), pageCount);
   const first = (shownPage - 1) * pageSize;
@@ -160,10 +247,16 @@ function onlyStrings(value: unknown): string[] {
  * Reads a list's remembered choices from this browser (M1 has no per-user
  * storage yet). Stored text is untrusted: anything malformed or out of range
  * falls back to the default for that field, and unknown column keys are dropped.
+ * `defaultLayout` is the layout until the user chooses one.
  */
-export function loadPreferences(listId: string, columnKeys: string[]): ListPreferences {
+export function loadPreferences(
+  listId: string,
+  columnKeys: string[],
+  defaultLayout: ListLayout = defaultPreferences.layout,
+): ListPreferences {
   const preferences: ListPreferences = {
     ...defaultPreferences,
+    layout: defaultLayout,
     hiddenColumns: new Set(),
     hiddenTileFields: new Set(),
   };

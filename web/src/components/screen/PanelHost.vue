@@ -24,7 +24,7 @@ import CodePanel from "../panels/CodePanel.vue";
 import FormPanel from "../panels/FormPanel.vue";
 import GroupedTemperaturesPanel from "../panels/GroupedTemperaturesPanel.vue";
 import HeaderActionPanel from "../panels/HeaderActionPanel.vue";
-import HostTilesPanel from "../panels/HostTilesPanel.vue";
+import HostListPanel from "../panels/HostListPanel.vue";
 import HotSpotsPanel from "../panels/HotSpotsPanel.vue";
 import NeedsAttentionPanel from "../panels/NeedsAttentionPanel.vue";
 import StatPanel from "../panels/StatPanel.vue";
@@ -263,7 +263,7 @@ watch(
 );
 onScopeDispose(live.onResubscribed(refetchInPlace));
 
-const ListTypes = new Set<PanelType>(["table", "hostTiles", "needsAttention"]);
+const ListTypes = new Set<PanelType>(["table", "hostList", "needsAttention"]);
 const shapeProblem = computed(() =>
   ListTypes.has(properties.panel.type) &&
   panelData.value !== undefined &&
@@ -321,9 +321,11 @@ const FramedTypes = new Set<PanelType>([
   "groupedTemperatures",
 ]);
 
-// A banner says what's wrong in its own words; it has no heading of its own.
+// A banner says what's wrong in its own words, and the host list is what its
+// page is about: neither has a heading of its own.
+const UntitledTypes = new Set<PanelType>(["banner", "hostList"]);
 const shownTitle = computed(() =>
-  properties.panel.type === "banner" && status.value !== "error"
+  UntitledTypes.has(properties.panel.type) && status.value !== "error"
     ? undefined
     : properties.panel.title,
 );
@@ -365,6 +367,7 @@ function retry() {
     :quiet-while-loading="panel.type === 'banner'"
     :retry-disabled-reason="retryDisabledReason"
     :stale-reason="staleReason"
+    :loaded-at="query.dataUpdatedAt.value"
     :data-panel="panel.id"
     @retry="retry"
   >
@@ -390,7 +393,13 @@ function retry() {
     <FormPanel v-else-if="isPanelOf(panel, 'form')" :panel="panel" :data="panelData" :run="run" />
     <BannerPanel v-else-if="isPanelOf(panel, 'banner')" :panel="panel" :data="panelData" />
     <CodePanel v-else-if="isPanelOf(panel, 'code')" :panel="panel" :data="panelData" />
-    <HostTilesPanel v-else-if="isPanelOf(panel, 'hostTiles')" :panel="panel" :data="panelData" />
+    <HostListPanel
+      v-else-if="isPanelOf(panel, 'hostList')"
+      :panel="panel"
+      :data="panelData"
+      :screen-id="screenId"
+      :loaded-at="query.dataUpdatedAt.value"
+    />
     <NeedsAttentionPanel
       v-else-if="isPanelOf(panel, 'needsAttention')"
       :panel="panel"

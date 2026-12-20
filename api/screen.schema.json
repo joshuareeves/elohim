@@ -289,15 +289,18 @@
           "if": {
             "properties": {
               "type": {
-                "const": "hostTiles"
+                "const": "hostList"
               }
             }
           },
           "then": {
-            "required": ["options"],
+            "required": ["binding"],
             "properties": {
               "options": {
-                "$ref": "#/$defs/HostTilesOptions"
+                "$ref": "#/$defs/HostListOptions"
+              },
+              "binding": {
+                "$ref": "#/$defs/APIBinding"
               }
             }
           }
@@ -359,7 +362,7 @@
       ]
     },
     "PanelType": {
-      "description": "A type from the panel catalog: the M1 types. Public types are part of the module contract; hostTiles, needsAttention, hotSpots and groupedTemperatures are internal, for core screens only.",
+      "description": "A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, needsAttention, hotSpots and groupedTemperatures are internal, for core screens only.",
       "type": "string",
       "enum": [
         "summaryStrip",
@@ -370,7 +373,7 @@
         "banner",
         "code",
         "headerAction",
-        "hostTiles",
+        "hostList",
         "needsAttention",
         "hotSpots",
         "groupedTemperatures"
@@ -529,7 +532,7 @@
           "$ref": "#/$defs/Pointer"
         },
         "statePointer": {
-          "description": "The item's health state: down, critical, warning, healthy or off. Items without one are healthy.",
+          "description": "The item's health state: down, critical, warning, informational, healthy or off. Items without one are healthy.",
           "$ref": "#/$defs/Pointer"
         },
         "reasonPointer": {
@@ -809,69 +812,14 @@
         }
       }
     },
-    "Meter": {
-      "description": "A meter: a ratio from 0 to 1, grey while healthy.",
+    "HostListOptions": {
+      "description": "Internal. The hosts in the list pattern, as tiles with their vital signs or as a table. The panel knows the API's machine, so the data is an array of those (listMachines).",
       "type": "object",
       "additionalProperties": false,
-      "required": ["label", "pointer"],
       "properties": {
-        "label": {
-          "$ref": "#/$defs/Label"
-        },
-        "pointer": {
-          "$ref": "#/$defs/Pointer"
-        },
-        "statePointer": {
-          "description": "The meter's health state; past a threshold it takes the status color, with the state in words.",
-          "$ref": "#/$defs/Pointer"
-        }
-      }
-    },
-    "HostTilesOptions": {
-      "description": "Internal. Beszel-style host tiles: the data is an array of hosts; the pointers pick each host's fields.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["idPointer", "namePointer"],
-      "properties": {
-        "idPointer": {
-          "$ref": "#/$defs/Pointer"
-        },
-        "namePointer": {
-          "$ref": "#/$defs/Pointer"
-        },
-        "statePointer": {
-          "$ref": "#/$defs/Pointer"
-        },
-        "reasonPointer": {
-          "$ref": "#/$defs/Pointer"
-        },
-        "hardwarePointer": {
-          "$ref": "#/$defs/Pointer"
-        },
-        "osPointer": {
-          "$ref": "#/$defs/Pointer"
-        },
-        "meters": {
-          "type": "array",
-          "minItems": 0,
-          "maxItems": 4,
-          "items": {
-            "$ref": "#/$defs/Meter"
-          }
-        },
-        "temperaturePointer": {
-          "description": "The hottest temperature, in degrees Celsius.",
-          "$ref": "#/$defs/Pointer"
-        },
-        "updateAvailablePointer": {
-          "description": "True when an agent update is available.",
-          "$ref": "#/$defs/Pointer"
-        },
-        "link": {
-          "$ref": "#/$defs/ItemLink"
-        },
-        "emptyMessage": {
-          "$ref": "#/$defs/Label"
+        "keepsFiltersInAddress": {
+          "description": "Keeps the chosen filters in the page's address, so that links, reload and Back work. Only for the list its screen is about: two lists would share them.",
+          "type": "boolean"
         }
       }
     },

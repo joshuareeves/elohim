@@ -1,8 +1,9 @@
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { h, nextTick } from "vue";
+import { createMemoryHistory, createRouter } from "vue-router";
 
-import type { ListColumn, ListRow } from "../../lists/listModel";
+import type { ListColumn, ListFilter, ListRow } from "../../lists/listModel";
 import ListPage from "./ListPage.vue";
 
 const Columns: ListColumn[] = [
@@ -39,9 +40,16 @@ const Rows: ListRow[] = [
 
 const Mounted: VueWrapper[] = [];
 
-function mountList(overrides: Record<string, unknown> = {}) {
+function mountList(overrides: Record<string, unknown> = {}, slots: Record<string, unknown> = {}) {
+  // For the links, which lead nowhere here.
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: "/:any(.*)*", component: { render: () => null } }],
+  });
   const wrapper = mount(ListPage, {
     attachTo: document.body,
+    global: { plugins: [router] },
+    slots,
     props: {
       listId: "test",
       itemName: "hosts",
@@ -103,11 +111,11 @@ describe("ListPage", () => {
     const list = mountList();
 
     expect(bodyRowNames(list)).toEqual(["broken", "full", "quiet", "paused"]);
-    const brokenRow = list.findAll("tbody tr")[0];
+    const brokenRow = list.findAll("tbody")[0];
     expect(brokenRow?.classes()).toContain("bg-down-tint");
     expect(brokenRow?.text()).toContain("Down");
     expect(brokenRow?.text()).toContain("No heartbeat for 12 minutes");
-    const pausedRow = list.findAll("tbody tr")[3];
+    const pausedRow = list.findAll("tbody")[3];
     expect(pausedRow?.classes()).not.toContain("bg-down-tint");
     expect(pausedRow?.text()).toContain("Paused since 3 March");
     expect(pausedRow?.find("td .text-text-secondary").exists()).toBe(true);
@@ -115,7 +123,7 @@ describe("ListPage", () => {
 
   // AC-4: a problem row keeps its tint on hover; other rows take the hover step and the divider line.
   it("keeps a problem row's tint on hover and separates other rows with dividers", () => {
-    const [problem, , healthy, off] = mountList().findAll("tbody tr");
+    const [problem, , healthy, off] = mountList().findAll("tbody");
 
     expect(problem?.classes()).toContain("bg-down-tint");
     expect(problem?.classes()).not.toContain("hover:bg-hover");
@@ -129,7 +137,7 @@ describe("ListPage", () => {
 
   // AC-4: a healthy row is a quiet dot, with its word only for screen readers.
   it("shows healthy as a dot with a hidden word", () => {
-    const healthyRow = mountList().findAll("tbody tr")[2];
+    const healthyRow = mountList().findAll("tbody")[2];
 
     expect(healthyRow?.get(".sr-only").text()).toBe("Healthy");
     expect(healthyRow?.find(".bg-healthy").exists()).toBe(true);
@@ -315,7 +323,7 @@ describe("ListPage", () => {
 
     await nextPage();
     const statusMenu = await openMenu("Status");
-    await statusMenu.findAll("input")[3]?.setValue(true);
+    await statusMenu.findAll("input")[4]?.setValue(true);
     expect(list.text()).toContain("1–20 of 22");
 
     await nextPage();
@@ -343,7 +351,7 @@ describe("ListPage", () => {
 
     await list.setProps({ rows: many.slice(0, 15) });
     expect(list.text()).toContain("1–15 of 15");
-    expect(list.findAll("tbody tr")).toHaveLength(15);
+    expect(list.findAll("tbody")).toHaveLength(15);
     expect(list.get("button[aria-label='Next page']").attributes("disabled")).toBeDefined();
   });
 
@@ -392,7 +400,7 @@ describe("ListPage", () => {
     await list.findAll("tbody button")[0]?.trigger("click");
 
     expect(list.emitted("rowAction")?.[0]?.[0]).toMatchObject({ id: "broken" });
-    expect(list.findAll("tbody tr")[0]?.text()).toContain("Investigate");
+    expect(list.findAll("tbody")[0]?.text()).toContain("Investigate");
   });
 
   // AC-4: loading, error and empty states.
@@ -426,4 +434,183 @@ describe("ListPage", () => {
     expect(list.text()).toContain("No hosts yet.");
     expect(list.find("input[type=search]").exists()).toBe(false);
   });
+
+  // m1/host-screens, "Hosts (f1)": what any list can use since.
+  it("counts and filters only the states it's given, by default every one", () => {
+    expect(mountList().get("ul[aria-label=Summary]").text()).toContain("0In progress");
+
+    const summary = mountList({ states: ["down", "healthy"] }).get("ul[aria-label=Summary]");
+    expect(summary.findAll("li").map((figure) => figure.text())).toEqual(["1Down", "1Healthy"]);
+  });
+
+  it("opens in its own default layout until one is chosen", async () => {
+    const list = mountList({ defaultLayout: "tiles" });
+    expect(list.find("table").exists()).toBe(false);
+
+    await list.get("button[aria-label='Table layout']").trigger("click");
+    expect(mountList({ defaultLayout: "tiles" }).find("table").exists()).toBe(true);
+  });
+
+  it("links a row's name where it has a page, as the row's one link in both layouts", async () => {
+    const linked = Rows.map((row) => ({ ...row, link: `/examples/${row.id}` }));
+    const list = mountList({ rows: linked });
+    const tableLink = list.get("tbody th a");
+    expect([tableLink.text(), tableLink.attributes("href")]).toEqual([
+      "broken",
+      "/examples/broken",
+    ]);
+    expect(list.findAll("tbody a")).toHaveLength(Rows.length);
+
+    await list.get("button[aria-label='Tile layout']").trigger("click");
+    expect(list.findAll("li h2 a").map((link) => link.text())).toEqual([
+      "broken",
+      "full",
+      "quiet",
+      "paused",
+    ]);
+    expect(list.findAll("li.rounded-card a")).toHaveLength(Rows.length);
+  });
+
+  it("offers its own filters beside Status, and combines them", async () => {
+    const kindFilter: ListFilter = {
+      key: "kind",
+      label: "Kind",
+      options: [
+        { value: "server", label: "Server" },
+        { value: "router", label: "Router" },
+      ],
+    };
+    const rows = Rows.map((row) => ({
+      ...row,
+      filterValues: { kind: row.values.kind === "Router" ? "router" : "server" },
+    }));
+    const list = mountList({ rows, filters: [kindFilter] });
+    const kindMenu = await openMenu("Kind");
+    await kindMenu.findAll("input")[0]?.setValue(true);
+    expect(bodyRowNames(list)).toEqual(["broken", "full", "quiet"]);
+
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await flushPromises();
+    const statusMenu = await openMenu("Status");
+    await statusMenu.findAll("input")[0]?.setValue(true);
+    expect(bodyRowNames(list)).toEqual(["broken"]);
+
+    await list.get("button[aria-label='Remove filter Kind: Server']").trigger("click");
+    await list.get("button[aria-label='Remove filter Status: Down']").trigger("click");
+    expect(bodyRowNames(list)).toHaveLength(4);
+  });
+
+  it("has its create action on the filter row, and where the list is empty", () => {
+    const createAction = { label: "New example", to: "/examples/new" };
+    for (const rows of [Rows, []]) {
+      const list = mountList({ rows, createAction });
+      const links = list.findAll("a");
+      expect(links.map((link) => [link.text(), link.attributes("href")])).toEqual([
+        ["New example", "/examples/new"],
+      ]);
+    }
+    expect(mountList().find("a").exists()).toBe(false);
+  });
+
+  // The owner's idea, after the first look at Hosts (style guide §4, problem rows).
+  it("gives a row with a reason a second line for it, under the same name", () => {
+    const list = mountList();
+    const [broken, , quiet, paused] = list.findAll("tbody");
+    for (const row of [broken, paused]) {
+      const [values, reason] = row?.findAll("tr") ?? [];
+      expect(row?.get("th").attributes("rowspan")).toBe("2");
+      expect(values?.findAll("td").map((cell) => cell.text())).toHaveLength(4);
+      const cells = reason?.findAll("th, td") ?? [];
+      expect(cells).toHaveLength(1);
+      // State, two columns and the action.
+      expect(cells[0]?.attributes("colspan")).toBe("4");
+      const headerIds = cells[0]?.attributes("headers")?.split(" ") ?? [];
+      expect(
+        headerIds.map((headerId) => document.getElementById(headerId)?.textContent.trim()),
+      ).toEqual([row?.get("th").text(), "State"]);
+    }
+    expect(broken?.findAll("tr")[0]?.text()).not.toContain("No heartbeat");
+    expect(broken?.findAll("tr")[1]?.text()).toBe("No heartbeat for 12 minutes");
+    expect(quiet?.findAll("tr")).toHaveLength(1);
+    expect(quiet?.get("th").attributes("rowspan")).toBeUndefined();
+  });
+
+  it("has an action column only where a row of the list has an action", () => {
+    expect(mountList().get("thead").text()).toContain("Action");
+
+    const rows = Rows.map((row) => ({ ...row, actionLabel: undefined }));
+    const list = mountList({ rows });
+    expect(list.findAll("thead th").map((header) => header.text())).toEqual([
+      "Name",
+      "State",
+      "Kind",
+      "Load",
+    ]);
+    expect(list.findAll("tbody")[0]?.findAll("tr")[0]?.findAll("td")).toHaveLength(3);
+    expect(list.get("tbody td[colspan]").attributes("colspan")).toBe("3");
+  });
+
+  it("leaves a table-only column off the tiles and their View menu", async () => {
+    const columns = [...Columns, { key: "serial", label: "Serial", tableOnly: true }];
+    const list = mountList({ columns });
+    expect(list.get("thead").text()).toContain("Serial");
+
+    await list.get("button[aria-label='Tile layout']").trigger("click");
+    expect(list.get("li.rounded-card").text()).not.toContain("Serial");
+    const viewMenu = await openMenu("View");
+    expect(viewMenu.text()).toContain("Load");
+    expect(viewMenu.text()).not.toContain("Serial");
+  });
+
+  it("shows a tile body and cells of its own, given the fields to show", async () => {
+    const list = mountList(
+      { tileParts: ["upper", "lower"] },
+      {
+        // Nothing to show in the lower part, which keeps its place.
+        tile: ({ row, columns, part }: { row: ListRow; columns: ListColumn[]; part: string }) =>
+          part === "upper"
+            ? h("p", { class: "own" }, `${row.id} ${columns.map((column) => column.key).join(",")}`)
+            : [],
+        cell: ({ row, column }: { row: ListRow; column: ListColumn }) =>
+          h("b", `${row.id}/${column.key}`),
+      },
+    );
+    expect(
+      list
+        .findAll("tbody")[0]
+        ?.findAll("b")
+        .map((cell) => cell.text()),
+    ).toEqual(["broken/kind", "broken/load"]);
+
+    await list.get("button[aria-label='Tile layout']").trigger("click");
+    const tile = list.get("li.rounded-card");
+    expect(tile.get(".own").text()).toBe("broken kind,load");
+    // The name's line and one for each part, so that the tiles of a row line up.
+    expect(tile.element.children).toHaveLength(3);
+    expect(tile.attributes("style")).toContain("span 3");
+    expect(tile.find("dl").exists()).toBe(false);
+    expect(tile.text()).toContain("No heartbeat for 12 minutes");
+  });
+
+  it.each(["table", "tiles"] as const)(
+    "keeps the focus on a row's link when new rows reorder the %s",
+    async (defaultLayout) => {
+      const linked = Rows.map((row) => ({ ...row, link: `/examples/${row.id}` }));
+      const list = mountList({ rows: linked, defaultLayout });
+      const focused = list.get<HTMLElement>("a[href='/examples/quiet']").element;
+      focused.focus();
+
+      // The quiet row becomes the worst, then one of the last again.
+      for (const state of ["down", "healthy"] as const) {
+        await list.setProps({
+          rows: linked.map((row) =>
+            row.id === "quiet" ? { ...row, state, name: "a quiet one" } : row,
+          ),
+        });
+        expect(document.activeElement).toBe(focused);
+      }
+      await list.setProps({ rows: linked.slice(1) });
+      expect(document.activeElement).toBe(document.body);
+    },
+  );
 });

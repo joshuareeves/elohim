@@ -21,6 +21,15 @@ export function asFiniteNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+// The last moment a Date can hold, as far from 1970 as the first.
+const LastMoment = 8.64e15;
+
+/** A field as a moment (Unix milliseconds), if a date can hold it: formatting any other throws. */
+export function asMoment(value: unknown): number | undefined {
+  const time = asFiniteNumber(value);
+  return time !== undefined && Math.abs(time) <= LastMoment ? time : undefined;
+}
+
 /** A field as a health state, if it names one exactly ("down", "healthy"...). */
 export function asHealthState(value: unknown): HealthState | undefined {
   return typeof value === "string" && KnownStates.has(value) ? (value as HealthState) : undefined;
@@ -86,11 +95,50 @@ export function formatValue(value: number, unit: Unit): string {
 }
 
 /**
+ * A meter's ratio as a whole percentage from 0 to 100, rounded down as the hub
+ * does in its reasons: 89 for 0.899, or it would seem to have reached a
+ * threshold of 90% that it hasn't.
+ */
+export function wholePercentage(ratio: number): number {
+  const clamped = Math.min(1, Math.max(0, ratio));
+  // 0.29 * 100 is just under 29: the hub looks for the percentage from above.
+  let percentage = Math.floor(clamped * 100) + 1;
+  while (percentage / 100 > clamped) percentage -= 1;
+  return percentage;
+}
+
+/** A meter's ratio as `wholePercentage`: "89%". Charts and other figures use `formatValue`. */
+export function formatMeterRatio(ratio: number): string {
+  return `${String(wholePercentage(ratio))}%`;
+}
+
+/**
+ * A meter's temperature in whole degrees, rounded down as the hub does in its
+ * reasons: "79 °C" for 79.6, which hasn't reached a mark of 80.
+ */
+export function formatMeterTemperature(celsius: number): string {
+  return formatValue(Math.floor(celsius), "celsius");
+}
+
+/**
  * A step of a value axis in `unit`: as `formatValue`, but "5 GiB" for 5.0
  * GiB, since the steps of `valueAxis` are round.
  */
 export function formatAxisValue(value: number, unit: Unit): string {
   return formatValue(value, unit).replace(".0 ", " ");
+}
+
+const momentFormat = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+/** A moment (Unix milliseconds) in full: "20 Dec 2026, 14:32", in the browser's zone and 24-hour time. */
+export function formatMoment(time: number): string {
+  return momentFormat.format(time);
 }
 
 /**

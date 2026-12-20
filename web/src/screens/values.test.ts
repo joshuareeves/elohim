@@ -3,8 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   asFiniteNumber,
   asHealthState,
+  asMoment,
   asProblemState,
   asText,
+  formatMeterRatio,
+  formatMeterTemperature,
+  formatMoment,
   formatValue,
   unitOfSeries,
 } from "./values";
@@ -18,7 +22,11 @@ describe("field guards", () => {
     expect(asFiniteNumber(0.5)).toBe(0.5);
     expect(asFiniteNumber("0.5")).toBeUndefined();
     expect(asFiniteNumber(Infinity)).toBeUndefined();
+    expect(asMoment(8.64e15)).toBe(8.64e15);
+    expect(asMoment(8.64e15 + 1)).toBeUndefined();
+    expect(asMoment("0")).toBeUndefined();
     expect(asHealthState("off")).toBe("off");
+    expect(asHealthState("informational")).toBe("informational");
     expect(asHealthState("Down")).toBeUndefined();
     expect(asHealthState("toString")).toBeUndefined();
     expect(asProblemState("warning")).toBe("warning");
@@ -42,6 +50,25 @@ describe("formatValue", () => {
     expect(formatValue(1_209_600, "seconds")).toBe("14 days");
     expect(formatValue(1234.5678, "number")).toBe("1,234.57");
     expect(formatValue(-0.5, "ratio")).toBe("−50%");
+  });
+
+  it("shows a moment with its day, in 24-hour time", () => {
+    expect(formatMoment(Date.UTC(2026, 11, 1, 14, 5))).toBe("1 Dec 2026, 14:05");
+  });
+
+  it("rounds a meter's percentage down, without losing one to the arithmetic", () => {
+    const shown: string[] = [];
+    for (const ratio of [0, 0.004, 0.07, 0.29, 0.57, 0.899, 0.8999999, 0.9, 1])
+      shown.push(formatMeterRatio(ratio));
+    expect(shown).toEqual(["0%", "0%", "7%", "29%", "57%", "89%", "89%", "90%", "100%"]);
+  });
+
+  it("keeps a meter's percentage within 0 and 100, however far off its ratio is", () => {
+    expect([-1e15, -0.1, 1.5, 1e15].map(formatMeterRatio)).toEqual(["0%", "0%", "100%", "100%"]);
+  });
+
+  it("rounds a meter's temperature down", () => {
+    expect([79.6, 80, -0.5].map(formatMeterTemperature)).toEqual(["79 °C", "80 °C", "−1 °C"]);
   });
 
   it("takes a metric's unit from its name's suffix", () => {

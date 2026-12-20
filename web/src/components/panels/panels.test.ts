@@ -65,7 +65,7 @@ describe("summary strip", () => {
 describe("table", () => {
   it("lists items with their state and reason, problems tinted, values formatted", async () => {
     const table = await show(galleryPanel("hosts"));
-    const rows = table.findAll("tbody tr");
+    const rows = table.findAll("tbody");
     // Problems first, the worst first.
     expect(rows[0]?.text()).toContain("docker1");
     expect(rows[0]?.text()).toContain("No heartbeat for 12 minutes");
@@ -395,34 +395,6 @@ describe("header action", () => {
     expect(action.get("button").attributes("aria-disabled")).toBe("true");
     expect(action.text()).toContain(
       "Couldn't check whether this applies. The hub answered 503 Busy.",
-    );
-  });
-});
-
-describe("host tiles", () => {
-  it("puts problem hosts first, tinted, with their state in words and a link", async () => {
-    const tiles = await show(galleryPanel("host-tiles"));
-    const items = tiles.findAll("li");
-    expect(items[0]?.text()).toContain("docker1");
-    expect(items[0]?.text()).toContain("Down");
-    expect(items[0]?.classes()).toContain("bg-down-tint");
-    expect(items[0]?.get("a").attributes("href")).toBe("/fixtures/object/example-05");
-  });
-
-  it("shows meters grey until a threshold, then in the status color with words", async () => {
-    const tiles = await show(galleryPanel("host-tiles"));
-    const nas = tiles.findAll("li")[1];
-    const meters = nas?.findAll('[role="meter"]') ?? [];
-    expect(meters).toHaveLength(3);
-    expect(nas?.text()).toContain("DiskCritical93%");
-    expect(nas?.html()).toContain("bg-critical");
-    expect(nas?.text()).toContain("Hottest 48 °C");
-    expect(nas?.text()).toContain("↑ Update available");
-  });
-
-  it("says when there are no hosts", async () => {
-    expect((await show(galleryPanel("host-tiles"), answering([]))).text()).toBe(
-      "HostsNo hosts yet.",
     );
   });
 });

@@ -18,6 +18,7 @@ const ActionLabels: Record<HealthState, string> = {
   down: "Investigate",
   critical: "Investigate",
   warning: "Investigate",
+  informational: "Open",
   healthy: "Open",
   off: "Resume",
 };

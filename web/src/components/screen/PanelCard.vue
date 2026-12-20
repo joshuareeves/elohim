@@ -6,6 +6,7 @@ export type PanelStatus = "loading" | "error" | "ready";
 <script setup lang="ts">
 import { useId } from "vue";
 
+import { formatMoment } from "../../screens/values";
 import ActionButton from "../shared/ActionButton.vue";
 import IconGlyph from "../shared/IconGlyph.vue";
 
@@ -19,8 +20,9 @@ import IconGlyph from "../shared/IconGlyph.vue";
  * strips and banners bring their own. `quietWhileLoading` shows nothing
  * until the data is in, for panels that are usually absent (banners).
  * `staleReason` says why a loaded panel couldn't refresh, quietly, above
- * what it still shows, with a Retry (capability panels don't refetch by
- * themselves): the error state is for a panel with nothing to show.
+ * what it still shows and with when that is from (`loadedAt`), with a Retry
+ * (capability panels don't refetch by themselves): the error state is for a
+ * panel with nothing to show.
  */
 withDefaults(
   defineProps<{
@@ -32,6 +34,8 @@ withDefaults(
     /** Why trying again can't help (the page's address lacks what the panel needs): Retry is disabled with it. */
     retryDisabledReason?: string;
     staleReason?: string;
+    /** When what the panel shows was loaded, in Unix milliseconds. */
+    loadedAt?: number;
   }>(),
   {
     title: undefined,
@@ -39,6 +43,7 @@ withDefaults(
     quietWhileLoading: false,
     retryDisabledReason: undefined,
     staleReason: undefined,
+    loadedAt: undefined,
   },
 );
 
@@ -78,7 +83,12 @@ const headingId = useId();
       <div v-if="staleReason" class="flex flex-wrap items-center gap-2" data-stale>
         <p role="status" class="flex items-start gap-1.5 text-secondary text-text-secondary">
           <IconGlyph name="alert" class="mt-0.5 text-warning" />
-          <span>Couldn't refresh, so this may be out of date. {{ staleReason }}</span>
+          <span
+            >Couldn't refresh, so this may be out of date.
+            <template v-if="loadedAt !== undefined"
+              >It's from {{ formatMoment(loadedAt) }}. </template
+            >{{ staleReason }}</span
+          >
         </p>
         <ActionButton @click="$emit('retry')">Retry</ActionButton>
       </div>

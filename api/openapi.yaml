@@ -1491,24 +1491,44 @@ components:
             message: { type: string }
             severity: { type: string, enum: [down, critical, warning] }
         hosts:
+          description: The made-up fleet, with the fields of a Machine that the host list shows.
           type: array
           items:
             type: object
-            required: [id, name, state, hardware, os, chipColor]
+            required: [id, displayName, address, platform, chipColor, icon, health, agent, totalMemoryBytes, meters]
             properties:
               id: { type: string }
-              name: { type: string }
-              state: { type: string, enum: [healthy, warning, critical, down, off] }
-              reason: { type: string }
-              hardware: { type: string }
-              os: { type: string }
-              cpu: { type: number, description: "A ratio; absent for a host with no live data." }
-              memory: { type: number, description: "A ratio; absent for a host with no live data." }
-              disk: { type: number, description: "A ratio; absent for a host with no live data." }
-              diskState: { type: string, enum: [warning, critical] }
-              temperature: { type: number, description: "°C; absent for a host with no live data." }
-              updateAvailable: { type: boolean }
-              chipColor: { type: string, description: "The host's identity color, by name." }
+              displayName: { type: string }
+              address: { type: string }
+              platform:
+                $ref: "#/components/schemas/Platform"
+              chipColor:
+                $ref: "#/components/schemas/ChipColor"
+              icon:
+                $ref: "#/components/schemas/MachineIcon"
+              health:
+                $ref: "#/components/schemas/MachineHealth"
+              healthCause:
+                description: Absent for a healthy host.
+                type: object
+                required: [reason]
+                properties:
+                  code:
+                    $ref: "#/components/schemas/MachineConditionCode"
+                  reason: { type: string }
+              agent:
+                type: object
+                required: [hardwareModel, cpuCoreCount, osId, osVersion]
+                properties:
+                  hardwareModel: { type: string }
+                  cpuCoreCount: { type: integer }
+                  osId: { type: string }
+                  osVersion: { type: string }
+              totalMemoryBytes: { type: integer, format: int64 }
+              meters:
+                $ref: "#/components/schemas/MachineMeters"
+              update:
+                $ref: "#/components/schemas/MachineUpdate"
         needsAttention:
           type: array
           items:

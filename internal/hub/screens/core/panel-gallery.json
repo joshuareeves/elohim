@@ -391,40 +391,8 @@
       "panels": [
         {
           "id": "host-tiles",
-          "type": "hostTiles",
+          "type": "hostList",
           "title": "Hosts",
-          "options": {
-            "idPointer": "/id",
-            "namePointer": "/name",
-            "statePointer": "/state",
-            "reasonPointer": "/reason",
-            "hardwarePointer": "/hardware",
-            "osPointer": "/os",
-            "meters": [
-              {
-                "label": "CPU",
-                "pointer": "/cpu"
-              },
-              {
-                "label": "Memory",
-                "pointer": "/memory",
-                "statePointer": "/memoryState"
-              },
-              {
-                "label": "Disk",
-                "pointer": "/disk",
-                "statePointer": "/diskState"
-              }
-            ],
-            "temperaturePointer": "/temperature",
-            "updateAvailablePointer": "/updateAvailable",
-            "link": {
-              "path": "/fixtures/object/{id}",
-              "parameters": {
-                "id": "/id"
-              }
-            }
-          },
           "binding": {
             "kind": "api",
             "operation": "getVersion",

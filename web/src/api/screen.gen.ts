@@ -40,7 +40,7 @@ export type Panel = PanelTypeRules & {
  */
 export type PanelTypeRules = unknown;
 /**
- * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostTiles, needsAttention, hotSpots and groupedTemperatures are internal, for core screens only.
+ * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, needsAttention, hotSpots and groupedTemperatures are internal, for core screens only.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "PanelType".
@@ -54,7 +54,7 @@ export type PanelType =
   | "banner"
   | "code"
   | "headerAction"
-  | "hostTiles"
+  | "hostList"
   | "needsAttention"
   | "hotSpots"
   | "groupedTemperatures";
@@ -1030,47 +1030,16 @@ export interface HeaderActionOptions {
   disabledReasonPointer?: string;
 }
 /**
- * A meter: a ratio from 0 to 1, grey while healthy.
+ * Internal. The hosts in the list pattern, as tiles with their vital signs or as a table. The panel knows the API's machine, so the data is an array of those (listMachines).
  *
  * This interface was referenced by `Screen`'s JSON-Schema
- * via the `definition` "Meter".
+ * via the `definition` "HostListOptions".
  */
-export interface Meter {
-  label: Label;
-  pointer: Pointer;
+export interface HostListOptions {
   /**
-   * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+   * Keeps the chosen filters in the page's address, so that links, reload and Back work. Only for the list its screen is about: two lists would share them.
    */
-  statePointer?: string;
-}
-/**
- * Internal. Beszel-style host tiles: the data is an array of hosts; the pointers pick each host's fields.
- *
- * This interface was referenced by `Screen`'s JSON-Schema
- * via the `definition` "HostTilesOptions".
- */
-export interface HostTilesOptions {
-  idPointer: Pointer;
-  namePointer: Pointer;
-  statePointer?: Pointer;
-  reasonPointer?: Pointer;
-  hardwarePointer?: Pointer;
-  osPointer?: Pointer;
-  /**
-   * @minItems 0
-   * @maxItems 4
-   */
-  meters?: [] | [Meter] | [Meter, Meter] | [Meter, Meter, Meter] | [Meter, Meter, Meter, Meter];
-  /**
-   * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
-   */
-  temperaturePointer?: string;
-  /**
-   * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
-   */
-  updateAvailablePointer?: string;
-  link?: ItemLink;
-  emptyMessage?: Label;
+  keepsFiltersInAddress?: boolean;
 }
 /**
  * Where an item names its host: the name, and the identity color of its chip.

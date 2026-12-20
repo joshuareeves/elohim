@@ -5,7 +5,7 @@ import type {
   FormOptions,
   GroupedTemperaturesOptions,
   HeaderActionOptions,
-  HostTilesOptions,
+  HostListOptions,
   HotSpotsOptions,
   NeedsAttentionOptions,
   Panel,
@@ -25,7 +25,7 @@ export interface PanelOptionsByType {
   banner: BannerOptions;
   code: CodeOptions;
   headerAction: HeaderActionOptions;
-  hostTiles: HostTilesOptions;
+  hostList: HostListOptions;
   needsAttention: NeedsAttentionOptions;
   hotSpots: HotSpotsOptions;
   groupedTemperatures: GroupedTemperaturesOptions;
