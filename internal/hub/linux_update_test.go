@@ -40,8 +40,10 @@ func trustingBuildFlags(test *testing.T, signer releasetest.Signer) []string {
 	return []string{"-overlay", overlayPath}
 }
 
-// waitForUpdate waits until the hub's machine list contains want.
-func (environment *installEnvironment) waitForUpdate(test *testing.T, machine containertest.Container, want string) {
+// waitUntilHubLists waits until the hub's machine list contains want, whatever
+// the machine's state is. Progress shows the log of the agent on machine, a
+// Linux one.
+func (environment *installEnvironment) waitUntilHubLists(test *testing.T, machine containertest.Container, want string) {
 	test.Helper()
 	containertest.WaitUntil(test, agentConnectTimeout, fmt.Sprintf("the hub to list %s", want), func() (progress string, isListed bool) {
 		_, body := get(test, fmt.Sprintf("http://%s/api/v1/machines", environment.hub.address))
@@ -74,11 +76,11 @@ func TestLinuxAgentUpdatesItself(test *testing.T) {
 	environment.publish(test, "0.3.1", secondAgent)
 	environment.startHub(test, "0.3.1")
 	environment.waitUntilUp(test, "v0.3.0")
-	environment.waitForUpdate(test, machine, `"update":{"state":"available","targetVersion":"v0.3.1"}`)
+	environment.waitUntilHubLists(test, machine, `"update":{"state":"available","targetVersion":"v0.3.1"}`)
 	if status := requestUpdate(test, environment.hub.address, registered.MachineID); status != http.StatusAccepted {
 		test.Fatalf("requesting the update = %d, want 202", status)
 	}
-	environment.waitForUpdate(test, machine, `"version":"v0.3.1"`)
+	environment.waitUntilHubLists(test, machine, `"version":"v0.3.1"`)
 	environment.waitUntilUp(test, "v0.3.1")
 	if _, body := get(test, fmt.Sprintf("http://%s/api/v1/machines", environment.hub.address)); strings.Contains(body, `"update":`) {
 		test.Errorf("after the update the hub lists %s, want no update", body)
@@ -108,7 +110,7 @@ func TestLinuxAgentUpdatesItself(test *testing.T) {
 	if status := requestUpdate(test, environment.hub.address, registered.MachineID); status != http.StatusAccepted {
 		test.Fatalf("requesting the second update = %d, want 202", status)
 	}
-	environment.waitForUpdate(test, machine, `"failureReason":"hashMismatch"`)
+	environment.waitUntilHubLists(test, machine, `"failureReason":"hashMismatch"`)
 	checkInstalled(test, machine, secondAgent)
 	if processID := mainProcessID(test, machine); processID != processIDBefore {
 		test.Errorf("after the failed update the agent's process ID is %s, want %s as before", processID, processIDBefore)
@@ -123,6 +125,6 @@ func TestLinuxAgentUpdatesItself(test *testing.T) {
 	if status := requestUpdate(test, environment.hub.address, registered.MachineID); status != http.StatusAccepted {
 		test.Fatalf("requesting the third update = %d, want 202", status)
 	}
-	environment.waitForUpdate(test, machine, `"failureReason":"notRestartable"`)
+	environment.waitUntilHubLists(test, machine, `"failureReason":"notRestartable"`)
 	machine.MustRun(test, "sh", "-c", `kill "$(pidof elohim-agent)"`)
 }

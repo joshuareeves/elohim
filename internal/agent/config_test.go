@@ -249,8 +249,9 @@ func TestLoadRunConfigPackaging(test *testing.T) {
 	for value, want := range map[string]Packaging{"": PackagingNative, "container": PackagingContainer} {
 		config, configError := LoadRunConfig([]string{"--state-dir", "state"},
 			environment(map[string]string{"ELOHIM_AGENT_PACKAGING": value}), &bytes.Buffer{})
-		if configError != nil || config.Packaging != want {
-			test.Errorf("ELOHIM_AGENT_PACKAGING=%q gives packaging %d, error %v; want %d", value, config.Packaging, configError, want)
+		if configError != nil || config.Packaging != want || config.DockerSocketPath != "/var/run/docker.sock" {
+			test.Errorf("ELOHIM_AGENT_PACKAGING=%q gives packaging %d, Docker's socket %s, error %v; want %d and the compose file's socket",
+				value, config.Packaging, config.DockerSocketPath, configError, want)
 		}
 	}
 	for _, refused := range []string{"native", "Container", "container ", "snap"} {

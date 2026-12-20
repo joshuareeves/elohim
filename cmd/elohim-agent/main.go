@@ -83,6 +83,8 @@ func run(ctx context.Context, arguments []string, lookupEnvironment func(string)
 	case "run":
 		// Nothing waits for the listener: the process stands on its own.
 		return runAgent(ctx, arguments[1:], lookupEnvironment, logger, standardError, func() {})
+	case agent.ReplaceContainerCommand:
+		return agent.ReplaceContainer(ctx, agent.DockerSocketPath, arguments[1:], logger)
 	default:
 		writeUsage(standardError)
 		return 2

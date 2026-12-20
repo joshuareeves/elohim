@@ -176,14 +176,25 @@ func StartDebianHost(test *testing.T, image string, network Network, createArgum
 	return host
 }
 
+// ImageStore is how a Docker daemon keeps its images. A new installation has
+// the containerd store since Docker 29; one that was updated keeps the classic
+// one. An image's ID is another hash in each.
+type ImageStore string
+
+// The two stores, for StartDockerHost.
+const (
+	ContainerdStore ImageStore = "containerd"
+	ClassicStore    ImageStore = "classic"
+)
+
 // StartDockerHost starts a container that stands in for a machine with Docker
 // and Compose, and waits until its daemon answers. The daemon and its
 // containers are the test's own: it shares nothing with the Docker that runs
 // the test, and all it holds is removed with the container. Its root is a
 // shared mount, as on a machine with systemd, but it doesn't run systemd or
 // D-Bus. Its containers can only use the host's network. It pulls images from
-// registryAddress (StartRegistry) without TLS. createArguments are more options
-// of docker create.
+// registryAddress (StartRegistry) without TLS, and keeps them in store.
+// createArguments are more options of docker create.
 //
 // It isn't privileged: it has Docker's default capabilities and device
 // restrictions, plus CAP_SYS_ADMIN for the mounts and cgroups of its
@@ -193,18 +204,23 @@ func StartDebianHost(test *testing.T, image string, network Network, createArgum
 // profile refuses every mount. That makes it no boundary: root in it could
 // mount /proc writable and so change this machine's kernel settings. Run only
 // our own code in it.
-func StartDockerHost(test *testing.T, network Network, registryAddress string, createArguments ...string) Container {
+func StartDockerHost(test *testing.T, network Network, registryAddress string, store ImageStore, createArguments ...string) Container {
 	test.Helper()
 	arguments := append([]string{
 		"--network", network.ID, "--cap-add", "SYS_ADMIN", "--cap-add", "NET_ADMIN",
 		"--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined",
 	}, createArguments...)
-	arguments = append(arguments, BuildImage(test, dockerHostDockerfile), fmt.Sprintf("--insecure-registry=%s", registryAddress))
+	arguments = append(arguments, BuildImage(test, dockerHostDockerfile),
+		fmt.Sprintf("--insecure-registry=%s", registryAddress), fmt.Sprintf("--feature=containerd-snapshotter=%t", store == ContainerdStore))
 	host := Start(test, arguments...)
 	waitForBoot(test, host, "the host's Docker daemon to answer", func() (progress string, hasBooted bool) {
 		result := host.Run(test, Command{Arguments: []string{"docker", "version"}})
 		return result.Output, result.ExitCode == 0
 	})
+	status := host.MustRun(test, "docker", "info", "--format", "{{.DriverStatus}}")
+	if isContainerd := strings.Contains(status, "io.containerd.snapshotter"); isContainerd != (store == ContainerdStore) {
+		test.Fatalf("the host's Docker doesn't have the %s image store: %s", store, status)
+	}
 	return host
 }
 

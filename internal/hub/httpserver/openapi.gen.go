@@ -572,7 +572,7 @@ type MachineUpdate struct {
 	//
 	// Reported by the agent, whose own log has the details:
 	// - alreadyUpdating: it was still working on another update.
-	// - packagingUnsupported: it can't update yet in the way it is packaged.
+	// - packagingUnsupported: it has no way to install updates.
 	// - signatureInvalid: the manifest's signature isn't by a key it trusts.
 	// - manifestInvalid: the signed manifest doesn't parse.
 	// - noMatchingArtifact: the release has nothing for its packaging, operating system and architecture.
@@ -761,7 +761,7 @@ type TokenRequest = json.RawMessage
 //
 // Reported by the agent, whose own log has the details:
 // - alreadyUpdating: it was still working on another update.
-// - packagingUnsupported: it can't update yet in the way it is packaged.
+// - packagingUnsupported: it has no way to install updates.
 // - signatureInvalid: the manifest's signature isn't by a key it trusts.
 // - manifestInvalid: the signed manifest doesn't parse.
 // - noMatchingArtifact: the release has nothing for its packaging, operating system and architecture.

@@ -26,6 +26,13 @@ func removalBlock(test *testing.T) string {
 	return string(block)
 }
 
+// nothingThereText is the whole line that the removal block ends with on a
+// machine without an agent.
+func nothingThereText() string {
+	return fmt.Sprintf("elohim: there was nothing to remove. An agent in Docker is removed with %q, beside its compose.yaml, and then %q.\n",
+		composeRemovalCommand, imageRemovalCommand)
+}
+
 // checkRemoval pastes the removal block on machine, and checks that it ends
 // with wantExitCode after writing all of wantOutput.
 func checkRemoval(test *testing.T, machine containertest.Container, wantExitCode int, wantOutput ...string) {
@@ -50,8 +57,7 @@ func checkRemovalWith(test *testing.T, machine containertest.Container, environm
 }
 
 const (
-	nothingThereText = `elohim: there was nothing to remove. An agent in Docker is removed with "docker compose down --volumes --rmi all"`
-	removedText      = "elohim: done. The agent is removed."
+	removedText = "elohim: done. The agent is removed."
 	// What is said of a link that is removed, with where it led.
 	keptKeyLine   = "elohim: /var/lib/elohim-agent led to %s. The agent's key may still be there, if that is on a disk that isn't connected now.\n"
 	leftoversText = "elohim: NOT everything was removed. What is left:"
@@ -75,7 +81,7 @@ func TestLinuxRemovalUndoesAnInstall(test *testing.T) {
 	environment := newInstallEnvironment(test, agentBinary)
 	machine := environment.startMachine(test)
 	before := installedFiles(test, machine)
-	checkRemoval(test, machine, 0, nothingThereText)
+	checkRemoval(test, machine, 0, nothingThereText())
 	registered := environment.register(test, machine.Address)
 	mustPaste(test, machine, registered.Bundle)
 	environment.waitUntilUp(test, "v0.3.0")
@@ -100,7 +106,7 @@ func TestLinuxRemovalUndoesAnInstall(test *testing.T) {
 	if log := agentLog(test, machine); !strings.Contains(log, "agent listening for the hub") {
 		test.Errorf("the journal has of the agent only\n%s\nwant what it logged before", log)
 	}
-	checkRemoval(test, machine, 0, nothingThereText, "elohim: not running: elohim-agent.service\n",
+	checkRemoval(test, machine, 0, nothingThereText(), "elohim: not running: elohim-agent.service\n",
 		fmt.Sprintf("elohim: not there: %s\n", agentUnitPath), fmt.Sprintf("elohim: not there: %s\n", agentBinaryPath), fmt.Sprintf("elohim: not there: %s\n", agentStateFolder))
 	checkUnchanged(test, before, installedFiles(test, machine))
 

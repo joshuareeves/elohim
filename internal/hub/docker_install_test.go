@@ -24,8 +24,11 @@ const (
 	// busSocketPath is where the compose file takes the D-Bus system socket
 	// from.
 	busSocketPath = "/var/run/dbus/system_bus_socket"
-	// composeRemovalCommand is the one docs/removing-the-agent.md gives.
+	// composeRemovalCommand and imageRemovalCommand are the two that
+	// docs/removing-the-agent.md gives. The second one is for the images that
+	// updates left (m1/agent-update).
 	composeRemovalCommand = "docker compose down --volumes --rmi all"
+	imageRemovalCommand   = "docker image prune --all --force --filter label=elohim.component=agent"
 )
 
 // agentContainer is the part of docker inspect's answer that the compose file
@@ -64,12 +67,23 @@ type agentMount struct {
 // a file that can't run.
 func pushAgentImage(test *testing.T, host containertest.Container, repository string, agentBinary []byte) string {
 	test.Helper()
+	return pushImage(test, host, repository, agentDockerfile(test), agentBinary)
+}
+
+func agentDockerfile(test *testing.T) string {
+	test.Helper()
 	dockerfile, readError := os.ReadFile("../../deploy/agent.Dockerfile")
 	if readError != nil {
 		test.Fatal(readError)
 	}
+	return string(dockerfile)
+}
+
+// pushImage is pushAgentImage with a Dockerfile of the caller's.
+func pushImage(test *testing.T, host containertest.Container, repository, dockerfile string, agentBinary []byte) string {
+	test.Helper()
 	host.MustRun(test, "mkdir", "-p", "/release/binaries")
-	host.WriteFile(test, "/release/agent.Dockerfile", string(dockerfile))
+	host.WriteFile(test, "/release/agent.Dockerfile", dockerfile)
 	for _, architecture := range []string{"amd64", "arm64"} {
 		content := agentBinary
 		if architecture != runtime.GOARCH {
@@ -150,15 +164,16 @@ func environmentNames(environment []string) []string {
 // keeps its identity. Without a socket it doesn't start, and nothing is put in
 // the socket's place.
 //
-// AC-13: the documented command, run beside the compose file, then removes the
-// container, the volume and the image, although the file was moved since the
-// agent was started.
+// AC-13: the first documented command, run beside the compose file, then
+// removes the container, the volume and the image, although the file was moved
+// since the agent was started. The second one finds nothing more: what it's
+// for is in container_update_test.go.
 func TestComposeFileRunsAnAgentOnADockerHost(test *testing.T) {
 	test.Parallel()
 	agentBinary := buildAgent(test, "0.3.0")
 	environment := newEmptyInstallEnvironment(test)
 	registryAddress := containertest.StartRegistry(test, environment.network)
-	host := containertest.StartDockerHost(test, environment.network, registryAddress, "--hostname", dockerHostName)
+	host := containertest.StartDockerHost(test, environment.network, registryAddress, containertest.ContainerdStore, "--hostname", dockerHostName)
 	repository := fmt.Sprintf("%s/elohim-agent", registryAddress)
 	environment.agentImageDigest = pushAgentImage(test, host, repository, agentBinary)
 	if holdings := dockerHoldings(test, host); holdings != "" {
@@ -281,8 +296,8 @@ func TestComposeFileRunsAnAgentOnADockerHost(test *testing.T) {
 	if readError != nil {
 		test.Fatal(readError)
 	}
-	if want := fmt.Sprintf("\n```sh\n%s\n```\n", composeRemovalCommand); !strings.Contains(string(documentation), want) {
-		test.Errorf("docs/removing-the-agent.md doesn't give the command %s", composeRemovalCommand)
+	if want := fmt.Sprintf("\n```sh\n%s\n%s\n```\n", composeRemovalCommand, imageRemovalCommand); !strings.Contains(string(documentation), want) {
+		test.Errorf("docs/removing-the-agent.md doesn't give the commands %s and %s", composeRemovalCommand, imageRemovalCommand)
 	}
 	if holdings := strings.Fields(dockerHoldings(test, host)); len(holdings) != 3 {
 		test.Fatalf("with the agent running, the host's Docker holds %q, want a container, a volume and an image", holdings)
@@ -293,5 +308,10 @@ func TestComposeFileRunsAnAgentOnADockerHost(test *testing.T) {
 	}
 	if holdings := dockerHoldings(test, host); holdings != "" {
 		test.Errorf("after %s, the host's Docker still holds\n%s", composeRemovalCommand, holdings)
+	}
+	// An agent that was never updated has nothing left for it, which is no
+	// error.
+	if result := runInFolder(test, host, "/srv/renamed", imageRemovalCommand); result.ExitCode != 0 {
+		test.Errorf("%s ended with exit code %d:\n%s", imageRemovalCommand, result.ExitCode, result.Output)
 	}
 }

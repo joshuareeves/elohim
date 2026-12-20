@@ -315,10 +315,8 @@ func Run(ctx context.Context, config RunConfig, logger *slog.Logger, notifyListe
 	}
 	runContext, endForUpdate := context.WithCancelCause(ctx)
 	defer endForUpdate(nil)
-	// An agent in a container can't install an update yet (spec
-	// m1/agent-update, ACs 8 to 10): without an installer the updater refuses
-	// each one.
-	var install InstallUpdate
+	containerInstaller := newContainerInstaller(config.DockerSocketPath, logger)
+	install := containerInstaller.install
 	if config.Packaging == PackagingNative {
 		installer, installerError := newNativeInstaller(func() { endForUpdate(ErrReplaced) }, logger)
 		if installerError != nil {
@@ -344,6 +342,9 @@ func Run(ctx context.Context, config RunConfig, logger *slog.Logger, notifyListe
 	// Also when the server fails. A collection that ends after the server has
 	// stopped only goes to memory: the buffer has no stream left to wake.
 	defer stopCollecting()
+	if config.Packaging == PackagingContainer {
+		containerInstaller.takeUpUpdate(ctx, updater)
+	}
 	if serveError := server.Serve(runContext, listener); serveError != nil {
 		return serveError
 	}

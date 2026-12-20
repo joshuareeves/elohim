@@ -100,7 +100,7 @@ const (
 	UpdateFailure_UPDATE_FAILURE_UNSPECIFIED UpdateFailure = 0
 	// Another update is still running.
 	UpdateFailure_UPDATE_FAILURE_ALREADY_UPDATING UpdateFailure = 1
-	// This agent can't update yet in the way it is packaged.
+	// This agent has no way to install updates.
 	UpdateFailure_UPDATE_FAILURE_PACKAGING_UNSUPPORTED UpdateFailure = 2
 	// The manifest has no valid signature by a key compiled into the agent.
 	UpdateFailure_UPDATE_FAILURE_SIGNATURE_INVALID UpdateFailure = 3

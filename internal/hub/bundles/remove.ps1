@@ -222,6 +222,6 @@
   } elseif ($installedParts.WasFound -contains $true) {
     Write-Line 'done. The agent is removed. Elohim goes on listing the machine, as down.'
   } else {
-    Write-Line 'there was nothing to remove. An agent in Docker is removed with "docker compose down --volumes --rmi all", beside its compose.yaml.'
+    Write-Line 'there was nothing to remove. An agent in Docker is removed with "docker compose down --volumes --rmi all", beside its compose.yaml, and then "docker image prune --all --force --filter label=elohim.component=agent".'
   }
 }

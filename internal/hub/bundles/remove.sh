@@ -10,7 +10,7 @@ elohimRemove() {
   enablingLink='/etc/systemd/system/multi-user.target.wants/elohim-agent.service'
   binary='/usr/local/bin/elohim-agent'
   stateFolder='/var/lib/elohim-agent'
-  dockerAdvice='An agent in Docker is removed with "docker compose down --volumes --rmi all", beside its compose.yaml.'
+  dockerAdvice='An agent in Docker is removed with "docker compose down --volumes --rmi all", beside its compose.yaml, and then "docker image prune --all --force --filter label=elohim.component=agent".'
   anythingFound='no'
   # What is left at the end and what went wrong before, a line for each.
   leftovers=''

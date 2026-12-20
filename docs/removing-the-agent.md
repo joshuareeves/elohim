@@ -12,11 +12,18 @@ In the folder with the agent's `compose.yaml`:
 
 ```sh
 docker compose down --volumes --rmi all
+docker image prune --all --force --filter label=elohim.component=agent
 ```
 
-This removes the container, the volume with the agent's key, and the image. Then delete `compose.yaml` yourself.
+The first command removes the container, the volume with the agent's key, and the image that `compose.yaml` names. The second one removes the images that [updates](updating-agents.md#docker) left; it touches only images of Elohim's agent that nothing uses, and finding none is fine. Then delete `compose.yaml` yourself.
 
-On TrueNAS, delete the app instead, and choose to delete its images too. Its volume, with the agent's key, always goes with it.
+If the agent was being updated just then, something may be left: the first command may complain that something is still in use, or the agent may even run again. Wait a minute, remove the update's helper container if it's still there, and then run both commands above again:
+
+```sh
+docker rm --force elohim-agent-update
+```
+
+On TrueNAS, delete the app instead, and choose to delete its images too. Its volume, with the agent's key, always goes with it. If Elohim ever updated that agent, run the second command above as well, in a shell of TrueNAS (System > Shell) and with `sudo` in front.
 
 ## Linux
 
@@ -43,7 +50,7 @@ elohimRemove() {
   enablingLink='/etc/systemd/system/multi-user.target.wants/elohim-agent.service'
   binary='/usr/local/bin/elohim-agent'
   stateFolder='/var/lib/elohim-agent'
-  dockerAdvice='An agent in Docker is removed with "docker compose down --volumes --rmi all", beside its compose.yaml.'
+  dockerAdvice='An agent in Docker is removed with "docker compose down --volumes --rmi all", beside its compose.yaml, and then "docker image prune --all --force --filter label=elohim.component=agent".'
   anythingFound='no'
   # What is left at the end and what went wrong before, a line for each.
   leftovers=''
@@ -552,7 +559,7 @@ Open Windows PowerShell with "Run as administrator" (not PowerShell 7) and paste
   } elseif ($installedParts.WasFound -contains $true) {
     Write-Line 'done. The agent is removed. Elohim goes on listing the machine, as down.'
   } else {
-    Write-Line 'there was nothing to remove. An agent in Docker is removed with "docker compose down --volumes --rmi all", beside its compose.yaml.'
+    Write-Line 'there was nothing to remove. An agent in Docker is removed with "docker compose down --volumes --rmi all", beside its compose.yaml, and then "docker image prune --all --force --filter label=elohim.component=agent".'
   }
 }
 ```

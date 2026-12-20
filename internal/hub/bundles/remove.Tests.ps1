@@ -169,7 +169,7 @@ BeforeAll {
   }
 
   $removedLine = 'elohim: done. The agent is removed. Elohim goes on listing the machine, as down.'
-  $nothingLine = 'elohim: there was nothing to remove. An agent in Docker is removed with "docker compose down --volumes --rmi all", beside its compose.yaml.'
+  $nothingLine = 'elohim: there was nothing to remove. An agent in Docker is removed with "docker compose down --volumes --rmi all", beside its compose.yaml, and then "docker image prune --all --force --filter label=elohim.component=agent".'
   $leftoversLine = 'WARNING: elohim: NOT everything was removed. What is left:'
   $keptServiceLine = "WARNING: elohim: $serviceLabel. Windows reported no error. Windows keeps it until its process has ended and no program has it open. Close the Services window, or restart Windows."
   $againLine = 'WARNING: elohim: once the cause is gone, paste this again.'

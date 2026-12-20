@@ -62,7 +62,9 @@ type Update struct {
 // about to end, and otherwise an error after which everything is as it was
 // before, best an *UpdateError. It must give up and return soon after ctx
 // ends, which it does when the update takes too long or the agent stops, and
-// its error then wraps what ended it.
+// its error then wraps what ended it. Only once something else has begun to
+// replace the agent may it go on waiting for that, for a few minutes, or return
+// nil when the agent stops.
 type InstallUpdate func(ctx context.Context, update Update) error
 
 // UpdateError is why an update was refused or failed. The hub is told only
@@ -91,7 +93,7 @@ type Updater struct {
 	operatingSystem string
 	architecture    string
 	trustedKeys     []release.TrustedKey
-	// install is nil if this packaging can't install updates yet.
+	// install is nil only for an agent that refuses every update.
 	install InstallUpdate
 	logger  *slog.Logger
 
@@ -111,8 +113,7 @@ type Updater struct {
 
 // NewUpdater returns the updater of an agent with packaging. It trusts the
 // releases signed by trustedKeys: pass release.EmbeddedTrustedKeys outside
-// tests. install is what replaces the agent; with nil every update is refused
-// as one that this packaging can't do yet.
+// tests. install is what replaces the agent; with nil every update is refused.
 func NewUpdater(packaging Packaging, trustedKeys []release.TrustedKey, install InstallUpdate, logger *slog.Logger) *Updater {
 	return &Updater{
 		packaging: packaging, operatingSystem: runtime.GOOS, architecture: runtime.GOARCH, trustedKeys: trustedKeys, install: install,
@@ -255,6 +256,35 @@ func (updater *Updater) run(ctx context.Context, update Update) {
 	updater.status = &agentprotocol.UpdateStatus{
 		State: agentprotocol.UpdateState_UPDATE_STATE_FAILED, UpdateId: update.ID, Failure: failure,
 	}
+}
+
+// takeUp reports the update updateID, which began before this process did, as
+// running until findResult returns why it failed, or nil if it didn't. Until
+// then every other update is refused. findResult runs in the background: it
+// must return soon after its context ends, which it does when the agent stops,
+// and what it returns then isn't reported. Call it before the server serves,
+// and before any update is started.
+func (updater *Updater) takeUp(ctx context.Context, updateID string, findResult func(ctx context.Context) *UpdateError) {
+	resultContext, cancelResult := context.WithCancel(context.WithoutCancel(ctx))
+	updater.mutex.Lock()
+	defer updater.mutex.Unlock()
+	updater.cancelRunning = cancelResult
+	updater.status = &agentprotocol.UpdateStatus{State: agentprotocol.UpdateState_UPDATE_STATE_RUNNING, UpdateId: updateID}
+	updater.worker.Go(func() {
+		defer cancelResult()
+		failure := findResult(resultContext)
+		if resultContext.Err() != nil {
+			return
+		}
+		result := &agentprotocol.UpdateStatus{State: agentprotocol.UpdateState_UPDATE_STATE_NONE}
+		if failure != nil {
+			updater.logger.Error("the update failed", "update", updateID, "reason", failure.Failure.String(), "error", failure.Cause)
+			result = &agentprotocol.UpdateStatus{State: agentprotocol.UpdateState_UPDATE_STATE_FAILED, UpdateId: updateID, Failure: failure.Failure}
+		}
+		updater.mutex.Lock()
+		defer updater.mutex.Unlock()
+		updater.status = result
+	})
 }
 
 // updateFailureOf returns the code for an installer's error. If the end of

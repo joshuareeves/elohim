@@ -17,5 +17,8 @@ COPY --from=folders --chmod=0700 /lib /var/lib
 ENV ELOHIM_AGENT_STATE_DIR=/var/lib/elohim-agent
 # How the agent updates itself: as a container, not as a program file.
 ENV ELOHIM_AGENT_PACKAGING=container
+# What docs/removing-the-agent.md finds the images by that updates leave. Every
+# release has the same: never change it.
+LABEL elohim.component=agent
 ENTRYPOINT ["/elohim-agent"]
 CMD ["run"]

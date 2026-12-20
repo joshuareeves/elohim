@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -253,7 +254,7 @@ func TestStartUpdateRefusals(test *testing.T) {
 			change: func(_ *agentprotocol.StartUpdateRequest, updater *Updater) { updater.cancel() },
 			want:   agentprotocol.UpdateFailure_UPDATE_FAILURE_AGENT_STOPPED,
 		},
-		"a packaging that can't update yet": {
+		"an agent without an installer": {
 			change: func(_ *agentprotocol.StartUpdateRequest, updater *Updater) { updater.install = nil },
 			want:   agentprotocol.UpdateFailure_UPDATE_FAILURE_PACKAGING_UNSUPPORTED,
 		},
@@ -299,27 +300,25 @@ func TestStartUpdateRefusesAMalformedID(test *testing.T) {
 	}
 }
 
-// AC-4 (settled: the agent of task b): the agent that the run command starts
-// in a container refuses every update at StartUpdate: it can't install one
-// yet. A native one checks what it is asked to install, and trusts only the
-// keys compiled into it.
-func TestRunRefusesUpdatesItCannotInstall(test *testing.T) {
+// AC-4, AC-5, AC-8: the agent that the run command starts has an installer for
+// either packaging, so it checks what it is asked to install, and trusts only
+// the keys compiled into it.
+func TestRunChecksUpdatesInEitherPackaging(test *testing.T) {
 	source := updateSource{signer: releasetest.NewSigner(test)}
 	hub := newTestHub(test)
-	for packaging, want := range map[Packaging]agentprotocol.UpdateFailure{
-		PackagingNative:    agentprotocol.UpdateFailure_UPDATE_FAILURE_SIGNATURE_INVALID,
-		PackagingContainer: agentprotocol.UpdateFailure_UPDATE_FAILURE_PACKAGING_UNSUPPORTED,
-	} {
+	for _, packaging := range []Packaging{PackagingNative, PackagingContainer} {
 		stateDirectory := test.TempDir()
 		if saveError := SaveState(stateDirectory, enrolledState(test, hub.pin)); saveError != nil {
 			test.Fatal(saveError)
 		}
 		address := startRunWith(test, RunConfig{
 			StateDirectory: stateDirectory, ListenAddress: "127.0.0.1:0", HostRoot: test.TempDir(), Packaging: packaging,
+			DockerSocketPath: filepath.Join(stateDirectory, "no-docker.sock"),
 		}, &synchronizedBuffer{})
 		client := dialAgent(test, address, hubTLSConfig(test, hub.presented(), nil))
-		if refusal := startUpdateCall(test, client, source.request(test, "update1", "0.3.0")); refusal != want {
-			test.Errorf("packaging %d: the answer is %v, want %v", packaging, refusal, want)
+		// This build trusts no key, so the request gets no further than that.
+		if refusal := startUpdateCall(test, client, source.request(test, "update1", "0.3.0")); refusal != agentprotocol.UpdateFailure_UPDATE_FAILURE_SIGNATURE_INVALID {
+			test.Errorf("packaging %d: the answer is %v, want the signature refused", packaging, refusal)
 		}
 		if got := reportedStatus(test, client); !proto.Equal(got, noUpdate()) {
 			test.Errorf("packaging %d: the agent reports %v, want no update", packaging, got)

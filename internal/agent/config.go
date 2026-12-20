@@ -130,6 +130,10 @@ type RunConfig struct {
 	HostRoot string
 	// Packaging is how this agent was installed.
 	Packaging Packaging
+	// DockerSocketPath is where an agent in a container reaches the Docker
+	// daemon that runs it, to be updated. LoadRunConfig always sets the one
+	// place where the agent's compose file mounts it.
+	DockerSocketPath string
 	// Enrollment is what to enroll with when the state folder calls for it;
 	// nil when the pin and token variables aren't set. Its StateDirectory is
 	// this configuration's.
@@ -260,7 +264,7 @@ func LoadRunConfig(arguments []string, lookupEnvironment func(string) string, us
 	}
 	return RunConfig{
 		StateDirectory: absoluteStateDirectory, ListenAddress: listenAddress, HostRoot: absoluteHostRoot, Packaging: packaging,
-		Enrollment: enrollment,
+		DockerSocketPath: DockerSocketPath, Enrollment: enrollment,
 	}, nil
 }
 

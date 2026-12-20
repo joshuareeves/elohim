@@ -243,7 +243,7 @@ enum UpdateFailure {
   // Another update is still running.
   UPDATE_FAILURE_ALREADY_UPDATING = 1;
 
-  // This agent can't update yet in the way it is packaged.
+  // This agent has no way to install updates.
   UPDATE_FAILURE_PACKAGING_UNSUPPORTED = 2;
 
   // The manifest has no valid signature by a key compiled into the agent.

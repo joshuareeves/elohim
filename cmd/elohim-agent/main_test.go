@@ -73,6 +73,19 @@ func TestBareOrUnknownCommandPrintsUsage(test *testing.T) {
 	}
 }
 
+// AC-9 of m1/agent-update (settled: the helper): the command of an update's
+// helper exists, but isn't in the usage text. Without its arguments it fails
+// before it looks for Docker.
+func TestHelperCommandIsNotInTheUsage(test *testing.T) {
+	result := runCommand(nil, "replace-container")
+	if result.exitCode != 25 || !strings.Contains(result.standardOutput, "only for the agent itself") {
+		test.Errorf("without arguments: exit code %d, standard output %q; want 25 and whom it is for", result.exitCode, result.standardOutput)
+	}
+	if bare := runCommand(nil); strings.Contains(bare.standardError, "replace-container") {
+		test.Errorf("the usage text has the helper's command: %s", bare.standardError)
+	}
+}
+
 // AC-8: "elohim-agent enroll" stores the enrollment in the state folder
 // with mode 0600, taking the token from the flag or from
 // ELOHIM_AGENT_TOKEN, and logs JSON to standard output without the token.
