@@ -142,6 +142,15 @@ Updating agents to the hub's current verified release: the hub tells an agent to
     - **A container that has the helper's name but not its label** isn't ours: it stays, and the update fails.
     - **The new agent reports success even if its helper failed afterwards,** because it runs.
     - **An agent looks for a helper for at most 10 seconds at its start.** If Docker doesn't answer by then it serves without a result, and the hub records `interrupted`: an agent that never serves would be worse. The next update cleans up.
+- **Redirects only to known servers** *(2026-12-19, decided with the owner; changes tasks a–c's "any HTTPS URL")*: a redirect is followed only to the server of the release files URL or to one on a configured list. Anything else is refused.
+  - **Why:** whoever took over a lab's own download server could otherwise send agents to any HTTPS server inside its network, where names are easy to guess and certificates valid. Nothing could be installed that way, but an agent reaches what an outsider can't. Refusing private addresses instead would have left every public server open and needed a check of each connection's address.
+  - **The setting** `releaseRedirectServers`: at most 10 servers, each a host with an optional port, under the host rules of the release files URL; stored in lower case, without port 443 and without duplicates. No wildcards, no paths: GitHub's path differs for every file. Default: `release-assets.githubusercontent.com`, where GitHub keeps release files. `null` brings the default back, `[]` allows none. Audited like the others, and a change makes the hub try its fetch again at once.
+  - **A setting, not a constant,** because GitHub has changed that server before. Agents with a built-in name couldn't even download the update that fixes it.
+  - **The rule is one function in `internal/shared/distribution`** for the hub's fetch and the agents' download: HTTPS, at most 10 redirects, and host and port (443 if none is given) equal to an allowed server's, whatever the case. It compares names, not addresses: a name that is pointed elsewhere fails at the certificate.
+  - **The hub sends the list with each update** (a new field). An agent that gets none follows redirects only to the server of the release files URL.
+  - **A refusal has its own code,** `redirectRefused`, also for a redirect that isn't HTTPS, so it's clear that the list is what to look at. The log names the refused server, never the rest of the URL.
+  - **Docker isn't covered:** it fetches images itself, and an agent can't tell it which redirects to follow.
+  - **The install commands get the same rule** in a task of their own, e, after c: it amends `m1/install-bundles`, whose `curl`, `wget` and PowerShell downloads follow any redirect today.
 - **Docs** (AC 12): `docs/updating-agents.md`, made by whichever of c and d comes first, and extended by the other.
 
 ## Acceptance criteria
@@ -155,7 +164,7 @@ Updating agents to the hub's current verified release: the hub tells an agent to
 
 3. `POST /api/v1/machines/{id}/update` asks the machine's agent to update to the hub's current verified release and returns 202. It returns 409 as problem details if the hub has no verified release, the machine isn't up, its version isn't known, the agent already runs that version, or an update is in progress. Each request writes an audit entry.
 4. The hub sends the agent the manifest, its signature, the release files URL and the agent image repository. The agent verifies the signature with its compiled-in keys and parses the manifest (`m1/release-manifest` ACs 3–4), and picks the artifact for its packaging, OS and architecture. It accepts any signed release, older ones included, and never compares against the hub's version. A bad signature, a manifest that doesn't parse, or no matching artifact is refused with a reason, each with a test.
-5. Native downloads use HTTPS only (redirects too), with a size cap and timeouts, into a temporary file next to the current binary. The SHA-256 is checked before anything changes. Any failure before the swap (download, hash, disk) leaves the agent unchanged, deletes the temporary file and reports the reason, tested for each case.
+5. Native downloads use HTTPS only, follow redirects only to known servers (see Decisions), with a size cap and timeouts, into a temporary file next to the current binary. The SHA-256 is checked before anything changes. Any failure before the swap (download, hash, disk) leaves the agent unchanged, deletes the temporary file and reports the reason, tested for each case.
 
 ### Native
 
@@ -172,6 +181,11 @@ Updating agents to the hub's current verified release: the hub tells an agent to
 
 11. `GET /api/v1/machines` shows each agent's version and protocol major, and an update state: `available` (its version differs from the current release, older or newer), `updating`, or `failed` with the reason. `updating` becomes `failed` if the agent hasn't reconnected on the target version within 10 minutes. Each outcome writes an audit entry. Reasons are fixed codes; one from the agent that the hub doesn't know is shown as `other`.
 12. `docs/` describes updating an agent, and that re-running an old compose file puts the agent back on its install-time version.
+
+### Redirects
+
+13. The hub's fetch and native downloads follow a redirect only over HTTPS and only to the server of the release files URL or one in `releaseRedirectServers`; any other is refused before a request is sent there, and an update then fails with `redirectRefused`. Tested for another host, another port, a name that only begins or ends like an allowed one, and a second redirect that leaves the list. `GET` and `PATCH /api/v1/settings` read and change the list.
+14. The install commands for Linux (`curl` and `wget`) and Windows follow the same rule with the list as it was when the bundle was made, and say which server they refused.
 
 ## Out of scope
 
