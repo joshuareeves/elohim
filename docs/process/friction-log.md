@@ -436,3 +436,17 @@ Review entries:
 - **Impact:** one repeated check run each; both passed unchanged.
 - **Triage:** review later
 - **Action:** none yet. Not running `task check` in two worktrees at once avoids the first. The second needs the hub to listen on port 0 and say which port it got.
+
+### 2026-12-19: m1/agent-update task d merged
+- **Spec:** m1/agent-update
+- **What happened:** full review: security 0; spec 0 blocking / 1 warning / 1 question; quality 2 blocking (discarded errors without a comment; names like `own` and `other` that don't say what they hold) / 9 warnings. Verification: clean. Built beside task c in its own worktree and then combined with it: 6 files in conflict, and two clashes that git didn't report (test helpers of the same name). The combined lines got a verification of their own, which found 4 small things, 2 of them made untrue by the combination. The documented way back with a new bundle was tried from five broken states and is now in the test.
+- **Impact:** one fix round, plus one for the combination.
+- **Triage:** review later
+- **Action:** none yet. Two tasks in parallel on the same files saved waiting, but cost a rebase, a second combination and a review round.
+
+### 2026-12-19: the browser tests fail when Docker tests run beside them, again
+- **Spec:** m1/agent-update
+- **What happened:** the second `ERR_NETWORK_CHANGED` in one evening: the orchestrator's `task check` of task d failed because a developer's Docker test ended a network in another worktree in the same second. Not running two checks at once isn't enough; any Docker test will do.
+- **Impact:** one repeated check.
+- **Triage:** review later
+- **Action:** proposed for the spec review: make the browser tests independent of the host's networks, or have every Docker test and the browser tests take one lock on the machine.
