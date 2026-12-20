@@ -113,6 +113,11 @@ Updating agents to the hub's current verified release: the hub tells an agent to
     - If the second rename fails, it's tried again for 5 seconds, since scanners hold new files briefly; then the old program is renamed back and the update fails. The agent never ends while the path is empty: if renaming back fails too, it goes on trying for as long as it runs, and logs it.
     - `.old` is deleted when the service starts; a failure is a warning. An update deletes it first if it's still there, and refuses if it can't.
   - **The Windows removal needs no change:** a process whose file was renamed still counts as running from `elohim-agent.exe`. It gets a test for the state with `.old`, `.new` and no `.exe`.
+  - *Settled while building task c:*
+    - **An agent that nothing would start again** accepts the request and then fails with `notRestartable`, through its heartbeat. The list and the audit entry are the same either way.
+    - **"Never ends while the path is empty" also holds against a stop:** the Windows service then stays in "stopping" until there's a program again or Windows ends it. A program that someone else puts there meanwhile, such as an installer's, stays.
+    - **`.old` is deleted at the start only by the service,** not by an agent that was started by hand.
+    - **If syncing the folder fails after the Linux rename,** the update goes on with a warning: the new program is already in place.
 - **Settled before building task d (ACs 8–10, container)** *(pre-build question pass, 2026-12-19, checked against the sources of Docker, Compose and TrueNAS)*:
   - **One label changes:** `com.docker.compose.image` gets the new image's ID, as Compose itself would write it. With every label copied, `docker compose up -d` would see no difference and leave the new version, against AC 10. All other labels are copied.
   - **TrueNAS** recreates the container on every start of the app, so stopping and starting it there always goes back to the install-time version. The docs say so.
