@@ -8,7 +8,7 @@ import type { Panel, PanelType } from "../../api/screen.gen";
 import { readOverview } from "../../hosts/overview";
 import { useLiveChannel } from "../../live/liveChannel";
 import { readMetricSamples, readModuleEvent } from "../../live/liveMessages";
-import { type ResolvedBinding, resolveBinding } from "../../screens/bindings";
+import { type ResolvedBinding, resolveBinding, resolveParameters } from "../../screens/bindings";
 import {
   checkedMetricsHistory,
   PanelLoadError,
@@ -42,6 +42,7 @@ import HostHeaderPanel from "../panels/HostHeaderPanel.vue";
 import HostListPanel from "../panels/HostListPanel.vue";
 import OverviewPanel from "../panels/OverviewPanel.vue";
 import StatPanel from "../panels/StatPanel.vue";
+import StoredFormPanel from "../panels/StoredFormPanel.vue";
 import SummaryStripPanel from "../panels/SummaryStripPanel.vue";
 import TablePanel from "../panels/TablePanel.vue";
 import PanelCard, { type PanelStatus } from "./PanelCard.vue";
@@ -77,6 +78,9 @@ import { useIsObjectQuery } from "./screenObject";
  * again. Every panel that loads on mount refetches once the live channel is
  * back after a drop, to catch up with what it missed; a form's or header
  * action's capability never runs that way.
+ *
+ * A form for stored values saves through here, so that what the hub then has
+ * reaches every panel of the same query.
  *
  * The panels of a screen bound to the same operation with the same parameters
  * share one query: one request, whose answer they all show the same moment of,
@@ -435,6 +439,26 @@ const run = computed(() => {
   return (input: Record<string, unknown>) => sources.runCapability({ ...binding.request, input });
 });
 
+/**
+ * Stores what a form for stored values sends. The answer then is what every
+ * panel that shares the form's query shows, at once. A read that began before
+ * would put the old values back, so it's given up.
+ */
+async function store(changes: Record<string, unknown>) {
+  const { panel } = properties;
+  const stored = isPanelOf(panel, "form") ? optionsOf(panel).stored : undefined;
+  if (stored === undefined) throw new Error(`panel ${panel.id} has nowhere to store its values`);
+  const resolvedParameters = resolveParameters(stored.parameters ?? {}, route.params);
+  if ("missing" in resolvedParameters)
+    throw new Error(`the page's address has no ${resolvedParameters.missing} to save to`);
+
+  const filters = { queryKey: queryKey.value, exact: true };
+  const { parameters } = resolvedParameters;
+  const answer = await sources.saveOperation({ operation: stored.operation, parameters }, changes);
+  await queryClient.cancelQueries(filters);
+  queryClient.setQueryData<PanelData>(filters.queryKey, { data: answer });
+}
+
 const FramedTypes = new Set<PanelType>([
   "stat",
   "chart",
@@ -522,6 +546,12 @@ function retry() {
       :history="query.data.value?.history"
       :fetched="query.data.value?.fetched"
     />
+    <StoredFormPanel
+      v-else-if="isPanelOf(panel, 'form') && optionsOf(panel).stored"
+      :panel="panel"
+      :data="panelData"
+      :store="store"
+    />
     <FormPanel v-else-if="isPanelOf(panel, 'form')" :panel="panel" :data="panelData" :run="run" />
     <BannerPanel v-else-if="isPanelOf(panel, 'banner')" :panel="panel" :data="panelData" />
     <CodePanel v-else-if="isPanelOf(panel, 'code')" :panel="panel" :data="panelData" />
@@ -538,7 +568,6 @@ function retry() {
       :loaded-at="query.dataUpdatedAt.value"
     />
     <HostBannersPanel v-else-if="isPanelOf(panel, 'hostBanners')" :data="panelData" />
-    <p v-else-if="isPanelOf(panel, 'note')">{{ optionsOf(panel).text }}</p>
     <OverviewPanel v-else-if="overview !== undefined" :overview="overview" />
     <GroupedTemperaturesPanel
       v-else-if="isPanelOf(panel, 'groupedTemperatures')"

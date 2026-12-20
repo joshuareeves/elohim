@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { FormSchema } from "../api/screen.gen";
-import { fieldError, formFields, formPayload, initialValues } from "./formModel";
+import { fieldError, formFields, formPayload, initialValues, storedChanges } from "./formModel";
 
 const Schema: FormSchema = {
   type: "object",
@@ -79,5 +79,33 @@ describe("form model", () => {
         note: "",
       }),
     ).toEqual({ name: "nas", port: 7475, platform: "Docker", paused: false });
+  });
+});
+
+// m1/host-screens AC-11: a form for stored values sends only what was changed.
+describe("stored changes", () => {
+  const stored = { name: "nas", port: "7475", ratio: "0.5", platform: "Docker", paused: true };
+  const changesTo = (typed: Record<string, string | boolean>) =>
+    Object.fromEntries(storedChanges(fields, new Map(Object.entries(typed)), stored));
+
+  it("are the fields that aren't what's stored, as the hub is sent them", () => {
+    expect(changesTo({ name: " pi ", port: "22", paused: false })).toEqual({
+      name: "pi",
+      port: 22,
+      paused: false,
+    });
+    expect(changesTo({})).toEqual({});
+  });
+
+  it("leave out what comes to the same as what's stored", () => {
+    expect(changesTo({ name: " nas ", port: "07475", ratio: ".50", paused: true })).toEqual({});
+  });
+
+  it("have null for an optional field that was emptied, and nothing if it was empty", () => {
+    expect(changesTo({ platform: " ", note: "" })).toEqual({ platform: null });
+  });
+
+  it("have what isn't a number as it was typed, so that it's a change to put right", () => {
+    expect(changesTo({ port: "ssh" })).toEqual({ port: "ssh" });
   });
 });

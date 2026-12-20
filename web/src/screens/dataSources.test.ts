@@ -5,12 +5,14 @@ import type { paths } from "../api/openapi.gen";
 import {
   checkedMetricsHistory,
   checkedMetricsSeries,
+  ConflictError,
   createHubDataSources,
   failureReason,
   MetricsTimeoutError,
   NotFoundError,
   PanelLoadError,
   readOperationPath,
+  RefusedFieldsError,
 } from "./dataSources";
 
 const Requests: Request[] = [];
@@ -126,6 +128,57 @@ describe("hub data sources", () => {
     answer = json({ title: "Conflict", status: 409, detail: "The machine isn't up." }, 409);
     await expect(sources.requestMachineUpdate("m")).rejects.toThrow(
       new PanelLoadError("The hub answered 409 Conflict: The machine isn't up."),
+    );
+  });
+
+  // m1/host-screens AC-11.
+  it("saves changes with a PATCH, and returns what the hub has then", async () => {
+    const sources = sourcesAnswering(() => json({ id: "m", address: "pi.example" }));
+    const request = { operation: "changeMachine", parameters: { id: "a/b" } };
+    await expect(sources.saveOperation(request, { address: "PI.example" })).resolves.toEqual({
+      id: "m",
+      address: "pi.example",
+    });
+    expect(Requests[0]?.method).toBe("PATCH");
+    expect(new URL(Requests[0]?.url ?? "").pathname).toBe("/api/v1/machines/a%2Fb");
+    await expect(Requests[0]?.json()).resolves.toEqual({ address: "PI.example" });
+  });
+
+  it("only saves with operations that it knows to write", async () => {
+    const sources = sourcesAnswering(() => json({}));
+    await expect(
+      sources.saveOperation({ operation: "getMachine", parameters: { id: "m" } }, {}),
+    ).rejects.toThrow("The hub has no operation getMachine to save with.");
+    expect(Requests).toHaveLength(0);
+  });
+
+  it("says which fields the hub refuses, and what else is in the way", async () => {
+    let answer = json(
+      {
+        title: "Bad Request",
+        status: 400,
+        errors: [{ pointer: "/address", detail: "Must be a hostname." }, { pointer: 7 }, null],
+      },
+      400,
+    );
+    const sources = sourcesAnswering(() => answer);
+    const request = { operation: "changeMachine", parameters: { id: "m" } };
+    const refusal: unknown = await sources
+      .saveOperation(request, {})
+      .catch((saveFailure: unknown) => saveFailure);
+    expect(refusal).toBeInstanceOf(RefusedFieldsError);
+    expect((refusal as RefusedFieldsError).fieldDetails).toEqual(
+      new Map([["/address", "Must be a hostname."]]),
+    );
+
+    answer = json({ title: "Conflict", status: 409, detail: "Taken." }, 409);
+    await expect(sources.saveOperation(request, {})).rejects.toThrow(
+      new ConflictError("The hub answered 409 Conflict: Taken."),
+    );
+    // Without a field to blame it's the request as a whole.
+    answer = json({ title: "Bad Request", status: 400, errors: "none" }, 400);
+    await expect(sources.saveOperation(request, {})).rejects.toThrow(
+      new PanelLoadError("The hub answered 400 Bad Request."),
     );
   });
 

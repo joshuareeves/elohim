@@ -1,5 +1,5 @@
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, ref } from "vue";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 
@@ -21,6 +21,7 @@ const Mounted: VueWrapper[] = [];
 async function mountPage(initial: {
   dirty: boolean;
   saveBlockedReason?: string;
+  saveFailure?: string;
   state?: "down" | "healthy";
   sections?: Section[];
 }) {
@@ -35,6 +36,7 @@ async function mountPage(initial: {
           breadcrumbs: Breadcrumbs,
           dirty: dirty.value,
           saveBlockedReason: initial.saveBlockedReason,
+          saveFailure: initial.saveFailure,
           sections: initial.sections,
           onSave: () => (events.saves += 1),
           onDiscard: () => (events.discards += 1),
@@ -52,14 +54,14 @@ async function mountPage(initial: {
             ),
           banners: () => h("p", "Banner here"),
           default: ({ currentSection }: { currentSection: string }) =>
-            h("p", `Content ${currentSection}`),
+            h("label", [`Content ${currentSection}`, h("input")]),
         },
       ),
   });
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
-      { path: "/fixtures/object/example-01", component: Page },
+      { path: "/fixtures/object/:id", component: Page },
       { path: "/hosts", component: { render: () => h("p", "Hosts") } },
       { path: "/fixtures/list", component: { render: () => h("p", "List") } },
     ],
@@ -87,10 +89,33 @@ function dialogButton(label: string): HTMLButtonElement {
   throw new Error(`no dialog button "${label}"`);
 }
 
+/** The callbacks of the resize observers that are observing, as the browser would call them. */
+const resizeCallbacks = new Set<() => void>();
+
+beforeEach(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      readonly #callback: () => void;
+      constructor(callback: () => void) {
+        this.#callback = callback;
+      }
+      observe() {
+        resizeCallbacks.add(this.#callback);
+      }
+      disconnect() {
+        resizeCallbacks.delete(this.#callback);
+      }
+    },
+  );
+});
+
 afterEach(() => {
   for (const wrapper of Mounted) wrapper.unmount();
   Mounted.length = 0;
   document.body.innerHTML = "";
+  resizeCallbacks.clear();
+  vi.unstubAllGlobals();
 });
 
 describe("ObjectPage", () => {
@@ -195,6 +220,95 @@ describe("ObjectPage", () => {
     await settle();
 
     expect(router.currentRoute.value.path).toBe("/hosts");
+  });
+
+  // m1/host-screens AC-11: switching sections is leaving, too.
+  it("asks before another section, and not for what stays in this one", async () => {
+    const { wrapper, router } = await mountPage({
+      dirty: true,
+      sections: [
+        { id: "overview", label: "Overview" },
+        { id: "settings", label: "Settings" },
+      ],
+    });
+    const address = "/fixtures/object/example-01";
+    await router.push(`${address}#main`);
+    expect(router.currentRoute.value.hash).toBe("#main");
+
+    const input = wrapper.get("input").element;
+    input.focus();
+    void router.push(`${address}?section=settings`);
+    await settle();
+    dialogButton("Keep editing").click();
+    await settle();
+    expect(wrapper.text()).toContain("Content overview");
+    expect(document.activeElement).toBe(input);
+
+    void router.push(`${address}?section=settings`);
+    await settle();
+    dialogButton("Discard changes and leave").click();
+    await settle();
+    expect(wrapper.text()).toContain("Content settings");
+  });
+
+  it("asks before the page of another object", async () => {
+    const { router } = await mountPage({ dirty: true });
+    void router.push("/fixtures/object/example-02");
+    await settle();
+    expect(document.body.querySelector("[role=alertdialog]")).not.toBeNull();
+    expect(router.currentRoute.value.path).toBe("/fixtures/object/example-01");
+  });
+
+  // m1/host-screens AC-11: the region is there before its text, or a screen reader can miss it.
+  it("says once that the Save bar is there", async () => {
+    const { wrapper, dirty } = await mountPage({ dirty: false });
+    const region = wrapper.get("p[role=status]");
+    expect(region.text()).toBe("");
+    dirty.value = true;
+    await flushPromises();
+    expect(wrapper.get("p[role=status]").element).toBe(region.element);
+    expect(region.text()).toContain("Unsaved changes");
+    expect(wrapper.find("[data-save-bar] [role=status]").exists()).toBe(false);
+  });
+
+  // m1/host-screens AC-11: what has to stay clear of the bar knows how tall it is now.
+  it("gives the Save bar's height to the page while it's there", async () => {
+    const height = () => document.documentElement.style.getPropertyValue("--save-bar-height");
+    const { wrapper, dirty } = await mountPage({ dirty: true });
+    const bar = wrapper.get("[data-save-bar]").element;
+    expect(resizeCallbacks.size).toBe(1);
+    for (const barHeight of [58, 125]) {
+      vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 360, barHeight));
+      for (const callback of resizeCallbacks) callback();
+      expect(height()).toBe(`${String(barHeight)}px`);
+    }
+    dirty.value = false;
+    await flushPromises();
+    expect(height()).toBe("");
+    expect(resizeCallbacks.size).toBe(0);
+
+    dirty.value = true;
+    await flushPromises();
+    expect(resizeCallbacks.size).toBe(1);
+    wrapper.unmount();
+    expect(resizeCallbacks.size).toBe(0);
+  });
+
+  it("says in the Save bar why the last save failed", async () => {
+    const { wrapper } = await mountPage({ dirty: true, saveFailure: "Couldn't reach the hub." });
+    expect(wrapper.get("[data-save-bar] [role=alert]").text()).toBe(
+      "Not saved. Couldn't reach the hub.",
+    );
+  });
+
+  it("gives the focus back to the field it came from when the Save bar goes", async () => {
+    const { wrapper, dirty } = await mountPage({ dirty: true });
+    const input = wrapper.get("input").element;
+    input.focus();
+    wrapper.get<HTMLButtonElement>("[data-save-bar] button").element.focus();
+    dirty.value = false;
+    await flushPromises();
+    expect(document.activeElement).toBe(input);
   });
 
   it("asks the browser to warn before the tab closes, only with unsaved changes", async () => {

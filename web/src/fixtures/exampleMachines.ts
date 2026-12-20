@@ -16,6 +16,7 @@ const HealthyMachine: Machine = {
   platform: "linux",
   chipColor: "aqua",
   icon: "linuxServer",
+  guessedIcon: "linuxServer",
   state: "up",
   health: "healthy",
   conditions: [],
@@ -145,6 +146,7 @@ export const exampleFleet: Machine[] = [
     address: "cedar.example.test",
     platform: "docker",
     icon: "nas",
+    iconOverride: "nas",
     agent: {
       version: "v0.3.0",
       os: "linux",
@@ -182,6 +184,7 @@ export const exampleFleet: Machine[] = [
     address: "192.0.2.24",
     platform: "windows",
     icon: "windows",
+    guessedIcon: "windows",
     agent: {
       version: "v0.2.1",
       os: "windows",
@@ -206,6 +209,7 @@ export const exampleFleet: Machine[] = [
     displayName: "elder",
     address: "2001:db8::25",
     icon: "raspberryPi",
+    iconOverride: "raspberryPi",
     ...notUp("informational", Waiting),
     ...NeverConnected,
     state: "awaitingEnrollment",
@@ -227,6 +231,7 @@ export const exampleFleet: Machine[] = [
     displayName: "ginkgo",
     address: "192.0.2.27",
     icon: "raspberryPi",
+    guessedIcon: "raspberryPi",
     agent: {
       version: "v0.2.1",
       os: "linux",

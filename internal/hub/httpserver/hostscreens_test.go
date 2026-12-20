@@ -170,6 +170,10 @@ func TestChangeMachine(test *testing.T) {
 			test.Errorf("after %s the machine is %v, want %v, %v, %v and override %v",
 				step.body, changed, step.wantName, step.wantColor, step.wantIcon, step.wantOverride)
 		}
+		// AC-11: the guess, from the platform here, whatever icon is shown.
+		if changed["guessedIcon"] != "windows" {
+			test.Errorf("after %s the guessed icon is %v, want windows", step.body, changed["guessedIcon"])
+		}
 		if got := api.get(test, machineID); !reflect.DeepEqual(got, changed) {
 			test.Errorf("after %s GET returns %v, want what PATCH answered: %v", step.body, got, changed)
 		}
@@ -243,6 +247,25 @@ func TestChangeMachineRejectsInvalidInput(test *testing.T) {
 	}
 	if records := api.auditRecords(test); len(records) != 1 {
 		test.Errorf("%d audit entries, want only the registration's", len(records))
+	}
+}
+
+// AC-11: an address that isn't a hostname gets the words that Settings shows
+// at the field ("Settings" in the spec).
+func TestAnAddressThatIsNoHostnameSaysWhatToEnter(test *testing.T) {
+	api := newMachineAPI(test)
+	machineID := api.register(test, `{"address": "nas.example.com", "displayName": "NAS", "platform": "docker"}`).MachineID
+	for _, address := range []string{"nas_example", "nas.example.", "10.1", strings.Repeat("a", 254)} {
+		response := api.patch(machineID, `{"address": "`+address+`"}`)
+		checkProblem(test, response, http.StatusBadRequest)
+		var problem Problem
+		if decodeError := json.Unmarshal(response.Body.Bytes(), &problem); decodeError != nil {
+			test.Fatal(decodeError)
+		}
+		want := []FieldError{{Pointer: "/address", Detail: "Enter a hostname or an IP address."}}
+		if problem.Errors == nil || !reflect.DeepEqual(*problem.Errors, want) {
+			test.Errorf("%s: the problem's errors are %v, want %v", address, problem.Errors, want)
+		}
 	}
 }
 

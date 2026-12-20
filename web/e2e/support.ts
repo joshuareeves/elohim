@@ -1,3 +1,8 @@
+import { spawn } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 
@@ -69,4 +74,48 @@ export async function expectNoAccessibilityViolations(page: Page): Promise<void>
     summaries.push(`${violation.id}: ${violation.help} (${targets.join("; ")})`);
   }
   expect(summaries).toEqual([]);
+}
+
+/**
+ * Runs a hub of the test's own, and gives `use` its origin. For a test that
+ * stores something: the other tests share a hub, and some need it empty.
+ */
+export async function withOwnHub(use: (hubOrigin: string) => Promise<void>): Promise<void> {
+  const dataPath = await mkdtemp(join(".e2e", "own-hub-"));
+  // Port 0 is any that's free; the hub logs which.
+  const hub = spawn(".e2e/elohim-hub", ["--data-dir", dataPath, "--listen", "127.0.0.1:0"], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  // Settles once the hub is gone, or never ran: spawning it failed.
+  let spawnFailure: Error | undefined;
+  const stopped = new Promise<void>((resolve) => {
+    hub.once("exit", () => {
+      resolve();
+    });
+    hub.once("error", (failure) => {
+      spawnFailure = failure;
+      resolve();
+    });
+  });
+  try {
+    let hubOrigin: string | undefined;
+    for await (const line of createInterface({ input: hub.stdout })) {
+      const startedEntry = /"hub started".*"address":"([^"]+)"/.exec(line);
+      if (startedEntry === null) continue;
+      hubOrigin = `http://${startedEntry[1] ?? ""}`;
+      break;
+    }
+    if (hubOrigin === undefined)
+      throw new Error("the hub stopped before it served anything", { cause: spawnFailure });
+    // What it logs from here on is read and dropped, or the pipe would fill up.
+    hub.stdout.resume();
+    await use(hubOrigin);
+  } finally {
+    try {
+      hub.kill();
+      await stopped;
+    } finally {
+      await rm(dataPath, { recursive: true, force: true });
+    }
+  }
 }

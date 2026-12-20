@@ -51,4 +51,5 @@ export const demoSources: ScreenDataSources = {
   },
   runCapability: (request) => hubDataSources.runCapability(request),
   requestMachineUpdate: (machineId) => hubDataSources.requestMachineUpdate(machineId),
+  saveOperation: (request, changes) => hubDataSources.saveOperation(request, changes),
 };

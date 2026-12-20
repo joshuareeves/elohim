@@ -341,6 +341,7 @@ export const fixtureMachines: Record<FixtureHost, Machine> = {
     address: "pi1.example",
     chipColor: "pink",
     icon: "raspberryPi",
+    guessedIcon: "raspberryPi",
     uptimeSeconds: 86_415,
     totalMemoryBytes: 3.7 * Gibibyte,
     meters: {
@@ -367,6 +368,7 @@ export const fixtureMachines: Record<FixtureHost, Machine> = {
     address: "desktop1.example",
     chipColor: "teal",
     icon: "windows",
+    guessedIcon: "windows",
     health: "warning",
     healthCause: FullMemory,
     conditions: [FullMemory, { code: "diskHigh", severity: "warning", reason: "C:\\ 85% full" }],

@@ -209,10 +209,12 @@ type Machine struct {
 	// before the hub kept it.
 	Platform  Platform
 	ChipColor ChipColor
-	// Icon is the one to show: IconOverride, or the hub's guess if that is "".
+	// Icon is the one to show: IconOverride, or GuessedIcon if that is "".
 	Icon         Icon
 	IconOverride Icon
-	State        State
+	// GuessedIcon is the hub's guess, also while an override is shown.
+	GuessedIcon Icon
+	State       State
 	// Health is the severity of HealthCause, the first of Conditions; that is
 	// nil for a healthy machine, whose conditions are informational. Conditions
 	// come worst first and are never nil (healthOf).
@@ -661,9 +663,10 @@ func scanMachine(rows *sql.Rows) (Machine, facts, error) {
 		}
 	}
 	machine.ChipColor, machine.IconOverride = ChipColor(chipColor), Icon(iconOverride.String)
+	machine.GuessedIcon = guessIcon(machine.Agent, machine.Platform)
 	machine.Icon = machine.IconOverride
 	if machine.Icon == "" {
-		machine.Icon = guessIcon(machine.Agent, machine.Platform)
+		machine.Icon = machine.GuessedIcon
 	}
 	return machine, stored, nil
 }

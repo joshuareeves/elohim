@@ -9,7 +9,6 @@ import type {
   HostBannersOptions,
   HostHeaderOptions,
   HostListOptions,
-  NoteOptions,
   OverviewOptions,
   Panel,
   PanelType,
@@ -31,7 +30,6 @@ export interface PanelOptionsByType {
   hostList: HostListOptions;
   hostHeader: HostHeaderOptions;
   hostBanners: HostBannersOptions;
-  note: NoteOptions;
   overview: OverviewOptions;
   groupedTemperatures: GroupedTemperaturesOptions;
   diskUsage: DiskUsageOptions;

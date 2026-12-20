@@ -13,28 +13,33 @@ import (
 // openAPIContract is the contract API bindings must name operations from.
 const openAPIContract = "../../../api/openapi.yaml"
 
-// operationIDLine matches an operation's operationId key. The contract is
-// YAML, but its operationIds are always plain scalars on a line of their
-// own, which this reads without a YAML parser (and without one more
-// dependency).
-var operationIDLine = regexp.MustCompile(`(?m)^\s+operationId:\s*["']?([A-Za-z][A-Za-z0-9_]*)["']?\s*$`)
+// operationIDLine matches an operation's operationId key, with the method on the
+// line before. The contract is YAML, but its operationIds are always plain
+// scalars on the line after their method, which this reads without a YAML
+// parser (and without one more dependency).
+var operationIDLine = regexp.MustCompile(`(?m)^\s+(get|put|post|patch|delete):\s*\n\s+operationId:\s*["']?([A-Za-z][A-Za-z0-9_]*)["']?\s*$`)
 
-// openAPIOperations returns the operationIds api/openapi.yaml defines.
-func openAPIOperations(test *testing.T) map[string]struct{} {
+// openAPIOperations returns the HTTP method of each operation that
+// api/openapi.yaml defines, by its operationId.
+func openAPIOperations(test *testing.T) map[string]string {
 	test.Helper()
 	contract, readError := os.ReadFile(openAPIContract)
 	if readError != nil {
 		test.Fatalf("reading the OpenAPI contract: %v", readError)
 	}
-	operations := map[string]struct{}{}
+	operations := map[string]string{}
 	for _, match := range operationIDLine.FindAllStringSubmatch(string(contract), -1) {
-		operations[match[1]] = struct{}{}
+		operations[match[2]] = match[1]
 	}
-	// Guards the line match itself: both operations exist at this commit.
-	for _, known := range []string{"getVersion", "getScreen"} {
-		if _, found := operations[known]; !found {
-			test.Fatalf("found operations %v in the OpenAPI contract, which lack %q", operations, known)
+	// Guards the line match itself: these operations exist at this commit.
+	knownOperations := []struct{ operation, method string }{{"getVersion", "get"}, {"getScreen", "get"}, {"changeMachine", "patch"}}
+	for _, known := range knownOperations {
+		if operations[known.operation] != known.method {
+			test.Fatalf("found operations %v in the OpenAPI contract, which lack %s %q", operations, known.method, known.operation)
 		}
+	}
+	if operationCount := strings.Count(string(contract), "operationId:"); len(operations) != operationCount {
+		test.Fatalf("found %d operations in the OpenAPI contract, which has %d operationIds", len(operations), operationCount)
 	}
 	return operations
 }

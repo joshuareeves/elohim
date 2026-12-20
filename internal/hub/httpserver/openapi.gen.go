@@ -749,13 +749,16 @@ type Machine struct {
 	// DroppedSamples The single metric samples the hub has dropped since it started, from batches it accepted, by reason, ordered by it. Only reasons that happened are listed.
 	DroppedSamples []DroppedSampleCount `json:"droppedSamples"`
 
+	// GuessedIcon The hub's guess at the moment, whether or not it's the one shown: from the agent's report, and from the platform before there is one.
+	GuessedIcon MachineIcon `json:"guessedIcon"`
+
 	// Health How the machine is doing, by its worst condition: down, critical or warning. Informational conditions don't count while the machine is up, so one without a worse condition is healthy then. informational: it isn't up, and nothing is wrong, since the hub waits for its agent or the agent is being updated. The conditions of meters count like any other: a machine with a disk past its critical mark is critical.
 	Health MachineHealth `json:"health"`
 
 	// HealthCause The one of conditions that health comes from, whose severity it is: the first. Absent for a healthy machine.
 	HealthCause *MachineCondition `json:"healthCause,omitempty"`
 
-	// Icon The icon to show: iconOverride, or without one the hub's guess from the agent's report, and from the platform before there is one.
+	// Icon The icon to show: iconOverride, or without one guessedIcon.
 	Icon MachineIcon `json:"icon"`
 
 	// IconOverride The icon that was chosen in place of the hub's guess; absent if none was.

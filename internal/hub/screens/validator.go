@@ -62,7 +62,6 @@ var internalPanelTypes = map[string]struct{}{
 	"hostList":            {},
 	"hostHeader":          {},
 	"hostBanners":         {},
-	"note":                {},
 	"overview":            {},
 	"groupedTemperatures": {},
 	"diskUsage":           {},
@@ -128,9 +127,9 @@ func NewValidator() (*Validator, error) {
 // bindings and live topics must stay within the module's scope: its own
 // capabilities, series in its own namespace and its own events, on the
 // machine the page's route names (never a fixed one). Only a form or header
-// action may bind to a capability that isn't read-only. API operations,
-// machine state, the fleet, links to other pages, the page of an object and
-// groups of sections are the core's.
+// action may bind to a capability that isn't read-only. API operations, also
+// those that a form stores its values with, machine state, the fleet, links to
+// other pages, the page of an object and groups of sections are the core's.
 //
 // It returns the declaration to serve: the checked one, re-encoded, so the
 // UI never gets bytes another parser might read differently. Otherwise the
@@ -160,12 +159,12 @@ func (validator *Validator) validateModule(declaration []byte, module Module) ([
 }
 
 // validateCore checks a core screen declaration: the schema, and bindings
-// and live topics that name an operation in operations (the operation IDs of
-// api/openapi.yaml) or a known core series. Core screens may use every panel
+// and live topics that name an operation in operations (the HTTP method of each
+// operation of api/openapi.yaml, by operation ID) or a known core series. Core screens may use every panel
 // type, bind to any API operation and name a fixed machine. Core
 // declarations are embedded in the hub, so task check runs this over each
 // of them (core_test.go).
-func (validator *Validator) validateCore(declaration []byte, operations map[string]struct{}) error {
+func (validator *Validator) validateCore(declaration []byte, operations map[string]string) error {
 	parsed, _, parseError := validator.parse(declaration)
 	if parseError != nil {
 		return parseError
@@ -232,6 +231,27 @@ type panelOptions struct {
 	// TotalSeries is the one of a chart's bound series that the others are
 	// shown as ratios of.
 	TotalSeries string `json:"totalSeries"`
+	// Stored makes a form one that changes what the hub stores.
+	Stored *storedForm `json:"stored"`
+	// Schema has a form's fields.
+	Schema formSchema `json:"schema"`
+}
+
+// storedForm names the operation that stores a form's values, and has the
+// choices of its fields, by the field's name.
+type storedForm struct {
+	Operation string                     `json:"operation"`
+	Conflict  *storedConflict            `json:"conflict"`
+	Choices   map[string]json.RawMessage `json:"choices"`
+}
+
+// storedConflict names the field that a form's message for a conflict shows at.
+type storedConflict struct {
+	Field string `json:"field"`
+}
+
+type formSchema struct {
+	Properties map[string]json.RawMessage `json:"properties"`
 }
 
 type linkAction struct {
@@ -315,24 +335,38 @@ type bindingRules interface {
 	// checkLive returns why the live topic isn't allowed, or nil.
 	checkLive(updates liveUpdates) error
 	// checkOptions returns why the options that name somewhere else (links,
-	// the hub's thresholds) aren't allowed, or nil.
+	// the hub's thresholds, where a form stores its values) aren't allowed, or
+	// nil.
 	checkOptions(options panelOptions) error
 }
 
 // checkPanels checks section and panel IDs for uniqueness, and the object that
 // the screen is the page of, every section's group and every panel against
 // rules. On an object's page it rejects header actions too: the object's header
-// has no place for them, so they'd never show. It reports every problem found, not just the first, so a
-// module author can fix them in one pass.
+// has no place for them, so they'd never show. On any other it rejects forms for
+// stored values, which need the Save bar of an object's page; on an object's
+// page it rejects a second one, since the page has one Save bar. It reports every
+// problem found, not just the first, so a module author can fix them in one pass.
 func checkPanels(parsed screen, rules bindingRules) error {
 	var problems []error
 	sectionIDs := make(map[string]struct{}, len(parsed.Sections))
 	panelIDs := map[string]struct{}{}
+	storedFormID := ""
 	checkAll := func(panels []panel, hasRangePicker bool) {
 		for _, checked := range panels {
 			problems = append(problems, checkPanel(checked, hasRangePicker, panelIDs, rules)...)
 			if parsed.Object != nil && checked.Type == headerActionPanelType {
 				problems = append(problems, fmt.Errorf("panel %q: is a header action, which an object's page doesn't show", checked.ID))
+			}
+			if checked.Options != nil && checked.Options.Stored != nil {
+				switch {
+				case parsed.Object == nil:
+					problems = append(problems, fmt.Errorf("panel %q: is a form for stored values, which only an object's page can save", checked.ID))
+				case storedFormID != "":
+					problems = append(problems, fmt.Errorf("panel %q: is a second form for stored values beside %q, and an object's page saves one", checked.ID, storedFormID))
+				default:
+					storedFormID = checked.ID
+				}
 			}
 			for _, detail := range checked.Details {
 				detail.Type = detailPanelType
@@ -410,7 +444,8 @@ func checkTotal(totalSeries string, chartBinding *binding) error {
 // coreRules allow every panel type, any API operation and fixed machines,
 // and check that each binding names something that exists.
 type coreRules struct {
-	operations map[string]struct{}
+	// operations has the HTTP method of each, by operationId.
+	operations map[string]string
 }
 
 func (coreRules) checkObject() error {
@@ -444,9 +479,33 @@ func (coreRules) checkLive(updates liveUpdates) error {
 }
 
 // checkOptions allows the core's links and the hub's thresholds: the schema
-// keeps the links to paths in the UI, never another site.
-func (coreRules) checkOptions(panelOptions) error {
-	return nil
+// keeps the links to paths in the UI, never another site. A form that stores
+// its values has to name a PATCH operation, which the UI saves with, and its
+// choices and its conflict's message have to be at fields of its own.
+func (rules coreRules) checkOptions(options panelOptions) error {
+	stored := options.Stored
+	if stored == nil {
+		return nil
+	}
+	var problems []error
+	method, found := rules.operations[stored.Operation]
+	switch {
+	case !found:
+		problems = append(problems, fmt.Errorf("stores its values with API operation %q, which api/openapi.yaml doesn't define", stored.Operation))
+	case method != "patch":
+		problems = append(problems, fmt.Errorf("stores its values with API operation %q, which is a %s, not a patch", stored.Operation, method))
+	}
+	for fieldName := range stored.Choices {
+		if _, isField := options.Schema.Properties[fieldName]; !isField {
+			problems = append(problems, fmt.Errorf("has choices for %q, which isn't one of its fields", fieldName))
+		}
+	}
+	if stored.Conflict != nil {
+		if _, isField := options.Schema.Properties[stored.Conflict.Field]; !isField {
+			problems = append(problems, fmt.Errorf("says a conflict at %q, which isn't one of its fields", stored.Conflict.Field))
+		}
+	}
+	return errors.Join(problems...)
 }
 
 // checkCoreSeries returns a problem for each of series that isn't a known
@@ -538,10 +597,11 @@ func (rules moduleRules) checkCapability(panelType string, panelBinding binding)
 	return nil
 }
 
-// checkOptions rejects links and the hub's thresholds: a module's panels reach
-// only its own capabilities, metrics and events, and neither a link to another
-// page of the UI nor the core's meters is one of those. Allowing them later is
-// backward compatible; taking them away from the module contract wouldn't be.
+// checkOptions rejects links, the hub's thresholds and forms that store their
+// values in the hub: a module's panels reach only its own capabilities, metrics
+// and events, and neither a link to another page of the UI nor the core's
+// meters or operations is one of those. Allowing them later is backward
+// compatible; taking them away from the module contract wouldn't be.
 func (moduleRules) checkOptions(options panelOptions) error {
 	var problems []error
 	if options.Action != nil {
@@ -549,6 +609,9 @@ func (moduleRules) checkOptions(options panelOptions) error {
 	}
 	if options.ThresholdsOf != "" {
 		problems = append(problems, fmt.Errorf("draws the hub's thresholds of %q: a module's chart declares its own", options.ThresholdsOf))
+	}
+	if options.Stored != nil {
+		problems = append(problems, fmt.Errorf("stores its values with API operation %q, which only core screens may", options.Stored.Operation))
 	}
 	return errors.Join(problems...)
 }

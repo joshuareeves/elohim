@@ -40,7 +40,7 @@ The rules apply to first- and third-party modules alike. Modules don't ship UI c
   - **pastel** is identity (hosts);
   - **dusty** (mid-lightness, greyed-down) is chart categories;
   - **grey** is structure and healthy data.
-- **Identity colors** (e.g. a user-picked color per machine) are pastels, from a palette with no status hues and no blue. They appear only on reference chips (■ name) where other objects point at that thing, to group rows at a glance. They never appear on the thing's own page, where color means status.
+- **Identity colors** (e.g. a user-picked color per machine) are pastels, from a palette with no status hues and no blue. They appear only on reference chips (■ name) where other objects point at that thing, to group rows at a glance. They never appear on the thing's own page, where color means status, except in the picker that sets the color: chips named by their color.
 - **Zone chips are grey,** except a zone marked exposed, whose chip is purple: solid `#bc8cff` as text, tint `#302c3d`, border `#5d4b7a`. Users don't pick zone colors. Purple appears nowhere else: not in charts, tiles or tints beyond the chip.
 - **Destructive buttons** (Delete, Prune) are neutral buttons with Down-red text (`#ff5f56`). The button's label always says what it does.
 - **Field validation errors** use Down red: the field's border turns `#ff5f56`, and a message under it in `#ff5f56` with a ⚠ icon says what's wrong and how to fix it. The words carry the meaning; color is only the cue. The field gets `aria-invalid` and is tied to its message with `aria-describedby`.

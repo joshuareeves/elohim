@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { exampleMachine, notUp } from "../src/fixtures/exampleMachines";
 import { type FixtureHost, fixtureMachines, hostHistory } from "../src/fixtures/hosts";
@@ -7,9 +7,10 @@ import {
   expectNoAccessibilityViolations,
   expectPageStayedWithinTheHub,
   watchPage,
+  withOwnHub,
 } from "./support";
 
-// m1/host-screens AC-7 to AC-10: the host's page, declared by the hub, with the
+// m1/host-screens AC-7 to AC-11: the host's page, declared by the hub, with the
 // hub's thresholds and made-up hosts behind its operations.
 
 /** Answers for one host in the hub's place, and a live channel that is quiet. */
@@ -381,5 +382,261 @@ test.describe("host header, banners and Update agent", () => {
     });
     expect(sideways).toEqual([]);
     expect(await main.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+  });
+});
+
+/** Answers a save with a problem, in the hub's place. */
+async function refuseSave(
+  page: Page,
+  problem: { status: number; title: string; errors?: object[] },
+) {
+  await page.route("**/api/v1/machines/raspberryPi", (route) =>
+    route.request().method() === "PATCH"
+      ? route.fulfill({
+          status: problem.status,
+          contentType: "application/problem+json",
+          body: JSON.stringify({ type: "about:blank", ...problem }),
+        })
+      : route.fallback(),
+  );
+}
+
+async function openSettings(page: Page) {
+  await page.goto("/hosts/raspberryPi?section=settings");
+  await expect(page.getByLabel("Display name")).toBeVisible();
+}
+
+const WrongAddress = { pointer: "/address", detail: "Enter a hostname or an IP address." };
+
+test.describe("host Settings (AC-11)", () => {
+  test("match their baseline with a change and errors, and pass axe in every state", async ({
+    page,
+  }) => {
+    await serveHost(page, "raspberryPi");
+    await refuseSave(page, { status: 400, title: "Bad Request", errors: [WrongAddress] });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await openSettings(page);
+    await expectNoAccessibilityViolations(page);
+
+    await page.getByLabel("Address").fill("192.0.2");
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText(WrongAddress.detail)).toBeVisible();
+    await expect(page.getByLabel("Address")).toBeFocused();
+    await page.getByRole("radio", { name: "Mint" }).check();
+    await page.getByLabel("Port").fill("70000");
+    await page.getByLabel("Port").blur();
+    await expect(page.locator("main")).toHaveScreenshot("host-settings.png");
+    await expectNoAccessibilityViolations(page);
+
+    await page.getByRole("link", { name: "Hosts" }).last().click();
+    await expect(page.getByRole("alertdialog")).toContainText("Leave without saving?");
+    await expectNoAccessibilityViolations(page);
+  });
+
+  test("ask before the section, Back and closing the tab, and keep the focus on No", async ({
+    page,
+  }) => {
+    await serveHost(page, "raspberryPi");
+    await openHost(page, "raspberryPi");
+    await page.locator('a[href="/hosts/raspberryPi?section=settings"]').click();
+    const displayName = page.getByLabel("Display name");
+    await displayName.fill("attic");
+    const question = page.getByRole("alertdialog");
+
+    const overview = page.locator('a[href="/hosts/raspberryPi?section=overview"]');
+    await overview.focus();
+    await page.keyboard.press("Enter");
+    await expect(question.getByRole("button", { name: "Keep editing" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(question).toHaveCount(0);
+    await expect(overview).toBeFocused();
+    await expect(displayName).toHaveValue("attic");
+
+    await displayName.focus();
+    await page.evaluate(() => {
+      history.back();
+    });
+    await expect(question).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(question).toHaveCount(0);
+    await expect(displayName).toBeFocused();
+    await expect(page).toHaveURL(/section=settings/);
+
+    const asked = page.waitForEvent("dialog");
+    const closing = page.close({ runBeforeUnload: true });
+    const beforeUnload = await asked;
+    expect(beforeUnload.type()).toBe("beforeunload");
+    await beforeUnload.dismiss();
+    await closing;
+
+    await page.getByRole("button", { name: "Discard" }).click();
+    await overview.click();
+    await expect(displayName).toHaveCount(0);
+    await expect(question).toHaveCount(0);
+  });
+
+  test("can be changed with the keyboard, never under the Save bar", async ({ page }) => {
+    await serveHost(page, "raspberryPi");
+    await page.setViewportSize({ width: 1280, height: 420 });
+    await openSettings(page);
+    await page.getByLabel("Display name").focus();
+    await page.keyboard.type("x");
+    const bar = page.getByRole("region", { name: "Unsaved changes" });
+    for (const focused of [
+      page.getByLabel("Address"),
+      page.getByLabel("Port"),
+      page.getByRole("radio", { name: "Pink" }),
+      page.getByRole("radio", { name: /^Best guess/ }),
+    ]) {
+      await page.keyboard.press("Tab");
+      await expect(focused).toBeFocused();
+      const { y = 0, height = 0 } = (await focused.boundingBox()) ?? {};
+      const { y: barTop = 0 } = (await bar.boundingBox()) ?? {};
+      expect(y + height).toBeLessThanOrEqual(barTop);
+    }
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("radio", { name: "Raspberry Pi", exact: true })).toBeChecked();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Discard" })).toBeFocused();
+  });
+
+  test("fit a narrow window, with long values too", async ({ page }) => {
+    const displayName = "a-name-without-any-place-to-break-".padEnd(64, "x");
+    await serveHost(page, "raspberryPi", {
+      ...fixtureMachines.raspberryPi,
+      displayName,
+      address: `${"a".repeat(63)}.${"b".repeat(63)}.example`,
+    });
+    const detail = `No:${"z".repeat(200)}`;
+    await refuseSave(page, {
+      status: 400,
+      title: "Bad Request",
+      errors: [
+        { pointer: "/port", detail },
+        { pointer: "/other", detail },
+      ],
+    });
+    await page.setViewportSize({ width: 360, height: 1500 });
+    await openSettings(page);
+    await page.getByLabel("Port").fill("22");
+    await page.getByRole("button", { name: "Save" }).click();
+    const bar = page.getByRole("region", { name: "Unsaved changes" });
+    await expect(bar.getByRole("alert")).toContainText("Not saved.");
+    const main = page.locator("main");
+    expect(await main.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+    for (const part of [page.locator('[data-panel="settings"]'), bar]) {
+      const sideways = await part.evaluate((element) => {
+        const found: string[] = [];
+        const { right } = element.getBoundingClientRect();
+        for (const inner of element.querySelectorAll("*"))
+          if (inner.getBoundingClientRect().right > right + 0.5) found.push(inner.outerHTML);
+        return found;
+      });
+      expect(sideways).toEqual([]);
+    }
+    await expectNoAccessibilityViolations(page);
+  });
+
+  // The bar grows as a long reason wraps: what has to stay clear of it goes by its height now.
+  for (const width of [360, 1280]) {
+    test(`keep the focused field and the note about paused live updates clear of the Save bar at ${String(width)} px`, async ({
+      page,
+    }) => {
+      await serveHost(page, "raspberryPi");
+      await page.routeWebSocket("**/api/v1/live", (socket) => socket.close());
+      const reason = "This is not a field that the form knows about, so the bar says it. ".repeat(
+        4,
+      );
+      await refuseSave(page, {
+        status: 400,
+        title: "Bad Request",
+        errors: [{ pointer: "/zone", detail: reason }],
+      });
+      await page.setViewportSize({ width, height: 640 });
+      await openSettings(page);
+      await page.getByLabel("Port").fill("22");
+      await page.getByRole("button", { name: "Save" }).click();
+      const bar = page.getByRole("region", { name: "Unsaved changes" });
+      await expect(bar.getByRole("alert")).toContainText(reason.trim());
+      const barTop = async () => (await bar.boundingBox())?.y ?? 0;
+      const bottomOf = async (shown: Locator) => {
+        const { y = 0, height = 0 } = (await shown.boundingBox()) ?? {};
+        return y + height;
+      };
+
+      const note = page.getByText("Live updates paused.");
+      await expect(note).toBeVisible();
+      expect(await bottomOf(note)).toBeLessThanOrEqual(await barTop());
+
+      // From Discard back into the form: its last group of choices.
+      await bar.getByRole("button", { name: "Discard" }).focus();
+      await page.keyboard.press("Shift+Tab");
+      const lastChoice = page.getByRole("radio", { name: /^Best guess/ });
+      await expect(lastChoice).toBeFocused();
+      expect(await bottomOf(lastChoice)).toBeLessThanOrEqual(await barTop());
+      await page.getByLabel("Display name").focus();
+      await page.getByLabel("Port").focus();
+      expect(await bottomOf(page.getByLabel("Port"))).toBeLessThanOrEqual(await barTop());
+    });
+  }
+
+  // Nothing is made up here: the hub stores the values, and gives them back.
+  test("are stored by the hub, and shown after a reload and in Hosts", async ({ page }) => {
+    await withOwnHub(async (hubOrigin) => {
+      const addresses = ["192.0.2.10", "192.0.2.11"];
+      const machineIds: string[] = [];
+      for (const address of addresses) {
+        const registered = await page.request.post(`${hubOrigin}/api/v1/machines`, {
+          data: { address, displayName: address, platform: "linux", chipColor: "aqua" },
+        });
+        expect(registered.status()).toBe(201);
+        machineIds.push(((await registered.json()) as { machineId: string }).machineId);
+      }
+      await page.goto(`${hubOrigin}/hosts/${machineIds[0] ?? ""}?section=settings`);
+      const save = page.getByRole("button", { name: "Save" });
+      await page.getByLabel("Address").fill("192.0.2.11");
+      await save.click();
+      await expect(page.getByLabel("Address")).toHaveAccessibleDescription(
+        "Another host already has this address and port.",
+      );
+      await expect(page.getByLabel("Address")).toBeFocused();
+      await page.getByLabel("Address").fill("no good");
+      await save.click();
+      await expect(page.getByLabel("Address")).toHaveAttribute("aria-invalid", "true");
+      await expect(page.getByLabel("Address")).toBeFocused();
+
+      await page.getByLabel("Display name").fill(" birch ");
+      await page.getByLabel("Address").fill("BIRCH.Example");
+      await page.getByLabel("Port").fill("7476");
+      await page.getByRole("radio", { name: "Mint" }).check();
+      await page.getByRole("radio", { name: "NAS" }).check();
+      await save.click();
+      await expect(save).toHaveCount(0);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("birch");
+
+      const expectStored = async () => {
+        await expect(page.getByLabel("Display name")).toHaveValue("birch");
+        await expect(page.getByLabel("Address")).toHaveValue("birch.example");
+        await expect(page.getByLabel("Port")).toHaveValue("7476");
+        await expect(page.getByRole("radio", { name: "Mint" })).toBeChecked();
+        await expect(page.getByRole("radio", { name: "NAS" })).toBeChecked();
+      };
+      await expectStored();
+      await page.reload();
+      await expectStored();
+
+      // The list, seen before: it doesn't wait for its next refetch.
+      const hosts = page.getByRole("link", { name: "Hosts" }).last();
+      await hosts.click();
+      await page.getByRole("link", { name: "birch" }).click();
+      await page.getByRole("link", { name: "Settings" }).last().click();
+      await page.getByLabel("Display name").fill("cedar");
+      await page.getByRole("radio", { name: /^Best guess/ }).check();
+      await save.click();
+      await expect(save).toHaveCount(0);
+      await hosts.click();
+      await expect(page.getByRole("link", { name: "cedar" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "birch" })).toHaveCount(0);
+    });
   });
 });

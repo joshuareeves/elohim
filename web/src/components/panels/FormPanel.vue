@@ -15,8 +15,7 @@ import { resolvePointer } from "../../screens/pointer";
 import ActionButton from "../shared/ActionButton.vue";
 import CodeBlock from "../shared/CodeBlock.vue";
 import IconGlyph from "../shared/IconGlyph.vue";
-import SelectField from "../shared/SelectField.vue";
-import TextField from "../shared/TextField.vue";
+import FormFields from "./FormFields.vue";
 
 /**
  * The form panel, a one-shot input form in M1: fields rendered from the
@@ -24,8 +23,8 @@ import TextField from "../shared/TextField.vue";
  * validated inline as the user types and again on submit, with the message
  * under the field in Down red (style guide §2). Submitting a valid form
  * calls `run` with its values (a capability binding) and shows the result;
- * without `run` the submit button is disabled with the reason. Settings
- * forms, with the Save/Discard bar, come with m1/host-screens.
+ * without `run` the submit button is disabled with the reason. A form for what
+ * the hub stores is `StoredFormPanel`.
  */
 const properties = defineProps<{
   panel: Panel & { type: "form" };
@@ -43,7 +42,7 @@ const submitted = ref(false);
 const running = ref(false);
 const result = ref<string>();
 const runError = ref<string>();
-const form = useTemplateRef<HTMLFormElement>("form");
+const fieldList = useTemplateRef("fieldList");
 
 /** Each field's problem with its current value, checked once per change. */
 const problems = computed(() => {
@@ -80,7 +79,7 @@ async function submit() {
   if (!valid || properties.run === undefined) {
     // The errors show from this submit on: wait for them to render before focusing the first.
     await nextTick();
-    form.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+    fieldList.value?.focusFirstError();
     return;
   }
   running.value = true;
@@ -103,38 +102,14 @@ async function submit() {
 </script>
 
 <template>
-  <form ref="form" class="flex max-w-lg flex-col gap-4" novalidate @submit.prevent="submit">
-    <template v-for="field in fields" :key="field.name">
-      <label
-        v-if="field.schema.type === 'boolean'"
-        class="flex items-center gap-2 text-body text-text-2"
-      >
-        <input
-          type="checkbox"
-          :checked="values[field.name] === true"
-          @change="update(field, ($event.target as HTMLInputElement).checked)"
-        />
-        {{ field.schema.title }}
-      </label>
-      <SelectField
-        v-else-if="field.schema.enum"
-        :model-value="String(values[field.name] ?? '')"
-        :label="field.schema.title"
-        :choices="field.schema.enum"
-        :hint="field.schema.description"
-        :error="shownErrors.get(field.name)"
-        :none-label="field.required ? undefined : 'None'"
-        @update:model-value="update(field, $event)"
-      />
-      <TextField
-        v-else
-        :model-value="String(values[field.name] ?? '')"
-        :label="field.schema.title"
-        :hint="field.schema.description"
-        :error="shownErrors.get(field.name)"
-        @update:model-value="update(field, $event)"
-      />
-    </template>
+  <form class="flex max-w-lg flex-col gap-4" novalidate @submit.prevent="submit">
+    <FormFields
+      ref="fieldList"
+      :fields="fields"
+      :values="values"
+      :errors="shownErrors"
+      @update="update"
+    />
     <div class="flex items-center gap-3">
       <ActionButton type="submit" variant="primary" :disabled-reason="submitBlockedReason">
         {{ options.submitLabel ?? "Run" }}

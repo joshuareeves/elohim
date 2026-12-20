@@ -356,8 +356,10 @@ export interface components {
             port: number;
             platform?: components["schemas"]["Platform"];
             chipColor: components["schemas"]["ChipColor"];
-            /** @description The icon to show: iconOverride, or without one the hub's guess from the agent's report, and from the platform before there is one. */
+            /** @description The icon to show: iconOverride, or without one guessedIcon. */
             icon: components["schemas"]["MachineIcon"];
+            /** @description The hub's guess at the moment, whether or not it's the one shown: from the agent's report, and from the platform before there is one. */
+            guessedIcon: components["schemas"]["MachineIcon"];
             /** @description The icon that was chosen in place of the hub's guess; absent if none was. */
             iconOverride?: components["schemas"]["MachineIcon"];
             state: components["schemas"]["MachineState"];

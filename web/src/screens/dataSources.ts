@@ -34,6 +34,26 @@ export class NotFoundError extends PanelLoadError {
 }
 
 /**
+ * The hub refused to store changes because some of their fields are wrong: 400,
+ * with what's wrong with each in `fieldDetails`, by the JSON pointer to it.
+ */
+export class RefusedFieldsError extends PanelLoadError {
+  override name = "RefusedFieldsError";
+
+  constructor(
+    message: string,
+    readonly fieldDetails: ReadonlyMap<string, string>,
+  ) {
+    super(message);
+  }
+}
+
+/** The hub refused to store changes because of something else that it stores: 409. */
+export class ConflictError extends PanelLoadError {
+  override name = "ConflictError";
+}
+
+/**
  * An API operation to call, with every parameter already resolved from the route
  * or the declaration. It doesn't say which panel asks: the panels of a screen
  * that ask the same share one request.
@@ -72,6 +92,12 @@ export interface ScreenDataSources {
    * the hub took the request: what becomes of it shows in the machine.
    */
   requestMachineUpdate(machineId: string): Promise<void>;
+  /**
+   * Stores changes through an operation that writes, and returns its answer:
+   * what's stored then. Rejects with a `RefusedFieldsError` or `ConflictError`
+   * if the hub says that it's the changes it won't have.
+   */
+  saveOperation(request: OperationRequest, changes: Record<string, unknown>): Promise<unknown>;
 }
 
 // Bounds on a metrics answer. A machine has at most 500 series (the shared
@@ -198,6 +224,28 @@ export function readOperationPath(operation: string): string | undefined {
     : undefined;
 }
 
+// The same for the PATCH operations, which change what the hub stores. The
+// type wants every PATCH of the contract listed, so updateSettings is here
+// before anything saves with it (the settings screens will).
+type ChangePath<Operation extends keyof operations> = {
+  [Path in keyof paths]: paths[Path] extends { patch: operations[Operation] } ? Path : never;
+}[keyof paths];
+type ChangeOperation = {
+  [Operation in keyof operations]: ChangePath<Operation> extends never ? never : Operation;
+}[keyof operations];
+
+const ChangeOperationPaths: { [Operation in ChangeOperation]: ChangePath<Operation> } = {
+  changeMachine: "/api/v1/machines/{id}",
+  updateSettings: "/api/v1/settings",
+};
+
+/** The path an operation changes what the hub stores at, or undefined for one that isn't a PATCH in the contract. */
+function changeOperationPath(operation: string): string | undefined {
+  return Object.hasOwn(ChangeOperationPaths, operation)
+    ? ChangeOperationPaths[operation as ChangeOperation]
+    : undefined;
+}
+
 type Problem = components["schemas"]["Problem"];
 
 function isProblem(body: unknown): body is Problem {
@@ -229,9 +277,28 @@ type UntypedGet = (
   },
 ) => Promise<{ data?: unknown; error?: unknown; response: Response }>;
 
+type UntypedPatch = (
+  path: string,
+  options: {
+    params: { path: Record<string, string>; query: Record<string, string> };
+    body: Record<string, unknown>;
+  },
+) => Promise<{ data?: unknown; error?: unknown; response: Response }>;
+
+/** An operation's parameters as its call takes them: those that its path names go in the path, the rest in the query. */
+function parametersByPlace(path: string, parameters: Record<string, string>) {
+  const places: Record<"path" | "query", Record<string, string>> = { path: {}, query: {} };
+  for (const [name, value] of Object.entries(parameters))
+    places[path.includes(`{${name}}`) ? "path" : "query"][name] = value;
+
+  return places;
+}
+
 // The status of a metrics query that took too long (api/openapi.yaml).
 const TimeoutStatus = 503;
 const NotFoundStatus = 404;
+const InvalidFieldsStatus = 400;
+const ConflictStatus = 409;
 
 function metricsError(status: number, reason: string): PanelLoadError {
   return status === TimeoutStatus ? new MetricsTimeoutError(reason) : new PanelLoadError(reason);
@@ -241,10 +308,30 @@ function operationError(status: number, reason: string): PanelLoadError {
   return status === NotFoundStatus ? new NotFoundError(reason) : new PanelLoadError(reason);
 }
 
+/** What the hub says is wrong with each field of a request, by the JSON pointer to it. */
+function fieldDetailsOf(body: unknown): Map<string, string> {
+  const details = new Map<string, string>();
+  const entries = isRecord(body) && Array.isArray(body.errors) ? (body.errors as unknown[]) : [];
+  for (const entry of entries) {
+    if (isRecord(entry) && typeof entry.pointer === "string" && typeof entry.detail === "string")
+      details.set(entry.pointer, entry.detail);
+  }
+  return details;
+}
+
+function saveError(status: number, reason: string, body: unknown): PanelLoadError {
+  if (status === ConflictStatus) return new ConflictError(reason);
+  const fieldDetails = fieldDetailsOf(body);
+  return status === InvalidFieldsStatus && fieldDetails.size > 0
+    ? new RefusedFieldsError(reason, fieldDetails)
+    : new PanelLoadError(reason);
+}
+
 async function call<Result>(
   signal: AbortSignal | undefined,
   send: () => Promise<{ data?: Result; error?: unknown; response: Response }>,
-  errorOf = (_: number, reason: string) => new PanelLoadError(reason),
+  errorOf: (status: number, reason: string, body: unknown) => PanelLoadError = (_, reason) =>
+    new PanelLoadError(reason),
 ): Promise<Result | undefined> {
   let result: Awaited<ReturnType<typeof send>>;
   try {
@@ -256,7 +343,7 @@ async function call<Result>(
   // Not whether there's an error: a failure without a body has none.
   if (!result.response.ok) {
     const { status } = result.response;
-    throw errorOf(status, failureReason(status, result.error));
+    throw errorOf(status, failureReason(status, result.error), result.error);
   }
 
   return result.data;
@@ -283,18 +370,11 @@ export function createHubDataSources(client: Client<paths>): ScreenDataSources {
       if (path === undefined)
         throw new PanelLoadError(`The hub has no operation ${request.operation} to read from.`);
 
-      // Parameters named in the path template go in the path; the rest in the query.
-      const pathParameters: Record<string, string> = {};
-      const queryParameters: Record<string, string> = {};
-      for (const [name, value] of Object.entries(request.parameters)) {
-        if (path.includes(`{${name}}`)) pathParameters[name] = value;
-        else queryParameters[name] = value;
-      }
       return call(
         signal,
         () =>
           (client.GET as UntypedGet)(path, {
-            params: { path: pathParameters, query: queryParameters },
+            params: parametersByPlace(path, request.parameters),
             signal,
           }),
         operationError,
@@ -354,6 +434,21 @@ export function createHubDataSources(client: Client<paths>): ScreenDataSources {
     async requestMachineUpdate(machineId) {
       await call(undefined, () =>
         client.POST("/api/v1/machines/{id}/update", { params: { path: { id: machineId } } }),
+      );
+    },
+    async saveOperation(request, changes) {
+      const path = changeOperationPath(request.operation);
+      if (path === undefined)
+        throw new PanelLoadError(`The hub has no operation ${request.operation} to save with.`);
+
+      return call(
+        undefined,
+        () =>
+          (client.PATCH as UntypedPatch)(path, {
+            params: parametersByPlace(path, request.parameters),
+            body: changes,
+          }),
+        saveError,
       );
     },
   };

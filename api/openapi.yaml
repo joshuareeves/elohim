@@ -611,6 +611,7 @@ components:
         - port
         - chipColor
         - icon
+        - guessedIcon
         - state
         - health
         - conditions
@@ -631,7 +632,12 @@ components:
           $ref: "#/components/schemas/ChipColor"
         icon:
           description: >-
-            The icon to show: iconOverride, or without one the hub's guess
+            The icon to show: iconOverride, or without one guessedIcon.
+          allOf:
+            - $ref: "#/components/schemas/MachineIcon"
+        guessedIcon:
+          description: >-
+            The hub's guess at the moment, whether or not it's the one shown:
             from the agent's report, and from the platform before there is
             one.
           allOf:

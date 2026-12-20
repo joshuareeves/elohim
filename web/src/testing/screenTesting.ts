@@ -33,6 +33,7 @@ export function testSources(overrides: Partial<ScreenDataSources> = {}): ScreenD
     fetchMetrics: unexpected("metrics"),
     runCapability: unexpected("capability"),
     requestMachineUpdate: unexpected("update"),
+    saveOperation: unexpected("answer to a save"),
     ...overrides,
   };
 }

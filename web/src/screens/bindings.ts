@@ -1,4 +1,4 @@
-import type { MachineSource, Panel, ParameterSource } from "../api/screen.gen";
+import type { MachineSource, OperationParameters, Panel, ParameterSource } from "../api/screen.gen";
 import type { CapabilityRequest, OperationRequest } from "./dataSources";
 import { DefaultRange, type MetricsRange } from "./metrics";
 
@@ -55,6 +55,23 @@ export function resolveSource(
   return { value };
 }
 
+/**
+ * Resolves an operation's parameters against the page's route, or names the
+ * first route parameter they need that the page lacks.
+ */
+export function resolveParameters(
+  sources: OperationParameters,
+  route: RouteParameters,
+): { parameters: Record<string, string> } | { missing: string } {
+  const parameters: Record<string, string> = {};
+  for (const [name, source] of Object.entries(sources)) {
+    const resolved = resolveSource(source, route);
+    if ("missing" in resolved) return resolved;
+    parameters[name] = resolved.value;
+  }
+  return { parameters };
+}
+
 function unresolvedFor(name: string): ResolvedBinding {
   return {
     kind: "unresolved",
@@ -79,15 +96,11 @@ export function resolveBinding(
   if (binding === undefined) return { kind: "none" };
   switch (binding.kind) {
     case "api": {
-      const parameters: Record<string, string> = {};
-      for (const [name, source] of Object.entries(binding.parameters ?? {})) {
-        const resolved = resolveSource(source, route);
-        if ("missing" in resolved) return unresolvedFor(resolved.missing);
-        parameters[name] = resolved.value;
-      }
+      const resolved = resolveParameters(binding.parameters ?? {}, route);
+      if ("missing" in resolved) return unresolvedFor(resolved.missing);
       return {
         kind: "api",
-        request: { operation: binding.operation, parameters },
+        request: { operation: binding.operation, parameters: resolved.parameters },
         pointer: binding.pointer ?? "",
         refetchIntervalMilliseconds:
           binding.refetchIntervalSeconds === undefined

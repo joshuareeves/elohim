@@ -570,3 +570,10 @@ Review entries:
 - **Impact:** one fix round, and a rebase on the Overview before the review, so that the reviewers read the code as it was merged.
 - **Triage:** no action
 - **Action:** none.
+
+### 2026-12-20: m1/host-screens task g2 merged
+- **Spec:** m1/host-screens, task g2 (a host's Settings without the new token, AC 11).
+- **What happened:** Full review plus two verification rounds. Security found nothing. The spec review raised three questions, ruled into the spec and the style guide (the guess stays in the API, "address taken" at the field in red, identity colors allowed in the picker). The owner asked for a plainer address message after seeing the pictures. Quality found a value typed during a save that was lost, fixed pixel offsets for a Save bar of varying height, and a cleanup gap in the e2e helper. The validator now refuses stored forms on operations that don't write, and a second stored form on a page. Each fix round turned up a narrower case of the same thing: what was typed while a save was in flight. One warning was accepted at the last round: an "address taken" answer is not shown when another sent field was changed during the save; nothing is stored, the Save bar still says there are unsaved changes, and the next Save shows it. The developer also found a hub left running by an earlier task's e2e run in a removed worktree; the orchestrator stopped it by process ID.
+- **Impact:** Three rounds, mostly on in-flight edits during a save.
+- **Triage:** Candidate for the spec review: name the in-flight cases (typed during a save, answer for an older request) in the ruling for any form that saves, so the developer tests them up front.
+- **Action:** None yet.

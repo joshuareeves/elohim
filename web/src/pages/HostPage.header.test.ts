@@ -280,11 +280,11 @@ describe("the page", () => {
     expect(texts).toEqual(["System", "Overview", "Host", "Settings"]);
   });
 
-  it("keeps header and banners in Settings, which says that it comes next", async () => {
+  it("keeps header and banners in Settings", async () => {
     await open(FailedHost);
     await page.get('a[href="/hosts/example-01?section=settings"]').trigger("click");
     await flushPromises();
-    expect(page.get('[data-panel="settings-note"]').text()).toBe("This host's settings come next.");
+    expect(page.find('[data-panel="settings"]').exists()).toBe(true);
     expect(header().get("h1").text()).toBe("aspen");
     expect(banners()).toHaveLength(1);
     expect(page.find('[data-panel="cpu"]').exists()).toBe(false);

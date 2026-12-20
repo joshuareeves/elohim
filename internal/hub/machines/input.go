@@ -18,7 +18,7 @@ const (
 	maximumHostnameLength     = 253
 	maximumLabelLength        = 63
 	maximumDisplayNameLength  = 64
-	addressFormDetail         = "Must be a hostname (letters, digits and hyphens in labels of up to 63 characters, 253 in all, no trailing dot) or an IP address."
+	addressFormDetail         = "Enter a hostname or an IP address."
 	addressNotUsableDetail    = "Must not be an unspecified or multicast address, or an IPv6 address with a zone."
 	portDetail                = "Must be a whole number from 1 to 65535."
 	displayNameLengthDetail   = "Must be 1 to 64 characters."

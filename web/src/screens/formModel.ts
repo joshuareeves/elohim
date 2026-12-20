@@ -119,3 +119,45 @@ export function formPayload(fields: FormFieldModel[], values: FormValues): Recor
   }
   return payload;
 }
+
+/** The value of a field as a form for stored values sends it: trimmed text, a number, or null for one left empty. */
+function storedValue(field: FormFieldModel, value: string | boolean): unknown {
+  if (typeof value === "boolean") return value;
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+  if (field.schema.type !== "number" && field.schema.type !== "integer") return trimmed;
+  const parsed = Number(trimmed);
+  // What isn't a number is never sent (`fieldError`), but it's a change.
+  return Number.isFinite(parsed) ? parsed : trimmed;
+}
+
+/**
+ * Whether two values of a field are the same once they're stored: spaces
+ * around a text, or another spelling of a number, make no difference.
+ */
+export function areStoredAlike(
+  field: FormFieldModel,
+  first: string | boolean,
+  second: string | boolean,
+): boolean {
+  return storedValue(field, first) === storedValue(field, second);
+}
+
+/**
+ * What a form for stored values sends: every field whose entry in
+ * `typedValues` isn't what's stored, by name. Empty when nothing has changed.
+ * Send it only once every `fieldError` is undefined.
+ */
+export function storedChanges(
+  fields: FormFieldModel[],
+  typedValues: ReadonlyMap<string, string | boolean>,
+  storedValues: FormValues,
+): Map<string, unknown> {
+  const changes = new Map<string, unknown>();
+  for (const field of fields) {
+    const typed = typedValues.get(field.name);
+    if (typed !== undefined && !areStoredAlike(field, typed, storedValues[field.name] ?? ""))
+      changes.set(field.name, storedValue(field, typed));
+  }
+  return changes;
+}

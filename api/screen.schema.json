@@ -483,23 +483,6 @@
           "if": {
             "properties": {
               "type": {
-                "const": "note"
-              }
-            }
-          },
-          "then": {
-            "required": ["options"],
-            "properties": {
-              "options": {
-                "$ref": "#/$defs/NoteOptions"
-              }
-            }
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "type": {
                 "const": "overview"
               }
             }
@@ -559,7 +542,7 @@
       ]
     },
     "PanelType": {
-      "description": "A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, note, overview, groupedTemperatures and diskUsage are internal, for core screens only.",
+      "description": "A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, overview, groupedTemperatures and diskUsage are internal, for core screens only.",
       "type": "string",
       "enum": [
         "summaryStrip",
@@ -573,7 +556,6 @@
         "hostList",
         "hostHeader",
         "hostBanners",
-        "note",
         "overview",
         "groupedTemperatures",
         "diskUsage"
@@ -958,7 +940,7 @@
       }
     },
     "FormOptions": {
-      "description": "A form rendered from a JSON Schema, with inline validation. Bound to a capability, submitting runs it with the form's values and shows the result.",
+      "description": "A form rendered from a JSON Schema, with inline validation. Bound to a capability, submitting runs it with the form's values and shows the result. With stored it's a form for what the hub stores instead.",
       "type": "object",
       "additionalProperties": false,
       "required": ["schema"],
@@ -972,6 +954,111 @@
         },
         "submitLabel": {
           "$ref": "#/$defs/Label"
+        },
+        "stored": {
+          "$ref": "#/$defs/StoredForm"
+        }
+      }
+    },
+    "StoredForm": {
+      "description": "Makes a form one for values that the hub stores, on the page of an object, which has at most one. A field follows the bound data until it's changed. The page's Save bar sends the changed fields only, text without the spaces around it and an optional field that was emptied as null. Core screens only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["operation"],
+      "properties": {
+        "operation": {
+          "description": "The operationId of the PATCH operation that stores the changes. It answers with what is stored then, as the operation of the panel's binding does.",
+          "type": "string",
+          "pattern": "^[a-z][A-Za-z0-9]{0,127}$"
+        },
+        "parameters": {
+          "$ref": "#/$defs/OperationParameters"
+        },
+        "conflict": {
+          "description": "What to say, and at which field, when the hub refuses the changes because of something else that it stores (409). The hub's own words in the Save bar without it.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field", "message"],
+          "properties": {
+            "field": {
+              "description": "The name of the form's field that the message shows at.",
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+            },
+            "message": {
+              "$ref": "#/$defs/Label"
+            }
+          }
+        },
+        "choices": {
+          "description": "The choices of fields that are picked from a few, by the field's name.",
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/FieldChoices"
+          }
+        }
+      }
+    },
+    "FieldChoices": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["options"],
+      "properties": {
+        "none": {
+          "description": "A first choice, for leaving an optional field without a value.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label"],
+          "properties": {
+            "label": {
+              "$ref": "#/$defs/Label"
+            },
+            "standsForPointer": {
+              "description": "The value in the bound data that this choice comes down to at the moment. The label of the option with that value is shown after this one's.",
+              "$ref": "#/$defs/Pointer"
+            }
+          }
+        },
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/FieldChoice"
+          }
+        }
+      }
+    },
+    "FieldChoice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "label"],
+      "properties": {
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "label": {
+          "$ref": "#/$defs/Label"
+        },
+        "swatch": {
+          "description": "A color of the identity palette (docs/design/ui-style-guide.md), shown before the label, which has to name it.",
+          "type": "string",
+          "enum": [
+            "aqua",
+            "violet",
+            "pink",
+            "teal",
+            "orchid",
+            "mint",
+            "magenta",
+            "periwinkle"
+          ]
         }
       }
     },
@@ -1041,17 +1128,6 @@
       "type": "object",
       "additionalProperties": false
     },
-    "NoteOptions": {
-      "description": "Internal. A line of plain text, for a section that isn't built yet.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["text"],
-      "properties": {
-        "text": {
-          "$ref": "#/$defs/Label"
-        }
-      }
-    },
     "OverviewOptions": {
       "description": "Internal. The fleet summed up: the hosts counted by state, what needs attention, and the hot spots. The panel knows the API's overview, so the data is one of those (getOverview), and there is nothing to choose.",
       "type": "object",
@@ -1103,15 +1179,7 @@
           "pattern": "^[a-z][A-Za-z0-9]{0,127}$"
         },
         "parameters": {
-          "description": "The operation's parameters, by name.",
-          "type": "object",
-          "maxProperties": 16,
-          "propertyNames": {
-            "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
-          },
-          "additionalProperties": {
-            "$ref": "#/$defs/ParameterSource"
-          }
+          "$ref": "#/$defs/OperationParameters"
         },
         "pointer": {
           "description": "The part of the response the panel shows, as a JSON pointer (RFC 6901). The whole response when absent.",
@@ -1125,6 +1193,17 @@
           "minimum": 5,
           "maximum": 3600
         }
+      }
+    },
+    "OperationParameters": {
+      "description": "The operation's parameters, by name.",
+      "type": "object",
+      "maxProperties": 16,
+      "propertyNames": {
+        "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/ParameterSource"
       }
     },
     "CapabilityBinding": {

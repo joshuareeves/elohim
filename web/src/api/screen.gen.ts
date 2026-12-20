@@ -55,7 +55,7 @@ export type Panel = PanelTypeRules & {
  */
 export type PanelTypeRules = unknown;
 /**
- * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, note, overview, groupedTemperatures and diskUsage are internal, for core screens only.
+ * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, overview, groupedTemperatures and diskUsage are internal, for core screens only.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "PanelType".
@@ -72,7 +72,6 @@ export type PanelType =
   | "hostList"
   | "hostHeader"
   | "hostBanners"
-  | "note"
   | "overview"
   | "groupedTemperatures"
   | "diskUsage";
@@ -361,12 +360,7 @@ export interface APIBinding {
    * The operation's operationId.
    */
   operation: string;
-  /**
-   * The operation's parameters, by name.
-   */
-  parameters?: {
-    [k: string]: ParameterSource;
-  };
+  parameters?: OperationParameters;
   /**
    * The part of the response the panel shows, as a JSON pointer (RFC 6901). The whole response when absent.
    */
@@ -375,6 +369,15 @@ export interface APIBinding {
    * How often to fetch the response again while the page is shown, in seconds, for what no live topic announces, such as the values of meters. Counted from the last fetch, whatever it was for. Of panels that share a request the shortest interval counts. Without one, only the page's other reasons to refetch count: a live event, a reconnect, or coming back to the page.
    */
   refetchIntervalSeconds?: number;
+}
+/**
+ * The operation's parameters, by name.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "OperationParameters".
+ */
+export interface OperationParameters {
+  [k: string]: ParameterSource;
 }
 /**
  * This interface was referenced by `Screen`'s JSON-Schema
@@ -1341,7 +1344,7 @@ export interface FormSchema {
   additionalProperties?: never;
 }
 /**
- * A form rendered from a JSON Schema, with inline validation. Bound to a capability, submitting runs it with the form's values and shows the result.
+ * A form rendered from a JSON Schema, with inline validation. Bound to a capability, submitting runs it with the form's values and shows the result. With stored it's a form for what the hub stores instead.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "FormOptions".
@@ -1353,6 +1356,69 @@ export interface FormOptions {
    */
   valuePointer?: string;
   submitLabel?: Label;
+  stored?: StoredForm;
+}
+/**
+ * Makes a form one for values that the hub stores, on the page of an object, which has at most one. A field follows the bound data until it's changed. The page's Save bar sends the changed fields only, text without the spaces around it and an optional field that was emptied as null. Core screens only.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "StoredForm".
+ */
+export interface StoredForm {
+  /**
+   * The operationId of the PATCH operation that stores the changes. It answers with what is stored then, as the operation of the panel's binding does.
+   */
+  operation: string;
+  parameters?: OperationParameters;
+  /**
+   * What to say, and at which field, when the hub refuses the changes because of something else that it stores (409). The hub's own words in the Save bar without it.
+   */
+  conflict?: {
+    /**
+     * The name of the form's field that the message shows at.
+     */
+    field: string;
+    message: Label;
+  };
+  /**
+   * The choices of fields that are picked from a few, by the field's name.
+   */
+  choices?: {
+    [k: string]: FieldChoices;
+  };
+}
+/**
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "FieldChoices".
+ */
+export interface FieldChoices {
+  /**
+   * A first choice, for leaving an optional field without a value.
+   */
+  none?: {
+    label: Label;
+    /**
+     * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+     */
+    standsForPointer?: string;
+  };
+  /**
+   * @minItems 1
+   * @maxItems 32
+   */
+  options: [FieldChoice, ...FieldChoice[]];
+}
+/**
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "FieldChoice".
+ */
+export interface FieldChoice {
+  value: string;
+  label: Label;
+  /**
+   * A color of the identity palette (docs/design/ui-style-guide.md), shown before the label, which has to name it.
+   */
+  swatch?: "aqua" | "violet" | "pink" | "teal" | "orchid" | "mint" | "magenta" | "periwinkle";
 }
 /**
  * A problem banner with its fix action. It shows only while the message in the data is a non-empty string.
@@ -1417,15 +1483,6 @@ export interface HostHeaderOptions {}
  * via the `definition` "HostBannersOptions".
  */
 export interface HostBannersOptions {}
-/**
- * Internal. A line of plain text, for a section that isn't built yet.
- *
- * This interface was referenced by `Screen`'s JSON-Schema
- * via the `definition` "NoteOptions".
- */
-export interface NoteOptions {
-  text: Label;
-}
 /**
  * Internal. The fleet summed up: the hosts counted by state, what needs attention, and the hot spots. The panel knows the API's overview, so the data is one of those (getOverview), and there is nothing to choose.
  *

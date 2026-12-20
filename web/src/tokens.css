@@ -106,6 +106,8 @@
   --spacing-rail-expanded: 192px;
   --spacing-section-list: 192px;
   --spacing-search: 256px;
+  /* Four choices beside each other in a form's width. */
+  --spacing-choice: 122px;
   --spacing-menu: 208px;
   --spacing-dialog: 384px;
   --spacing-tooltip: 288px;

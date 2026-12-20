@@ -507,10 +507,141 @@
       "group": "Host",
       "panels": [
         {
-          "id": "settings-note",
-          "type": "note",
+          "id": "settings",
+          "type": "form",
+          "title": "General",
           "options": {
-            "text": "This host's settings come next."
+            "schema": {
+              "type": "object",
+              "properties": {
+                "displayName": {
+                  "type": "string",
+                  "title": "Display name",
+                  "maxLength": 64
+                },
+                "address": {
+                  "type": "string",
+                  "title": "Address",
+                  "description": "A hostname or an IP address. The hub reconnects at once to a new one.",
+                  "maxLength": 253
+                },
+                "port": {
+                  "type": "integer",
+                  "title": "Port",
+                  "description": "The port that the hub connects to. Changing it here doesn't change the agent, which keeps the port it was installed with.",
+                  "minimum": 1,
+                  "maximum": 65535
+                },
+                "chipColor": {
+                  "type": "string",
+                  "title": "Chip color",
+                  "description": "Marks this host where other pages refer to it."
+                },
+                "iconOverride": {
+                  "type": "string",
+                  "title": "Icon"
+                }
+              },
+              "required": ["displayName", "address", "port", "chipColor"]
+            },
+            "stored": {
+              "operation": "changeMachine",
+              "parameters": {
+                "id": {
+                  "route": "machineId"
+                }
+              },
+              "conflict": {
+                "field": "address",
+                "message": "Another host already has this address and port."
+              },
+              "choices": {
+                "chipColor": {
+                  "options": [
+                    {
+                      "value": "aqua",
+                      "label": "Aqua",
+                      "swatch": "aqua"
+                    },
+                    {
+                      "value": "violet",
+                      "label": "Violet",
+                      "swatch": "violet"
+                    },
+                    {
+                      "value": "pink",
+                      "label": "Pink",
+                      "swatch": "pink"
+                    },
+                    {
+                      "value": "teal",
+                      "label": "Teal",
+                      "swatch": "teal"
+                    },
+                    {
+                      "value": "orchid",
+                      "label": "Orchid",
+                      "swatch": "orchid"
+                    },
+                    {
+                      "value": "mint",
+                      "label": "Mint",
+                      "swatch": "mint"
+                    },
+                    {
+                      "value": "magenta",
+                      "label": "Magenta",
+                      "swatch": "magenta"
+                    },
+                    {
+                      "value": "periwinkle",
+                      "label": "Periwinkle",
+                      "swatch": "periwinkle"
+                    }
+                  ]
+                },
+                "iconOverride": {
+                  "none": {
+                    "label": "Best guess",
+                    "standsForPointer": "/guessedIcon"
+                  },
+                  "options": [
+                    {
+                      "value": "raspberryPi",
+                      "label": "Raspberry Pi"
+                    },
+                    {
+                      "value": "linuxServer",
+                      "label": "Linux server"
+                    },
+                    {
+                      "value": "windows",
+                      "label": "Windows"
+                    },
+                    {
+                      "value": "nas",
+                      "label": "NAS"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getMachine",
+            "parameters": {
+              "id": {
+                "route": "machineId"
+              }
+            },
+            "refetchIntervalSeconds": 15
+          },
+          "live": {
+            "topic": "machineState",
+            "machine": {
+              "route": "machineId"
+            }
           },
           "layout": {
             "span": 12

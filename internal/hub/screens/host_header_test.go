@@ -2,11 +2,12 @@ package screens
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 )
 
-// Tests for spec m1/host-screens, AC-7: what the host page needs of the
-// declaration format.
+// Tests for spec m1/host-screens, AC-7 and AC-11: what the host page needs of
+// the declaration format.
 
 // headerPanel is the header of a host's page.
 const headerPanel = `{"id": "header", "type": "hostHeader", "binding": {"kind": "api", "operation": "getMachine", "parameters": {"id": {"route": "machineId"}}}, "layout": {"span": 12}}`
@@ -14,11 +15,20 @@ const headerPanel = `{"id": "header", "type": "hostHeader", "binding": {"kind": 
 // bannersPanel is what is wrong with a host.
 const bannersPanel = `{"id": "problems", "type": "hostBanners", "binding": {"kind": "api", "operation": "getMachine"}, "layout": {"span": 12}}`
 
-// notePanel is a panel for a section that isn't built yet.
-const notePanel = `{"id": "note", "type": "note", "options": {"text": "Comes next."}, "layout": {"span": 12}}`
-
 // actionPanel is a button for a page's header.
 const actionPanel = `{"id": "action", "type": "headerAction", "title": "Add host", "options": {"action": {"label": "Add host", "to": "/hosts/new"}}, "layout": {"span": 12}}`
+
+// formStoring returns a form for values that the hub stores, with options'
+// stored member as given.
+func formStoring(stored string) string {
+	return fmt.Sprintf(`{"id": "settings", "type": "form", "options": {"schema": {"type": "object", "properties": {"chipColor": {"type": "string", "title": "Chip color"}}}, "stored": %s},
+		"binding": {"kind": "api", "operation": "getMachine", "parameters": {"id": {"route": "machineId"}}}, "layout": {"span": 12}}`, stored)
+}
+
+// settingsPanel is a host's settings, with everything that a form for stored
+// values can have.
+var settingsPanel = formStoring(`{"operation": "changeMachine", "parameters": {"id": {"route": "machineId"}}, "conflict": {"field": "chipColor", "message": "Taken."}, "choices": {"chipColor": {
+	"none": {"label": "Any", "standsForPointer": "/chipColor"}, "options": [{"value": "aqua", "label": "Aqua", "swatch": "aqua"}]}}}`)
 
 // objectScreen returns a declaration of an object's page with the given
 // header, JSON of banners and panel of its one section.
@@ -30,7 +40,7 @@ func objectScreen(header, banners, sectionPanel string) []byte {
 
 func TestAnObjectsPageIsAccepted(test *testing.T) {
 	validator := newTestValidator(test)
-	if validateError := validator.validateCore(objectScreen(headerPanel, bannersPanel, notePanel), openAPIOperations(test)); validateError != nil {
+	if validateError := validator.validateCore(objectScreen(headerPanel, bannersPanel, settingsPanel), openAPIOperations(test)); validateError != nil {
 		test.Errorf("a valid page of an object was rejected:\n%v", validateError)
 	}
 }
@@ -42,14 +52,13 @@ func TestAnObjectsPageIsChecked(test *testing.T) {
 		declaration []byte
 		wantReason  string
 	}{
-		{"a header bound to an unknown operation", objectScreen(`{"id": "header", "type": "hostHeader", "binding": {"kind": "api", "operation": "getNothing"}, "layout": {"span": 12}}`, "", notePanel), `panel "header": binds to API operation "getNothing"`},
-		{"a header without a binding", objectScreen(`{"id": "header", "type": "hostHeader", "layout": {"span": 12}}`, "", notePanel), "missing property 'binding'"},
-		{"banners without a binding", objectScreen(headerPanel, `{"id": "problems", "type": "hostBanners", "layout": {"span": 12}}`, notePanel), "missing property 'binding'"},
-		{"a note without a text", objectScreen(headerPanel, "", `{"id": "note", "type": "note", "layout": {"span": 12}}`), "missing property 'options'"},
+		{"a header bound to an unknown operation", objectScreen(`{"id": "header", "type": "hostHeader", "binding": {"kind": "api", "operation": "getNothing"}, "layout": {"span": 12}}`, "", settingsPanel), `panel "header": binds to API operation "getNothing"`},
+		{"a header without a binding", objectScreen(`{"id": "header", "type": "hostHeader", "layout": {"span": 12}}`, "", settingsPanel), "missing property 'binding'"},
+		{"banners without a binding", objectScreen(headerPanel, `{"id": "problems", "type": "hostBanners", "layout": {"span": 12}}`, settingsPanel), "missing property 'binding'"},
 		{"a header action in a section", objectScreen(headerPanel, "", actionPanel), `panel "action": is a header action, which an object's page doesn't show`},
-		{"a header action among the banners", objectScreen(headerPanel, actionPanel, notePanel), `panel "action": is a header action, which an object's page doesn't show`},
-		{"a banner with the ID of a section's panel", objectScreen(headerPanel, notePanel, notePanel), `panel "note": another panel has the same ID`},
-		{"a banner with the header's ID", objectScreen(headerPanel, headerPanel, notePanel), `panel "header": another panel has the same ID`},
+		{"a header action among the banners", objectScreen(headerPanel, actionPanel, settingsPanel), `panel "action": is a header action, which an object's page doesn't show`},
+		{"a banner with the ID of a section's panel", objectScreen(headerPanel, settingsPanel, settingsPanel), `panel "settings": another panel has the same ID`},
+		{"a banner with the header's ID", objectScreen(headerPanel, headerPanel, settingsPanel), `panel "header": another panel has the same ID`},
 	}
 	validator := newTestValidator(test)
 	operations := openAPIOperations(test)
@@ -73,7 +82,6 @@ func TestModulesCannotDeclareAnObjectsPage(test *testing.T) {
 	}{
 		{"hostHeader", headerPanel},
 		{"hostBanners", bannersPanel},
-		{"note", notePanel},
 	}
 	for _, internalPanel := range internalPanels {
 		wantReason := fmt.Sprintf("uses panel type %q, which only core screens may use", internalPanel.panelType)
@@ -86,4 +94,44 @@ func TestModulesCannotGroupSections(test *testing.T) {
 	declaration := fmt.Appendf(nil, `{"id": "fixture_module", "title": "Fixture", "sections": [
 		{"id": "main", "title": "Main", "group": "System", "panels": [%s]}]}`, panelBoundTo("own", ownCapability))
 	checkRejected(test, moduleRejection(newTestValidator(test), declaration), `section "main": stands under a group, which only core screens may use`)
+}
+
+// AC-11: where a form stores its values, and what it offers, has to exist.
+func TestFormsForStoredValuesAreChecked(test *testing.T) {
+	cases := []struct {
+		name        string
+		declaration []byte
+		wantReason  string
+	}{
+		{"an unknown operation", objectScreen(headerPanel, "", formStoring(`{"operation": "changeNothing"}`)), `panel "settings": stores its values with API operation "changeNothing", which api/openapi.yaml doesn't define`},
+		{"no operation", objectScreen(headerPanel, "", formStoring(`{}`)), "missing property 'operation'"},
+		{"an operation that reads", objectScreen(headerPanel, "", formStoring(`{"operation": "getMachine"}`)), `panel "settings": stores its values with API operation "getMachine", which is a get, not a patch`},
+		{"an operation that adds", objectScreen(headerPanel, "", formStoring(`{"operation": "registerMachine"}`)), `panel "settings": stores its values with API operation "registerMachine", which is a post, not a patch`},
+		{"a conflict at another form's field", objectScreen(headerPanel, "", formStoring(`{"operation": "changeMachine", "conflict": {"field": "address", "message": "Taken."}}`)), `panel "settings": says a conflict at "address", which isn't one of its fields`},
+		{"a second form on the page", objectScreen(headerPanel, "", settingsPanel+","+strings.Replace(settingsPanel, `"id": "settings"`, `"id": "more"`, 1)), `panel "more": is a second form for stored values beside "settings", and an object's page saves one`},
+		{"a second form among the banners", objectScreen(headerPanel, strings.Replace(settingsPanel, `"id": "settings"`, `"id": "banner"`, 1), settingsPanel), `panel "settings": is a second form for stored values beside "banner", and an object's page saves one`},
+		{"choices for another form's field", objectScreen(headerPanel, "", formStoring(`{"operation": "changeMachine", "choices": {"color": {"options": [{"value": "aqua", "label": "Aqua"}]}}}`)), `panel "settings": has choices for "color", which isn't one of its fields`},
+		{"a swatch that isn't an identity color", objectScreen(headerPanel, "", formStoring(`{"operation": "changeMachine", "choices": {"chipColor": {"options": [{"value": "red", "label": "Red", "swatch": "down"}]}}}`)), "/swatch'"},
+		{"a page without a Save bar", declarationWithPanels(settingsPanel), `panel "settings": is a form for stored values, which only an object's page can save`},
+	}
+	validator := newTestValidator(test)
+	operations := openAPIOperations(test)
+	for _, testCase := range cases {
+		test.Run(testCase.name, func(test *testing.T) {
+			checkRejected(test, validator.validateCore(testCase.declaration, operations), testCase.wantReason)
+		})
+	}
+}
+
+// AC-11 and security.md: only core screens may bind a form to an operation
+// that writes.
+func TestModulesCannotStoreValuesInTheHub(test *testing.T) {
+	validator := newTestValidator(test)
+	const formOf = `{"id": "settings", "type": "form", "options": {"schema": {"type": "object", "properties": {"displayName": {"type": "string", "title": "Name"}}}%s}, "binding": %s, "layout": {"span": 12}}`
+	ownForm := fmt.Sprintf(formOf, "", ownCapability)
+	if validateError := moduleRejection(validator, declarationWithPanels(ownForm)); validateError != nil {
+		test.Fatalf("a module's form for its own capability was rejected:\n%v", validateError)
+	}
+	storingForm := fmt.Sprintf(formOf, `, "stored": {"operation": "changeMachine", "parameters": {"id": {"route": "machineId"}}}`, ownCapability)
+	checkRejected(test, moduleRejection(validator, declarationWithPanels(storingForm)), `panel "settings": stores its values with API operation "changeMachine", which only core screens may`)
 }

@@ -21,6 +21,15 @@
   :root {
     accent-color: var(--color-action);
   }
+  /* What gets the focus scrolls into view above an object page's Save bar, not
+     under it, and the note that live updates have paused goes above it, too.
+     ObjectPage measures the bar, whose height varies as its text wraps. */
+  main:has([data-save-bar]) {
+    scroll-padding-bottom: calc(var(--save-bar-height, 0px) + var(--spacing-4));
+  }
+  body:has([data-save-bar]) [data-live-indicator] {
+    margin-bottom: var(--save-bar-height, 0px);
+  }
   :focus-visible {
     outline: 2px solid var(--color-action);
     outline-offset: 2px;

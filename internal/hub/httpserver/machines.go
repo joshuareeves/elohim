@@ -208,6 +208,7 @@ func machineEntry(machine machines.Machine) Machine {
 		DroppedSamples:          droppedSampleCounts(machine.MetricCounts.DroppedSamples),
 		ChipColor:               ChipColor(machine.ChipColor),
 		Icon:                    MachineIcon(machine.Icon),
+		GuessedIcon:             MachineIcon(machine.GuessedIcon),
 		Health:                  MachineHealth(machine.Health),
 		Conditions:              machineConditions(machine.Conditions),
 		Meters:                  machineMeters(machine.Meters),
