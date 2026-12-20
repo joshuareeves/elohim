@@ -12,6 +12,7 @@ With a trial hub and two signed trial releases, in Windows Sandbox, before the W
 4. A download with a wrong hash, and one that breaks off, change nothing, and the hub shows the reason.
 5. Stopping the service during a download stops it at once, leaves no file behind, and Windows doesn't start it again.
 6. The removal block, pasted during a download and after an update, leaves nothing.
+7. An agent started by hand, in a console, fails an update with `notRestartable`, changes nothing and doesn't delete `.old`.
 
 ## Results
 
