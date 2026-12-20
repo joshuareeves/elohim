@@ -150,6 +150,10 @@ Updating agents to the hub's current verified release: the hub tells an agent to
   - **The hub sends the list with each update** (a new field). An agent that gets none follows redirects only to the server of the release files URL.
   - **A refusal has its own code,** `redirectRefused`, also for a redirect that isn't HTTPS, so it's clear that the list is what to look at. The log names the refused server, never the rest of the URL.
   - **The hub's own fetch gets the same code** as the reason of a failed release, instead of `unreachable`. After a change at GitHub that's where the problem shows first.
+  - **A redirect to a host with a non-ASCII letter is refused** (from the security review): lowering `İ` gives a plain `i`, while the connection goes to another name. Allowed servers are always ASCII.
+  - **A port is stored in plain decimal form,** so one with leading zeros is refused.
+  - **The agent takes the list as it's sent:** an entry that isn't a server matches nothing and doesn't fail the update.
+  - **No failed download logs a redirect's URL,** whatever the reason: GitHub's has a short-lived token in it.
   - *Settled while building it:* an eleventh redirect stays `downloadFailed` (or `unreachable`), since the list isn't what to look at then. A list equal to the default is stored as the default, so it follows a later version's.
   - **Docker isn't covered:** it fetches images itself, and an agent can't tell it which redirects to follow.
   - **The install commands get the same rule** in a task of their own, e, after c: it amends `m1/install-bundles`, whose `curl`, `wget` and PowerShell downloads follow any redirect today.
