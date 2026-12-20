@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 import { exampleOverview } from "../src/fixtures/exampleOverview";
+import { fixtureEnd } from "../src/fixtures/metricSeries";
 import {
   expectNoAccessibilityViolations,
   expectPageStayedWithinTheHub,
@@ -49,6 +50,14 @@ test("a hub without hosts says so, has no axe violations and leads to Add host",
   await page.getByRole("link", { name: "Add host" }).click();
   await expect(page).toHaveURL("/hosts/new");
   expectPageStayedWithinTheHub(watch, new URL(baseURL ?? "").origin);
+});
+
+// AC-13: the fleet's picture.
+test("a fleet in every state matches its baseline", async ({ page }) => {
+  await page.clock.setFixedTime(fixtureEnd);
+  await openOverview(page, exampleOverview);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(page.locator("main")).toHaveScreenshot("overview.png");
 });
 
 const AxeCases: [string, Overview][] = [

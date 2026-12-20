@@ -301,6 +301,18 @@ func (server *Server) stop() {
 // put a new program in this one's place: the process then has to end in a way
 // that makes the service manager start it again.
 func Run(ctx context.Context, config RunConfig, logger *slog.Logger, notifyListening func()) error {
+	return run(ctx, config, logger, notifyListening, collector.Start)
+}
+
+// collectionStarter starts collecting the machine's metrics and returns the
+// function that stops it, as collector.Start does.
+type collectionStarter func(
+	ctx context.Context, hostRoot string, now func() time.Time, deliver func([]*agentprotocol.MetricSample), logger *slog.Logger,
+) (stop func())
+
+// run is Run with what collects the metrics as a parameter. Run uses the
+// machine's own collector; the browser tests pass one that makes them up.
+func run(ctx context.Context, config RunConfig, logger *slog.Logger, notifyListening func(), startCollecting collectionStarter) error {
 	state, stateError := stateForRun(config, logger)
 	if stateError != nil {
 		return stateError
@@ -338,7 +350,7 @@ func Run(ctx context.Context, config RunConfig, logger *slog.Logger, notifyListe
 	logger.Info("agent listening for the hub",
 		"address", listener.Addr().String(), "version", version.String(), "enrolled", state.Enrolled(), "hubPin", state.HubPin)
 	notifyListening()
-	stopCollecting := collector.Start(runContext, config.HostRoot, now, metricBuffer.Add, logger)
+	stopCollecting := startCollecting(runContext, config.HostRoot, now, metricBuffer.Add, logger)
 	// Also when the server fails. A collection that ends after the server has
 	// stopped only goes to memory: the buffer has no stream left to wake.
 	defer stopCollecting()

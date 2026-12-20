@@ -584,3 +584,10 @@ Review entries:
 - **Impact:** Four rounds, nearly all on answers that arrive late and on leaving while something is in flight; the same pattern as task g2.
 - **Triage:** Same candidate as g2, now stronger: a spec for a page that writes, or that shows something once, lists its in-flight cases (an answer after the page was left, an answer while a question is open, typing during a save) as rulings before building.
 - **Action:** None yet; for the spec review.
+
+### 2026-12-20: m1/host-screens task i merged
+- **Spec:** m1/host-screens, task i (end-to-end tests and screenshot baselines, AC 13).
+- **What happened:** The pre-build question pass found the AC unbuildable as written (no bundle from a development hub, no fixture collector, no bound for "within one heartbeat"); the orchestrator settled ten rulings before building, none needing the owner. Built with Go test binaries for the hub (test-signed release) and the agent (made-up collector), started per browser by Playwright in a network and process namespace. Full review plus one verification round. Security found nothing. Spec and quality both found that the 15-second limit became no limit once used up (Playwright treats a timeout of 0 as none). Quality also found the test binaries' failures thrown away, hidden loops, and cleanup that a test timeout could skip. One naming warning (`shown` for a pair of selectors in liveHost.spec.ts) was accepted at the merge. The live test adds about 12 seconds to `task check`.
+- **Impact:** One round, on the test harness rather than the product.
+- **Triage:** None beyond the pre-build pass, which paid off: every architecture question was settled before the developer started.
+- **Action:** None.

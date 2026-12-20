@@ -343,23 +343,45 @@ tasks:
 
   e2e:
     desc: Playwright end-to-end and accessibility tests in Chromium and Firefox, against the real hub binary.
+    cmds:
+      - task: playwright
+
+  e2e-update:
+    desc: Write new screenshot baselines, from the browsers and the network of their own that task e2e compares them in.
+    cmds:
+      - task: playwright
+        vars: { PLAYWRIGHT_FLAGS: --update-snapshots }
+
+  playwright:
+    internal: true
     # Needs the browsers' OS libraries once per machine (root, not run here):
     #   cd web && npx playwright install-deps chromium firefox
     deps: [web-build, web-install]
     preconditions:
-      - sh: unshare --map-root-user --net ip link set lo up
+      - sh: unshare --map-root-user --net --pid --fork --kill-child ip link set lo up
         msg: "the browser tests need iproute2 and unprivileged user namespaces; Ubuntu 24.04 allows those with: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0"
     cmds:
-      # The hub's data directory lives in web/.e2e/, so clearing it starts every run clean.
-      - rm -rf web/.e2e && mkdir -p web/.e2e
+      # The hubs' and agents' data, and the run's temporary files (the browsers'
+      # profiles among them), live in web/.e2e/, so clearing it starts every
+      # run clean, also after one that was killed.
+      - rm -rf web/.e2e && mkdir -p web/.e2e/tmp
       - go build -o web/.e2e/elohim-hub ./cmd/elohim-hub
+      # The live flow's hub with a release signed by a test key, and its agent
+      # with made-up metrics: test binaries, so the shipped programs have
+      # nothing for tests (TestHubForBrowserTests, TestAgentForBrowserTests).
+      - go test -c -o web/.e2e/hub-with-release ./internal/hub
+      - go test -c -o web/.e2e/agent-with-made-up-metrics ./internal/agent
       # Downloads the pinned browser builds into ~/.cache/ms-playwright; no root needed. Cached after the first run.
       - cd web && npx --no-install playwright install chromium firefox
       # In a network namespace with only a loopback interface: Chromium fails
       # what it is loading (ERR_NETWORK_CHANGED) when an interface of the
       # machine comes or goes, which every Docker test causes. It also keeps
-      # the hub's port apart from other runs (parallel worktrees).
-      - cd web && unshare --map-root-user --net sh -c 'ip link set lo up && exec npx --no-install playwright test'
+      # the ports of the hubs and agents apart from other runs (parallel
+      # worktrees). And in a process namespace that ends with unshare, even
+      # when it's killed: every hub, agent and browser of the run ends with it.
+      # Ctrl-C reaches every process of the run, as without the namespace:
+      # Playwright stops its tests, which stop their hubs and agents.
+      - cd web && TMPDIR="$PWD/.e2e/tmp" unshare --map-root-user --net --pid --fork --kill-child sh -c 'ip link set lo up && exec npx --no-install playwright test {{.PLAYWRIGHT_FLAGS}}'
 
   semgrep-test:
     desc: Verify the project's own Semgrep rules against their test cases.

@@ -213,6 +213,21 @@ test.describe("Add host (AC-12)", () => {
   });
 });
 
+// AC-13: the fleet's picture of a host waiting for its agent, with its bundle.
+test("a host waiting for its agent matches its baseline", async ({ page }) => {
+  await serveMachine(page, waitingHost);
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await page.goto("/hosts/new");
+  await page.getByLabel("Display name").fill("birch");
+  await page.getByLabel("Address").fill("birch.example.com");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(banner(page)).toBeFocused();
+  await expect(page.getByText("Loading…")).toHaveCount(0);
+  // The banner keeps its focus ring otherwise.
+  await banner(page).blur();
+  await expect(page.locator("main")).toHaveScreenshot("host-waiting.png");
+});
+
 test.describe("the enrollment banner (AC-11)", () => {
   test("says the token expired, and Issue new token shows a new bundle without asking", async ({
     page,

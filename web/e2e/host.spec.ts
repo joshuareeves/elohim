@@ -13,8 +13,16 @@ import {
 // m1/host-screens AC-7 to AC-11: the host's page, declared by the hub, with the
 // hub's thresholds and made-up hosts behind its operations.
 
-/** Answers for one host in the hub's place, and a live channel that is quiet. */
-async function serveHost(page: Page, host: FixtureHost, machine: object = fixtureMachines[host]) {
+/**
+ * Answers for one host in the hub's place, and a live channel that is quiet.
+ * Its history ends at `historyEnd`: when it was last seen, or its metrics stopped.
+ */
+async function serveHost(
+  page: Page,
+  host: FixtureHost,
+  machine: object = fixtureMachines[host],
+  historyEnd = fixtureEnd,
+) {
   await page.clock.setFixedTime(fixtureEnd);
   await page.route(`**/api/v1/machines/${host}`, (route) => route.fulfill({ json: machine }));
   // The test hub is a development build, which has no release.
@@ -23,14 +31,19 @@ async function serveHost(page: Page, host: FixtureHost, machine: object = fixtur
   );
   await page.route(`**/api/v1/machines/${host}/metrics?*`, (route) => {
     const parameters = new URL(route.request().url()).searchParams;
-    return route.fulfill({
-      json: hostHistory(host, {
-        name: parameters.get("name") ?? "",
-        from: Number(parameters.get("from")),
-        to: Number(parameters.get("to")),
-        points: Number(parameters.get("points")),
-      }),
+    const history = hostHistory(host, {
+      name: parameters.get("name") ?? "",
+      from: Number(parameters.get("from")),
+      to: Number(parameters.get("to")),
+      points: Number(parameters.get("points")),
     });
+    const series = [];
+    for (const answeredSeries of history.series) {
+      const points = [];
+      for (const point of answeredSeries.points) if (point[0] <= historyEnd) points.push(point);
+      if (points.length > 0) series.push({ ...answeredSeries, points });
+    }
+    return route.fulfill({ json: { ...history, series } });
   });
   await page.routeWebSocket("**/api/v1/live", (socket) => {
     socket.onMessage((message) => {
@@ -243,6 +256,19 @@ const Down = {
   severity: "down",
   reason: "The agent doesn't answer the hub.",
 } as const;
+/** When the Raspberry Pi was last seen, or its metrics stopped, in the pages below. */
+const TenMinutesBefore = fixtureEnd - 600_000;
+const NoMetrics = {
+  code: "noMetrics",
+  severity: "critical",
+  reason: "The agent is connected, but no metrics arrive from it.",
+  since: TenMinutesBefore,
+} as const;
+const SkewedClock = {
+  code: "clockSkewed",
+  severity: "warning",
+  reason: "The host's clock is too far off the hub's.",
+} as const;
 const FailedUpdate = {
   code: "updateFailed",
   severity: "warning",
@@ -267,6 +293,53 @@ const brokenPi: Machine = {
     failureReason: "timeout",
   },
 };
+
+/** The Raspberry Pi in the states the fixture hosts don't show: down, and critical and warning by its connection. */
+const piInEachState: [state: string, machine: Machine, historyEnd: number][] = [
+  [
+    "down",
+    { ...fixtureMachines.raspberryPi, ...notUp("down", Down), lastSeenAt: TenMinutesBefore },
+    TenMinutesBefore,
+  ],
+  [
+    "critical",
+    {
+      ...fixtureMachines.raspberryPi,
+      health: "critical",
+      healthCause: NoMetrics,
+      conditions: [NoMetrics],
+      meters: {},
+      uptimeSeconds: undefined,
+    },
+    TenMinutesBefore,
+  ],
+  [
+    "warning",
+    {
+      ...fixtureMachines.raspberryPi,
+      health: "warning",
+      healthCause: SkewedClock,
+      conditions: [SkewedClock],
+      clockSkewed: true,
+    },
+    fixtureEnd,
+  ],
+];
+
+// AC-13: the fleet's pictures, of one host in each state. The fixture hosts
+// above are critical and warning by their meters, and healthy; waiting for its
+// agent is in enrollment.spec.ts, with its bundle.
+test.describe("host page in each state (AC-13)", () => {
+  for (const [state, machine, historyEnd] of piInEachState) {
+    test(`${state} matches its baseline and passes axe`, async ({ page }) => {
+      await serveHost(page, "raspberryPi", machine, historyEnd);
+      await page.setViewportSize({ width: 1280, height: Heights.raspberryPi + 80 });
+      await openHost(page, "raspberryPi");
+      await expect(page.locator("main")).toHaveScreenshot(`host-${state}.png`);
+      await expectNoAccessibilityViolations(page);
+    });
+  }
+});
 
 test.describe("host header, banners and Update agent", () => {
   test("pass axe with several banners, and in the dialog", async ({ page, baseURL }) => {

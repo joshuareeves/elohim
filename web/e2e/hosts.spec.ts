@@ -43,6 +43,31 @@ test("a fleet in every state has no axe violations, as tiles and as a table", as
   await expectNoAccessibilityViolations(page);
 });
 
+// AC-13: the fleet's pictures, at a moment that doesn't move.
+test("a fleet in every state matches its baselines, as tiles and as a table", async ({ page }) => {
+  await page.clock.setFixedTime(fixtureEnd);
+  await page.route("**/api/v1/machines", (route) =>
+    route.fulfill({ json: { machines: exampleFleet, nextChipColor: "aqua" } }),
+  );
+  await page.setViewportSize({ width: 1280, height: 1230 });
+  await page.goto("/hosts");
+  await expect(page.getByRole("link", { name: "aspen" })).toBeVisible();
+  await expect(page.locator("main")).toHaveScreenshot("hosts-tiles.png");
+  await page.getByRole("button", { name: "Table layout" }).click();
+  await expect(page.getByRole("table")).toBeVisible();
+  // The button keeps its focus ring otherwise.
+  await page.getByRole("button", { name: "Table layout" }).blur();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page.locator("main")).toHaveScreenshot("hosts-table.png");
+});
+
+test("a search that matches no host says so, and passes axe", async ({ page }) => {
+  await openFleet(page);
+  await page.getByPlaceholder("Search hosts").fill("no such host");
+  await expect(page.getByText("No hosts match.")).toBeVisible();
+  await expectNoAccessibilityViolations(page);
+});
+
 test("a click anywhere on a tile opens its host, and Back returns to the filtered list", async ({
   page,
 }) => {
@@ -54,6 +79,7 @@ test("a click anywhere on a tile opens its host, and Back returns to the filtere
   await expect(page).toHaveURL("/hosts/example-01");
   // This hub has no such host.
   await expect(page.getByText("There is no host with this ID.")).toBeVisible();
+  await expectNoAccessibilityViolations(page);
 
   await page.goBack();
   await expect(page).toHaveURL("/hosts?status=healthy");

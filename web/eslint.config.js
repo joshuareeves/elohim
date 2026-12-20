@@ -26,6 +26,7 @@ const abbreviationPattern = `^.*?(?:^|(?=[A-Z]))(?=[A-Za-z][a-z])(?i:(?:${abbrev
 const outsideNames = [
   "queryFn", // TanStack Query's query option
   "CONNECTING", "OPEN", "CLOSED", // WebSocket's ready-state constants, on test fakes
+  "env", // Node's option for a child process's environment (child_process.spawn)
 ];
 
 // A module-level const is Pascal case, like a property (quality.md §1):

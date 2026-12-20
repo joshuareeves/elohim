@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -76,46 +76,204 @@ export async function expectNoAccessibilityViolations(page: Page): Promise<void>
   expect(summaries).toEqual([]);
 }
 
+/** How many of a program's last lines of output a failure shows. */
+const TailLineCount = 100;
+
+/** How long a program gets to log that it's ready, and to stop after SIGTERM, before it's killed. */
+const StartLimitMilliseconds = 30_000;
+const StopLimitMilliseconds = 15_000;
+
+/** How a program ended: cleanly with exit code 0, or else how. */
+interface Ending {
+  isClean: boolean;
+  description: string;
+}
+
+/** A program that a test started. */
+interface StartedProgram {
+  path: string;
+  program: ChildProcess;
+  /** Its last lines on standard output. */
+  tail: string[];
+  /** Settles once it's gone, or never ran. */
+  ended: Promise<Ending>;
+}
+
+/**
+ * Starts the program at `path` with only `environment` as its environment,
+ * not the test runner's: whatever ELOHIM_* variable the shell that runs the
+ * tests has set can't change the program. Waits until it logs `readyMessage`
+ * (each program logs JSON lines on standard output), and returns it with that
+ * line. Its last lines are kept for a failure to show; neither program logs a
+ * token. If it doesn't log the message within the limit, it's killed and the
+ * error has its last lines.
+ */
+async function startProgram(
+  path: string,
+  programArguments: string[],
+  environment: [name: string, value: string][],
+  readyMessage: string,
+): Promise<StartedProgram & { readyLine: string }> {
+  const program = spawn(path, programArguments, {
+    env: Object.fromEntries(environment),
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const ended = new Promise<Ending>((resolve) => {
+    program.once("exit", (code, signal) => {
+      const description = signal === null ? `exit code ${String(code)}` : `signal ${signal}`;
+      resolve({ isClean: code === 0, description });
+    });
+    program.once("error", (failure) => {
+      resolve({ isClean: false, description: `no start: ${failure.message}` });
+    });
+  });
+  const started: StartedProgram = { path, program, tail: [], ended };
+  const readyLine = new Promise<string | undefined>((resolve) => {
+    const lines = createInterface({ input: program.stdout });
+    lines.on("line", (line) => {
+      started.tail.push(line);
+      if (started.tail.length > TailLineCount) started.tail.shift();
+      if (line.includes(`"msg":"${readyMessage}"`)) resolve(line);
+    });
+    lines.once("close", () => {
+      resolve(undefined);
+    });
+    setTimeout(() => {
+      resolve(undefined);
+    }, StartLimitMilliseconds).unref();
+  });
+  const line = await readyLine;
+  if (line !== undefined) return { ...started, readyLine: line };
+  const ending = await stopWithin(started);
+  throw new Error(
+    `${path} didn't log "${readyMessage}" (${ending.description}). Its last lines:\n${started.tail.join("\n")}`,
+  );
+}
+
+/**
+ * Stops a program with SIGTERM, by its process ID, and kills it if it isn't
+ * gone within the limit. Returns how it ended.
+ */
+async function stopWithin({ program, ended }: StartedProgram): Promise<Ending> {
+  program.kill("SIGTERM");
+  const killer = setTimeout(() => {
+    program.kill("SIGKILL");
+  }, StopLimitMilliseconds);
+  try {
+    return await ended;
+  } finally {
+    clearTimeout(killer);
+  }
+}
+
+/** Stops a program that a test started, and fails unless it ended cleanly: exit code 0. */
+async function stopProgram(started: StartedProgram): Promise<void> {
+  const ending = await stopWithin(started);
+  if (!ending.isClean) {
+    throw new Error(
+      `${started.path} ended with ${ending.description}. Its last lines:\n${started.tail.join("\n")}`,
+    );
+  }
+}
+
+/**
+ * Runs `use`, then stops `started` however `use` ended. A failure of `use`
+ * is the test's; the program's own, if it has one too, goes to standard error.
+ */
+async function useThenStop(started: StartedProgram, use: () => Promise<void>): Promise<void> {
+  try {
+    await use();
+  } catch (useFailure) {
+    try {
+      await stopProgram(started);
+    } catch (stopFailure) {
+      process.stderr.write(`${String(stopFailure)}\n`);
+    }
+    throw useFailure;
+  }
+  await stopProgram(started);
+}
+
+/**
+ * The hubs that task e2e builds into .e2e/: the shipped program as a
+ * development build, which has no release and so makes no bundle, or the test
+ * binary of a hub with a release signed by a test key
+ * (internal/hub/browsertest_test.go), which does.
+ */
+export type HubBuild = "development" | "withRelease";
+
 /**
  * Runs a hub of the test's own, and gives `use` its origin. For a test that
  * stores something: the other tests share a hub, and some need it empty.
  */
-export async function withOwnHub(use: (hubOrigin: string) => Promise<void>): Promise<void> {
+export async function withOwnHub(
+  use: (hubOrigin: string) => Promise<void>,
+  build: HubBuild = "development",
+): Promise<void> {
   const dataPath = await mkdtemp(join(".e2e", "own-hub-"));
-  // Port 0 is any that's free; the hub logs which.
-  const hub = spawn(".e2e/elohim-hub", ["--data-dir", dataPath, "--listen", "127.0.0.1:0"], {
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  // Settles once the hub is gone, or never ran: spawning it failed.
-  let spawnFailure: Error | undefined;
-  const stopped = new Promise<void>((resolve) => {
-    hub.once("exit", () => {
-      resolve();
-    });
-    hub.once("error", (failure) => {
-      spawnFailure = failure;
-      resolve();
-    });
-  });
   try {
-    let hubOrigin: string | undefined;
-    for await (const line of createInterface({ input: hub.stdout })) {
-      const startedEntry = /"hub started".*"address":"([^"]+)"/.exec(line);
-      if (startedEntry === null) continue;
-      hubOrigin = `http://${startedEntry[1] ?? ""}`;
-      break;
-    }
-    if (hubOrigin === undefined)
-      throw new Error("the hub stopped before it served anything", { cause: spawnFailure });
-    // What it logs from here on is read and dropped, or the pipe would fill up.
-    hub.stdout.resume();
-    await use(hubOrigin);
+    // Port 0 is any that's free; the hub logs which.
+    const hub =
+      build === "development"
+        ? await startProgram(
+            ".e2e/elohim-hub",
+            ["--data-dir", dataPath, "--listen", "127.0.0.1:0"],
+            [],
+            "hub started",
+          )
+        : await startProgram(
+            ".e2e/hub-with-release",
+            ["-test.run=^TestHubForBrowserTests$", "-test.timeout=10m"],
+            [
+              ["ELOHIM_BROWSER_TEST_HUB", "1"],
+              ["ELOHIM_DATA_DIR", dataPath],
+              ["ELOHIM_LISTEN", "127.0.0.1:0"],
+            ],
+            "hub ready for the browser tests",
+          );
+    await useThenStop(hub, async () => {
+      const address = /"address":"([^"]+)"/.exec(hub.readyLine)?.[1];
+      if (address === undefined) throw new Error("the hub didn't log its address");
+      await use(`http://${address}`);
+    });
   } finally {
-    try {
-      hub.kill();
-      await stopped;
-    } finally {
-      await rm(dataPath, { recursive: true, force: true });
-    }
+    await rm(dataPath, { recursive: true, force: true });
+  }
+}
+
+/** What an agent enrolls with, and the port it listens on: what a bundle has. */
+export interface Enrollment {
+  hubPin: string;
+  token: string;
+  port: number;
+}
+
+/**
+ * Runs an agent of the test's own until `use` ends: the agent's test binary
+ * with made-up metrics (internal/agent/browsertest_test.go), on loopback
+ * only, enrolling with `enrollment`. `use` gets the function that stops it
+ * with SIGTERM, as a service manager would, for a test that does so itself.
+ */
+export async function withAgent(
+  enrollment: Enrollment,
+  use: (stop: () => Promise<void>) => Promise<void>,
+): Promise<void> {
+  const statePath = await mkdtemp(join(".e2e", "own-agent-"));
+  try {
+    const agent = await startProgram(
+      ".e2e/agent-with-made-up-metrics",
+      ["-test.run=^TestAgentForBrowserTests$", "-test.timeout=10m"],
+      [
+        ["ELOHIM_BROWSER_TEST_AGENT", "1"],
+        ["ELOHIM_AGENT_STATE_DIR", statePath],
+        ["ELOHIM_AGENT_LISTEN", `127.0.0.1:${String(enrollment.port)}`],
+        ["ELOHIM_AGENT_HUB_PIN", enrollment.hubPin],
+        ["ELOHIM_AGENT_TOKEN", enrollment.token],
+      ],
+      "agent listening for the hub",
+    );
+    await useThenStop(agent, () => use(() => stopProgram(agent)));
+  } finally {
+    await rm(statePath, { recursive: true, force: true });
   }
 }

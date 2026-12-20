@@ -73,7 +73,9 @@ const PanelsBySection: [section: string, panelIds: string[]][] = [
       "bundle",
     ],
   ],
-  ["internal", ["host-tiles", "overview", "temperatures"]],
+  // Its host tiles and overview are pictured on Hosts and the Overview, with a
+  // host in each state (hosts.spec.ts, overview.spec.ts).
+  ["internal", ["temperatures"]],
   ["states", ["loading-example", "failing-example", "empty-example"]],
 ];
 
