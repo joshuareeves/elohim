@@ -297,7 +297,9 @@ func (server *Server) stop() {
 // It returns an error wrapping ErrNoState when the folder holds no
 // enrollment and config has none, and one wrapping ErrInvalidState when what
 // the folder holds is neither a pending enrollment nor a certificate. It
-// returns nil only after ctx was cancelled.
+// returns nil only after ctx was cancelled, and ErrReplaced when an update has
+// put a new program in this one's place: the process then has to end in a way
+// that makes the service manager start it again.
 func Run(ctx context.Context, config RunConfig, logger *slog.Logger, notifyListening func()) error {
 	state, stateError := stateForRun(config, logger)
 	if stateError != nil {
@@ -311,9 +313,21 @@ func Run(ctx context.Context, config RunConfig, logger *slog.Logger, notifyListe
 	if keysError != nil {
 		return fmt.Errorf("reading the release keys in this build: %w", keysError)
 	}
-	// Neither packaging can install an update yet (spec m1/agent-update, ACs
-	// 5 to 10): the updater refuses each one.
-	updater := NewUpdater(config.Packaging, trustedKeys, nil, logger)
+	runContext, endForUpdate := context.WithCancelCause(ctx)
+	defer endForUpdate(nil)
+	// An agent in a container can't install an update yet (spec
+	// m1/agent-update, ACs 8 to 10): without an installer the updater refuses
+	// each one.
+	var install InstallUpdate
+	if config.Packaging == PackagingNative {
+		installer, installerError := newNativeInstaller(func() { endForUpdate(ErrReplaced) }, logger)
+		if installerError != nil {
+			return installerError
+		}
+		installer.removeOldProgram()
+		install = installer.install
+	}
+	updater := NewUpdater(config.Packaging, trustedKeys, install, logger)
 	server, serverError := NewServer(state, config.StateDirectory, CollectMachineDetails(config.HostRoot, logger),
 		NewRateLimiter(time.Now), metricBuffer, updater, now, logger)
 	if serverError != nil {
@@ -326,9 +340,15 @@ func Run(ctx context.Context, config RunConfig, logger *slog.Logger, notifyListe
 	logger.Info("agent listening for the hub",
 		"address", listener.Addr().String(), "version", version.String(), "enrolled", state.Enrolled(), "hubPin", state.HubPin)
 	notifyListening()
-	stopCollecting := collector.Start(ctx, config.HostRoot, now, metricBuffer.Add, logger)
+	stopCollecting := collector.Start(runContext, config.HostRoot, now, metricBuffer.Add, logger)
 	// Also when the server fails. A collection that ends after the server has
 	// stopped only goes to memory: the buffer has no stream left to wake.
 	defer stopCollecting()
-	return server.Serve(ctx, listener)
+	if serveError := server.Serve(runContext, listener); serveError != nil {
+		return serveError
+	}
+	if errors.Is(context.Cause(runContext), ErrReplaced) {
+		return ErrReplaced
+	}
+	return nil
 }

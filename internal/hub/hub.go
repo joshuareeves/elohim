@@ -139,8 +139,8 @@ func run(ctx context.Context, config Config, logger *slog.Logger, source release
 		return unlessInterrupted(ctx, logger, keysError)
 	}
 	// Buffered, so a settings change never waits for the fetcher.
-	releaseFilesURLChanged := make(chan struct{}, 1)
-	settingsStore := settings.NewStore(mainDatabase, auditLog, releaseFilesURLChanged)
+	fetchSettingsChanged := make(chan struct{}, 1)
+	settingsStore := settings.NewStore(mainDatabase, auditLog, fetchSettingsChanged)
 	// Before the dialer, so that the dialer is also stopped first: nothing
 	// stores samples once the store closes.
 	metricsStore, openMetricsError := history.Open(ctx, history.Config{
@@ -175,7 +175,7 @@ func run(ctx context.Context, config Config, logger *slog.Logger, source release
 	stopDialer := startDialer(ctx, agentDialer)
 	defer stopDialer()
 	releaseFetcher := hubrelease.New(hubrelease.Config{
-		MainDatabase: mainDatabase, AuditLog: auditLog, Settings: settingsStore, ReleaseFilesURLChanged: releaseFilesURLChanged,
+		MainDatabase: mainDatabase, AuditLog: auditLog, Settings: settingsStore, FetchSettingsChanged: fetchSettingsChanged,
 		BuildVersion: source.buildVersion, TrustedKeys: source.trustedKeys, HTTPClient: source.httpClient, Now: time.Now, Logger: logger,
 	})
 	if loadError := releaseFetcher.LoadStored(ctx); loadError != nil {

@@ -40,6 +40,7 @@ A single-pane-of-glass monitoring and management app for home-lab servers. It's 
 | What to build | the spec you were given, in `docs/specs/` |
 | Orchestrating work (main session only) | [docs/process/orchestration.md](docs/process/orchestration.md) |
 | Cutting a release | [docs/process/release.md](docs/process/release.md) |
+| Updating agents | [docs/updating-agents.md](docs/updating-agents.md) |
 | Removing the agent from a machine | [docs/removing-the-agent.md](docs/removing-the-agent.md) |
 
 ## Done means

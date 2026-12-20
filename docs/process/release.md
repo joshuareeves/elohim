@@ -114,7 +114,7 @@ gh release create "v$VERSION" --verify-tag \
 
 ## Layout at the distribution point
 
-A hub has two settings for where releases live. Under them, a release looks like this:
+A hub has two settings for where releases live, and one for where their files may be redirected to. Under the first two, a release looks like this:
 
 ```
 <release files URL>/v<version>/manifest.json
@@ -130,6 +130,9 @@ A hub has two settings for where releases live. Under them, a release looks like
 |---|---|
 | Release files URL (HTTPS only) | `https://github.com/<owner>/elohim/releases/download` |
 | Agent image repository (no tag, no digest) | `ghcr.io/<owner>/elohim-agent` |
+| Redirect servers, `releaseRedirectServers` (at most 10, each a host with an optional port) | `release-assets.githubusercontent.com`, the default |
+
+The hub and native agents follow a redirect of a release file only to the server of the release files URL or to a redirect server. If GitHub moves its files to another server, fetches fail with the reason `redirectRefused` until that one is on the list.
 
 `gh release create` in step 5 produces exactly this layout. Any HTTPS server and OCI registry that serve the same paths work, such as a lab's own.
 

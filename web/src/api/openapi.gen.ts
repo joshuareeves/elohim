@@ -435,6 +435,7 @@ export interface components {
          *     By native agents only:
          *     - notRestartable: nothing would start it again after it exits.
          *     - downloadFailed: the program couldn't be downloaded.
+         *     - redirectRefused: the download was redirected to a server that isn't in releaseRedirectServers, or not over HTTPS.
          *     - downloadTooLarge: the download is over the size limit.
          *     - fileWriteFailed: the temporary file couldn't be written.
          *     - swapFailed: the new program couldn't be put in place.
@@ -451,10 +452,12 @@ export interface components {
          *     - containerStartFailed: the new container couldn't be started.
          * @enum {string}
          */
-        UpdateFailureReason: "unsupported" | "notDelivered" | "manifestTooLarge" | "interrupted" | "timeout" | "other" | "alreadyUpdating" | "packagingUnsupported" | "signatureInvalid" | "manifestInvalid" | "noMatchingArtifact" | "releaseFilesUrlMissing" | "agentImageRepositoryMissing" | "releaseFilesUrlInvalid" | "agentImageRepositoryInvalid" | "timeLimit" | "agentStopped" | "internalError" | "hashMismatch" | "notRestartable" | "downloadFailed" | "downloadTooLarge" | "fileWriteFailed" | "swapFailed" | "oldProgramNotRemoved" | "dockerUnreachable" | "dockerUnsupported" | "ownContainerNotFound" | "notOnHostNetwork" | "pullFailed" | "helperFailed" | "containerCreateFailed" | "containerStartFailed";
+        UpdateFailureReason: "unsupported" | "notDelivered" | "manifestTooLarge" | "interrupted" | "timeout" | "other" | "alreadyUpdating" | "packagingUnsupported" | "signatureInvalid" | "manifestInvalid" | "noMatchingArtifact" | "releaseFilesUrlMissing" | "agentImageRepositoryMissing" | "releaseFilesUrlInvalid" | "agentImageRepositoryInvalid" | "timeLimit" | "agentStopped" | "internalError" | "hashMismatch" | "notRestartable" | "downloadFailed" | "redirectRefused" | "downloadTooLarge" | "fileWriteFailed" | "swapFailed" | "oldProgramNotRemoved" | "dockerUnreachable" | "dockerUnsupported" | "ownContainerNotFound" | "notOnHostNetwork" | "pullFailed" | "helperFailed" | "containerCreateFailed" | "containerStartFailed";
         Settings: {
             /** @description Where release files are fetched from: each release's files are under v<version>/ beneath it. An HTTPS URL with no user info, query or fragment, and no trailing slash. */
             releaseFilesUrl?: string;
+            /** @description The servers that the hub and native agents follow a redirect to when they fetch release files, besides the server of releaseFilesUrl: each a host in lower case, with a port unless it's 443. Any other redirect is refused. Docker's image pulls aren't covered. */
+            releaseRedirectServers: string[];
             /** @description The hub's IP address as agents see it, in canonical form. The Windows install bundle needs it: its firewall rule lets in this address only. Changing the setting doesn't change the firewall rule on Windows machines already installed; pasting a new bundle there does. */
             hubAddress?: string;
             /** @description The agent image's repository, with its registry host and no tag or digest (the digest comes from the release manifest), e.g. ghcr.io/owner/elohim-agent. */
@@ -470,6 +473,8 @@ export interface components {
         SettingsChange: {
             /** @description An https:// URL of at most 2048 characters: a host (letters, digits, dots, hyphens and underscores, or an IPv6 address in brackets), optionally a port, and a path of only letters, digits and . _ ~ - /. Trailing slashes are removed. Any host is allowed, private and loopback ones included. */
             releaseFilesUrl?: string | null;
+            /** @description Each a host under the rules of releaseFilesUrl, optionally with a port, and with no https://, path or wildcard. Stored in lower case, without port 443 and without repetitions. An empty list allows no other server; null sets the default again, which is release-assets.githubusercontent.com, where GitHub keeps release files. */
+            releaseRedirectServers?: string[] | null;
             /** @description One IPv4 or IPv6 address, stored in canonical form. Loopback is allowed; a name, an unspecified or multicast address and one with a zone are refused. */
             hubAddress?: string | null;
             /** @description A registry host (a name with a dot, localhost, or either with a port) followed by lower-case repository path components, with no tag or digest. */
@@ -499,10 +504,10 @@ export interface components {
             artifacts: components["schemas"]["ReleaseArtifact"][];
         };
         /**
-         * @description Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
+         * @description Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), redirectRefused (a redirect to a server that isn't in the setting releaseRedirectServers, or not over HTTPS), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
          * @enum {string}
          */
-        ReleaseReason: "developmentBuild" | "notConfigured" | "notFound" | "unreachable" | "tooLarge" | "signature" | "versionMismatch" | "parse";
+        ReleaseReason: "developmentBuild" | "notConfigured" | "notFound" | "unreachable" | "redirectRefused" | "tooLarge" | "signature" | "versionMismatch" | "parse";
         /** @description One artifact of the release. A binary has os, architecture and sha256; an image has digest. */
         ReleaseArtifact: {
             /** @enum {string} */

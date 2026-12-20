@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -172,11 +174,11 @@ func newHarness(test *testing.T, buildVersion string) *harness {
 // restarted hub would have, with a settings store of its own.
 func (harness *harness) newFetcher(test *testing.T, buildVersion string, trustedKeys []release.TrustedKey) *Fetcher {
 	test.Helper()
-	releaseFilesURLChanged := make(chan struct{}, 1)
-	harness.settings = settings.NewStore(harness.mainDatabase, harness.auditLog, releaseFilesURLChanged)
+	fetchSettingsChanged := make(chan struct{}, 1)
+	harness.settings = settings.NewStore(harness.mainDatabase, harness.auditLog, fetchSettingsChanged)
 	fetcher := New(Config{
 		MainDatabase: harness.mainDatabase, AuditLog: harness.auditLog, Settings: harness.settings,
-		ReleaseFilesURLChanged: releaseFilesURLChanged, BuildVersion: buildVersion, TrustedKeys: trustedKeys,
+		FetchSettingsChanged: fetchSettingsChanged, BuildVersion: buildVersion, TrustedKeys: trustedKeys,
 		HTTPClient: harness.point.server.Client(), Now: func() time.Time { return testFetchTime },
 		Logger: slog.New(slog.NewJSONHandler(harness.logs, nil)),
 	})
@@ -576,7 +578,7 @@ func TestRedirectsMustBeHTTPSAndFew(test *testing.T) {
 		http.Redirect(writer, request, plainServer.URL+manifestPath, http.StatusFound)
 	})
 	testHarness.fetcher.attempt(context.Background())
-	testHarness.checkFailed(test, ReasonUnreachable)
+	testHarness.checkFailed(test, ReasonRedirectRefused)
 
 	// A chain of redirectCount redirects ends at the real file.
 	redirectTo := func(redirectCount int) {
@@ -605,6 +607,180 @@ func TestRedirectsMustBeHTTPSAndFew(test *testing.T) {
 	if !testHarness.fetcher.attempt(context.Background()) {
 		test.Errorf("ten HTTPS redirects weren't followed: status %+v", testHarness.fetcher.Status())
 	}
+}
+
+// redirectingNetwork is a network whose servers are told apart by name, without
+// listening anywhere. Every request is recorded by its server.
+type redirectingNetwork struct {
+	// handlers answer the requests for the URLs they are under.
+	handlers map[string]http.Handler
+
+	mutex     sync.Mutex // guards requested
+	requested []string
+}
+
+func (network *redirectingNetwork) RoundTrip(request *http.Request) (*http.Response, error) {
+	network.mutex.Lock()
+	network.requested = append(network.requested, request.URL.Host)
+	network.mutex.Unlock()
+	handler := network.handlers[request.URL.String()]
+	if handler == nil {
+		// Without the URL, for the tests of what is logged.
+		return nil, errors.New("the test has nothing there")
+	}
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	return recorder.Result(), nil
+}
+
+func (network *redirectingNetwork) requests() []string {
+	network.mutex.Lock()
+	defer network.mutex.Unlock()
+	return slices.Clone(network.requested)
+}
+
+func fileHandler(content []byte) http.Handler {
+	return http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = writer.Write(content) // into memory, which doesn't fail
+	})
+}
+
+// newRedirectHarness returns a fetcher whose release files URL is as GitHub's,
+// on a network where the manifest is redirected to each of targets in turn and
+// is at the last one. The signature isn't redirected.
+func newRedirectHarness(test *testing.T, targets ...string) (*harness, *redirectingNetwork) {
+	test.Helper()
+	const releaseFilesURL = "https://github.com/owner/elohim/releases/download"
+	testHarness := newHarness(test, testBuildVersion)
+	manifestFile := releasetest.Manifest(test, testReleaseVersion)
+	network := &redirectingNetwork{handlers: map[string]http.Handler{
+		fmt.Sprintf("%s/v0.3.0/manifest.json.minisig", releaseFilesURL): fileHandler(testHarness.signer.Sign(manifestFile)),
+	}}
+	address := fmt.Sprintf("%s/v0.3.0/manifest.json", releaseFilesURL)
+	for _, target := range targets {
+		network.handlers[address] = http.RedirectHandler(target, http.StatusFound)
+		address = target
+	}
+	network.handlers[address] = fileHandler(manifestFile)
+	testHarness.fetcher.client = &http.Client{Transport: network}
+	testHarness.setReleaseFilesURL(test, releaseFilesURL)
+	return testHarness, network
+}
+
+func (harness *harness) setRedirectServers(test *testing.T, servers ...string) {
+	test.Helper()
+	_, updateError := harness.settings.Update(context.Background(), settings.Update{
+		ReleaseRedirectServers: &settings.ServersChange{Servers: servers},
+	}, "192.0.2.7")
+	if updateError != nil {
+		test.Fatal(updateError)
+	}
+}
+
+// Spec m1/agent-update, AC-13: with the default settings the hub follows
+// GitHub's redirect to where it keeps release files, with all of its query.
+func TestRedirectToGitHubsFilesIsFollowed(test *testing.T) {
+	testHarness, network := newRedirectHarness(test, "https://release-assets.githubusercontent.com/production/1?sig=a%2Fb&se=2026")
+	if !testHarness.fetcher.attempt(context.Background()) {
+		test.Fatalf("no release: status %+v, logs:\n%s", testHarness.fetcher.Status(), testHarness.logs.String())
+	}
+	want := []string{"github.com", "release-assets.githubusercontent.com", "github.com"}
+	if requested := network.requests(); !slices.Equal(requested, want) {
+		test.Errorf("requested %q, want %q", requested, want)
+	}
+}
+
+// Spec m1/agent-update, AC-13: a redirect to any other server is refused
+// before a request is sent there, and the log names the server but nothing
+// else of the URL.
+func TestRedirectToAnUnknownServerIsRefused(test *testing.T) {
+	const listedURL = "https://assets.example.com/file"
+	for name, testCase := range map[string]struct {
+		targets      []string
+		wantRequests []string
+		wantRefused  string
+	}{
+		"another host": {[]string{"https://nas.example.com/secret"}, []string{"github.com"}, "nas.example.com"},
+		"another port": {[]string{"https://assets.example.com:8443/secret"}, []string{"github.com"}, "assets.example.com:8443"},
+		"another port of the release server": {
+			[]string{"https://github.com:8443/secret"}, []string{"github.com"}, "github.com:8443",
+		},
+		"a name that begins like a listed one": {
+			[]string{"https://assets.example.com.evil.example/secret"}, []string{"github.com"}, "assets.example.com.evil.example",
+		},
+		"a name that ends like a listed one": {
+			[]string{"https://evil-assets.example.com/secret"}, []string{"github.com"}, "evil-assets.example.com",
+		},
+		"a second redirect that leaves the list": {
+			[]string{listedURL, "https://nas.example.com/secret"}, []string{"github.com", "assets.example.com"}, "nas.example.com",
+		},
+		// Its first letter is an İ, which is an i in lower case.
+		"a name that only looks like the release server": {
+			[]string{"https://g%C4%B0thub.com/secret"}, []string{"github.com"}, `g\\u0130thub.com`,
+		},
+		"a listed server without HTTPS": {[]string{"http://assets.example.com/secret"}, []string{"github.com"}, "assets.example.com"},
+		"the default, which was replaced": {
+			[]string{"https://release-assets.githubusercontent.com/secret"}, []string{"github.com"}, "release-assets.githubusercontent.com",
+		},
+	} {
+		test.Run(name, func(test *testing.T) {
+			testHarness, network := newRedirectHarness(test, testCase.targets...)
+			testHarness.setRedirectServers(test, "assets.example.com")
+			testHarness.fetcher.attempt(context.Background())
+			testHarness.checkFailed(test, ReasonRedirectRefused)
+			if requested := network.requests(); !slices.Equal(requested, testCase.wantRequests) {
+				test.Errorf("requested %q, want only %q", requested, testCase.wantRequests)
+			}
+			logged := testHarness.logs.String()
+			if !strings.Contains(logged, fmt.Sprintf(`\"%s\"`, testCase.wantRefused)) || strings.Contains(logged, "secret") {
+				test.Errorf("the log has %s, want %s named and nothing else of the URL", logged, testCase.wantRefused)
+			}
+		})
+	}
+}
+
+// Spec m1/agent-update, AC-13: a fetch that fails after an allowed redirect is
+// logged with the server and why, but not with the rest of the URL.
+func TestAFailureAfterARedirectIsLoggedWithoutTheURL(test *testing.T) {
+	const redirectedURL = "https://release-assets.githubusercontent.com/secret?sig=secret"
+	for name, testCase := range map[string]struct {
+		// handler is what the redirect leads to; nil breaks the connection.
+		handler http.Handler
+		wantLog string
+	}{
+		"a broken connection":   {nil, "the test has nothing there"},
+		"the eleventh redirect": {http.RedirectHandler(redirectedURL, http.StatusFound), "stopped after 10 redirects"},
+		"a URL that doesn't parse": {http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+			writer.Header().Set("Location", "https://release-assets.githubusercontent.com/%zz?sig=secret")
+			writer.WriteHeader(http.StatusFound)
+		}), "doesn't parse"},
+	} {
+		test.Run(name, func(test *testing.T) {
+			testHarness, network := newRedirectHarness(test, redirectedURL)
+			network.handlers[redirectedURL] = testCase.handler
+			testHarness.fetcher.attempt(context.Background())
+			testHarness.checkFailed(test, ReasonUnreachable)
+			logged := testHarness.logs.String()
+			if !strings.Contains(logged, testCase.wantLog) || !strings.Contains(logged, "release-assets.githubusercontent.com") ||
+				strings.Contains(logged, "secret") {
+				test.Errorf("the log has %s, want the server and %q, and nothing else of the URL", logged, testCase.wantLog)
+			}
+		})
+	}
+}
+
+// Spec m1/agent-update, AC-13: a change of the redirect servers has a fetcher
+// that waits after a refused redirect try again at once, with the new list.
+func TestARedirectServerChangeWakesTheFetcher(test *testing.T) {
+	testHarness, _ := newRedirectHarness(test, "https://assets.example.com/file")
+	testHarness.fetcher.initialBackoff = time.Hour
+	testHarness.fetcher.maximumBackoff = time.Hour
+	stop := testHarness.startRun()
+	defer stop()
+
+	testHarness.waitForStatus(test, StateFailed, ReasonRedirectRefused)
+	testHarness.setRedirectServers(test, "assets.example.com")
+	testHarness.waitForStatus(test, StateVerified, "")
 }
 
 // AC-8, AC-11: a file over its size cap is refused, whether or not its

@@ -32,6 +32,11 @@ const usage = `Usage:
 Every flag is also an ELOHIM_AGENT_* variable: elohim-agent <command> -help.
 `
 
+// replacedExitCode is the exit code of an agent that an update has replaced:
+// any but 0 makes the service manager start the new version. It isn't 2 to 7,
+// for which systemd shows names that would mislead.
+const replacedExitCode = 10
+
 func main() {
 	os.Exit(runProcess(os.Args[1:]))
 }
@@ -88,7 +93,7 @@ func run(ctx context.Context, arguments []string, lookupEnvironment func(string)
 // process of its own and for a Windows service. It runs until ctx is
 // cancelled or the agent fails, calls notifyListening once the agent listens
 // for the hub, and returns the exit code: 0 for a requested stop (or -help),
-// 1 for an error.
+// 1 for an error, and replacedExitCode after an update.
 func runAgent(
 	ctx context.Context, arguments []string, lookupEnvironment func(string) string, logger *slog.Logger, usageOutput io.Writer, notifyListening func(),
 ) int {
@@ -100,7 +105,19 @@ func runAgent(
 		logger.Error("invalid configuration", "error", configError)
 		return 1
 	}
-	if runError := agent.Run(ctx, config, logger, notifyListening); runError != nil {
+	return exitCodeOf(ctx, agent.Run(ctx, config, logger, notifyListening), logger)
+}
+
+// exitCodeOf returns the exit code of an agent that agent.Run ended with
+// runError, and logs how it ended. If a stop was requested too, by the end of
+// ctx, an update that has replaced the agent is an ordinary stop: the new
+// version starts when the service is started again.
+func exitCodeOf(ctx context.Context, runError error, logger *slog.Logger) int {
+	switch {
+	case errors.Is(runError, agent.ErrReplaced) && ctx.Err() == nil:
+		logger.Info("restarting for an update: the agent ends as if it had failed, and the service manager starts the new version", "exitCode", replacedExitCode)
+		return replacedExitCode
+	case runError != nil && !errors.Is(runError, agent.ErrReplaced):
 		logger.Error("agent stopped with an error", "error", runError)
 		return 1
 	}

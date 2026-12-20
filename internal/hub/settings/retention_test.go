@@ -49,7 +49,7 @@ func TestRetentionSettingsHaveDefaults(test *testing.T) {
 	}
 
 	updatedValues := store.mustUpdate(test, Update{MetricsRawRetentionHours: setHours(48), MetricsTenMinuteRetentionHours: setHours(8760)})
-	if hours := retentionHours(updatedValues); hours != [3]int{48, 168, 8760} || store.mustGet(test) != updatedValues {
+	if hours := retentionHours(updatedValues); hours != [3]int{48, 168, 8760} || !reflect.DeepEqual(store.mustGet(test), updatedValues) {
 		test.Errorf("Update returned %v and stored %v, want 48, 168 and 8760", hours, retentionHours(store.mustGet(test)))
 	}
 
@@ -57,7 +57,7 @@ func TestRetentionSettingsHaveDefaults(test *testing.T) {
 	clearedValues := store.mustUpdate(test, Update{
 		MetricsRawRetentionHours: defaults, MetricsOneMinuteRetentionHours: defaults, MetricsTenMinuteRetentionHours: defaults,
 	})
-	if clearedValues != DefaultValues() || store.mustGet(test) != DefaultValues() {
+	if !reflect.DeepEqual(clearedValues, DefaultValues()) || !reflect.DeepEqual(store.mustGet(test), DefaultValues()) {
 		test.Errorf("after clearing, Update returned %+v, want %+v", clearedValues, DefaultValues())
 	}
 }
@@ -94,7 +94,7 @@ func TestRetentionSettingsHaveBounds(test *testing.T) {
 				if names := invalidNames(test, updateError); !reflect.DeepEqual(names, []Name{name}) {
 					test.Errorf("%d hours: invalid fields %v, want %s", hours, names, name)
 				}
-				if after := store.mustGet(test); after != before {
+				if after := store.mustGet(test); !reflect.DeepEqual(after, before) {
 					test.Errorf("%d hours: settings %+v after a refused change, want %+v", hours, after, before)
 				}
 			}
@@ -148,7 +148,7 @@ func TestRetentionTiersStayInOrder(test *testing.T) {
 			if names := invalidNames(test, updateError); !reflect.DeepEqual(names, testCase.want) {
 				test.Errorf("invalid fields %v, want %v", names, testCase.want)
 			}
-			if after := store.mustGet(test); testCase.want != nil && after != before {
+			if after := store.mustGet(test); testCase.want != nil && !reflect.DeepEqual(after, before) {
 				test.Errorf("settings %+v after a refused change, want %+v", after, before)
 			}
 		})

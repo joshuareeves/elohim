@@ -218,6 +218,7 @@ func (dialer *Dialer) startUpdate(
 	request := &agentprotocol.StartUpdateRequest{
 		UpdateId: order.ID, Manifest: order.Offer.Manifest, ManifestSignature: order.Offer.ManifestSignature,
 		ReleaseFilesUrl: order.Offer.ReleaseFilesURL, AgentImageRepository: order.Offer.AgentImageRepository,
+		ReleaseRedirectServers: order.Offer.ReleaseRedirectServers,
 	}
 	if proto.Size(request) > agentprotocol.MaximumMessageBytes {
 		return machines.UpdateManifestTooLarge

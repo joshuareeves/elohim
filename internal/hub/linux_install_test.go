@@ -278,13 +278,16 @@ func (environment *installEnvironment) startMachine(test *testing.T) containerte
 	return machine
 }
 
-// buildAgent builds the real agent for this architecture as releaseVersion.
-func buildAgent(test *testing.T, releaseVersion string) []byte {
+// buildAgent builds the real agent for this architecture as releaseVersion,
+// with more flags for go build.
+func buildAgent(test *testing.T, releaseVersion string, buildFlags ...string) []byte {
 	test.Helper()
 	path := filepath.Join(test.TempDir(), "elohim-agent")
+	arguments := append([]string{
+		"build", "-trimpath", "-ldflags", fmt.Sprintf("-X elohim/internal/shared/version.number=v%s", releaseVersion), "-o", path,
+	}, buildFlags...)
 	//nolint:gosec // G204: the arguments are the test's own.
-	build := exec.CommandContext(test.Context(), "go", "build", "-trimpath",
-		"-ldflags", fmt.Sprintf("-X elohim/internal/shared/version.number=v%s", releaseVersion), "-o", path, "elohim/cmd/elohim-agent")
+	build := exec.CommandContext(test.Context(), "go", append(arguments, "elohim/cmd/elohim-agent")...)
 	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", fmt.Sprintf("GOARCH=%s", runtime.GOARCH))
 	if output, buildError := build.CombinedOutput(); buildError != nil {
 		test.Fatalf("building the agent: %v\n%s", buildError, output)

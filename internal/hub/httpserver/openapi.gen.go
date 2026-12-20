@@ -233,34 +233,37 @@ func (e ReleaseArtifactKind) Valid() bool {
 
 // Defines values for ReleaseReason.
 const (
-	DevelopmentBuild ReleaseReason = "developmentBuild"
-	NotConfigured    ReleaseReason = "notConfigured"
-	NotFound         ReleaseReason = "notFound"
-	Parse            ReleaseReason = "parse"
-	Signature        ReleaseReason = "signature"
-	TooLarge         ReleaseReason = "tooLarge"
-	Unreachable      ReleaseReason = "unreachable"
-	VersionMismatch  ReleaseReason = "versionMismatch"
+	ReleaseReasonDevelopmentBuild ReleaseReason = "developmentBuild"
+	ReleaseReasonNotConfigured    ReleaseReason = "notConfigured"
+	ReleaseReasonNotFound         ReleaseReason = "notFound"
+	ReleaseReasonParse            ReleaseReason = "parse"
+	ReleaseReasonRedirectRefused  ReleaseReason = "redirectRefused"
+	ReleaseReasonSignature        ReleaseReason = "signature"
+	ReleaseReasonTooLarge         ReleaseReason = "tooLarge"
+	ReleaseReasonUnreachable      ReleaseReason = "unreachable"
+	ReleaseReasonVersionMismatch  ReleaseReason = "versionMismatch"
 )
 
 // Valid indicates whether the value is a known member of the ReleaseReason enum.
 func (e ReleaseReason) Valid() bool {
 	switch e {
-	case DevelopmentBuild:
+	case ReleaseReasonDevelopmentBuild:
 		return true
-	case NotConfigured:
+	case ReleaseReasonNotConfigured:
 		return true
-	case NotFound:
+	case ReleaseReasonNotFound:
 		return true
-	case Parse:
+	case ReleaseReasonParse:
 		return true
-	case Signature:
+	case ReleaseReasonRedirectRefused:
 		return true
-	case TooLarge:
+	case ReleaseReasonSignature:
 		return true
-	case Unreachable:
+	case ReleaseReasonTooLarge:
 		return true
-	case VersionMismatch:
+	case ReleaseReasonUnreachable:
+		return true
+	case ReleaseReasonVersionMismatch:
 		return true
 	default:
 		return false
@@ -290,109 +293,112 @@ func (e ReleaseStatusStatus) Valid() bool {
 
 // Defines values for UpdateFailureReason.
 const (
-	AgentImageRepositoryInvalid UpdateFailureReason = "agentImageRepositoryInvalid"
-	AgentImageRepositoryMissing UpdateFailureReason = "agentImageRepositoryMissing"
-	AgentStopped                UpdateFailureReason = "agentStopped"
-	AlreadyUpdating             UpdateFailureReason = "alreadyUpdating"
-	ContainerCreateFailed       UpdateFailureReason = "containerCreateFailed"
-	ContainerStartFailed        UpdateFailureReason = "containerStartFailed"
-	DockerUnreachable           UpdateFailureReason = "dockerUnreachable"
-	DockerUnsupported           UpdateFailureReason = "dockerUnsupported"
-	DownloadFailed              UpdateFailureReason = "downloadFailed"
-	DownloadTooLarge            UpdateFailureReason = "downloadTooLarge"
-	FileWriteFailed             UpdateFailureReason = "fileWriteFailed"
-	HashMismatch                UpdateFailureReason = "hashMismatch"
-	HelperFailed                UpdateFailureReason = "helperFailed"
-	InternalError               UpdateFailureReason = "internalError"
-	Interrupted                 UpdateFailureReason = "interrupted"
-	ManifestInvalid             UpdateFailureReason = "manifestInvalid"
-	ManifestTooLarge            UpdateFailureReason = "manifestTooLarge"
-	NoMatchingArtifact          UpdateFailureReason = "noMatchingArtifact"
-	NotDelivered                UpdateFailureReason = "notDelivered"
-	NotOnHostNetwork            UpdateFailureReason = "notOnHostNetwork"
-	NotRestartable              UpdateFailureReason = "notRestartable"
-	OldProgramNotRemoved        UpdateFailureReason = "oldProgramNotRemoved"
-	Other                       UpdateFailureReason = "other"
-	OwnContainerNotFound        UpdateFailureReason = "ownContainerNotFound"
-	PackagingUnsupported        UpdateFailureReason = "packagingUnsupported"
-	PullFailed                  UpdateFailureReason = "pullFailed"
-	ReleaseFilesUrlInvalid      UpdateFailureReason = "releaseFilesUrlInvalid"
-	ReleaseFilesUrlMissing      UpdateFailureReason = "releaseFilesUrlMissing"
-	SignatureInvalid            UpdateFailureReason = "signatureInvalid"
-	SwapFailed                  UpdateFailureReason = "swapFailed"
-	TimeLimit                   UpdateFailureReason = "timeLimit"
-	Timeout                     UpdateFailureReason = "timeout"
-	Unsupported                 UpdateFailureReason = "unsupported"
+	UpdateFailureReasonAgentImageRepositoryInvalid UpdateFailureReason = "agentImageRepositoryInvalid"
+	UpdateFailureReasonAgentImageRepositoryMissing UpdateFailureReason = "agentImageRepositoryMissing"
+	UpdateFailureReasonAgentStopped                UpdateFailureReason = "agentStopped"
+	UpdateFailureReasonAlreadyUpdating             UpdateFailureReason = "alreadyUpdating"
+	UpdateFailureReasonContainerCreateFailed       UpdateFailureReason = "containerCreateFailed"
+	UpdateFailureReasonContainerStartFailed        UpdateFailureReason = "containerStartFailed"
+	UpdateFailureReasonDockerUnreachable           UpdateFailureReason = "dockerUnreachable"
+	UpdateFailureReasonDockerUnsupported           UpdateFailureReason = "dockerUnsupported"
+	UpdateFailureReasonDownloadFailed              UpdateFailureReason = "downloadFailed"
+	UpdateFailureReasonDownloadTooLarge            UpdateFailureReason = "downloadTooLarge"
+	UpdateFailureReasonFileWriteFailed             UpdateFailureReason = "fileWriteFailed"
+	UpdateFailureReasonHashMismatch                UpdateFailureReason = "hashMismatch"
+	UpdateFailureReasonHelperFailed                UpdateFailureReason = "helperFailed"
+	UpdateFailureReasonInternalError               UpdateFailureReason = "internalError"
+	UpdateFailureReasonInterrupted                 UpdateFailureReason = "interrupted"
+	UpdateFailureReasonManifestInvalid             UpdateFailureReason = "manifestInvalid"
+	UpdateFailureReasonManifestTooLarge            UpdateFailureReason = "manifestTooLarge"
+	UpdateFailureReasonNoMatchingArtifact          UpdateFailureReason = "noMatchingArtifact"
+	UpdateFailureReasonNotDelivered                UpdateFailureReason = "notDelivered"
+	UpdateFailureReasonNotOnHostNetwork            UpdateFailureReason = "notOnHostNetwork"
+	UpdateFailureReasonNotRestartable              UpdateFailureReason = "notRestartable"
+	UpdateFailureReasonOldProgramNotRemoved        UpdateFailureReason = "oldProgramNotRemoved"
+	UpdateFailureReasonOther                       UpdateFailureReason = "other"
+	UpdateFailureReasonOwnContainerNotFound        UpdateFailureReason = "ownContainerNotFound"
+	UpdateFailureReasonPackagingUnsupported        UpdateFailureReason = "packagingUnsupported"
+	UpdateFailureReasonPullFailed                  UpdateFailureReason = "pullFailed"
+	UpdateFailureReasonRedirectRefused             UpdateFailureReason = "redirectRefused"
+	UpdateFailureReasonReleaseFilesUrlInvalid      UpdateFailureReason = "releaseFilesUrlInvalid"
+	UpdateFailureReasonReleaseFilesUrlMissing      UpdateFailureReason = "releaseFilesUrlMissing"
+	UpdateFailureReasonSignatureInvalid            UpdateFailureReason = "signatureInvalid"
+	UpdateFailureReasonSwapFailed                  UpdateFailureReason = "swapFailed"
+	UpdateFailureReasonTimeLimit                   UpdateFailureReason = "timeLimit"
+	UpdateFailureReasonTimeout                     UpdateFailureReason = "timeout"
+	UpdateFailureReasonUnsupported                 UpdateFailureReason = "unsupported"
 )
 
 // Valid indicates whether the value is a known member of the UpdateFailureReason enum.
 func (e UpdateFailureReason) Valid() bool {
 	switch e {
-	case AgentImageRepositoryInvalid:
+	case UpdateFailureReasonAgentImageRepositoryInvalid:
 		return true
-	case AgentImageRepositoryMissing:
+	case UpdateFailureReasonAgentImageRepositoryMissing:
 		return true
-	case AgentStopped:
+	case UpdateFailureReasonAgentStopped:
 		return true
-	case AlreadyUpdating:
+	case UpdateFailureReasonAlreadyUpdating:
 		return true
-	case ContainerCreateFailed:
+	case UpdateFailureReasonContainerCreateFailed:
 		return true
-	case ContainerStartFailed:
+	case UpdateFailureReasonContainerStartFailed:
 		return true
-	case DockerUnreachable:
+	case UpdateFailureReasonDockerUnreachable:
 		return true
-	case DockerUnsupported:
+	case UpdateFailureReasonDockerUnsupported:
 		return true
-	case DownloadFailed:
+	case UpdateFailureReasonDownloadFailed:
 		return true
-	case DownloadTooLarge:
+	case UpdateFailureReasonDownloadTooLarge:
 		return true
-	case FileWriteFailed:
+	case UpdateFailureReasonFileWriteFailed:
 		return true
-	case HashMismatch:
+	case UpdateFailureReasonHashMismatch:
 		return true
-	case HelperFailed:
+	case UpdateFailureReasonHelperFailed:
 		return true
-	case InternalError:
+	case UpdateFailureReasonInternalError:
 		return true
-	case Interrupted:
+	case UpdateFailureReasonInterrupted:
 		return true
-	case ManifestInvalid:
+	case UpdateFailureReasonManifestInvalid:
 		return true
-	case ManifestTooLarge:
+	case UpdateFailureReasonManifestTooLarge:
 		return true
-	case NoMatchingArtifact:
+	case UpdateFailureReasonNoMatchingArtifact:
 		return true
-	case NotDelivered:
+	case UpdateFailureReasonNotDelivered:
 		return true
-	case NotOnHostNetwork:
+	case UpdateFailureReasonNotOnHostNetwork:
 		return true
-	case NotRestartable:
+	case UpdateFailureReasonNotRestartable:
 		return true
-	case OldProgramNotRemoved:
+	case UpdateFailureReasonOldProgramNotRemoved:
 		return true
-	case Other:
+	case UpdateFailureReasonOther:
 		return true
-	case OwnContainerNotFound:
+	case UpdateFailureReasonOwnContainerNotFound:
 		return true
-	case PackagingUnsupported:
+	case UpdateFailureReasonPackagingUnsupported:
 		return true
-	case PullFailed:
+	case UpdateFailureReasonPullFailed:
 		return true
-	case ReleaseFilesUrlInvalid:
+	case UpdateFailureReasonRedirectRefused:
 		return true
-	case ReleaseFilesUrlMissing:
+	case UpdateFailureReasonReleaseFilesUrlInvalid:
 		return true
-	case SignatureInvalid:
+	case UpdateFailureReasonReleaseFilesUrlMissing:
 		return true
-	case SwapFailed:
+	case UpdateFailureReasonSignatureInvalid:
 		return true
-	case TimeLimit:
+	case UpdateFailureReasonSwapFailed:
 		return true
-	case Timeout:
+	case UpdateFailureReasonTimeLimit:
 		return true
-	case Unsupported:
+	case UpdateFailureReasonTimeout:
+		return true
+	case UpdateFailureReasonUnsupported:
 		return true
 	default:
 		return false
@@ -430,7 +436,7 @@ type BundleProblem struct {
 	// MissingSettings Every missing setting, by its name in Settings; only with settingMissing.
 	MissingSettings *[]string `json:"missingSettings,omitempty"`
 
-	// ReleaseReason Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
+	// ReleaseReason Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), redirectRefused (a redirect to a server that isn't in the setting releaseRedirectServers, or not over HTTPS), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
 	ReleaseReason *ReleaseReason `json:"releaseReason,omitempty"`
 	Status        int            `json:"status"`
 	Title         string         `json:"title"`
@@ -580,6 +586,7 @@ type MachineUpdate struct {
 	// By native agents only:
 	// - notRestartable: nothing would start it again after it exits.
 	// - downloadFailed: the program couldn't be downloaded.
+	// - redirectRefused: the download was redirected to a server that isn't in releaseRedirectServers, or not over HTTPS.
 	// - downloadTooLarge: the download is over the size limit.
 	// - fileWriteFailed: the temporary file couldn't be written.
 	// - swapFailed: the new program couldn't be put in place.
@@ -685,7 +692,7 @@ type ReleaseArtifactComponent string
 // ReleaseArtifactKind defines model for ReleaseArtifact.Kind.
 type ReleaseArtifactKind string
 
-// ReleaseReason Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
+// ReleaseReason Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), redirectRefused (a redirect to a server that isn't in the setting releaseRedirectServers, or not over HTTPS), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
 type ReleaseReason string
 
 // ReleaseStatus defines model for ReleaseStatus.
@@ -696,7 +703,7 @@ type ReleaseStatus struct {
 	// FetchedAt When the verified manifest was fetched, in Unix milliseconds; only when verified.
 	FetchedAt *int64 `json:"fetchedAt,omitempty"`
 
-	// Reason Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
+	// Reason Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), redirectRefused (a redirect to a server that isn't in the setting releaseRedirectServers, or not over HTTPS), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
 	Reason *ReleaseReason `json:"reason,omitempty"`
 
 	// Status none: the hub has no verified manifest and isn't failing to get one (the reason says why). verified: it has its release's manifest, verified. failed: its last attempt to get one failed (the reason says how); it keeps retrying.
@@ -731,6 +738,9 @@ type Settings struct {
 
 	// ReleaseFilesUrl Where release files are fetched from: each release's files are under v<version>/ beneath it. An HTTPS URL with no user info, query or fragment, and no trailing slash.
 	ReleaseFilesUrl *string `json:"releaseFilesUrl,omitempty"`
+
+	// ReleaseRedirectServers The servers that the hub and native agents follow a redirect to when they fetch release files, besides the server of releaseFilesUrl: each a host in lower case, with a port unless it's 443. Any other redirect is refused. Docker's image pulls aren't covered.
+	ReleaseRedirectServers []string `json:"releaseRedirectServers"`
 }
 
 // SettingsChange The settings to change. An absent field is left as it is; null clears the setting, or sets its default again if it has one. Raw samples can't be kept longer than one-minute rollups, nor those longer than ten-minute rollups. A shorter time deletes the older history within minutes.
@@ -765,6 +775,7 @@ type TokenRequest = json.RawMessage
 // By native agents only:
 // - notRestartable: nothing would start it again after it exits.
 // - downloadFailed: the program couldn't be downloaded.
+// - redirectRefused: the download was redirected to a server that isn't in releaseRedirectServers, or not over HTTPS.
 // - downloadTooLarge: the download is over the size limit.
 // - fileWriteFailed: the temporary file couldn't be written.
 // - swapFailed: the new program couldn't be put in place.

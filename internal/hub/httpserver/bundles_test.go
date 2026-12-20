@@ -50,6 +50,14 @@ func (api *machineAPI) setReleaseFilesURL(test *testing.T) {
 	}
 }
 
+func (api *machineAPI) setReleaseRedirectServers(test *testing.T, encodedServers string) {
+	test.Helper()
+	_, updateError := api.mainDatabase.ExecContext(context.Background(), "UPDATE settings SET release_redirect_servers = ?", encodedServers)
+	if updateError != nil {
+		test.Fatal(updateError)
+	}
+}
+
 func (api *machineAPI) setHubAddress(test *testing.T) {
 	test.Helper()
 	_, updateError := api.mainDatabase.ExecContext(context.Background(), "UPDATE settings SET hub_address = '192.0.2.10'")
@@ -275,6 +283,7 @@ func TestEveryBundleProblemIsDeclared(test *testing.T) {
 	for _, reason := range []hubrelease.Reason{
 		hubrelease.ReasonDevelopmentBuild, hubrelease.ReasonNotConfigured, hubrelease.ReasonNotFound, hubrelease.ReasonUnreachable,
 		hubrelease.ReasonTooLarge, hubrelease.ReasonSignature, hubrelease.ReasonVersionMismatch, hubrelease.ReasonParse,
+		hubrelease.ReasonRedirectRefused,
 	} {
 		if !ReleaseReason(reason).Valid() {
 			test.Errorf("the API doesn't declare the release reason %q", reason)

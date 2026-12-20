@@ -202,6 +202,7 @@ func (operations operations) RequestMachineUpdate(ctx context.Context, request R
 		offer = &machines.UpdateOffer{
 			Version: verified.Manifest.Version, Manifest: verified.ManifestFile, ManifestSignature: verified.SignatureFile,
 			ReleaseFilesURL: currentSettings.ReleaseFilesURL, AgentImageRepository: currentSettings.AgentImageRepository,
+			ReleaseRedirectServers: currentSettings.ReleaseRedirectServers,
 		}
 	}
 	requestError := operations.machines.RequestUpdate(ctx, request.Id, offer, sourceIP(ctx))

@@ -189,6 +189,12 @@ message StartUpdateRequest {
   // refuse.
   string release_files_url = 4;
   string agent_image_repository = 5;
+
+  // The servers that a native agent follows a redirect to when it downloads
+  // its program, besides the server of release_files_url: each a host with an
+  // optional port, 443 if it has none. An entry that isn't one matches
+  // nothing. Without any, only the server of release_files_url is left.
+  repeated string release_redirect_servers = 6;
 }
 
 message StartUpdateResponse {
@@ -274,8 +280,9 @@ enum UpdateFailure {
   // Native agents only: nothing would start the agent again after it exits.
   UPDATE_FAILURE_NOT_RESTARTABLE = 14;
 
-  // Native agents only: the program couldn't be downloaded: no answer, a
-  // refused redirect, or a status other than 200.
+  // Native agents only: the program couldn't be downloaded: no answer, too
+  // many redirects, or a status other than 200. Agents from before
+  // UPDATE_FAILURE_REDIRECT_REFUSED send it for a refused redirect too.
   UPDATE_FAILURE_DOWNLOAD_FAILED = 15;
 
   // Native agents only: the download is over the size limit.
@@ -318,6 +325,11 @@ enum UpdateFailure {
 
   // Agents in a container only: the new container couldn't be started.
   UPDATE_FAILURE_CONTAINER_START_FAILED = 27;
+
+  // Native agents only: the download was redirected to a server that is
+  // neither the release files URL's nor in release_redirect_servers, or to a
+  // URL that isn't HTTPS. The agent sent no request there.
+  UPDATE_FAILURE_REDIRECT_REFUSED = 28;
 }
 
 // MetricBatch is a batch of metric samples from the agent.

@@ -30,6 +30,8 @@ type UpdateOffer struct {
 	// names, each empty when it has no value.
 	ReleaseFilesURL      string
 	AgentImageRepository string
+	// ReleaseRedirectServers is the setting of that name.
+	ReleaseRedirectServers []string
 }
 
 // UpdateOrder is an update that was requested and recorded, for the dialer to

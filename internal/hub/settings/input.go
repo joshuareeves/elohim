@@ -14,11 +14,39 @@ var (
 		"Must be an https:// URL of at most %d characters: a host, optionally a port, "+
 			"and a path of only letters, digits and . _ ~ - /, with no user info, query or fragment.",
 		distribution.MaximumReleaseFilesURLLength)
+	redirectServersDetail = fmt.Sprintf(
+		"Must be a list of at most %d servers, each a host and optionally a port, such as files.example.com:8443, "+
+			"with no https://, path or wildcard.",
+		distribution.MaximumRedirectServers)
 	agentImageRepositoryDetail = fmt.Sprintf(
 		"Must be a registry host (a name with a dot, localhost, or either with a port from 1 to %d) "+
 			"and a repository path in lower case, such as ghcr.io/owner/elohim-agent, with no tag or digest, at most %d characters.",
 		distribution.MaximumPort, distribution.MaximumAgentImageRepositoryLength)
 )
+
+// normalizeRedirectServers returns the stored form of a list of redirect
+// servers: each in its own stored form, in the order given and without
+// repetitions. It's never nil. isValid is false if the list is too long or an
+// entry breaks the rules.
+func normalizeRedirectServers(redirectServers []string) (normalized []string, isValid bool) {
+	if len(redirectServers) > distribution.MaximumRedirectServers {
+		return nil, false
+	}
+	normalized = make([]string, 0, len(redirectServers))
+	listed := make(map[string]struct{}, len(redirectServers))
+	for _, redirectServer := range redirectServers {
+		server, isServer := distribution.NormalizeRedirectServer(redirectServer)
+		if !isServer {
+			return nil, false
+		}
+		if _, isListed := listed[server]; isListed {
+			continue
+		}
+		listed[server] = struct{}{}
+		normalized = append(normalized, server)
+	}
+	return normalized, true
+}
 
 // normalizeHubAddress returns the stored form of the hub address, which is
 // the canonical text of one IP address with an IPv4-mapped IPv6 address

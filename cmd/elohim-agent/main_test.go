@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -13,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"elohim/internal/agent"
 )
 
 // runMainVariable makes the test binary run the agent's main instead of the
@@ -201,6 +204,33 @@ func TestEnrollCommandTwiceWithOneToken(test *testing.T) {
 		result := runCommand(nil, arguments...)
 		if result.exitCode != 0 || !strings.Contains(result.standardOutput, wantMessage) {
 			test.Errorf("exit code %d, standard output %q; want 0 and %s", result.exitCode, result.standardOutput, wantMessage)
+		}
+	}
+}
+
+// m1/agent-update AC-6, AC-7 (settled: exit code 10): an agent that an update
+// replaced exits with 10 and logs that it restarts for it. If a stop was
+// requested at the same moment, it's a stop. What isn't an update keeps its
+// exit code.
+func TestExitCodeAfterAnUpdate(test *testing.T) {
+	stoppedContext, stop := context.WithCancel(context.Background())
+	stop()
+	for name, testCase := range map[string]struct {
+		runContext   context.Context
+		runError     error
+		wantExitCode int
+		wantLog      string
+	}{
+		"an update":              {context.Background(), agent.ErrReplaced, 10, "restarting for an update"},
+		"an update and a stop":   {stoppedContext, agent.ErrReplaced, 0, "agent stopped"},
+		"a stop":                 {stoppedContext, nil, 0, "agent stopped"},
+		"an error":               {context.Background(), errors.New("the port is in use"), 1, "the port is in use"},
+		"an error while stopped": {stoppedContext, errors.New("the port is in use"), 1, "the port is in use"},
+	} {
+		logOutput := &bytes.Buffer{}
+		exitCode := exitCodeOf(testCase.runContext, testCase.runError, slog.New(newJSONHandler(logOutput)))
+		if exitCode != testCase.wantExitCode || !strings.Contains(logOutput.String(), testCase.wantLog) {
+			test.Errorf("%s: exit code %d, log %s; want %d and %q", name, exitCode, logOutput, testCase.wantExitCode, testCase.wantLog)
 		}
 	}
 }

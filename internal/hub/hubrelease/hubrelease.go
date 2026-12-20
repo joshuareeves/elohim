@@ -21,6 +21,7 @@ import (
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
 	"elohim/internal/hub/settings"
+	"elohim/internal/shared/distribution"
 	"elohim/internal/shared/release"
 	"elohim/internal/shared/version"
 )
@@ -35,8 +36,6 @@ const (
 	backoffJitter = 0.2
 	// fileTimeout bounds fetching one file, from connecting to the last byte.
 	fileTimeout = 30 * time.Second
-	// maximumRedirects is how many redirects one file may follow.
-	maximumRedirects = 10
 )
 
 // State is whether the hub has a verified manifest of its release.
@@ -66,9 +65,12 @@ const (
 	ReasonNotConfigured Reason = "notConfigured"
 	// ReasonNotFound is a 404 for the manifest or its signature.
 	ReasonNotFound Reason = "notFound"
-	// ReasonUnreachable is a transport error, a timeout, a refused redirect
-	// or an HTTP status other than 200 and 404.
+	// ReasonUnreachable is a transport error, a timeout, more than 10
+	// redirects or an HTTP status other than 200 and 404.
 	ReasonUnreachable Reason = "unreachable"
+	// ReasonRedirectRefused is a redirect to a server that isn't allowed, or
+	// not over HTTPS (distribution.RedirectRefusedError).
+	ReasonRedirectRefused Reason = "redirectRefused"
 	// ReasonTooLarge is a file over its size cap.
 	ReasonTooLarge Reason = "tooLarge"
 	// ReasonSignature is a signature that doesn't verify against the trusted
@@ -116,19 +118,21 @@ type Config struct {
 	// stored.
 	MainDatabase *sql.DB
 	AuditLog     *audit.Log
-	// Settings is read on every attempt for the release files URL.
+	// Settings is read on every attempt for the release files URL and the
+	// redirect servers.
 	Settings *settings.Store
-	// ReleaseFilesURLChanged wakes a waiting fetcher at once and resets its
+	// FetchSettingsChanged wakes a waiting fetcher at once and resets its
 	// backoff: the channel settings.NewStore signals.
-	ReleaseFilesURLChanged <-chan struct{}
+	FetchSettingsChanged <-chan struct{}
 	// BuildVersion is the hub's version (version.String()); one without a
 	// release version (version.Release) never fetches.
 	BuildVersion string
 	// TrustedKeys are the release keys (release.EmbeddedTrustedKeys).
 	TrustedKeys []release.TrustedKey
 	// HTTPClient fetches the files: &http.Client{} uses the system's roots
-	// and proxy variables. The fetcher uses a copy with its own redirect
-	// policy (HTTPS only, at most 10), whatever CheckRedirect this one has.
+	// and proxy variables. Each attempt uses a copy with a redirect policy of
+	// its own (distribution.RedirectPolicy), whatever CheckRedirect this one
+	// has.
 	HTTPClient *http.Client
 	// Now is the clock fetch times are recorded by: time.Now outside tests.
 	Now    func() time.Time
@@ -139,10 +143,10 @@ type Config struct {
 // before serving, then Run in the background; Status is safe to call
 // concurrently from any goroutine at any time.
 type Fetcher struct {
-	mainDatabase           *sql.DB
-	auditLog               *audit.Log
-	settings               *settings.Store
-	releaseFilesURLChanged <-chan struct{}
+	mainDatabase         *sql.DB
+	auditLog             *audit.Log
+	settings             *settings.Store
+	fetchSettingsChanged <-chan struct{}
 	// buildVersion is the hub's version as given; releaseVersion is its
 	// release version, "" for a build without one.
 	buildVersion   string
@@ -178,15 +182,13 @@ type auditedFailure struct {
 // New returns a fetcher for config. It does nothing until LoadStored and
 // Run are called.
 func New(config Config) *Fetcher {
-	client := *config.HTTPClient
-	client.CheckRedirect = checkRedirect
 	// Release's only error is ErrNoReleaseVersion, which comes with "": a
 	// build that never fetches.
 	releaseVersion, _ := version.Release(config.BuildVersion)
 	return &Fetcher{
 		mainDatabase: config.MainDatabase, auditLog: config.AuditLog, settings: config.Settings,
-		releaseFilesURLChanged: config.ReleaseFilesURLChanged, buildVersion: config.BuildVersion, releaseVersion: releaseVersion,
-		trustedKeys: config.TrustedKeys, client: &client, now: config.Now, logger: config.Logger,
+		fetchSettingsChanged: config.FetchSettingsChanged, buildVersion: config.BuildVersion, releaseVersion: releaseVersion,
+		trustedKeys: config.TrustedKeys, client: config.HTTPClient, now: config.Now, logger: config.Logger,
 		initialBackoff: initialBackoff, maximumBackoff: maximumBackoff, fileTimeout: fileTimeout, startWait: time.NewTimer,
 		status: Status{State: StateNone},
 	}
@@ -250,9 +252,9 @@ func (fetcher *Fetcher) LoadStored(ctx context.Context) error {
 // then returns; it returns at once for a development build or when
 // LoadStored already found a verified copy, and when ctx is cancelled.
 //
-// Each attempt reads the release files URL afresh. After a failure it waits,
+// Each attempt reads the settings afresh. After a failure it waits,
 // starting at 10 seconds and doubling to an hour, with jitter; a signal on
-// ReleaseFilesURLChanged ends the wait at once and starts the backoff over.
+// FetchSettingsChanged ends the wait at once and starts the backoff over.
 // Failures are logged, never returned: the fetcher keeps trying.
 func (fetcher *Fetcher) Run(ctx context.Context) {
 	if fetcher.releaseVersion == "" {
@@ -271,7 +273,7 @@ func (fetcher *Fetcher) Run(ctx context.Context) {
 		case <-ctx.Done():
 			wait.Stop()
 			return
-		case <-fetcher.releaseFilesURLChanged:
+		case <-fetcher.fetchSettingsChanged:
 			wait.Stop()
 			backoff = fetcher.initialBackoff
 		case <-wait.C:
@@ -308,7 +310,7 @@ func (fetcher *Fetcher) attempt(ctx context.Context) bool {
 	values, settingsError := fetcher.settings.Get(ctx)
 	if settingsError != nil {
 		if ctx.Err() == nil {
-			fetcher.logger.Error("couldn't read the release files URL", "error", settingsError)
+			fetcher.logger.Error("couldn't read the settings", "error", settingsError)
 		}
 		return false
 	}
@@ -317,7 +319,7 @@ func (fetcher *Fetcher) attempt(ctx context.Context) bool {
 		return false
 	}
 
-	verified, reason, fetchError := fetcher.fetch(ctx, values.ReleaseFilesURL)
+	verified, reason, fetchError := fetcher.fetch(ctx, values)
 	if ctx.Err() != nil {
 		return false
 	}
@@ -339,17 +341,19 @@ func (fetcher *Fetcher) attempt(ctx context.Context) bool {
 }
 
 // fetch downloads the manifest and its signature for the hub's release from
-// under releaseFilesURL and verifies them. On failure it returns the reason
-// to report and an error for the log.
-func (fetcher *Fetcher) fetch(ctx context.Context, releaseFilesURL string) (Verified, Reason, error) {
+// under the release files URL of values and verifies them. On failure it
+// returns the reason to report and an error for the log.
+func (fetcher *Fetcher) fetch(ctx context.Context, values settings.Values) (Verified, Reason, error) {
+	client := *fetcher.client
+	client.CheckRedirect = distribution.RedirectPolicy(values.ReleaseFilesURL, values.ReleaseRedirectServers)
 	// The release version is semantic versioning, so it needs no escaping
 	// in a path.
-	folderURL := fmt.Sprintf("%s/v%s/", releaseFilesURL, fetcher.releaseVersion)
-	manifestFile, manifestReason, manifestError := fetcher.download(ctx, folderURL+"manifest.json", release.MaximumManifestSize)
+	folderURL := fmt.Sprintf("%s/v%s/", values.ReleaseFilesURL, fetcher.releaseVersion)
+	manifestFile, manifestReason, manifestError := fetcher.download(ctx, &client, folderURL+"manifest.json", release.MaximumManifestSize)
 	if manifestError != nil {
 		return Verified{}, manifestReason, fmt.Errorf("fetching manifest.json: %w", manifestError)
 	}
-	signatureFile, signatureReason, signatureError := fetcher.download(ctx, folderURL+"manifest.json.minisig", release.MaximumSignatureSize)
+	signatureFile, signatureReason, signatureError := fetcher.download(ctx, &client, folderURL+"manifest.json.minisig", release.MaximumSignatureSize)
 	if signatureError != nil {
 		return Verified{}, signatureReason, fmt.Errorf("fetching manifest.json.minisig: %w", signatureError)
 	}
@@ -361,9 +365,9 @@ func (fetcher *Fetcher) fetch(ctx context.Context, releaseFilesURL string) (Veri
 	return verified, "", nil
 }
 
-// download fetches one file with a GET, within the file timeout, refusing a
-// body over maximumSize.
-func (fetcher *Fetcher) download(ctx context.Context, fileURL string, maximumSize int) ([]byte, Reason, error) {
+// download fetches one file with a GET by client, within the file timeout,
+// refusing a body over maximumSize.
+func (fetcher *Fetcher) download(ctx context.Context, client *http.Client, fileURL string, maximumSize int) ([]byte, Reason, error) {
 	timeoutContext, cancelTimeout := context.WithTimeout(ctx, fetcher.fileTimeout)
 	defer cancelTimeout()
 	request, requestError := http.NewRequestWithContext(timeoutContext, http.MethodGet, fileURL, nil)
@@ -375,9 +379,12 @@ func (fetcher *Fetcher) download(ctx context.Context, fileURL string, maximumSiz
 	if request.URL.Scheme != "https" {
 		return nil, ReasonUnreachable, errors.New("the release files URL isn't HTTPS")
 	}
-	response, getError := fetcher.client.Do(request)
+	response, getError := client.Do(request)
+	if refused, isRefused := errors.AsType[*distribution.RedirectRefusedError](getError); isRefused {
+		return nil, ReasonRedirectRefused, refused
+	}
 	if getError != nil {
-		return nil, ReasonUnreachable, getError
+		return nil, ReasonUnreachable, distribution.WithoutURL(getError)
 	}
 	defer func() {
 		// Only read from: a failed close loses nothing.
@@ -399,18 +406,6 @@ func (fetcher *Fetcher) download(ctx context.Context, fileURL string, maximumSiz
 		return nil, ReasonTooLarge, fmt.Errorf("the file is over its %d-byte limit", maximumSize)
 	}
 	return body, "", nil
-}
-
-// checkRedirect is the fetcher's redirect policy: at most maximumRedirects,
-// each to an HTTPS URL, so a redirect can't downgrade the fetch.
-func checkRedirect(request *http.Request, previous []*http.Request) error {
-	if len(previous) > maximumRedirects {
-		return fmt.Errorf("stopped after %d redirects", maximumRedirects)
-	}
-	if request.URL.Scheme != "https" {
-		return errors.New("refused a redirect to a URL that isn't HTTPS")
-	}
-	return nil
 }
 
 // verify checks the files with the trusted keys and checks that the

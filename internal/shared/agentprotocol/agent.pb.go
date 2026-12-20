@@ -126,8 +126,9 @@ const (
 	UpdateFailure_UPDATE_FAILURE_HASH_MISMATCH UpdateFailure = 13
 	// Native agents only: nothing would start the agent again after it exits.
 	UpdateFailure_UPDATE_FAILURE_NOT_RESTARTABLE UpdateFailure = 14
-	// Native agents only: the program couldn't be downloaded: no answer, a
-	// refused redirect, or a status other than 200.
+	// Native agents only: the program couldn't be downloaded: no answer, too
+	// many redirects, or a status other than 200. Agents from before
+	// UPDATE_FAILURE_REDIRECT_REFUSED send it for a refused redirect too.
 	UpdateFailure_UPDATE_FAILURE_DOWNLOAD_FAILED UpdateFailure = 15
 	// Native agents only: the download is over the size limit.
 	UpdateFailure_UPDATE_FAILURE_DOWNLOAD_TOO_LARGE UpdateFailure = 16
@@ -158,6 +159,10 @@ const (
 	UpdateFailure_UPDATE_FAILURE_CONTAINER_CREATE_FAILED UpdateFailure = 26
 	// Agents in a container only: the new container couldn't be started.
 	UpdateFailure_UPDATE_FAILURE_CONTAINER_START_FAILED UpdateFailure = 27
+	// Native agents only: the download was redirected to a server that is
+	// neither the release files URL's nor in release_redirect_servers, or to a
+	// URL that isn't HTTPS. The agent sent no request there.
+	UpdateFailure_UPDATE_FAILURE_REDIRECT_REFUSED UpdateFailure = 28
 )
 
 // Enum value maps for UpdateFailure.
@@ -191,6 +196,7 @@ var (
 		25: "UPDATE_FAILURE_HELPER_FAILED",
 		26: "UPDATE_FAILURE_CONTAINER_CREATE_FAILED",
 		27: "UPDATE_FAILURE_CONTAINER_START_FAILED",
+		28: "UPDATE_FAILURE_REDIRECT_REFUSED",
 	}
 	UpdateFailure_value = map[string]int32{
 		"UPDATE_FAILURE_UNSPECIFIED":                    0,
@@ -221,6 +227,7 @@ var (
 		"UPDATE_FAILURE_HELPER_FAILED":                  25,
 		"UPDATE_FAILURE_CONTAINER_CREATE_FAILED":        26,
 		"UPDATE_FAILURE_CONTAINER_START_FAILED":         27,
+		"UPDATE_FAILURE_REDIRECT_REFUSED":               28,
 	}
 )
 
@@ -965,8 +972,13 @@ type StartUpdateRequest struct {
 	// refuse.
 	ReleaseFilesUrl      string `protobuf:"bytes,4,opt,name=release_files_url,json=releaseFilesUrl,proto3" json:"release_files_url,omitempty"`
 	AgentImageRepository string `protobuf:"bytes,5,opt,name=agent_image_repository,json=agentImageRepository,proto3" json:"agent_image_repository,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// The servers that a native agent follows a redirect to when it downloads
+	// its program, besides the server of release_files_url: each a host with an
+	// optional port, 443 if it has none. An entry that isn't one matches
+	// nothing. Without any, only the server of release_files_url is left.
+	ReleaseRedirectServers []string `protobuf:"bytes,6,rep,name=release_redirect_servers,json=releaseRedirectServers,proto3" json:"release_redirect_servers,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *StartUpdateRequest) Reset() {
@@ -1032,6 +1044,13 @@ func (x *StartUpdateRequest) GetAgentImageRepository() string {
 		return x.AgentImageRepository
 	}
 	return ""
+}
+
+func (x *StartUpdateRequest) GetReleaseRedirectServers() []string {
+	if x != nil {
+		return x.ReleaseRedirectServers
+	}
+	return nil
 }
 
 type StartUpdateResponse struct {
@@ -1388,13 +1407,14 @@ const file_elohim_agent_v1_agent_proto_rawDesc = "" +
 	"\x10HeartbeatRequest\"\x98\x01\n" +
 	"\x11HeartbeatResponse\x12?\n" +
 	"\x1cagent_time_unix_milliseconds\x18\x01 \x01(\x03R\x19agentTimeUnixMilliseconds\x12B\n" +
-	"\rupdate_status\x18\x02 \x01(\v2\x1d.elohim.agent.v1.UpdateStatusR\fupdateStatus\"\xde\x01\n" +
+	"\rupdate_status\x18\x02 \x01(\v2\x1d.elohim.agent.v1.UpdateStatusR\fupdateStatus\"\x98\x02\n" +
 	"\x12StartUpdateRequest\x12\x1b\n" +
 	"\tupdate_id\x18\x01 \x01(\tR\bupdateId\x12\x1a\n" +
 	"\bmanifest\x18\x02 \x01(\fR\bmanifest\x12-\n" +
 	"\x12manifest_signature\x18\x03 \x01(\fR\x11manifestSignature\x12*\n" +
 	"\x11release_files_url\x18\x04 \x01(\tR\x0freleaseFilesUrl\x124\n" +
-	"\x16agent_image_repository\x18\x05 \x01(\tR\x14agentImageRepository\"O\n" +
+	"\x16agent_image_repository\x18\x05 \x01(\tR\x14agentImageRepository\x128\n" +
+	"\x18release_redirect_servers\x18\x06 \x03(\tR\x16releaseRedirectServers\"O\n" +
 	"\x13StartUpdateResponse\x128\n" +
 	"\arefusal\x18\x01 \x01(\x0e2\x1e.elohim.agent.v1.UpdateFailureR\arefusal\"\x99\x01\n" +
 	"\fUpdateStatus\x122\n" +
@@ -1420,7 +1440,7 @@ const file_elohim_agent_v1_agent_proto_rawDesc = "" +
 	"\x18UPDATE_STATE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11UPDATE_STATE_NONE\x10\x01\x12\x18\n" +
 	"\x14UPDATE_STATE_RUNNING\x10\x02\x12\x17\n" +
-	"\x13UPDATE_STATE_FAILED\x10\x03*\xd6\b\n" +
+	"\x13UPDATE_STATE_FAILED\x10\x03*\xfb\b\n" +
 	"\rUpdateFailure\x12\x1e\n" +
 	"\x1aUPDATE_FAILURE_UNSPECIFIED\x10\x00\x12#\n" +
 	"\x1fUPDATE_FAILURE_ALREADY_UPDATING\x10\x01\x12(\n" +
@@ -1450,7 +1470,8 @@ const file_elohim_agent_v1_agent_proto_rawDesc = "" +
 	"\x1aUPDATE_FAILURE_PULL_FAILED\x10\x18\x12 \n" +
 	"\x1cUPDATE_FAILURE_HELPER_FAILED\x10\x19\x12*\n" +
 	"&UPDATE_FAILURE_CONTAINER_CREATE_FAILED\x10\x1a\x12)\n" +
-	"%UPDATE_FAILURE_CONTAINER_START_FAILED\x10\x1b*a\n" +
+	"%UPDATE_FAILURE_CONTAINER_START_FAILED\x10\x1b\x12#\n" +
+	"\x1fUPDATE_FAILURE_REDIRECT_REFUSED\x10\x1c*a\n" +
 	"\vBatchResult\x12\x1c\n" +
 	"\x18BATCH_RESULT_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15BATCH_RESULT_ACCEPTED\x10\x01\x12\x19\n" +

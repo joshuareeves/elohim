@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,6 +23,10 @@ import (
 // defaultRetention is what the retention settings add to a settings response
 // while none of them was changed.
 const defaultRetention = `"metricsOneMinuteRetentionHours":168,"metricsRawRetentionHours":24,"metricsTenMinuteRetentionHours":720`
+
+// defaultRedirectServers is what the redirect servers add to a settings
+// response, after the retention settings, while they weren't changed.
+const defaultRedirectServers = `"releaseRedirectServers":["release-assets.githubusercontent.com"]`
 
 // settingsAPI is the real settings operations over a fresh, migrated
 // elohim.db and audit.db.
@@ -85,13 +90,15 @@ func checkSettingsResponse(test *testing.T, response *httptest.ResponseRecorder)
 // slash), returns them, and null clears one.
 func TestSettingsCanBeSetAndCleared(test *testing.T) {
 	api := newSettingsAPI(test)
-	if body := api.get(test); strings.TrimSpace(body) != "{"+defaultRetention+"}" {
-		test.Errorf("new settings %s, want only {%s}", body, defaultRetention)
+	want := fmt.Sprintf("{%s,%s}", defaultRetention, defaultRedirectServers)
+	if body := strings.TrimSpace(api.get(test)); body != want {
+		test.Errorf("new settings %s, want only %s", body, want)
 	}
 
 	response := api.patch(`{"releaseFilesUrl": "https://github.com/owner/elohim/releases/download/", "agentImageRepository": "ghcr.io/owner/elohim-agent"}`)
 	checkSettingsResponse(test, response)
-	want := `{"agentImageRepository":"ghcr.io/owner/elohim-agent",` + defaultRetention + `,"releaseFilesUrl":"https://github.com/owner/elohim/releases/download"}`
+	want = fmt.Sprintf(`{"agentImageRepository":"ghcr.io/owner/elohim-agent",%s,"releaseFilesUrl":"https://github.com/owner/elohim/releases/download",%s}`,
+		defaultRetention, defaultRedirectServers)
 	if body := strings.TrimSpace(response.Body.String()); body != want {
 		test.Errorf("PATCH returned %s, want %s", body, want)
 	}
@@ -102,7 +109,7 @@ func TestSettingsCanBeSetAndCleared(test *testing.T) {
 	// An absent field is left as it is; an empty object changes nothing.
 	checkSettingsResponse(test, api.patch(`{"agentImageRepository": null}`))
 	checkSettingsResponse(test, api.patch(`{}`))
-	want = `{` + defaultRetention + `,"releaseFilesUrl":"https://github.com/owner/elohim/releases/download"}`
+	want = fmt.Sprintf(`{%s,"releaseFilesUrl":"https://github.com/owner/elohim/releases/download",%s}`, defaultRetention, defaultRedirectServers)
 	if body := strings.TrimSpace(api.get(test)); body != want {
 		test.Errorf("after clearing, GET returned %s, want %s", body, want)
 	}
@@ -112,13 +119,13 @@ func TestSettingsCanBeSetAndCleared(test *testing.T) {
 // canonical form, and null clears it.
 func TestTheHubAddressCanBeSetAndCleared(test *testing.T) {
 	api := newSettingsAPI(test)
-	want := `{"hubAddress":"2001:db8::1",` + defaultRetention + `}`
+	want := fmt.Sprintf(`{"hubAddress":"2001:db8::1",%s,%s}`, defaultRetention, defaultRedirectServers)
 	response := api.patch(`{"hubAddress": "2001:DB8::1"}`)
 	if body := strings.TrimSpace(response.Body.String()); body != want || strings.TrimSpace(api.get(test)) != want {
 		test.Errorf("PATCH returned %s and GET %s, want %s", body, api.get(test), want)
 	}
 	checkSettingsResponse(test, api.patch(`{"hubAddress": null}`))
-	if body := strings.TrimSpace(api.get(test)); body != "{"+defaultRetention+"}" {
+	if body := strings.TrimSpace(api.get(test)); body != fmt.Sprintf("{%s,%s}", defaultRetention, defaultRedirectServers) {
 		test.Errorf("after null, GET returned %s, want no hub address", body)
 	}
 }
@@ -182,6 +189,11 @@ func TestSettingsRejectInvalidInput(test *testing.T) {
 		"not JSON":                  {`releaseFilesUrl=https://example.com`, nil},
 		"empty body":                {``, nil},
 		"invalid UTF-8":             {"{\"agentImageRepository\": \"ghcr.io/owner/\xff\"}", nil},
+		"redirect servers as text":  {`{"releaseRedirectServers": "assets.example.com"}`, []string{"/releaseRedirectServers"}},
+		"redirect server as number": {`{"releaseRedirectServers": ["assets.example.com", 5]}`, []string{"/releaseRedirectServers"}},
+		"redirect server as null":   {`{"releaseRedirectServers": [null]}`, []string{"/releaseRedirectServers"}},
+		"redirect server as a URL":  {`{"releaseRedirectServers": ["https://secret.example.com"]}`, []string{"/releaseRedirectServers"}},
+		"redirect server wildcard":  {`{"releaseRedirectServers": ["*.example.com"]}`, []string{"/releaseRedirectServers"}},
 		"control character in URL":  {`{"releaseFilesUrl": "https://example.com/a\u0000b"}`, []string{"/releaseFilesUrl"}},
 		"non-ASCII host in the URL": {`{"releaseFilesUrl": "https://bücher.example/releases"}`, []string{"/releaseFilesUrl"}},
 	}
@@ -219,19 +231,60 @@ func TestSettingsRejectInvalidInput(test *testing.T) {
 	}
 }
 
+// Spec m1/agent-update, AC-13: the redirect servers start at their default, a
+// PATCH replaces them, in stored form, an empty list stays empty, and null
+// brings the default back. Every response has them, and each change is audited.
+func TestTheRedirectServersCanBeSetEmptiedAndReset(test *testing.T) {
+	api := newSettingsAPI(test)
+	for _, step := range []struct{ body, want string }{
+		{`{}`, defaultRedirectServers},
+		{
+			`{"releaseRedirectServers": ["Assets.Example.com:443", "mirror.example.com:8443", "assets.example.com"]}`,
+			`"releaseRedirectServers":["assets.example.com","mirror.example.com:8443"]`,
+		},
+		{`{"hubAddress": null}`, `"releaseRedirectServers":["assets.example.com","mirror.example.com:8443"]`},
+		{`{"releaseRedirectServers": []}`, `"releaseRedirectServers":[]`},
+		{`{"releaseRedirectServers": null}`, defaultRedirectServers},
+	} {
+		response := api.patch(step.body)
+		checkSettingsResponse(test, response)
+		want := fmt.Sprintf("{%s,%s}", defaultRetention, step.want)
+		if body := strings.TrimSpace(response.Body.String()); body != want || strings.TrimSpace(api.get(test)) != want {
+			test.Errorf("%s returned %s and GET %s, want %s", step.body, body, api.get(test), want)
+		}
+	}
+
+	records, readError := api.auditLog.Read(context.Background(), 0, audit.MaxPageSize)
+	if readError != nil {
+		test.Fatal(readError)
+	}
+	changes := make([]string, 0, len(records))
+	for _, record := range records {
+		changes = append(changes, fmt.Sprint(record.Action, " ", record.TargetID, " ", record.Details["old"], " ", record.Details["new"]))
+	}
+	want := []string{
+		"setting.changed releaseRedirectServers [release-assets.githubusercontent.com] [assets.example.com mirror.example.com:8443]",
+		"setting.changed releaseRedirectServers [assets.example.com mirror.example.com:8443] []",
+		"setting.changed releaseRedirectServers [] [release-assets.githubusercontent.com]",
+	}
+	if !slices.Equal(changes, want) {
+		test.Errorf("audited %q, want %q", changes, want)
+	}
+}
+
 // Spec m1/metrics-store, AC-10: the retention settings are JSON numbers of
 // whole hours; null sets the default again, and every response has them.
 func TestRetentionSettingsCanBeSetAndReset(test *testing.T) {
 	api := newSettingsAPI(test)
 	response := api.patch(`{"metricsRawRetentionHours": 48, "metricsOneMinuteRetentionHours": 720, "metricsTenMinuteRetentionHours": 17520}`)
 	checkSettingsResponse(test, response)
-	want := `{"metricsOneMinuteRetentionHours":720,"metricsRawRetentionHours":48,"metricsTenMinuteRetentionHours":17520}`
+	want := fmt.Sprintf(`{"metricsOneMinuteRetentionHours":720,"metricsRawRetentionHours":48,"metricsTenMinuteRetentionHours":17520,%s}`, defaultRedirectServers)
 	if body := strings.TrimSpace(response.Body.String()); body != want || strings.TrimSpace(api.get(test)) != want {
 		test.Errorf("PATCH returned %s and GET %s, want %s", body, api.get(test), want)
 	}
 
 	checkSettingsResponse(test, api.patch(`{"metricsOneMinuteRetentionHours": null, "metricsTenMinuteRetentionHours": null}`))
-	want = `{"metricsOneMinuteRetentionHours":168,"metricsRawRetentionHours":48,"metricsTenMinuteRetentionHours":720}`
+	want = fmt.Sprintf(`{"metricsOneMinuteRetentionHours":168,"metricsRawRetentionHours":48,"metricsTenMinuteRetentionHours":720,%s}`, defaultRedirectServers)
 	if body := strings.TrimSpace(api.get(test)); body != want {
 		test.Errorf("after null, GET returned %s, want %s", body, want)
 	}

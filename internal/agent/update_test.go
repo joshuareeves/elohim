@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -145,14 +146,17 @@ func TestStartUpdateInstallsTheArtifactOfTheAgent(test *testing.T) {
 
 			request := source.request(test, "update1", testCase.releaseVersion)
 			request.ReleaseFilesUrl = fmt.Sprintf("%s/", testReleaseFilesURL)
+			// As they are: an entry that isn't a server matches nothing later.
+			request.ReleaseRedirectServers = []string{"assets.example.com", "not a server"}
 			if refusal := startUpdateCall(test, client, request); refusal != agentprotocol.UpdateFailure_UPDATE_FAILURE_UNSPECIFIED {
 				test.Fatalf("the update was refused: %v", refusal)
 			}
 			want := Update{
 				ID: "update1", Version: testCase.releaseVersion, Artifact: testCase.artifact,
 				ReleaseFilesURL: testReleaseFilesURL, AgentImageRepository: testAgentImageRepository,
+				ReleaseRedirectServers: request.ReleaseRedirectServers,
 			}
-			if got := <-installed; got != want {
+			if got := <-installed; !reflect.DeepEqual(got, want) {
 				test.Errorf("the installer got %+v, want %+v", got, want)
 			}
 			if got := reportedStatus(test, client); !proto.Equal(got, runningUpdate("update1")) {
@@ -296,12 +300,16 @@ func TestStartUpdateRefusesAMalformedID(test *testing.T) {
 }
 
 // AC-4 (settled: the agent of task b): the agent that the run command starts
-// refuses every update at StartUpdate, in either packaging: it can't install
-// one yet.
-func TestRunRefusesUpdatesItsPackagingCannotDoYet(test *testing.T) {
+// in a container refuses every update at StartUpdate: it can't install one
+// yet. A native one checks what it is asked to install, and trusts only the
+// keys compiled into it.
+func TestRunRefusesUpdatesItCannotInstall(test *testing.T) {
 	source := updateSource{signer: releasetest.NewSigner(test)}
 	hub := newTestHub(test)
-	for _, packaging := range []Packaging{PackagingNative, PackagingContainer} {
+	for packaging, want := range map[Packaging]agentprotocol.UpdateFailure{
+		PackagingNative:    agentprotocol.UpdateFailure_UPDATE_FAILURE_SIGNATURE_INVALID,
+		PackagingContainer: agentprotocol.UpdateFailure_UPDATE_FAILURE_PACKAGING_UNSUPPORTED,
+	} {
 		stateDirectory := test.TempDir()
 		if saveError := SaveState(stateDirectory, enrolledState(test, hub.pin)); saveError != nil {
 			test.Fatal(saveError)
@@ -310,9 +318,8 @@ func TestRunRefusesUpdatesItsPackagingCannotDoYet(test *testing.T) {
 			StateDirectory: stateDirectory, ListenAddress: "127.0.0.1:0", HostRoot: test.TempDir(), Packaging: packaging,
 		}, &synchronizedBuffer{})
 		client := dialAgent(test, address, hubTLSConfig(test, hub.presented(), nil))
-		refusal := startUpdateCall(test, client, source.request(test, "update1", "0.3.0"))
-		if refusal != agentprotocol.UpdateFailure_UPDATE_FAILURE_PACKAGING_UNSUPPORTED {
-			test.Errorf("packaging %d: the answer is %v, want packaging unsupported", packaging, refusal)
+		if refusal := startUpdateCall(test, client, source.request(test, "update1", "0.3.0")); refusal != want {
+			test.Errorf("packaging %d: the answer is %v, want %v", packaging, refusal, want)
 		}
 		if got := reportedStatus(test, client); !proto.Equal(got, noUpdate()) {
 			test.Errorf("packaging %d: the agent reports %v, want no update", packaging, got)

@@ -44,6 +44,11 @@ type Update struct {
 	// ReleaseFilesURL has no trailing slash. It is empty only for an agent in
 	// a container, when the hub has none.
 	ReleaseFilesURL string
+	// ReleaseRedirectServers is the servers, besides that of
+	// ReleaseFilesURL, that a redirect of a download is followed to, as the
+	// hub sent them: an entry that breaks the rules matches nothing
+	// (distribution.RedirectPolicy).
+	ReleaseRedirectServers []string
 	// AgentImageRepository is empty only for a native agent, when the hub has
 	// none.
 	AgentImageRepository string
@@ -180,7 +185,10 @@ func (updater *Updater) check(request *agentprotocol.StartUpdateRequest) (Update
 		return Update{}, &UpdateError{Failure: agentprotocol.UpdateFailure_UPDATE_FAILURE_SIGNATURE_INVALID, Cause: verifyError}
 	}
 
-	update := Update{ID: request.GetUpdateId(), Version: manifest.Version, AgentImageRepository: request.GetAgentImageRepository()}
+	update := Update{
+		ID: request.GetUpdateId(), Version: manifest.Version, AgentImageRepository: request.GetAgentImageRepository(),
+		ReleaseRedirectServers: request.GetReleaseRedirectServers(),
+	}
 	if updater.packaging == PackagingNative && request.GetReleaseFilesUrl() == "" {
 		return Update{}, refuseUpdate(agentprotocol.UpdateFailure_UPDATE_FAILURE_RELEASE_FILES_URL_MISSING, "the hub has no release files URL")
 	}

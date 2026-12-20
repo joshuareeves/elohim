@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,8 +24,8 @@ const testSourceIP = "192.0.2.7"
 // directory, with the channel it signals.
 type testStore struct {
 	*Store
-	auditLog               *audit.Log
-	releaseFilesURLChanged chan struct{}
+	auditLog             *audit.Log
+	fetchSettingsChanged chan struct{}
 }
 
 func newTestStore(test *testing.T) testStore {
@@ -41,9 +43,9 @@ func newTestStore(test *testing.T) testStore {
 		test.Fatal(migrateAuditError)
 	}
 	auditLog := audit.New(auditDatabase)
-	releaseFilesURLChanged := make(chan struct{}, 1)
+	fetchSettingsChanged := make(chan struct{}, 1)
 	return testStore{
-		Store: NewStore(mainDatabase, auditLog, releaseFilesURLChanged), auditLog: auditLog, releaseFilesURLChanged: releaseFilesURLChanged,
+		Store: NewStore(mainDatabase, auditLog, fetchSettingsChanged), auditLog: auditLog, fetchSettingsChanged: fetchSettingsChanged,
 	}
 }
 
@@ -88,11 +90,11 @@ func (store testStore) auditRecords(test *testing.T) []audit.Record {
 	return records
 }
 
-// signalled reports whether the store signalled a release files URL change,
-// consuming the signal.
+// signalled reports whether the store signalled a change of what the release
+// fetcher reads, consuming the signal.
 func (store testStore) signalled() bool {
 	select {
-	case <-store.releaseFilesURLChanged:
+	case <-store.fetchSettingsChanged:
 		return true
 	default:
 		return false
@@ -110,7 +112,7 @@ func TestAStoredReleaseFilesURLOutsideTheRulesIsMissing(test *testing.T) {
 	if _, storeError := store.mainDatabase.ExecContext(context.Background(), "UPDATE settings SET release_files_url = ?", refusedURL); storeError != nil {
 		test.Fatal(storeError)
 	}
-	if values := store.mustGet(test); values != DefaultValues() {
+	if values := store.mustGet(test); !reflect.DeepEqual(values, DefaultValues()) {
 		test.Errorf("Get returned %+v, want no release files URL", values)
 	}
 	if updated := store.mustUpdate(test, Update{HubAddress: set("192.0.2.10")}); updated.ReleaseFilesURL != "" {
@@ -155,15 +157,15 @@ func TestUpdateStoresAndAuditsTheHubAddress(test *testing.T) {
 	store := newTestStore(test)
 	want := DefaultValues()
 	want.HubAddress = "2001:db8::1"
-	if updated := store.mustUpdate(test, Update{HubAddress: set("2001:DB8::1")}); updated != want || store.mustGet(test) != want {
+	if updated := store.mustUpdate(test, Update{HubAddress: set("2001:DB8::1")}); !reflect.DeepEqual(updated, want) || !reflect.DeepEqual(store.mustGet(test), want) {
 		test.Errorf("Update returned %+v and Get %+v, want %+v", updated, store.mustGet(test), want)
 	}
 	_, updateError := store.Update(context.Background(), Update{HubAddress: set("hub.example.com")}, testSourceIP)
 	invalid, isInvalid := errors.AsType[*InvalidUpdateError](updateError)
-	if !isInvalid || len(invalid.Fields) != 1 || invalid.Fields[0].Name != NameHubAddress || store.mustGet(test) != want {
+	if !isInvalid || len(invalid.Fields) != 1 || invalid.Fields[0].Name != NameHubAddress || !reflect.DeepEqual(store.mustGet(test), want) {
 		test.Errorf("Update to a name returned %v and left %+v, want the hub address refused and unchanged", updateError, store.mustGet(test))
 	}
-	if cleared := store.mustUpdate(test, Update{HubAddress: &Change{ClearsValue: true}}); cleared != DefaultValues() {
+	if cleared := store.mustUpdate(test, Update{HubAddress: &Change{ClearsValue: true}}); !reflect.DeepEqual(cleared, DefaultValues()) {
 		test.Errorf("after a clear, Update returned %+v, want no hub address", cleared)
 	}
 
@@ -183,7 +185,7 @@ func TestUpdateStoresAndAuditsTheHubAddress(test *testing.T) {
 // removes a value.
 func TestUpdateStoresAndClearsSettings(test *testing.T) {
 	store := newTestStore(test)
-	if values := store.mustGet(test); values != DefaultValues() {
+	if values := store.mustGet(test); !reflect.DeepEqual(values, DefaultValues()) {
 		test.Fatalf("new settings %+v, want %+v", values, DefaultValues())
 	}
 
@@ -194,14 +196,14 @@ func TestUpdateStoresAndClearsSettings(test *testing.T) {
 	want := DefaultValues()
 	want.ReleaseFilesURL = "https://github.com/owner/elohim/releases/download"
 	want.AgentImageRepository = "ghcr.io/owner/elohim-agent"
-	if updated != want || store.mustGet(test) != want {
+	if !reflect.DeepEqual(updated, want) || !reflect.DeepEqual(store.mustGet(test), want) {
 		test.Errorf("Update returned %+v and Get %+v, want %+v", updated, store.mustGet(test), want)
 	}
 
 	// A nil field is left as it is.
 	cleared := store.mustUpdate(test, Update{AgentImageRepository: &Change{ClearsValue: true}})
 	want.AgentImageRepository = ""
-	if cleared != want || store.mustGet(test) != want {
+	if !reflect.DeepEqual(cleared, want) || !reflect.DeepEqual(store.mustGet(test), want) {
 		test.Errorf("after a clear, Update returned %+v and Get %+v, want %+v", cleared, store.mustGet(test), want)
 	}
 }
@@ -211,7 +213,7 @@ func TestUpdateStoresAndClearsSettings(test *testing.T) {
 func TestUpdateWithAnInvalidValueChangesNothing(test *testing.T) {
 	store := newTestStore(test)
 	before := store.mustUpdate(test, Update{ReleaseFilesURL: set("https://example.com/releases")})
-	<-store.releaseFilesURLChanged
+	<-store.fetchSettingsChanged
 
 	_, updateError := store.Update(context.Background(), Update{
 		ReleaseFilesURL:      set("http://example.com/other"),
@@ -240,7 +242,7 @@ func TestUpdateWithAnInvalidValueChangesNothing(test *testing.T) {
 	if _, isInvalid := errors.AsType[*InvalidUpdateError](mixedError); !isInvalid {
 		test.Fatalf("Update returned %v, want an *InvalidUpdateError", mixedError)
 	}
-	if after := store.mustGet(test); after != before {
+	if after := store.mustGet(test); !reflect.DeepEqual(after, before) {
 		test.Errorf("settings %+v after invalid updates, want them unchanged at %+v", after, before)
 	}
 	if store.signalled() {
@@ -308,5 +310,68 @@ func TestUpdateSignalsReleaseFilesURLChanges(test *testing.T) {
 	store.mustUpdate(test, Update{ReleaseFilesURL: set("https://example.com/two")})
 	if !store.signalled() || store.signalled() {
 		test.Error("two changes didn't leave exactly one signal")
+	}
+}
+
+func setServers(servers ...string) *ServersChange { return &ServersChange{Servers: servers} }
+
+// Spec m1/agent-update, AC-13: a list of redirect servers has at most 10
+// entries, each of them a server; another one changes nothing.
+func TestRedirectServerRules(test *testing.T) {
+	store := newTestStore(test)
+	tenServers := make([]string, 0, 10)
+	for index := range 10 {
+		tenServers = append(tenServers, fmt.Sprintf("assets%d.example.com", index))
+	}
+	if updated := store.mustUpdate(test, Update{ReleaseRedirectServers: setServers(tenServers...)}); !slices.Equal(updated.ReleaseRedirectServers, tenServers) {
+		test.Errorf("10 servers are stored as %q, want them as they are", updated.ReleaseRedirectServers)
+	}
+	for name, refused := range map[string][]string{
+		"11 servers":                    append(slices.Clone(tenServers), "assets10.example.com"),
+		"one that isn't a server":       {"assets.example.com", "*.example.com"},
+		"one with a path":               {"assets.example.com/releases"},
+		"an empty text":                 {""},
+		"more than 10 with repetitions": slices.Repeat([]string{"assets.example.com"}, 11),
+	} {
+		_, updateError := store.Update(context.Background(), Update{ReleaseRedirectServers: setServers(refused...)}, testSourceIP)
+		if names := invalidNames(test, updateError); !slices.Equal(names, []Name{NameReleaseRedirectServers}) {
+			test.Errorf("%s: refused %v, want the redirect servers", name, names)
+		}
+	}
+	if stored := store.mustGet(test).ReleaseRedirectServers; !slices.Equal(stored, tenServers) {
+		test.Errorf("after refused changes the servers are %q, want them unchanged", stored)
+	}
+}
+
+// Spec m1/agent-update, AC-13: a change of the redirect servers signals the
+// fetcher and is stored, and what leaves them as they were does neither.
+func TestUpdateSignalsRedirectServerChanges(test *testing.T) {
+	store := newTestStore(test)
+	for _, step := range []struct {
+		name       string
+		change     *ServersChange
+		wantSignal bool
+		// wantStored is the column's text, "" for NULL.
+		wantStored string
+	}{
+		{"the default, cleared", &ServersChange{SetsDefault: true}, false, ""},
+		{"another server", setServers("assets.example.com"), true, `["assets.example.com"]`},
+		{"the same, spelled differently", setServers("ASSETS.example.com:443"), false, `["assets.example.com"]`},
+		{"none", setServers(), true, "[]"},
+		// So that this hub, too, gets the default of a later version.
+		{"the default, written out", setServers(DefaultValues().ReleaseRedirectServers...), true, ""},
+	} {
+		store.mustUpdate(test, Update{ReleaseRedirectServers: step.change})
+		if hasSignalled := store.signalled(); hasSignalled != step.wantSignal {
+			test.Errorf("%s: signalled %t, want %t", step.name, hasSignalled, step.wantSignal)
+		}
+		var stored sql.NullString
+		scanError := store.mainDatabase.QueryRowContext(context.Background(), "SELECT release_redirect_servers FROM settings").Scan(&stored)
+		if scanError != nil {
+			test.Fatal(scanError)
+		}
+		if stored.String != step.wantStored || stored.Valid != (step.wantStored != "") {
+			test.Errorf("%s: stored %+v, want %q", step.name, stored, step.wantStored)
+		}
 	}
 }

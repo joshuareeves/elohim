@@ -147,7 +147,11 @@ func TestLinuxRemovalCleansUpAfterAFailedInstall(test *testing.T) {
 	if len(temporaryFiles) != 2 {
 		test.Fatalf("the killed installer left %q, want its two temporary files", temporaryFiles)
 	}
-	checkRemoval(test, machine, 0, fmt.Sprintf("elohim: removed %s\n", temporaryFiles[0]), fmt.Sprintf("elohim: removed %s\n", temporaryFiles[1]), removedText)
+	// What an agent that died during an update leaves (m1/agent-update).
+	updateFile := fmt.Sprintf("%s.new.update", agentBinaryPath)
+	machine.WriteFile(test, updateFile, "half an agent")
+	checkRemoval(test, machine, 0, fmt.Sprintf("elohim: removed %s\n", temporaryFiles[0]), fmt.Sprintf("elohim: removed %s\n", temporaryFiles[1]),
+		fmt.Sprintf("elohim: removed %s\n", updateFile), removedText)
 	checkUnchanged(test, before, installedFiles(test, machine))
 
 	machine.MustRun(test, "touch", "/tmp/run-fails")

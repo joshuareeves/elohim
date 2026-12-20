@@ -183,9 +183,9 @@ func TestServiceRunsTheAgentUntilAskedToStop(test *testing.T) {
 // AC-6 (settled: any other end): an agent that ends by itself, before or
 // after it was running, ends the process with its exit code, never 0, and
 // nobody is told that the service stopped. An exit code of its own is kept,
-// which m1/agent-update relies on.
+// such as the one after an update (m1/agent-update AC-7).
 func TestServiceEndsTheProcessWhenTheAgentEndsByItself(test *testing.T) {
-	for agentExitCode, wantExitCode := range map[int]int{0: 1, 1: 1, 3: 3} {
+	for agentExitCode, wantExitCode := range map[int]int{0: 1, 1: 1, replacedExitCode: 10} {
 		beforeRunning := startService(func(context.Context, func()) int { return agentExitCode })
 		beforeRunning.wantStatus(test, startPendingStatus)
 		beforeRunning.wantFailed(test, wantExitCode)

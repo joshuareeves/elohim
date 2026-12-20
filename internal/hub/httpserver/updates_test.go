@@ -61,8 +61,8 @@ func (api *machineAPI) updateFields(test *testing.T) (protocolMajor, update stri
 	return string(response.Machines[0].AgentProtocolMajor), string(response.Machines[0].Update)
 }
 
-// AC-3, AC-4, AC-11: the endpoint returns 202 and gives the dialer the hub's
-// verified release, as its files were signed, with both settings. The list
+// AC-3, AC-4, AC-11, AC-13: the endpoint returns 202 and gives the dialer the
+// hub's verified release, as its files were signed, with the three settings. The list
 // goes from available to updating to failed, with the protocol major beside
 // it.
 func TestRequestingAnUpdate(test *testing.T) {
@@ -70,6 +70,7 @@ func TestRequestingAnUpdate(test *testing.T) {
 	api.useRelease(test, false)
 	api.setReleaseFilesURL(test)
 	api.setAgentImageRepository(test, "ghcr.io/owner/elohim-agent")
+	api.setReleaseRedirectServers(test, `["assets.example.com"]`)
 	machineID := api.registerWithAgent(test, "v0.2.0")
 	if protocolMajor, update := api.updateFields(test); protocolMajor != "1" || update != `{"state":"available","targetVersion":"v0.3.0"}` {
 		test.Errorf("before the request the list has protocol major %s and update %s, want 1 and v0.3.0 available", protocolMajor, update)
@@ -83,8 +84,9 @@ func TestRequestingAnUpdate(test *testing.T) {
 	verified := api.operations.release.Status().Verified
 	if order.Offer.Version != "0.3.0" || !bytes.Equal(order.Offer.Manifest, verified.ManifestFile) ||
 		!bytes.Equal(order.Offer.ManifestSignature, verified.SignatureFile) || len(order.Offer.Manifest) == 0 ||
-		order.Offer.ReleaseFilesURL != "https://example.com/releases" || order.Offer.AgentImageRepository != "ghcr.io/owner/elohim-agent" {
-		test.Errorf("the dialer got %+v, want the verified release and both settings", order.Offer)
+		order.Offer.ReleaseFilesURL != "https://example.com/releases" || order.Offer.AgentImageRepository != "ghcr.io/owner/elohim-agent" ||
+		!slices.Equal(order.Offer.ReleaseRedirectServers, []string{"assets.example.com"}) {
+		test.Errorf("the dialer got %+v, want the verified release and its three settings", order.Offer)
 	}
 	startedAt := api.current.UnixMilli()
 	if _, update := api.updateFields(test); update != fmt.Sprintf(`{"startedAt":%d,"state":"updating","targetVersion":"v0.3.0"}`, startedAt) {
@@ -113,8 +115,9 @@ func TestRequestingAnUpdateWithoutSettings(test *testing.T) {
 		test.Fatalf("status %d, want 202", response.Code)
 	}
 	order, wasSent := api.updateOrders[machineID]
-	if !wasSent || order.Offer.ReleaseFilesURL != "" || order.Offer.AgentImageRepository != "" {
-		test.Errorf("the dialer got %+v, want an offer without addresses", order)
+	if !wasSent || order.Offer.ReleaseFilesURL != "" || order.Offer.AgentImageRepository != "" ||
+		!slices.Equal(order.Offer.ReleaseRedirectServers, []string{"release-assets.githubusercontent.com"}) {
+		test.Errorf("the dialer got %+v, want an offer without addresses and with the default redirect servers", order)
 	}
 }
 

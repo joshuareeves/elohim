@@ -385,6 +385,7 @@ func TestAgentUpdateFailure(test *testing.T) {
 	for code, want := range map[agentprotocol.UpdateFailure]UpdateFailure{
 		agentprotocol.UpdateFailure_UPDATE_FAILURE_SIGNATURE_INVALID:         "signatureInvalid",
 		agentprotocol.UpdateFailure_UPDATE_FAILURE_RELEASE_FILES_URL_MISSING: "releaseFilesUrlMissing",
+		agentprotocol.UpdateFailure_UPDATE_FAILURE_REDIRECT_REFUSED:          "redirectRefused",
 		agentprotocol.UpdateFailure_UPDATE_FAILURE_UNSPECIFIED:               UpdateFailureOther,
 		agentprotocol.UpdateFailure(9999):                                    UpdateFailureOther,
 		agentprotocol.UpdateFailure(-1):                                      UpdateFailureOther,

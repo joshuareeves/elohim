@@ -43,13 +43,25 @@ func NewSigner(test testing.TB) Signer {
 // as its trusted keys.
 func (signer Signer) TrustedKey(test testing.TB) release.TrustedKey {
 	test.Helper()
-	encoded := append([]byte("Ed"), signer.keyID[:]...)
-	encoded = append(encoded, signer.publicKey...)
-	trustedKey, parseError := release.ParsePublicKey(base64.StdEncoding.EncodeToString(encoded))
+	trustedKey, parseError := release.ParsePublicKey(signer.publicKeyLine())
 	if parseError != nil {
 		test.Fatalf("parsing the test public key: %v", parseError)
 	}
 	return trustedKey
+}
+
+// TrustedKeyFile returns the content of a trusted-keys.json that holds only
+// the signer's key, for a test that builds a program which has to trust it: go
+// build's -overlay can put the file in place of the real one, for that build
+// alone.
+func (signer Signer) TrustedKeyFile() []byte {
+	return fmt.Appendf(nil, `{"keys": [{"algorithm": %q, "publicKey": %q}]}`, release.AlgorithmEd25519, signer.publicKeyLine())
+}
+
+// publicKeyLine returns the base64 line of a minisign public key file.
+func (signer Signer) publicKeyLine() string {
+	encoded := append([]byte("Ed"), signer.keyID[:]...)
+	return base64.StdEncoding.EncodeToString(append(encoded, signer.publicKey...))
 }
 
 // Sign returns a minisign prehashed signature file for file, as

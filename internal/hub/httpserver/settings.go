@@ -48,6 +48,7 @@ func (operations operations) UpdateSettings(ctx context.Context, request UpdateS
 func settingsResponse(values settings.Values) Settings {
 	return Settings{
 		ReleaseFilesUrl:                unlessEmpty(values.ReleaseFilesURL),
+		ReleaseRedirectServers:         values.ReleaseRedirectServers,
 		AgentImageRepository:           unlessEmpty(values.AgentImageRepository),
 		HubAddress:                     unlessEmpty(values.HubAddress),
 		MetricsRawRetentionHours:       values.MetricsRawRetentionHours,
@@ -59,6 +60,7 @@ func settingsResponse(values settings.Values) Settings {
 // knownSettings are the names a settings change may hold.
 var knownSettings = map[settings.Name]struct{}{
 	settings.NameReleaseFilesURL:                {},
+	settings.NameReleaseRedirectServers:         {},
 	settings.NameAgentImageRepository:           {},
 	settings.NameHubAddress:                     {},
 	settings.NameMetricsRawRetentionHours:       {},
@@ -68,7 +70,7 @@ var knownSettings = map[settings.Name]struct{}{
 
 // decodeSettingsChange reads a settings change strictly: valid UTF-8, one
 // JSON object, no name twice, no unknown name, and each field of its
-// setting's type or null (which clears it). It returns a 400 problem, with an
+// setting's type or null (which clears it, or sets its default). It returns a 400 problem, with an
 // entry per wrong field, for a body that fails; whether the values are
 // acceptable is for settings.Store.Update to say.
 //
@@ -95,6 +97,7 @@ func decodeSettingsChange(body json.RawMessage) (settings.Update, *Problem) {
 	var update settings.Update
 	var fieldErrors []FieldError
 	update.ReleaseFilesURL, fieldErrors = optionalChange(fields, settings.NameReleaseFilesURL, fieldErrors)
+	update.ReleaseRedirectServers, fieldErrors = optionalServersChange(fields, settings.NameReleaseRedirectServers, fieldErrors)
 	update.AgentImageRepository, fieldErrors = optionalChange(fields, settings.NameAgentImageRepository, fieldErrors)
 	update.HubAddress, fieldErrors = optionalChange(fields, settings.NameHubAddress, fieldErrors)
 	update.MetricsRawRetentionHours, fieldErrors = optionalHoursChange(fields, settings.NameMetricsRawRetentionHours, fieldErrors)
@@ -135,6 +138,32 @@ func optionalChange(fields map[string]any, name settings.Name, fieldErrors []Fie
 		return nil, append(fieldErrors, FieldError{Pointer: "/" + string(name), Detail: "Must be a string or null."})
 	}
 	return &settings.Change{Value: text}, fieldErrors
+}
+
+// optionalServersChange is optionalChange for a setting that is a list of
+// servers, for which null sets the default.
+func optionalServersChange(fields map[string]any, name settings.Name, fieldErrors []FieldError) (*settings.ServersChange, []FieldError) {
+	value, present := fields[string(name)]
+	if !present {
+		return nil, fieldErrors
+	}
+	if value == nil {
+		return &settings.ServersChange{SetsDefault: true}, fieldErrors
+	}
+	listError := FieldError{Pointer: "/" + string(name), Detail: "Must be a list of strings or null."}
+	entries, isList := value.([]any)
+	if !isList {
+		return nil, append(fieldErrors, listError)
+	}
+	servers := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		server, isText := entry.(string)
+		if !isText {
+			return nil, append(fieldErrors, listError)
+		}
+		servers = append(servers, server)
+	}
+	return &settings.ServersChange{Servers: servers}, fieldErrors
 }
 
 // optionalHoursChange is optionalChange for a setting in whole hours. Only a

@@ -277,6 +277,26 @@ Describe 'the Windows removal' {
     ($machine.Calls -join "`n").Contains('Stop-Service') | Should -Be $wasRunning
   }
 
+  # Windows goes on giving the path that a process was started from after its
+  # file was renamed (docs/specs/m1/agent-update-trials.md).
+  It 'AC-15, AC-7 of m1/agent-update: removes an agent that an update has renamed away without putting another in its place (it stops when asked: <Stops>)' -ForEach @(
+    @{ Stops = $true }
+    @{ Stops = $false }
+  ) {
+    Add-InstalledAgent
+    [void]$machine.Paths.Remove($binary)
+    $machine.Paths.AddRange([string[]]("$binary.old", "$binary.new"))
+    $machine.IgnoresStop = -not $Stops
+
+    $output = Invoke-Removal
+
+    Get-WhatIsThere | Should -BeNullOrEmpty
+    ($machine.Calls -contains 'Stop-Process -Force -Id <4321>') | Should -Be (-not $Stops)
+    $output | Should -Contain "elohim: not there: $binary"
+    foreach ($label in $processLabel, "$binary.new", "$binary.old", $binaryFolder) { $output | Should -Contain "elohim: removed $label" }
+    $output[-1] | Should -Be $removedLine
+  }
+
   It 'AC-15: finishes a removal that someone began by deleting the service <When>' -ForEach @(
     @{ When = 'after stopping it'; Prepare = { $machine.Service = $null; $machine.Processes = @() }; Found = @() }
     @{ When = 'while the agent ran, which still runs'; Prepare = { $machine.Service = $null }; Found = "the agent's process"; Calls = 'Stop-Process -Force -Id <4321>' }

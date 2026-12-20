@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -109,6 +110,7 @@ func testUpdateOffer() *machines.UpdateOffer {
 	return &machines.UpdateOffer{
 		Version: testRelease, Manifest: []byte("the manifest"), ManifestSignature: []byte("the signature"),
 		ReleaseFilesURL: "https://example.com/releases", AgentImageRepository: "ghcr.io/owner/elohim-agent",
+		ReleaseRedirectServers: []string{"assets.example.com", "mirror.example.com:8443"},
 	}
 }
 
@@ -217,8 +219,9 @@ func TestUpdateOutcome(test *testing.T) {
 	}
 }
 
-// AC-4, AC-11: the agent is told once, at once, with the manifest and its
-// signature byte for byte, both addresses and the update's ID. The update goes
+// AC-4, AC-11, AC-13: the agent is told once, at once, with the manifest and
+// its signature byte for byte, both addresses, the redirect servers and the
+// update's ID. The update goes
 // on while its heartbeats say so, and fails with the code they then give.
 func TestTheAgentIsToldToUpdate(test *testing.T) {
 	hub := startTestHub(test)
@@ -228,7 +231,8 @@ func TestTheAgentIsToldToUpdate(test *testing.T) {
 	request := <-agent.requests
 	if request.GetUpdateId() != updateID || !bytes.Equal(request.GetManifest(), offer.Manifest) ||
 		!bytes.Equal(request.GetManifestSignature(), offer.ManifestSignature) || request.GetReleaseFilesUrl() != offer.ReleaseFilesURL ||
-		request.GetAgentImageRepository() != offer.AgentImageRepository {
+		request.GetAgentImageRepository() != offer.AgentImageRepository ||
+		!slices.Equal(request.GetReleaseRedirectServers(), offer.ReleaseRedirectServers) {
 		test.Errorf("the agent was sent %v, want update %s with %+v", request, updateID, offer)
 	}
 	for range 2 {

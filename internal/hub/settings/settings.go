@@ -7,7 +7,10 @@ package settings
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 
 	"elohim/internal/hub/audit"
@@ -22,6 +25,9 @@ type Name string
 const (
 	// NameReleaseFilesURL is the release files URL (spec m1/release-manifest).
 	NameReleaseFilesURL Name = "releaseFilesUrl"
+	// NameReleaseRedirectServers is the servers that fetching a release may
+	// be redirected to (spec m1/agent-update).
+	NameReleaseRedirectServers Name = "releaseRedirectServers"
 	// NameAgentImageRepository is the agent image repository (spec
 	// m1/release-manifest).
 	NameAgentImageRepository Name = "agentImageRepository"
@@ -40,11 +46,16 @@ const (
 )
 
 // Values is every setting's current value. An empty string is a setting
-// with no value; the retention hours always have one.
+// with no value; the redirect servers and the retention hours always have one.
 type Values struct {
 	// ReleaseFilesURL is an https:// URL without a trailing slash, under
 	// which each release's files are in v<version>/.
 	ReleaseFilesURL string
+	// ReleaseRedirectServers is the servers, besides that of
+	// ReleaseFilesURL, that a redirect of a release's file is followed to
+	// (distribution.RedirectPolicy), in stored form. It's never nil: an empty
+	// list allows none. It must not be modified.
+	ReleaseRedirectServers []string
 	// AgentImageRepository is a registry host and repository path, with no
 	// tag or digest.
 	AgentImageRepository string
@@ -59,10 +70,13 @@ type Values struct {
 	MetricsTenMinuteRetentionHours int
 }
 
-// DefaultValues returns the settings of a hub on which none was changed. A
-// retention setting that is cleared goes back to its value here.
+// DefaultValues returns the settings of a hub on which none was changed. The
+// redirect servers and a retention setting go back to their value here when
+// they are cleared.
 func DefaultValues() Values {
 	return Values{
+		// Where GitHub keeps the files of releases.
+		ReleaseRedirectServers:         []string{"release-assets.githubusercontent.com"},
 		MetricsRawRetentionHours:       24,
 		MetricsOneMinuteRetentionHours: 7 * 24,
 		MetricsTenMinuteRetentionHours: 30 * 24,
@@ -76,6 +90,13 @@ type Change struct {
 	Value       string
 }
 
+// ServersChange is a new value for a setting that is a list of servers:
+// Servers, or the setting's default if SetsDefault is set.
+type ServersChange struct {
+	SetsDefault bool
+	Servers     []string
+}
+
 // HoursChange is a new value for a setting in whole hours: Hours, or the
 // setting's default if SetsDefault is set.
 type HoursChange struct {
@@ -87,6 +108,7 @@ type HoursChange struct {
 // is.
 type Update struct {
 	ReleaseFilesURL                *Change
+	ReleaseRedirectServers         *ServersChange
 	AgentImageRepository           *Change
 	HubAddress                     *Change
 	MetricsRawRetentionHours       *HoursChange
@@ -122,19 +144,20 @@ func (updateError *InvalidUpdateError) Error() string {
 type Store struct {
 	mainDatabase *sql.DB
 	auditLog     *audit.Log
-	// releaseFilesURLChanged gets a signal, without blocking, after an
-	// update changes the release files URL.
-	releaseFilesURLChanged chan<- struct{}
+	// fetchSettingsChanged gets a signal, without blocking, after an update
+	// changes the release files URL or the redirect servers.
+	fetchSettingsChanged chan<- struct{}
 }
 
 // NewStore returns the settings stored in mainDatabase, which must already
 // be migrated, auditing changes to auditLog. After a committed update that
-// changes the release files URL, it sends on releaseFilesURLChanged unless a
-// signal is already waiting there, so give it a channel with a buffer of one
-// that the release fetcher reads: a setting made after start is then picked
-// up at once instead of after the fetcher's backoff.
-func NewStore(mainDatabase *sql.DB, auditLog *audit.Log, releaseFilesURLChanged chan<- struct{}) *Store {
-	return &Store{mainDatabase: mainDatabase, auditLog: auditLog, releaseFilesURLChanged: releaseFilesURLChanged}
+// changes the release files URL or the redirect servers, it sends on
+// fetchSettingsChanged unless a signal is already waiting there, so give it a
+// channel with a buffer of one that the release fetcher reads: a setting made
+// after start is then picked up at once instead of after the fetcher's
+// backoff.
+func NewStore(mainDatabase *sql.DB, auditLog *audit.Log, fetchSettingsChanged chan<- struct{}) *Store {
+	return &Store{mainDatabase: mainDatabase, auditLog: auditLog, fetchSettingsChanged: fetchSettingsChanged}
 }
 
 // Get returns the current settings. Code that needs a setting reads it here
@@ -143,7 +166,7 @@ func NewStore(mainDatabase *sql.DB, auditLog *audit.Log, releaseFilesURLChanged 
 // such as one stored when they allowed more, is returned as no value.
 func (store *Store) Get(ctx context.Context) (Values, error) {
 	values, scanError := scanValues(store.mainDatabase.QueryRowContext(ctx, `
-		SELECT release_files_url, agent_image_repository, hub_address,
+		SELECT release_files_url, release_redirect_servers, agent_image_repository, hub_address,
 			metrics_raw_retention_hours, metrics_one_minute_retention_hours, metrics_ten_minute_retention_hours
 		FROM settings WHERE id = 1`))
 	if scanError != nil {
@@ -165,13 +188,19 @@ func (values Values) withoutRefusedURL() Values {
 // order of Values' fields and exactly as stored.
 func scanValues(row *sql.Row) (Values, error) {
 	var values Values
-	var releaseFilesURL, agentImageRepository, hubAddress sql.NullString
-	scanError := row.Scan(&releaseFilesURL, &agentImageRepository, &hubAddress,
+	var releaseFilesURL, releaseRedirectServers, agentImageRepository, hubAddress sql.NullString
+	scanError := row.Scan(&releaseFilesURL, &releaseRedirectServers, &agentImageRepository, &hubAddress,
 		&values.MetricsRawRetentionHours, &values.MetricsOneMinuteRetentionHours, &values.MetricsTenMinuteRetentionHours)
 	if scanError != nil {
 		return Values{}, scanError
 	}
 	values.ReleaseFilesURL = releaseFilesURL.String
+	values.ReleaseRedirectServers = DefaultValues().ReleaseRedirectServers
+	if releaseRedirectServers.Valid {
+		if decodeError := json.Unmarshal([]byte(releaseRedirectServers.String), &values.ReleaseRedirectServers); decodeError != nil {
+			return Values{}, fmt.Errorf("decoding the redirect servers: %w", decodeError)
+		}
+	}
 	values.AgentImageRepository = agentImageRepository.String
 	values.HubAddress = hubAddress.String
 	return values, nil
@@ -195,7 +224,7 @@ func (store *Store) Update(ctx context.Context, update Update, sourceIP string) 
 	}
 
 	var updated Values
-	var releaseFilesURLChanged bool
+	var hasFetchSettingsChange bool
 	updateError := database.InTransaction(ctx, store.mainDatabase, func(transaction *sql.Tx) error {
 		// The transaction's first statement is a write, so it holds the write
 		// lock from the start: reading first and writing after would fail
@@ -203,7 +232,7 @@ func (store *Store) Update(ctx context.Context, update Update, sourceIP string) 
 		// one changes nothing and returns the current values.
 		current, scanError := scanValues(transaction.QueryRowContext(ctx, `
 			UPDATE settings SET id = id WHERE id = 1
-			RETURNING release_files_url, agent_image_repository, hub_address,
+			RETURNING release_files_url, release_redirect_servers, agent_image_repository, hub_address,
 				metrics_raw_retention_hours, metrics_one_minute_retention_hours, metrics_ten_minute_retention_hours`))
 		if scanError != nil {
 			return fmt.Errorf("reading the settings: %w", scanError)
@@ -217,11 +246,16 @@ func (store *Store) Update(ctx context.Context, update Update, sourceIP string) 
 			return nil
 		}
 
+		storedRedirectServers, encodeError := encodeRedirectServers(updated.ReleaseRedirectServers)
+		if encodeError != nil {
+			return encodeError
+		}
 		_, writeError := transaction.ExecContext(ctx, `
-			UPDATE settings SET release_files_url = ?, agent_image_repository = ?, hub_address = ?,
+			UPDATE settings SET release_files_url = ?, release_redirect_servers = ?, agent_image_repository = ?, hub_address = ?,
 				metrics_raw_retention_hours = ?, metrics_one_minute_retention_hours = ?, metrics_ten_minute_retention_hours = ?
 			WHERE id = 1`,
-			nullUnlessSet(updated.ReleaseFilesURL), nullUnlessSet(updated.AgentImageRepository), nullUnlessSet(updated.HubAddress),
+			nullUnlessSet(updated.ReleaseFilesURL), storedRedirectServers,
+			nullUnlessSet(updated.AgentImageRepository), nullUnlessSet(updated.HubAddress),
 			updated.MetricsRawRetentionHours, updated.MetricsOneMinuteRetentionHours, updated.MetricsTenMinuteRetentionHours)
 		if writeError != nil {
 			return fmt.Errorf("storing the settings: %w", writeError)
@@ -231,17 +265,18 @@ func (store *Store) Update(ctx context.Context, update Update, sourceIP string) 
 				return auditError
 			}
 		}
-		releaseFilesURLChanged = updated.ReleaseFilesURL != current.ReleaseFilesURL
+		hasFetchSettingsChange = updated.ReleaseFilesURL != current.ReleaseFilesURL ||
+			!slices.Equal(updated.ReleaseRedirectServers, current.ReleaseRedirectServers)
 		return nil
 	})
 	if updateError != nil {
 		return Values{}, fmt.Errorf("updating the settings: %w", updateError)
 	}
-	if releaseFilesURLChanged {
+	if hasFetchSettingsChange {
 		select {
-		case store.releaseFilesURLChanged <- struct{}{}:
+		case store.fetchSettingsChanged <- struct{}{}:
 		default:
-			// A signal is already waiting; the fetcher reads the setting
+			// A signal is already waiting; the fetcher reads the settings
 			// afresh when it wakes, so one is enough.
 		}
 	}
@@ -252,6 +287,12 @@ func (store *Store) Update(ctx context.Context, update Update, sourceIP string) 
 func (update Update) applyTo(values Values) Values {
 	defaults := DefaultValues()
 	applyChange(&values.ReleaseFilesURL, update.ReleaseFilesURL)
+	if update.ReleaseRedirectServers != nil {
+		values.ReleaseRedirectServers = update.ReleaseRedirectServers.Servers
+		if update.ReleaseRedirectServers.SetsDefault {
+			values.ReleaseRedirectServers = defaults.ReleaseRedirectServers
+		}
+	}
 	applyChange(&values.AgentImageRepository, update.AgentImageRepository)
 	applyChange(&values.HubAddress, update.HubAddress)
 	applyHoursChange(&values.MetricsRawRetentionHours, update.MetricsRawRetentionHours, defaults.MetricsRawRetentionHours)
@@ -294,6 +335,7 @@ type valueChange struct {
 func changesBetween(currentValues, updatedValues Values) []valueChange {
 	settings := []valueChange{
 		{NameReleaseFilesURL, nullUnlessSet(currentValues.ReleaseFilesURL), nullUnlessSet(updatedValues.ReleaseFilesURL)},
+		{NameReleaseRedirectServers, currentValues.ReleaseRedirectServers, updatedValues.ReleaseRedirectServers},
 		{NameAgentImageRepository, nullUnlessSet(currentValues.AgentImageRepository), nullUnlessSet(updatedValues.AgentImageRepository)},
 		{NameHubAddress, nullUnlessSet(currentValues.HubAddress), nullUnlessSet(updatedValues.HubAddress)},
 		{NameMetricsRawRetentionHours, currentValues.MetricsRawRetentionHours, updatedValues.MetricsRawRetentionHours},
@@ -302,7 +344,8 @@ func changesBetween(currentValues, updatedValues Values) []valueChange {
 	}
 	changes := make([]valueChange, 0, len(settings))
 	for _, setting := range settings {
-		if setting.oldValue != setting.newValue {
+		// Not with !=, which panics for a list.
+		if !reflect.DeepEqual(setting.oldValue, setting.newValue) {
 			changes = append(changes, setting)
 		}
 	}
@@ -332,6 +375,19 @@ func nullUnlessSet(value string) any {
 	return value
 }
 
+// encodeRedirectServers returns the JSON text that the database stores for
+// redirect servers, or nil for the default, which it stores as NULL.
+func encodeRedirectServers(redirectServers []string) (any, error) {
+	if slices.Equal(redirectServers, DefaultValues().ReleaseRedirectServers) {
+		return nil, nil
+	}
+	encoded, encodeError := json.Marshal(redirectServers)
+	if encodeError != nil {
+		return nil, fmt.Errorf("encoding the redirect servers: %w", encodeError)
+	}
+	return string(encoded), nil
+}
+
 // normalize checks each change against its setting's rules and returns the
 // update with its values in stored form, or an *InvalidUpdateError naming
 // each one that failed. Clearing a setting is always valid.
@@ -346,6 +402,16 @@ func (update Update) normalize() (Update, error) {
 				invalidFields = append(invalidFields, InvalidField{Name: NameReleaseFilesURL, Detail: releaseFilesURLDetail})
 			}
 			normalized.ReleaseFilesURL.Value = releaseFilesURL
+		}
+	}
+	if update.ReleaseRedirectServers != nil {
+		normalized.ReleaseRedirectServers = &ServersChange{SetsDefault: update.ReleaseRedirectServers.SetsDefault}
+		if !update.ReleaseRedirectServers.SetsDefault {
+			redirectServers, isValid := normalizeRedirectServers(update.ReleaseRedirectServers.Servers)
+			if !isValid {
+				invalidFields = append(invalidFields, InvalidField{Name: NameReleaseRedirectServers, Detail: redirectServersDetail})
+			}
+			normalized.ReleaseRedirectServers.Servers = redirectServers
 		}
 	}
 	if update.AgentImageRepository != nil {

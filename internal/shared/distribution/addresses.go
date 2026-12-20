@@ -1,7 +1,8 @@
 // Package distribution holds the rules for the addresses of the distribution
 // point, where a release's files and images are fetched from (ARCHITECTURE.md
 // §4). The hub checks its settings with them, and an agent checks the
-// addresses that the hub sends it for an update.
+// addresses that the hub sends it for an update. Both follow redirects from
+// there by the same policy, RedirectPolicy.
 package distribution
 
 import (
