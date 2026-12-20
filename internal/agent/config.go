@@ -23,6 +23,22 @@ const defaultListenAddress = ":7475"
 // machine's file system.
 const defaultHostRoot = "/"
 
+// Packaging is how the agent was installed, which decides what an update
+// replaces.
+type Packaging int
+
+const (
+	// PackagingNative is an agent that the service manager runs from its own
+	// program file.
+	PackagingNative Packaging = iota
+	// PackagingContainer is an agent in a container, from the release's image.
+	PackagingContainer
+)
+
+// containerPackaging is the one value of ELOHIM_AGENT_PACKAGING. The agent's
+// image sets it; without it the agent is a native one.
+const containerPackaging = "container"
+
 // tokenBytes is the length of an enrollment token.
 const tokenBytes = 32
 
@@ -112,6 +128,8 @@ type RunConfig struct {
 	// the metrics and the machine's details are read through it; Windows
 	// doesn't use it.
 	HostRoot string
+	// Packaging is how this agent was installed.
+	Packaging Packaging
 	// Enrollment is what to enroll with when the state folder calls for it;
 	// nil when the pin and token variables aren't set. Its StateDirectory is
 	// this configuration's.
@@ -185,7 +203,9 @@ func LoadEnrollConfig(arguments []string, lookupEnvironment func(string) string,
 // its variable; an empty variable counts as unset. Usage text for -help goes
 // to usageOutput; a flag error prints nothing. The pin and token to enroll
 // with come only from ELOHIM_AGENT_HUB_PIN and ELOHIM_AGENT_TOKEN, which must
-// be set together or not at all.
+// be set together or not at all. The packaging comes only from
+// ELOHIM_AGENT_PACKAGING, which the agent's image sets: it isn't for a user to
+// choose, so there is no flag and the usage text doesn't have it.
 //
 // It returns flag.ErrHelp when help was requested, and otherwise an error
 // naming the setting at fault. No error and no usage text contains an
@@ -230,13 +250,31 @@ func LoadRunConfig(arguments []string, lookupEnvironment func(string) string, us
 		// Not quoted, as in stateDirectorySetting.
 		return RunConfig{}, fmt.Errorf("ELOHIM_AGENT_HOST_ROOT (--host-root): %w", hostRootError)
 	}
+	packaging, packagingError := packagingFromVariable(lookupEnvironment)
+	if packagingError != nil {
+		return RunConfig{}, packagingError
+	}
 	enrollment, enrollmentError := enrollmentFromVariables(absoluteStateDirectory, lookupEnvironment)
 	if enrollmentError != nil {
 		return RunConfig{}, enrollmentError
 	}
 	return RunConfig{
-		StateDirectory: absoluteStateDirectory, ListenAddress: listenAddress, HostRoot: absoluteHostRoot, Enrollment: enrollment,
+		StateDirectory: absoluteStateDirectory, ListenAddress: listenAddress, HostRoot: absoluteHostRoot, Packaging: packaging,
+		Enrollment: enrollment,
 	}, nil
+}
+
+// packagingFromVariable returns the packaging that ELOHIM_AGENT_PACKAGING
+// names. Its error doesn't quote the value, as everywhere here.
+func packagingFromVariable(lookupEnvironment func(string) string) (Packaging, error) {
+	switch lookupEnvironment("ELOHIM_AGENT_PACKAGING") {
+	case "":
+		return PackagingNative, nil
+	case containerPackaging:
+		return PackagingContainer, nil
+	default:
+		return PackagingNative, fmt.Errorf("ELOHIM_AGENT_PACKAGING must be %q, as the agent's image sets it, or not be set", containerPackaging)
+	}
 }
 
 // enrollmentFromVariables returns what ELOHIM_AGENT_HUB_PIN and

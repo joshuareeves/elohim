@@ -242,6 +242,27 @@ func TestLoadRunConfigHostRoot(test *testing.T) {
 	}
 }
 
+// AC-4 of m1/agent-update: run is a native agent unless
+// ELOHIM_AGENT_PACKAGING is what the agent's image sets. Any other value is an
+// error that doesn't repeat it.
+func TestLoadRunConfigPackaging(test *testing.T) {
+	for value, want := range map[string]Packaging{"": PackagingNative, "container": PackagingContainer} {
+		config, configError := LoadRunConfig([]string{"--state-dir", "state"},
+			environment(map[string]string{"ELOHIM_AGENT_PACKAGING": value}), &bytes.Buffer{})
+		if configError != nil || config.Packaging != want {
+			test.Errorf("ELOHIM_AGENT_PACKAGING=%q gives packaging %d, error %v; want %d", value, config.Packaging, configError, want)
+		}
+	}
+	for _, refused := range []string{"native", "Container", "container ", "snap"} {
+		_, configError := LoadRunConfig([]string{"--state-dir", "state"},
+			environment(map[string]string{"ELOHIM_AGENT_PACKAGING": refused}), &bytes.Buffer{})
+		want := `ELOHIM_AGENT_PACKAGING must be "container", as the agent's image sets it, or not be set`
+		if configError == nil || configError.Error() != want {
+			test.Errorf("ELOHIM_AGENT_PACKAGING=%q gives error %v, want %s", refused, configError, want)
+		}
+	}
+}
+
 // AC-8: run never repeats a stray argument or an invalid listen address,
 // either of which a command line meant for enroll could make the token.
 func TestLoadRunConfigNeverEchoesAMisplacedToken(test *testing.T) {

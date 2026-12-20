@@ -133,7 +133,8 @@ func startServerIn(
 	additionalOptions ...grpc.ServerOption,
 ) runningServer {
 	test.Helper()
-	server, serverError := newServer(state, stateDirectory, testMachineDetails(), limiter, NewMetricBuffer(time.Now, logger), time.Now, logger, handshakeDeadline, additionalOptions...)
+	server, serverError := newServer(state, stateDirectory, testMachineDetails(), limiter, NewMetricBuffer(time.Now, logger), idleUpdater(),
+		time.Now, logger, handshakeDeadline, additionalOptions...)
 	if serverError != nil {
 		test.Fatal(serverError)
 	}
@@ -657,7 +658,7 @@ func TestRunCollectsMetricsUnderTheHostRoot(test *testing.T) {
 // has begun is a clean stop, not an error.
 func TestServeReturnsNilWhenAlreadyCancelled(test *testing.T) {
 	server, serverError := NewServer(pendingState(test, validPin), test.TempDir(), testMachineDetails(), neverLimited(),
-		NewMetricBuffer(time.Now, discardLogger()), time.Now, discardLogger())
+		NewMetricBuffer(time.Now, discardLogger()), idleUpdater(), time.Now, discardLogger())
 	if serverError != nil {
 		test.Fatal(serverError)
 	}

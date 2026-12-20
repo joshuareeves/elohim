@@ -1,6 +1,7 @@
 // Package machines is the hub's record of registered machines (spec
 // m1/agent-enrollment): registering one, issuing its one-time enrollment
-// token, and listing them with their connection state. It owns the rules for
+// token, listing them with their connection state, and requesting updates of
+// their agents (spec m1/agent-update). It owns the rules for
 // a machine's address and display name, and audits what it changes.
 package machines
 
@@ -123,6 +124,10 @@ type Dialer interface {
 	// metrics since it started. A machine missing from it has had nothing
 	// rejected or dropped. The map and those in it are the caller's.
 	MetricCounts() map[string]MetricCounts
+	// SendUpdate has the dialer tell the machine's agent to update, once, on
+	// the connection it holds, and record what becomes of it (EndUpdate). The
+	// registry calls it after the update is committed.
+	SendUpdate(machineID string, order UpdateOrder)
 }
 
 // Registration is what a caller supplies to register a machine.
@@ -187,6 +192,12 @@ type Machine struct {
 	ClockSkewed bool
 	// Agent is nil until the agent has reported its details.
 	Agent *AgentReport
+	// AgentProtocolMajor is the major version of the agent protocol that the
+	// agent last said it speaks; nil until it has.
+	AgentProtocolMajor *int64
+	// Update is where the agent stands against the hub's release; nil when
+	// there is nothing to say.
+	Update *UpdateStatus
 	// MetricCounts is what the hub hasn't stored of the machine's metrics
 	// since it started. Its maps are empty, never nil, if that is nothing.
 	MetricCounts MetricCounts
@@ -361,7 +372,9 @@ func (registry *Registry) Exists(ctx context.Context, machineID string) (bool, e
 
 // List returns every registered machine with its state now, ordered by
 // display name without regard to case, then by ID. The result is never nil.
-func (registry *Registry) List(ctx context.Context) (_ []Machine, listError error) {
+// releaseVersion is the version of the hub's verified release, without a "v",
+// which each agent's version is compared with, or "" if there is none.
+func (registry *Registry) List(ctx context.Context, releaseVersion string) (_ []Machine, listError error) {
 	// The statuses first, then the time, then the rows. This is about write
 	// order: the hub writes a machine's rows before it sets the connection
 	// status they lead to, so every status in the snapshot already has its
@@ -379,6 +392,7 @@ func (registry *Registry) List(ctx context.Context) (_ []Machine, listError erro
 		SELECT id, display_name, address, port, platform, token_expires_at, token_rejected_at, last_seen_at, clock_offset_milliseconds,
 			agent_version, agent_os, agent_os_version, agent_os_id, agent_architecture,
 			agent_hostname, agent_hardware_model, agent_cpu_model, agent_cpu_core_count,
+			agent_protocol_major, update_id, update_target_version, update_requested_at, update_ended_at, update_failure,
 			EXISTS (SELECT 1 FROM agent_certificates
 				WHERE agent_certificates.machine_id = machines.id AND agent_certificates.role = 'current'),
 			EXISTS (SELECT 1 FROM agent_certificates
@@ -402,6 +416,9 @@ func (registry *Registry) List(ctx context.Context) (_ []Machine, listError erro
 		}
 		stored.connection = connections[machine.ID]
 		machine.State = stateOf(stored, now)
+		if machine.Agent != nil {
+			machine.Update = updateStatusOf(stored.lastUpdate, machine.Agent.Version, releaseVersion, now)
+		}
 		counts, hasCounts := metricCounts[machine.ID]
 		if !hasCounts {
 			counts = MetricCounts{RejectedBatches: map[MetricRejectionReason]MetricCount{}, DroppedSamples: map[MetricDropReason]MetricCount{}}
@@ -423,15 +440,17 @@ func (registry *Registry) List(ctx context.Context) (_ []Machine, listError erro
 }
 
 // scanMachine reads one row of List's query: the machine without its state,
-// and the stored facts its state is decided from.
+// and the stored facts its state and its update's are decided from.
 func scanMachine(rows *sql.Rows) (Machine, facts, error) {
 	var machine Machine
 	var stored facts
 	var tokenExpiresAt int64
-	var tokenRejectedAt, lastSeenAt, clockOffset, cpuCoreCount sql.NullInt64
+	var tokenRejectedAt, lastSeenAt, clockOffset, cpuCoreCount, protocolMajor sql.NullInt64
+	lastUpdate := &stored.lastUpdate
 	var platform, version, operatingSystem, osVersion, osID, architecture, hostname, hardwareModel, cpuModel sql.NullString
 	scanError := rows.Scan(&machine.ID, &machine.DisplayName, &machine.Address, &machine.Port, &platform, &tokenExpiresAt, &tokenRejectedAt,
 		&lastSeenAt, &clockOffset, &version, &operatingSystem, &osVersion, &osID, &architecture, &hostname, &hardwareModel, &cpuModel, &cpuCoreCount,
+		&protocolMajor, &lastUpdate.id, &lastUpdate.targetVersion, &lastUpdate.requestedAt, &lastUpdate.endedAt, &lastUpdate.failure,
 		&stored.hasCertificate, &stored.certificatePresented)
 	if scanError != nil {
 		return Machine{}, facts{}, fmt.Errorf("listing machines: %w", scanError)
@@ -447,6 +466,9 @@ func scanMachine(rows *sql.Rows) (Machine, facts, error) {
 	if clockOffset.Valid {
 		machine.ClockOffsetMilliseconds = &clockOffset.Int64
 		machine.ClockSkewed = clockOffset.Int64 > maximumClockOffsetMilliseconds || clockOffset.Int64 < -maximumClockOffsetMilliseconds
+	}
+	if protocolMajor.Valid {
+		machine.AgentProtocolMajor = &protocolMajor.Int64
 	}
 	// A stored report always has a version; the other columns that are NULL
 	// read as empty.
@@ -477,6 +499,9 @@ type facts struct {
 	// machine that isn't enrolled.
 	tokenRejected bool
 	connection    ConnectionStatus
+	// lastUpdate is the machine's last requested update. It doesn't count for
+	// the machine's state, only for its update's (updateStatusOf).
+	lastUpdate storedUpdate
 }
 
 // stateOf is the one place a machine's state is decided, from stored facts,

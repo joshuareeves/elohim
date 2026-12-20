@@ -1,6 +1,7 @@
 // Package settings is the hub's settings that are set through the API and
 // stored in elohim.db, as opposed to its bootstrap configuration (hub.Config).
-// It owns each setting's rules, and audits every change.
+// It owns each setting's rules, except those of the two addresses that agents
+// check too (package distribution), and audits every change.
 package settings
 
 import (
@@ -11,6 +12,7 @@ import (
 
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
+	"elohim/internal/shared/distribution"
 )
 
 // Name is a setting's name, as the API and the audit log spell it.
@@ -153,7 +155,7 @@ func (store *Store) Get(ctx context.Context) (Values, error) {
 // withoutRefusedURL returns values with no release files URL if the one in
 // them breaks the rules.
 func (values Values) withoutRefusedURL() Values {
-	if _, detail := normalizeReleaseFilesURL(values.ReleaseFilesURL); detail != "" {
+	if _, isValid := distribution.NormalizeReleaseFilesURL(values.ReleaseFilesURL); !isValid {
 		values.ReleaseFilesURL = ""
 	}
 	return values
@@ -339,9 +341,9 @@ func (update Update) normalize() (Update, error) {
 	if update.ReleaseFilesURL != nil {
 		normalized.ReleaseFilesURL = &Change{ClearsValue: update.ReleaseFilesURL.ClearsValue}
 		if !update.ReleaseFilesURL.ClearsValue {
-			releaseFilesURL, detail := normalizeReleaseFilesURL(update.ReleaseFilesURL.Value)
-			if detail != "" {
-				invalidFields = append(invalidFields, InvalidField{Name: NameReleaseFilesURL, Detail: detail})
+			releaseFilesURL, isValid := distribution.NormalizeReleaseFilesURL(update.ReleaseFilesURL.Value)
+			if !isValid {
+				invalidFields = append(invalidFields, InvalidField{Name: NameReleaseFilesURL, Detail: releaseFilesURLDetail})
 			}
 			normalized.ReleaseFilesURL.Value = releaseFilesURL
 		}
@@ -349,8 +351,8 @@ func (update Update) normalize() (Update, error) {
 	if update.AgentImageRepository != nil {
 		normalized.AgentImageRepository = &Change{ClearsValue: update.AgentImageRepository.ClearsValue}
 		if !update.AgentImageRepository.ClearsValue {
-			if detail := checkAgentImageRepository(update.AgentImageRepository.Value); detail != "" {
-				invalidFields = append(invalidFields, InvalidField{Name: NameAgentImageRepository, Detail: detail})
+			if !distribution.IsAgentImageRepository(update.AgentImageRepository.Value) {
+				invalidFields = append(invalidFields, InvalidField{Name: NameAgentImageRepository, Detail: agentImageRepositoryDetail})
 			}
 			normalized.AgentImageRepository.Value = update.AgentImageRepository.Value
 		}

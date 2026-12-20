@@ -60,6 +60,10 @@ func (failingOperations) RegisterMachine(context.Context, RegisterMachineRequest
 	return nil, errors.New(internalErrorText)
 }
 
+func (failingOperations) RequestMachineUpdate(context.Context, RequestMachineUpdateRequestObject) (RequestMachineUpdateResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
 func (failingOperations) IssueMachineToken(context.Context, IssueMachineTokenRequestObject) (IssueMachineTokenResponseObject, error) {
 	return nil, errors.New(internalErrorText)
 }
@@ -105,6 +109,10 @@ func (panickingOperations) GetLatestMetrics(context.Context, GetLatestMetricsReq
 }
 
 func (panickingOperations) RegisterMachine(context.Context, RegisterMachineRequestObject) (RegisterMachineResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) RequestMachineUpdate(context.Context, RequestMachineUpdateRequestObject) (RequestMachineUpdateResponseObject, error) {
 	panic(internalErrorText)
 }
 

@@ -1,5 +1,5 @@
-// The hub ↔ agent protocol (ARCHITECTURE.md §7, specs m1/agent-enrollment
-// and m1/metrics-collection).
+// The hub ↔ agent protocol (ARCHITECTURE.md §7, specs m1/agent-enrollment,
+// m1/metrics-collection and m1/agent-update).
 //
 // The hub is the gRPC client and the agent the server, on one long-lived
 // mutual-TLS connection that the hub dials. The package's version is the
@@ -62,6 +62,17 @@ service Agent {
   // it. A hub that can't store a batch doesn't acknowledge it and ends the
   // stream. When the hub opens a second stream the agent ends the first.
   rpc StreamMetrics(stream BatchAcknowledgement) returns (stream MetricBatch);
+
+  // StartUpdate asks the agent to replace itself with the release that the
+  // signed manifest describes. The agent checks the request and answers
+  // whether it starts. It then works in the background, also when the
+  // connection goes away, and every heartbeat's answer carries the state of
+  // that update. An update that succeeds ends this agent: the hub sees the
+  // new version in the next connection's report.
+  //
+  // The hub calls it once per update. A second update while one runs is
+  // refused. The agent accepts any signed release, older ones included.
+  rpc StartUpdate(StartUpdateRequest) returns (StartUpdateResponse);
 }
 
 message BeginEnrollmentRequest {}
@@ -153,6 +164,160 @@ message HeartbeatResponse {
   // year 9999 means not reported; any other time is taken as it is, however
   // wrong.
   int64 agent_time_unix_milliseconds = 1;
+
+  // The state of the agent's last update. Missing means not reported: the
+  // agent was built before updates.
+  UpdateStatus update_status = 2;
+}
+
+message StartUpdateRequest {
+  // Names the update. The agent repeats it in its UpdateStatus, so an old
+  // result can't be taken for a new one. 1 to 64 characters from a-z and 0-9;
+  // any other ID fails the call with INVALID_ARGUMENT.
+  string update_id = 1;
+
+  // The release manifest, byte for byte as it was signed, and its minisign
+  // signature file. The agent checks the signature with the keys compiled
+  // into it before it parses the manifest.
+  bytes manifest = 2;
+  bytes manifest_signature = 3;
+
+  // Where to fetch the release from: the base URL of the release files, which
+  // native agents use, and the repository of the agent's image, which agents
+  // in a container use. Each is empty when the hub has none. The hub doesn't
+  // know which one the agent needs, so a missing one is for the agent to
+  // refuse.
+  string release_files_url = 4;
+  string agent_image_repository = 5;
+}
+
+message StartUpdateResponse {
+  // Why the agent doesn't start the update. UPDATE_FAILURE_UNSPECIFIED means
+  // that it accepted and is working on it.
+  UpdateFailure refusal = 1;
+}
+
+// UpdateStatus is the state of an agent's last update. It may describe one
+// that ended before this agent process started. A refused StartUpdate doesn't
+// change it.
+message UpdateStatus {
+  UpdateState state = 1;
+
+  // The update_id of the update it describes; empty when there is none.
+  string update_id = 2;
+
+  // Why the update failed, with UPDATE_STATE_FAILED only.
+  UpdateFailure failure = 3;
+}
+
+// UpdateState is how far an agent's update is. There is no state for an
+// update that succeeded: the agent's version says so.
+enum UpdateState {
+  // Never sent. The hub treats it, and a state it doesn't know, as not
+  // reported.
+  UPDATE_STATE_UNSPECIFIED = 0;
+
+  // The agent has no update: none was started since it started.
+  UPDATE_STATE_NONE = 1;
+
+  // The update goes on.
+  UPDATE_STATE_RUNNING = 2;
+
+  // The update failed, and the agent is as it was before.
+  UPDATE_STATE_FAILED = 3;
+}
+
+// UpdateFailure is why an agent refused an update or failed at it. A fixed
+// code is all the hub gets; the details are in the agent's own log. The hub
+// shows a code it doesn't know as "other".
+enum UpdateFailure {
+  // No failure.
+  UPDATE_FAILURE_UNSPECIFIED = 0;
+
+  // Another update is still running.
+  UPDATE_FAILURE_ALREADY_UPDATING = 1;
+
+  // This agent can't update yet in the way it is packaged.
+  UPDATE_FAILURE_PACKAGING_UNSUPPORTED = 2;
+
+  // The manifest has no valid signature by a key compiled into the agent.
+  UPDATE_FAILURE_SIGNATURE_INVALID = 3;
+
+  // The manifest is signed, but doesn't parse or breaks a rule.
+  UPDATE_FAILURE_MANIFEST_INVALID = 4;
+
+  // The release has no artifact for the agent's packaging, operating system
+  // and architecture.
+  UPDATE_FAILURE_NO_MATCHING_ARTIFACT = 5;
+
+  // The address that the agent's packaging needs is empty.
+  UPDATE_FAILURE_RELEASE_FILES_URL_MISSING = 6;
+  UPDATE_FAILURE_AGENT_IMAGE_REPOSITORY_MISSING = 7;
+
+  // An address breaks the rules for its setting.
+  UPDATE_FAILURE_RELEASE_FILES_URL_INVALID = 8;
+  UPDATE_FAILURE_AGENT_IMAGE_REPOSITORY_INVALID = 9;
+
+  // The update didn't get as far as replacing the agent within 5 minutes.
+  UPDATE_FAILURE_TIME_LIMIT = 10;
+
+  // The agent was told to stop before it was replaced.
+  UPDATE_FAILURE_AGENT_STOPPED = 11;
+
+  // Something failed that has no code of its own.
+  UPDATE_FAILURE_INTERNAL_ERROR = 12;
+
+  // What was downloaded or pulled isn't what the manifest names: its SHA-256
+  // or its image digest differs.
+  UPDATE_FAILURE_HASH_MISMATCH = 13;
+
+  // Native agents only: nothing would start the agent again after it exits.
+  UPDATE_FAILURE_NOT_RESTARTABLE = 14;
+
+  // Native agents only: the program couldn't be downloaded: no answer, a
+  // refused redirect, or a status other than 200.
+  UPDATE_FAILURE_DOWNLOAD_FAILED = 15;
+
+  // Native agents only: the download is over the size limit.
+  UPDATE_FAILURE_DOWNLOAD_TOO_LARGE = 16;
+
+  // Native agents only: the temporary file couldn't be created or written.
+  UPDATE_FAILURE_FILE_WRITE_FAILED = 17;
+
+  // Native agents only: the new program couldn't be put in the old one's
+  // place.
+  UPDATE_FAILURE_SWAP_FAILED = 18;
+
+  // Native agents on Windows only: the program that an earlier update
+  // replaced couldn't be deleted.
+  UPDATE_FAILURE_OLD_PROGRAM_NOT_REMOVED = 19;
+
+  // Agents in a container only: Docker didn't answer on its socket.
+  UPDATE_FAILURE_DOCKER_UNREACHABLE = 20;
+
+  // Agents in a container only: the Docker daemon is too old.
+  UPDATE_FAILURE_DOCKER_UNSUPPORTED = 21;
+
+  // Agents in a container only: the agent didn't find exactly one container
+  // that it runs in.
+  UPDATE_FAILURE_OWN_CONTAINER_NOT_FOUND = 22;
+
+  // Agents in a container only: the agent's container isn't on the host's
+  // network.
+  UPDATE_FAILURE_NOT_ON_HOST_NETWORK = 23;
+
+  // Agents in a container only: Docker couldn't pull the image.
+  UPDATE_FAILURE_PULL_FAILED = 24;
+
+  // Agents in a container only: the helper container couldn't be started, or
+  // ended without saying why.
+  UPDATE_FAILURE_HELPER_FAILED = 25;
+
+  // Agents in a container only: the new container couldn't be created.
+  UPDATE_FAILURE_CONTAINER_CREATE_FAILED = 26;
+
+  // Agents in a container only: the new container couldn't be started.
+  UPDATE_FAILURE_CONTAINER_START_FAILED = 27;
 }
 
 // MetricBatch is a batch of metric samples from the agent.

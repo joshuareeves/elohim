@@ -36,6 +36,7 @@ var (
 		agentprotocol.Agent_GetConnectionReport_FullMethodName: {},
 		agentprotocol.Agent_Heartbeat_FullMethodName:           {},
 		agentprotocol.Agent_StreamMetrics_FullMethodName:       {},
+		agentprotocol.Agent_StartUpdate_FullMethodName:         {},
 	}
 )
 

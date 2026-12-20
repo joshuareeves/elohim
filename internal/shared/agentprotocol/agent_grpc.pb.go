@@ -1,5 +1,5 @@
-// The hub ↔ agent protocol (ARCHITECTURE.md §7, specs m1/agent-enrollment
-// and m1/metrics-collection).
+// The hub ↔ agent protocol (ARCHITECTURE.md §7, specs m1/agent-enrollment,
+// m1/metrics-collection and m1/agent-update).
 //
 // The hub is the gRPC client and the agent the server, on one long-lived
 // mutual-TLS connection that the hub dials. The package's version is the
@@ -36,6 +36,7 @@ const (
 	Agent_GetConnectionReport_FullMethodName = "/elohim.agent.v1.Agent/GetConnectionReport"
 	Agent_Heartbeat_FullMethodName           = "/elohim.agent.v1.Agent/Heartbeat"
 	Agent_StreamMetrics_FullMethodName       = "/elohim.agent.v1.Agent/StreamMetrics"
+	Agent_StartUpdate_FullMethodName         = "/elohim.agent.v1.Agent/StartUpdate"
 )
 
 // AgentClient is the client API for Agent service.
@@ -85,6 +86,16 @@ type AgentClient interface {
 	// it. A hub that can't store a batch doesn't acknowledge it and ends the
 	// stream. When the hub opens a second stream the agent ends the first.
 	StreamMetrics(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[BatchAcknowledgement, MetricBatch], error)
+	// StartUpdate asks the agent to replace itself with the release that the
+	// signed manifest describes. The agent checks the request and answers
+	// whether it starts. It then works in the background, also when the
+	// connection goes away, and every heartbeat's answer carries the state of
+	// that update. An update that succeeds ends this agent: the hub sees the
+	// new version in the next connection's report.
+	//
+	// The hub calls it once per update. A second update while one runs is
+	// refused. The agent accepts any signed release, older ones included.
+	StartUpdate(ctx context.Context, in *StartUpdateRequest, opts ...grpc.CallOption) (*StartUpdateResponse, error)
 }
 
 type agentClient struct {
@@ -168,6 +179,16 @@ func (c *agentClient) StreamMetrics(ctx context.Context, opts ...grpc.CallOption
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Agent_StreamMetricsClient = grpc.BidiStreamingClient[BatchAcknowledgement, MetricBatch]
 
+func (c *agentClient) StartUpdate(ctx context.Context, in *StartUpdateRequest, opts ...grpc.CallOption) (*StartUpdateResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StartUpdateResponse)
+	err := c.cc.Invoke(ctx, Agent_StartUpdate_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AgentServer is the server API for Agent service.
 // All implementations must embed UnimplementedAgentServer
 // for forward compatibility.
@@ -215,6 +236,16 @@ type AgentServer interface {
 	// it. A hub that can't store a batch doesn't acknowledge it and ends the
 	// stream. When the hub opens a second stream the agent ends the first.
 	StreamMetrics(grpc.BidiStreamingServer[BatchAcknowledgement, MetricBatch]) error
+	// StartUpdate asks the agent to replace itself with the release that the
+	// signed manifest describes. The agent checks the request and answers
+	// whether it starts. It then works in the background, also when the
+	// connection goes away, and every heartbeat's answer carries the state of
+	// that update. An update that succeeds ends this agent: the hub sees the
+	// new version in the next connection's report.
+	//
+	// The hub calls it once per update. A second update while one runs is
+	// refused. The agent accepts any signed release, older ones included.
+	StartUpdate(context.Context, *StartUpdateRequest) (*StartUpdateResponse, error)
 	mustEmbedUnimplementedAgentServer()
 }
 
@@ -245,6 +276,9 @@ func (UnimplementedAgentServer) Heartbeat(context.Context, *HeartbeatRequest) (*
 }
 func (UnimplementedAgentServer) StreamMetrics(grpc.BidiStreamingServer[BatchAcknowledgement, MetricBatch]) error {
 	return status.Error(codes.Unimplemented, "method StreamMetrics not implemented")
+}
+func (UnimplementedAgentServer) StartUpdate(context.Context, *StartUpdateRequest) (*StartUpdateResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StartUpdate not implemented")
 }
 func (UnimplementedAgentServer) mustEmbedUnimplementedAgentServer() {}
 func (UnimplementedAgentServer) testEmbeddedByValue()               {}
@@ -382,6 +416,24 @@ func _Agent_StreamMetrics_Handler(srv interface{}, stream grpc.ServerStream) err
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Agent_StreamMetricsServer = grpc.BidiStreamingServer[BatchAcknowledgement, MetricBatch]
 
+func _Agent_StartUpdate_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StartUpdateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentServer).StartUpdate(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Agent_StartUpdate_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentServer).StartUpdate(ctx, req.(*StartUpdateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Agent_ServiceDesc is the grpc.ServiceDesc for Agent service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -412,6 +464,10 @@ var Agent_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Heartbeat",
 			Handler:    _Agent_Heartbeat_Handler,
+		},
+		{
+			MethodName: "StartUpdate",
+			Handler:    _Agent_StartUpdate_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

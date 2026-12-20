@@ -70,6 +70,16 @@ func startAgent(test *testing.T, listener net.Listener, issued enrollmentCredent
 // metric buffer itself.
 func startAgentWithMetrics(test *testing.T, listener net.Listener, issued enrollmentCredentials, metrics *agent.MetricBuffer) string {
 	test.Helper()
+	updater := agent.NewUpdater(agent.PackagingNative, nil, nil, slog.New(slog.DiscardHandler))
+	return startAgentWith(test, listener, issued, metrics, updater)
+}
+
+// startAgentWith is startAgentWithMetrics with the agent's updater chosen by
+// the test too.
+func startAgentWith(
+	test *testing.T, listener net.Listener, issued enrollmentCredentials, metrics *agent.MetricBuffer, updater *agent.Updater,
+) string {
+	test.Helper()
 	stateDirectory := test.TempDir()
 	token, parseError := agent.ParseToken(issued.Token)
 	if parseError != nil {
@@ -84,7 +94,7 @@ func startAgentWithMetrics(test *testing.T, listener net.Listener, issued enroll
 	}
 	discardLogger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	server, serverError := agent.NewServer(state, stateDirectory, agent.MachineDetails{Hostname: "test-machine", CPUCoreCount: 4},
-		agent.NewRateLimiter(time.Now), metrics, time.Now, discardLogger)
+		agent.NewRateLimiter(time.Now), metrics, updater, time.Now, discardLogger)
 	if serverError != nil {
 		test.Fatal(serverError)
 	}

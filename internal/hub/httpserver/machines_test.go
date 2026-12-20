@@ -41,6 +41,8 @@ type machineAPI struct {
 	metricCounts map[string]machines.MetricCounts
 	// connections is what the dialer says it last saw.
 	connections map[string]machines.ConnectionStatus
+	// updateOrders are the updates the dialer was given, by machine ID.
+	updateOrders map[string]machines.UpdateOrder
 }
 
 // notDialing is a dialer that dials nothing: these tests are about the API
@@ -58,6 +60,10 @@ func (dialing notDialing) MetricCounts() map[string]machines.MetricCounts {
 	return dialing.api.metricCounts
 }
 
+func (dialing notDialing) SendUpdate(machineID string, order machines.UpdateOrder) {
+	dialing.api.updateOrders[machineID] = order
+}
+
 func newMachineAPI(test *testing.T) *machineAPI {
 	test.Helper()
 	testContext := context.Background()
@@ -72,7 +78,10 @@ func newMachineAPI(test *testing.T) *machineAPI {
 	if migrateAuditError := database.MigrateAudit(testContext, auditDatabase, database.AuditMigrations(), logger); migrateAuditError != nil {
 		test.Fatal(migrateAuditError)
 	}
-	api := &machineAPI{current: time.Date(2026, 12, 17, 9, 30, 0, 0, time.UTC), mainDatabase: mainDatabase, auditLog: audit.New(auditDatabase)}
+	api := &machineAPI{
+		current: time.Date(2026, 12, 17, 9, 30, 0, 0, time.UTC), mainDatabase: mainDatabase, auditLog: audit.New(auditDatabase),
+		updateOrders: map[string]machines.UpdateOrder{},
+	}
 	registry := machines.NewRegistry(mainDatabase, api.auditLog, func() time.Time { return api.current }, notDialing{api: api})
 	api.operations = operations{
 		machines: registry, hubPin: fixturePin, settings: settings.NewStore(mainDatabase, api.auditLog, make(chan struct{}, 1)),

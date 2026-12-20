@@ -1,5 +1,5 @@
-// The hub ↔ agent protocol (ARCHITECTURE.md §7, specs m1/agent-enrollment
-// and m1/metrics-collection).
+// The hub ↔ agent protocol (ARCHITECTURE.md §7, specs m1/agent-enrollment,
+// m1/metrics-collection and m1/agent-update).
 //
 // The hub is the gRPC client and the agent the server, on one long-lived
 // mutual-TLS connection that the hub dials. The package's version is the
@@ -30,6 +30,226 @@ const (
 	// Verify that runtime/protoimpl is sufficiently up-to-date.
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
+
+// UpdateState is how far an agent's update is. There is no state for an
+// update that succeeded: the agent's version says so.
+type UpdateState int32
+
+const (
+	// Never sent. The hub treats it, and a state it doesn't know, as not
+	// reported.
+	UpdateState_UPDATE_STATE_UNSPECIFIED UpdateState = 0
+	// The agent has no update: none was started since it started.
+	UpdateState_UPDATE_STATE_NONE UpdateState = 1
+	// The update goes on.
+	UpdateState_UPDATE_STATE_RUNNING UpdateState = 2
+	// The update failed, and the agent is as it was before.
+	UpdateState_UPDATE_STATE_FAILED UpdateState = 3
+)
+
+// Enum value maps for UpdateState.
+var (
+	UpdateState_name = map[int32]string{
+		0: "UPDATE_STATE_UNSPECIFIED",
+		1: "UPDATE_STATE_NONE",
+		2: "UPDATE_STATE_RUNNING",
+		3: "UPDATE_STATE_FAILED",
+	}
+	UpdateState_value = map[string]int32{
+		"UPDATE_STATE_UNSPECIFIED": 0,
+		"UPDATE_STATE_NONE":        1,
+		"UPDATE_STATE_RUNNING":     2,
+		"UPDATE_STATE_FAILED":      3,
+	}
+)
+
+func (x UpdateState) Enum() *UpdateState {
+	p := new(UpdateState)
+	*p = x
+	return p
+}
+
+func (x UpdateState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (UpdateState) Descriptor() protoreflect.EnumDescriptor {
+	return file_elohim_agent_v1_agent_proto_enumTypes[0].Descriptor()
+}
+
+func (UpdateState) Type() protoreflect.EnumType {
+	return &file_elohim_agent_v1_agent_proto_enumTypes[0]
+}
+
+func (x UpdateState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use UpdateState.Descriptor instead.
+func (UpdateState) EnumDescriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{0}
+}
+
+// UpdateFailure is why an agent refused an update or failed at it. A fixed
+// code is all the hub gets; the details are in the agent's own log. The hub
+// shows a code it doesn't know as "other".
+type UpdateFailure int32
+
+const (
+	// No failure.
+	UpdateFailure_UPDATE_FAILURE_UNSPECIFIED UpdateFailure = 0
+	// Another update is still running.
+	UpdateFailure_UPDATE_FAILURE_ALREADY_UPDATING UpdateFailure = 1
+	// This agent can't update yet in the way it is packaged.
+	UpdateFailure_UPDATE_FAILURE_PACKAGING_UNSUPPORTED UpdateFailure = 2
+	// The manifest has no valid signature by a key compiled into the agent.
+	UpdateFailure_UPDATE_FAILURE_SIGNATURE_INVALID UpdateFailure = 3
+	// The manifest is signed, but doesn't parse or breaks a rule.
+	UpdateFailure_UPDATE_FAILURE_MANIFEST_INVALID UpdateFailure = 4
+	// The release has no artifact for the agent's packaging, operating system
+	// and architecture.
+	UpdateFailure_UPDATE_FAILURE_NO_MATCHING_ARTIFACT UpdateFailure = 5
+	// The address that the agent's packaging needs is empty.
+	UpdateFailure_UPDATE_FAILURE_RELEASE_FILES_URL_MISSING      UpdateFailure = 6
+	UpdateFailure_UPDATE_FAILURE_AGENT_IMAGE_REPOSITORY_MISSING UpdateFailure = 7
+	// An address breaks the rules for its setting.
+	UpdateFailure_UPDATE_FAILURE_RELEASE_FILES_URL_INVALID      UpdateFailure = 8
+	UpdateFailure_UPDATE_FAILURE_AGENT_IMAGE_REPOSITORY_INVALID UpdateFailure = 9
+	// The update didn't get as far as replacing the agent within 5 minutes.
+	UpdateFailure_UPDATE_FAILURE_TIME_LIMIT UpdateFailure = 10
+	// The agent was told to stop before it was replaced.
+	UpdateFailure_UPDATE_FAILURE_AGENT_STOPPED UpdateFailure = 11
+	// Something failed that has no code of its own.
+	UpdateFailure_UPDATE_FAILURE_INTERNAL_ERROR UpdateFailure = 12
+	// What was downloaded or pulled isn't what the manifest names: its SHA-256
+	// or its image digest differs.
+	UpdateFailure_UPDATE_FAILURE_HASH_MISMATCH UpdateFailure = 13
+	// Native agents only: nothing would start the agent again after it exits.
+	UpdateFailure_UPDATE_FAILURE_NOT_RESTARTABLE UpdateFailure = 14
+	// Native agents only: the program couldn't be downloaded: no answer, a
+	// refused redirect, or a status other than 200.
+	UpdateFailure_UPDATE_FAILURE_DOWNLOAD_FAILED UpdateFailure = 15
+	// Native agents only: the download is over the size limit.
+	UpdateFailure_UPDATE_FAILURE_DOWNLOAD_TOO_LARGE UpdateFailure = 16
+	// Native agents only: the temporary file couldn't be created or written.
+	UpdateFailure_UPDATE_FAILURE_FILE_WRITE_FAILED UpdateFailure = 17
+	// Native agents only: the new program couldn't be put in the old one's
+	// place.
+	UpdateFailure_UPDATE_FAILURE_SWAP_FAILED UpdateFailure = 18
+	// Native agents on Windows only: the program that an earlier update
+	// replaced couldn't be deleted.
+	UpdateFailure_UPDATE_FAILURE_OLD_PROGRAM_NOT_REMOVED UpdateFailure = 19
+	// Agents in a container only: Docker didn't answer on its socket.
+	UpdateFailure_UPDATE_FAILURE_DOCKER_UNREACHABLE UpdateFailure = 20
+	// Agents in a container only: the Docker daemon is too old.
+	UpdateFailure_UPDATE_FAILURE_DOCKER_UNSUPPORTED UpdateFailure = 21
+	// Agents in a container only: the agent didn't find exactly one container
+	// that it runs in.
+	UpdateFailure_UPDATE_FAILURE_OWN_CONTAINER_NOT_FOUND UpdateFailure = 22
+	// Agents in a container only: the agent's container isn't on the host's
+	// network.
+	UpdateFailure_UPDATE_FAILURE_NOT_ON_HOST_NETWORK UpdateFailure = 23
+	// Agents in a container only: Docker couldn't pull the image.
+	UpdateFailure_UPDATE_FAILURE_PULL_FAILED UpdateFailure = 24
+	// Agents in a container only: the helper container couldn't be started, or
+	// ended without saying why.
+	UpdateFailure_UPDATE_FAILURE_HELPER_FAILED UpdateFailure = 25
+	// Agents in a container only: the new container couldn't be created.
+	UpdateFailure_UPDATE_FAILURE_CONTAINER_CREATE_FAILED UpdateFailure = 26
+	// Agents in a container only: the new container couldn't be started.
+	UpdateFailure_UPDATE_FAILURE_CONTAINER_START_FAILED UpdateFailure = 27
+)
+
+// Enum value maps for UpdateFailure.
+var (
+	UpdateFailure_name = map[int32]string{
+		0:  "UPDATE_FAILURE_UNSPECIFIED",
+		1:  "UPDATE_FAILURE_ALREADY_UPDATING",
+		2:  "UPDATE_FAILURE_PACKAGING_UNSUPPORTED",
+		3:  "UPDATE_FAILURE_SIGNATURE_INVALID",
+		4:  "UPDATE_FAILURE_MANIFEST_INVALID",
+		5:  "UPDATE_FAILURE_NO_MATCHING_ARTIFACT",
+		6:  "UPDATE_FAILURE_RELEASE_FILES_URL_MISSING",
+		7:  "UPDATE_FAILURE_AGENT_IMAGE_REPOSITORY_MISSING",
+		8:  "UPDATE_FAILURE_RELEASE_FILES_URL_INVALID",
+		9:  "UPDATE_FAILURE_AGENT_IMAGE_REPOSITORY_INVALID",
+		10: "UPDATE_FAILURE_TIME_LIMIT",
+		11: "UPDATE_FAILURE_AGENT_STOPPED",
+		12: "UPDATE_FAILURE_INTERNAL_ERROR",
+		13: "UPDATE_FAILURE_HASH_MISMATCH",
+		14: "UPDATE_FAILURE_NOT_RESTARTABLE",
+		15: "UPDATE_FAILURE_DOWNLOAD_FAILED",
+		16: "UPDATE_FAILURE_DOWNLOAD_TOO_LARGE",
+		17: "UPDATE_FAILURE_FILE_WRITE_FAILED",
+		18: "UPDATE_FAILURE_SWAP_FAILED",
+		19: "UPDATE_FAILURE_OLD_PROGRAM_NOT_REMOVED",
+		20: "UPDATE_FAILURE_DOCKER_UNREACHABLE",
+		21: "UPDATE_FAILURE_DOCKER_UNSUPPORTED",
+		22: "UPDATE_FAILURE_OWN_CONTAINER_NOT_FOUND",
+		23: "UPDATE_FAILURE_NOT_ON_HOST_NETWORK",
+		24: "UPDATE_FAILURE_PULL_FAILED",
+		25: "UPDATE_FAILURE_HELPER_FAILED",
+		26: "UPDATE_FAILURE_CONTAINER_CREATE_FAILED",
+		27: "UPDATE_FAILURE_CONTAINER_START_FAILED",
+	}
+	UpdateFailure_value = map[string]int32{
+		"UPDATE_FAILURE_UNSPECIFIED":                    0,
+		"UPDATE_FAILURE_ALREADY_UPDATING":               1,
+		"UPDATE_FAILURE_PACKAGING_UNSUPPORTED":          2,
+		"UPDATE_FAILURE_SIGNATURE_INVALID":              3,
+		"UPDATE_FAILURE_MANIFEST_INVALID":               4,
+		"UPDATE_FAILURE_NO_MATCHING_ARTIFACT":           5,
+		"UPDATE_FAILURE_RELEASE_FILES_URL_MISSING":      6,
+		"UPDATE_FAILURE_AGENT_IMAGE_REPOSITORY_MISSING": 7,
+		"UPDATE_FAILURE_RELEASE_FILES_URL_INVALID":      8,
+		"UPDATE_FAILURE_AGENT_IMAGE_REPOSITORY_INVALID": 9,
+		"UPDATE_FAILURE_TIME_LIMIT":                     10,
+		"UPDATE_FAILURE_AGENT_STOPPED":                  11,
+		"UPDATE_FAILURE_INTERNAL_ERROR":                 12,
+		"UPDATE_FAILURE_HASH_MISMATCH":                  13,
+		"UPDATE_FAILURE_NOT_RESTARTABLE":                14,
+		"UPDATE_FAILURE_DOWNLOAD_FAILED":                15,
+		"UPDATE_FAILURE_DOWNLOAD_TOO_LARGE":             16,
+		"UPDATE_FAILURE_FILE_WRITE_FAILED":              17,
+		"UPDATE_FAILURE_SWAP_FAILED":                    18,
+		"UPDATE_FAILURE_OLD_PROGRAM_NOT_REMOVED":        19,
+		"UPDATE_FAILURE_DOCKER_UNREACHABLE":             20,
+		"UPDATE_FAILURE_DOCKER_UNSUPPORTED":             21,
+		"UPDATE_FAILURE_OWN_CONTAINER_NOT_FOUND":        22,
+		"UPDATE_FAILURE_NOT_ON_HOST_NETWORK":            23,
+		"UPDATE_FAILURE_PULL_FAILED":                    24,
+		"UPDATE_FAILURE_HELPER_FAILED":                  25,
+		"UPDATE_FAILURE_CONTAINER_CREATE_FAILED":        26,
+		"UPDATE_FAILURE_CONTAINER_START_FAILED":         27,
+	}
+)
+
+func (x UpdateFailure) Enum() *UpdateFailure {
+	p := new(UpdateFailure)
+	*p = x
+	return p
+}
+
+func (x UpdateFailure) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (UpdateFailure) Descriptor() protoreflect.EnumDescriptor {
+	return file_elohim_agent_v1_agent_proto_enumTypes[1].Descriptor()
+}
+
+func (UpdateFailure) Type() protoreflect.EnumType {
+	return &file_elohim_agent_v1_agent_proto_enumTypes[1]
+}
+
+func (x UpdateFailure) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use UpdateFailure.Descriptor instead.
+func (UpdateFailure) EnumDescriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{1}
+}
 
 // BatchResult is what the hub did with a batch. There is no result for a
 // batch the hub couldn't store: that one is never acknowledged.
@@ -72,11 +292,11 @@ func (x BatchResult) String() string {
 }
 
 func (BatchResult) Descriptor() protoreflect.EnumDescriptor {
-	return file_elohim_agent_v1_agent_proto_enumTypes[0].Descriptor()
+	return file_elohim_agent_v1_agent_proto_enumTypes[2].Descriptor()
 }
 
 func (BatchResult) Type() protoreflect.EnumType {
-	return &file_elohim_agent_v1_agent_proto_enumTypes[0]
+	return &file_elohim_agent_v1_agent_proto_enumTypes[2]
 }
 
 func (x BatchResult) Number() protoreflect.EnumNumber {
@@ -85,7 +305,7 @@ func (x BatchResult) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use BatchResult.Descriptor instead.
 func (BatchResult) EnumDescriptor() ([]byte, []int) {
-	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{0}
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{2}
 }
 
 type BeginEnrollmentRequest struct {
@@ -676,8 +896,11 @@ type HeartbeatResponse struct {
 	// year 9999 means not reported; any other time is taken as it is, however
 	// wrong.
 	AgentTimeUnixMilliseconds int64 `protobuf:"varint,1,opt,name=agent_time_unix_milliseconds,json=agentTimeUnixMilliseconds,proto3" json:"agent_time_unix_milliseconds,omitempty"`
-	unknownFields             protoimpl.UnknownFields
-	sizeCache                 protoimpl.SizeCache
+	// The state of the agent's last update. Missing means not reported: the
+	// agent was built before updates.
+	UpdateStatus  *UpdateStatus `protobuf:"bytes,2,opt,name=update_status,json=updateStatus,proto3" json:"update_status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *HeartbeatResponse) Reset() {
@@ -717,6 +940,211 @@ func (x *HeartbeatResponse) GetAgentTimeUnixMilliseconds() int64 {
 	return 0
 }
 
+func (x *HeartbeatResponse) GetUpdateStatus() *UpdateStatus {
+	if x != nil {
+		return x.UpdateStatus
+	}
+	return nil
+}
+
+type StartUpdateRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Names the update. The agent repeats it in its UpdateStatus, so an old
+	// result can't be taken for a new one. 1 to 64 characters from a-z and 0-9;
+	// any other ID fails the call with INVALID_ARGUMENT.
+	UpdateId string `protobuf:"bytes,1,opt,name=update_id,json=updateId,proto3" json:"update_id,omitempty"`
+	// The release manifest, byte for byte as it was signed, and its minisign
+	// signature file. The agent checks the signature with the keys compiled
+	// into it before it parses the manifest.
+	Manifest          []byte `protobuf:"bytes,2,opt,name=manifest,proto3" json:"manifest,omitempty"`
+	ManifestSignature []byte `protobuf:"bytes,3,opt,name=manifest_signature,json=manifestSignature,proto3" json:"manifest_signature,omitempty"`
+	// Where to fetch the release from: the base URL of the release files, which
+	// native agents use, and the repository of the agent's image, which agents
+	// in a container use. Each is empty when the hub has none. The hub doesn't
+	// know which one the agent needs, so a missing one is for the agent to
+	// refuse.
+	ReleaseFilesUrl      string `protobuf:"bytes,4,opt,name=release_files_url,json=releaseFilesUrl,proto3" json:"release_files_url,omitempty"`
+	AgentImageRepository string `protobuf:"bytes,5,opt,name=agent_image_repository,json=agentImageRepository,proto3" json:"agent_image_repository,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *StartUpdateRequest) Reset() {
+	*x = StartUpdateRequest{}
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartUpdateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartUpdateRequest) ProtoMessage() {}
+
+func (x *StartUpdateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartUpdateRequest.ProtoReflect.Descriptor instead.
+func (*StartUpdateRequest) Descriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *StartUpdateRequest) GetUpdateId() string {
+	if x != nil {
+		return x.UpdateId
+	}
+	return ""
+}
+
+func (x *StartUpdateRequest) GetManifest() []byte {
+	if x != nil {
+		return x.Manifest
+	}
+	return nil
+}
+
+func (x *StartUpdateRequest) GetManifestSignature() []byte {
+	if x != nil {
+		return x.ManifestSignature
+	}
+	return nil
+}
+
+func (x *StartUpdateRequest) GetReleaseFilesUrl() string {
+	if x != nil {
+		return x.ReleaseFilesUrl
+	}
+	return ""
+}
+
+func (x *StartUpdateRequest) GetAgentImageRepository() string {
+	if x != nil {
+		return x.AgentImageRepository
+	}
+	return ""
+}
+
+type StartUpdateResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Why the agent doesn't start the update. UPDATE_FAILURE_UNSPECIFIED means
+	// that it accepted and is working on it.
+	Refusal       UpdateFailure `protobuf:"varint,1,opt,name=refusal,proto3,enum=elohim.agent.v1.UpdateFailure" json:"refusal,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StartUpdateResponse) Reset() {
+	*x = StartUpdateResponse{}
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartUpdateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartUpdateResponse) ProtoMessage() {}
+
+func (x *StartUpdateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartUpdateResponse.ProtoReflect.Descriptor instead.
+func (*StartUpdateResponse) Descriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *StartUpdateResponse) GetRefusal() UpdateFailure {
+	if x != nil {
+		return x.Refusal
+	}
+	return UpdateFailure_UPDATE_FAILURE_UNSPECIFIED
+}
+
+// UpdateStatus is the state of an agent's last update. It may describe one
+// that ended before this agent process started. A refused StartUpdate doesn't
+// change it.
+type UpdateStatus struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	State UpdateState            `protobuf:"varint,1,opt,name=state,proto3,enum=elohim.agent.v1.UpdateState" json:"state,omitempty"`
+	// The update_id of the update it describes; empty when there is none.
+	UpdateId string `protobuf:"bytes,2,opt,name=update_id,json=updateId,proto3" json:"update_id,omitempty"`
+	// Why the update failed, with UPDATE_STATE_FAILED only.
+	Failure       UpdateFailure `protobuf:"varint,3,opt,name=failure,proto3,enum=elohim.agent.v1.UpdateFailure" json:"failure,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateStatus) Reset() {
+	*x = UpdateStatus{}
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateStatus) ProtoMessage() {}
+
+func (x *UpdateStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateStatus.ProtoReflect.Descriptor instead.
+func (*UpdateStatus) Descriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *UpdateStatus) GetState() UpdateState {
+	if x != nil {
+		return x.State
+	}
+	return UpdateState_UPDATE_STATE_UNSPECIFIED
+}
+
+func (x *UpdateStatus) GetUpdateId() string {
+	if x != nil {
+		return x.UpdateId
+	}
+	return ""
+}
+
+func (x *UpdateStatus) GetFailure() UpdateFailure {
+	if x != nil {
+		return x.Failure
+	}
+	return UpdateFailure_UPDATE_FAILURE_UNSPECIFIED
+}
+
 // MetricBatch is a batch of metric samples from the agent.
 //
 // The hub accepts or rejects it whole, by its content alone, so the same
@@ -739,7 +1167,7 @@ type MetricBatch struct {
 
 func (x *MetricBatch) Reset() {
 	*x = MetricBatch{}
-	mi := &file_elohim_agent_v1_agent_proto_msgTypes[13]
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -751,7 +1179,7 @@ func (x *MetricBatch) String() string {
 func (*MetricBatch) ProtoMessage() {}
 
 func (x *MetricBatch) ProtoReflect() protoreflect.Message {
-	mi := &file_elohim_agent_v1_agent_proto_msgTypes[13]
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -764,7 +1192,7 @@ func (x *MetricBatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetricBatch.ProtoReflect.Descriptor instead.
 func (*MetricBatch) Descriptor() ([]byte, []int) {
-	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{13}
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *MetricBatch) GetBatchNumber() uint64 {
@@ -808,7 +1236,7 @@ type MetricSample struct {
 
 func (x *MetricSample) Reset() {
 	*x = MetricSample{}
-	mi := &file_elohim_agent_v1_agent_proto_msgTypes[14]
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -820,7 +1248,7 @@ func (x *MetricSample) String() string {
 func (*MetricSample) ProtoMessage() {}
 
 func (x *MetricSample) ProtoReflect() protoreflect.Message {
-	mi := &file_elohim_agent_v1_agent_proto_msgTypes[14]
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -833,7 +1261,7 @@ func (x *MetricSample) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetricSample.ProtoReflect.Descriptor instead.
 func (*MetricSample) Descriptor() ([]byte, []int) {
-	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{14}
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *MetricSample) GetNamespace() string {
@@ -883,7 +1311,7 @@ type BatchAcknowledgement struct {
 
 func (x *BatchAcknowledgement) Reset() {
 	*x = BatchAcknowledgement{}
-	mi := &file_elohim_agent_v1_agent_proto_msgTypes[15]
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -895,7 +1323,7 @@ func (x *BatchAcknowledgement) String() string {
 func (*BatchAcknowledgement) ProtoMessage() {}
 
 func (x *BatchAcknowledgement) ProtoReflect() protoreflect.Message {
-	mi := &file_elohim_agent_v1_agent_proto_msgTypes[15]
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -908,7 +1336,7 @@ func (x *BatchAcknowledgement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BatchAcknowledgement.ProtoReflect.Descriptor instead.
 func (*BatchAcknowledgement) Descriptor() ([]byte, []int) {
-	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{15}
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *BatchAcknowledgement) GetBatchNumber() uint64 {
@@ -957,9 +1385,22 @@ const file_elohim_agent_v1_agent_proto_rawDesc = "" +
 	"\x0ehardware_model\x18\a \x01(\tR\rhardwareModel\x12\x1b\n" +
 	"\tcpu_model\x18\b \x01(\tR\bcpuModel\x12$\n" +
 	"\x0ecpu_core_count\x18\t \x01(\rR\fcpuCoreCount\"\x12\n" +
-	"\x10HeartbeatRequest\"T\n" +
+	"\x10HeartbeatRequest\"\x98\x01\n" +
 	"\x11HeartbeatResponse\x12?\n" +
-	"\x1cagent_time_unix_milliseconds\x18\x01 \x01(\x03R\x19agentTimeUnixMilliseconds\"i\n" +
+	"\x1cagent_time_unix_milliseconds\x18\x01 \x01(\x03R\x19agentTimeUnixMilliseconds\x12B\n" +
+	"\rupdate_status\x18\x02 \x01(\v2\x1d.elohim.agent.v1.UpdateStatusR\fupdateStatus\"\xde\x01\n" +
+	"\x12StartUpdateRequest\x12\x1b\n" +
+	"\tupdate_id\x18\x01 \x01(\tR\bupdateId\x12\x1a\n" +
+	"\bmanifest\x18\x02 \x01(\fR\bmanifest\x12-\n" +
+	"\x12manifest_signature\x18\x03 \x01(\fR\x11manifestSignature\x12*\n" +
+	"\x11release_files_url\x18\x04 \x01(\tR\x0freleaseFilesUrl\x124\n" +
+	"\x16agent_image_repository\x18\x05 \x01(\tR\x14agentImageRepository\"O\n" +
+	"\x13StartUpdateResponse\x128\n" +
+	"\arefusal\x18\x01 \x01(\x0e2\x1e.elohim.agent.v1.UpdateFailureR\arefusal\"\x99\x01\n" +
+	"\fUpdateStatus\x122\n" +
+	"\x05state\x18\x01 \x01(\x0e2\x1c.elohim.agent.v1.UpdateStateR\x05state\x12\x1b\n" +
+	"\tupdate_id\x18\x02 \x01(\tR\bupdateId\x128\n" +
+	"\afailure\x18\x03 \x01(\x0e2\x1e.elohim.agent.v1.UpdateFailureR\afailure\"i\n" +
 	"\vMetricBatch\x12!\n" +
 	"\fbatch_number\x18\x01 \x01(\x04R\vbatchNumber\x127\n" +
 	"\asamples\x18\x02 \x03(\v2\x1d.elohim.agent.v1.MetricSampleR\asamples\"\x94\x02\n" +
@@ -974,11 +1415,46 @@ const file_elohim_agent_v1_agent_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"o\n" +
 	"\x14BatchAcknowledgement\x12!\n" +
 	"\fbatch_number\x18\x01 \x01(\x04R\vbatchNumber\x124\n" +
-	"\x06result\x18\x02 \x01(\x0e2\x1c.elohim.agent.v1.BatchResultR\x06result*a\n" +
+	"\x06result\x18\x02 \x01(\x0e2\x1c.elohim.agent.v1.BatchResultR\x06result*u\n" +
+	"\vUpdateState\x12\x1c\n" +
+	"\x18UPDATE_STATE_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11UPDATE_STATE_NONE\x10\x01\x12\x18\n" +
+	"\x14UPDATE_STATE_RUNNING\x10\x02\x12\x17\n" +
+	"\x13UPDATE_STATE_FAILED\x10\x03*\xd6\b\n" +
+	"\rUpdateFailure\x12\x1e\n" +
+	"\x1aUPDATE_FAILURE_UNSPECIFIED\x10\x00\x12#\n" +
+	"\x1fUPDATE_FAILURE_ALREADY_UPDATING\x10\x01\x12(\n" +
+	"$UPDATE_FAILURE_PACKAGING_UNSUPPORTED\x10\x02\x12$\n" +
+	" UPDATE_FAILURE_SIGNATURE_INVALID\x10\x03\x12#\n" +
+	"\x1fUPDATE_FAILURE_MANIFEST_INVALID\x10\x04\x12'\n" +
+	"#UPDATE_FAILURE_NO_MATCHING_ARTIFACT\x10\x05\x12,\n" +
+	"(UPDATE_FAILURE_RELEASE_FILES_URL_MISSING\x10\x06\x121\n" +
+	"-UPDATE_FAILURE_AGENT_IMAGE_REPOSITORY_MISSING\x10\a\x12,\n" +
+	"(UPDATE_FAILURE_RELEASE_FILES_URL_INVALID\x10\b\x121\n" +
+	"-UPDATE_FAILURE_AGENT_IMAGE_REPOSITORY_INVALID\x10\t\x12\x1d\n" +
+	"\x19UPDATE_FAILURE_TIME_LIMIT\x10\n" +
+	"\x12 \n" +
+	"\x1cUPDATE_FAILURE_AGENT_STOPPED\x10\v\x12!\n" +
+	"\x1dUPDATE_FAILURE_INTERNAL_ERROR\x10\f\x12 \n" +
+	"\x1cUPDATE_FAILURE_HASH_MISMATCH\x10\r\x12\"\n" +
+	"\x1eUPDATE_FAILURE_NOT_RESTARTABLE\x10\x0e\x12\"\n" +
+	"\x1eUPDATE_FAILURE_DOWNLOAD_FAILED\x10\x0f\x12%\n" +
+	"!UPDATE_FAILURE_DOWNLOAD_TOO_LARGE\x10\x10\x12$\n" +
+	" UPDATE_FAILURE_FILE_WRITE_FAILED\x10\x11\x12\x1e\n" +
+	"\x1aUPDATE_FAILURE_SWAP_FAILED\x10\x12\x12*\n" +
+	"&UPDATE_FAILURE_OLD_PROGRAM_NOT_REMOVED\x10\x13\x12%\n" +
+	"!UPDATE_FAILURE_DOCKER_UNREACHABLE\x10\x14\x12%\n" +
+	"!UPDATE_FAILURE_DOCKER_UNSUPPORTED\x10\x15\x12*\n" +
+	"&UPDATE_FAILURE_OWN_CONTAINER_NOT_FOUND\x10\x16\x12&\n" +
+	"\"UPDATE_FAILURE_NOT_ON_HOST_NETWORK\x10\x17\x12\x1e\n" +
+	"\x1aUPDATE_FAILURE_PULL_FAILED\x10\x18\x12 \n" +
+	"\x1cUPDATE_FAILURE_HELPER_FAILED\x10\x19\x12*\n" +
+	"&UPDATE_FAILURE_CONTAINER_CREATE_FAILED\x10\x1a\x12)\n" +
+	"%UPDATE_FAILURE_CONTAINER_START_FAILED\x10\x1b*a\n" +
 	"\vBatchResult\x12\x1c\n" +
 	"\x18BATCH_RESULT_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15BATCH_RESULT_ACCEPTED\x10\x01\x12\x19\n" +
-	"\x15BATCH_RESULT_REJECTED\x10\x022\xbf\x05\n" +
+	"\x15BATCH_RESULT_REJECTED\x10\x022\x99\x06\n" +
 	"\x05Agent\x12d\n" +
 	"\x0fBeginEnrollment\x12'.elohim.agent.v1.BeginEnrollmentRequest\x1a(.elohim.agent.v1.BeginEnrollmentResponse\x12m\n" +
 	"\x12CompleteEnrollment\x12*.elohim.agent.v1.CompleteEnrollmentRequest\x1a+.elohim.agent.v1.CompleteEnrollmentResponse\x12[\n" +
@@ -986,7 +1462,8 @@ const file_elohim_agent_v1_agent_proto_rawDesc = "" +
 	"\x0fCompleteRenewal\x12'.elohim.agent.v1.CompleteRenewalRequest\x1a(.elohim.agent.v1.CompleteRenewalResponse\x12p\n" +
 	"\x13GetConnectionReport\x12+.elohim.agent.v1.GetConnectionReportRequest\x1a,.elohim.agent.v1.GetConnectionReportResponse\x12R\n" +
 	"\tHeartbeat\x12!.elohim.agent.v1.HeartbeatRequest\x1a\".elohim.agent.v1.HeartbeatResponse\x12X\n" +
-	"\rStreamMetrics\x12%.elohim.agent.v1.BatchAcknowledgement\x1a\x1c.elohim.agent.v1.MetricBatch(\x010\x01B&Z$elohim/internal/shared/agentprotocolb\x06proto3"
+	"\rStreamMetrics\x12%.elohim.agent.v1.BatchAcknowledgement\x1a\x1c.elohim.agent.v1.MetricBatch(\x010\x01\x12X\n" +
+	"\vStartUpdate\x12#.elohim.agent.v1.StartUpdateRequest\x1a$.elohim.agent.v1.StartUpdateResponseB&Z$elohim/internal/shared/agentprotocolb\x06proto3"
 
 var (
 	file_elohim_agent_v1_agent_proto_rawDescOnce sync.Once
@@ -1000,52 +1477,63 @@ func file_elohim_agent_v1_agent_proto_rawDescGZIP() []byte {
 	return file_elohim_agent_v1_agent_proto_rawDescData
 }
 
-var file_elohim_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_elohim_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_elohim_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_elohim_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_elohim_agent_v1_agent_proto_goTypes = []any{
-	(BatchResult)(0),                    // 0: elohim.agent.v1.BatchResult
-	(*BeginEnrollmentRequest)(nil),      // 1: elohim.agent.v1.BeginEnrollmentRequest
-	(*BeginEnrollmentResponse)(nil),     // 2: elohim.agent.v1.BeginEnrollmentResponse
-	(*CompleteEnrollmentRequest)(nil),   // 3: elohim.agent.v1.CompleteEnrollmentRequest
-	(*CompleteEnrollmentResponse)(nil),  // 4: elohim.agent.v1.CompleteEnrollmentResponse
-	(*BeginRenewalRequest)(nil),         // 5: elohim.agent.v1.BeginRenewalRequest
-	(*BeginRenewalResponse)(nil),        // 6: elohim.agent.v1.BeginRenewalResponse
-	(*CompleteRenewalRequest)(nil),      // 7: elohim.agent.v1.CompleteRenewalRequest
-	(*CompleteRenewalResponse)(nil),     // 8: elohim.agent.v1.CompleteRenewalResponse
-	(*GetConnectionReportRequest)(nil),  // 9: elohim.agent.v1.GetConnectionReportRequest
-	(*GetConnectionReportResponse)(nil), // 10: elohim.agent.v1.GetConnectionReportResponse
-	(*ConnectionReport)(nil),            // 11: elohim.agent.v1.ConnectionReport
-	(*HeartbeatRequest)(nil),            // 12: elohim.agent.v1.HeartbeatRequest
-	(*HeartbeatResponse)(nil),           // 13: elohim.agent.v1.HeartbeatResponse
-	(*MetricBatch)(nil),                 // 14: elohim.agent.v1.MetricBatch
-	(*MetricSample)(nil),                // 15: elohim.agent.v1.MetricSample
-	(*BatchAcknowledgement)(nil),        // 16: elohim.agent.v1.BatchAcknowledgement
-	nil,                                 // 17: elohim.agent.v1.MetricSample.LabelsEntry
+	(UpdateState)(0),                    // 0: elohim.agent.v1.UpdateState
+	(UpdateFailure)(0),                  // 1: elohim.agent.v1.UpdateFailure
+	(BatchResult)(0),                    // 2: elohim.agent.v1.BatchResult
+	(*BeginEnrollmentRequest)(nil),      // 3: elohim.agent.v1.BeginEnrollmentRequest
+	(*BeginEnrollmentResponse)(nil),     // 4: elohim.agent.v1.BeginEnrollmentResponse
+	(*CompleteEnrollmentRequest)(nil),   // 5: elohim.agent.v1.CompleteEnrollmentRequest
+	(*CompleteEnrollmentResponse)(nil),  // 6: elohim.agent.v1.CompleteEnrollmentResponse
+	(*BeginRenewalRequest)(nil),         // 7: elohim.agent.v1.BeginRenewalRequest
+	(*BeginRenewalResponse)(nil),        // 8: elohim.agent.v1.BeginRenewalResponse
+	(*CompleteRenewalRequest)(nil),      // 9: elohim.agent.v1.CompleteRenewalRequest
+	(*CompleteRenewalResponse)(nil),     // 10: elohim.agent.v1.CompleteRenewalResponse
+	(*GetConnectionReportRequest)(nil),  // 11: elohim.agent.v1.GetConnectionReportRequest
+	(*GetConnectionReportResponse)(nil), // 12: elohim.agent.v1.GetConnectionReportResponse
+	(*ConnectionReport)(nil),            // 13: elohim.agent.v1.ConnectionReport
+	(*HeartbeatRequest)(nil),            // 14: elohim.agent.v1.HeartbeatRequest
+	(*HeartbeatResponse)(nil),           // 15: elohim.agent.v1.HeartbeatResponse
+	(*StartUpdateRequest)(nil),          // 16: elohim.agent.v1.StartUpdateRequest
+	(*StartUpdateResponse)(nil),         // 17: elohim.agent.v1.StartUpdateResponse
+	(*UpdateStatus)(nil),                // 18: elohim.agent.v1.UpdateStatus
+	(*MetricBatch)(nil),                 // 19: elohim.agent.v1.MetricBatch
+	(*MetricSample)(nil),                // 20: elohim.agent.v1.MetricSample
+	(*BatchAcknowledgement)(nil),        // 21: elohim.agent.v1.BatchAcknowledgement
+	nil,                                 // 22: elohim.agent.v1.MetricSample.LabelsEntry
 }
 var file_elohim_agent_v1_agent_proto_depIdxs = []int32{
-	11, // 0: elohim.agent.v1.GetConnectionReportResponse.connection_report:type_name -> elohim.agent.v1.ConnectionReport
-	15, // 1: elohim.agent.v1.MetricBatch.samples:type_name -> elohim.agent.v1.MetricSample
-	17, // 2: elohim.agent.v1.MetricSample.labels:type_name -> elohim.agent.v1.MetricSample.LabelsEntry
-	0,  // 3: elohim.agent.v1.BatchAcknowledgement.result:type_name -> elohim.agent.v1.BatchResult
-	1,  // 4: elohim.agent.v1.Agent.BeginEnrollment:input_type -> elohim.agent.v1.BeginEnrollmentRequest
-	3,  // 5: elohim.agent.v1.Agent.CompleteEnrollment:input_type -> elohim.agent.v1.CompleteEnrollmentRequest
-	5,  // 6: elohim.agent.v1.Agent.BeginRenewal:input_type -> elohim.agent.v1.BeginRenewalRequest
-	7,  // 7: elohim.agent.v1.Agent.CompleteRenewal:input_type -> elohim.agent.v1.CompleteRenewalRequest
-	9,  // 8: elohim.agent.v1.Agent.GetConnectionReport:input_type -> elohim.agent.v1.GetConnectionReportRequest
-	12, // 9: elohim.agent.v1.Agent.Heartbeat:input_type -> elohim.agent.v1.HeartbeatRequest
-	16, // 10: elohim.agent.v1.Agent.StreamMetrics:input_type -> elohim.agent.v1.BatchAcknowledgement
-	2,  // 11: elohim.agent.v1.Agent.BeginEnrollment:output_type -> elohim.agent.v1.BeginEnrollmentResponse
-	4,  // 12: elohim.agent.v1.Agent.CompleteEnrollment:output_type -> elohim.agent.v1.CompleteEnrollmentResponse
-	6,  // 13: elohim.agent.v1.Agent.BeginRenewal:output_type -> elohim.agent.v1.BeginRenewalResponse
-	8,  // 14: elohim.agent.v1.Agent.CompleteRenewal:output_type -> elohim.agent.v1.CompleteRenewalResponse
-	10, // 15: elohim.agent.v1.Agent.GetConnectionReport:output_type -> elohim.agent.v1.GetConnectionReportResponse
-	13, // 16: elohim.agent.v1.Agent.Heartbeat:output_type -> elohim.agent.v1.HeartbeatResponse
-	14, // 17: elohim.agent.v1.Agent.StreamMetrics:output_type -> elohim.agent.v1.MetricBatch
-	11, // [11:18] is the sub-list for method output_type
-	4,  // [4:11] is the sub-list for method input_type
-	4,  // [4:4] is the sub-list for extension type_name
-	4,  // [4:4] is the sub-list for extension extendee
-	0,  // [0:4] is the sub-list for field type_name
+	13, // 0: elohim.agent.v1.GetConnectionReportResponse.connection_report:type_name -> elohim.agent.v1.ConnectionReport
+	18, // 1: elohim.agent.v1.HeartbeatResponse.update_status:type_name -> elohim.agent.v1.UpdateStatus
+	1,  // 2: elohim.agent.v1.StartUpdateResponse.refusal:type_name -> elohim.agent.v1.UpdateFailure
+	0,  // 3: elohim.agent.v1.UpdateStatus.state:type_name -> elohim.agent.v1.UpdateState
+	1,  // 4: elohim.agent.v1.UpdateStatus.failure:type_name -> elohim.agent.v1.UpdateFailure
+	20, // 5: elohim.agent.v1.MetricBatch.samples:type_name -> elohim.agent.v1.MetricSample
+	22, // 6: elohim.agent.v1.MetricSample.labels:type_name -> elohim.agent.v1.MetricSample.LabelsEntry
+	2,  // 7: elohim.agent.v1.BatchAcknowledgement.result:type_name -> elohim.agent.v1.BatchResult
+	3,  // 8: elohim.agent.v1.Agent.BeginEnrollment:input_type -> elohim.agent.v1.BeginEnrollmentRequest
+	5,  // 9: elohim.agent.v1.Agent.CompleteEnrollment:input_type -> elohim.agent.v1.CompleteEnrollmentRequest
+	7,  // 10: elohim.agent.v1.Agent.BeginRenewal:input_type -> elohim.agent.v1.BeginRenewalRequest
+	9,  // 11: elohim.agent.v1.Agent.CompleteRenewal:input_type -> elohim.agent.v1.CompleteRenewalRequest
+	11, // 12: elohim.agent.v1.Agent.GetConnectionReport:input_type -> elohim.agent.v1.GetConnectionReportRequest
+	14, // 13: elohim.agent.v1.Agent.Heartbeat:input_type -> elohim.agent.v1.HeartbeatRequest
+	21, // 14: elohim.agent.v1.Agent.StreamMetrics:input_type -> elohim.agent.v1.BatchAcknowledgement
+	16, // 15: elohim.agent.v1.Agent.StartUpdate:input_type -> elohim.agent.v1.StartUpdateRequest
+	4,  // 16: elohim.agent.v1.Agent.BeginEnrollment:output_type -> elohim.agent.v1.BeginEnrollmentResponse
+	6,  // 17: elohim.agent.v1.Agent.CompleteEnrollment:output_type -> elohim.agent.v1.CompleteEnrollmentResponse
+	8,  // 18: elohim.agent.v1.Agent.BeginRenewal:output_type -> elohim.agent.v1.BeginRenewalResponse
+	10, // 19: elohim.agent.v1.Agent.CompleteRenewal:output_type -> elohim.agent.v1.CompleteRenewalResponse
+	12, // 20: elohim.agent.v1.Agent.GetConnectionReport:output_type -> elohim.agent.v1.GetConnectionReportResponse
+	15, // 21: elohim.agent.v1.Agent.Heartbeat:output_type -> elohim.agent.v1.HeartbeatResponse
+	19, // 22: elohim.agent.v1.Agent.StreamMetrics:output_type -> elohim.agent.v1.MetricBatch
+	17, // 23: elohim.agent.v1.Agent.StartUpdate:output_type -> elohim.agent.v1.StartUpdateResponse
+	16, // [16:24] is the sub-list for method output_type
+	8,  // [8:16] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_elohim_agent_v1_agent_proto_init() }
@@ -1058,8 +1546,8 @@ func file_elohim_agent_v1_agent_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_elohim_agent_v1_agent_proto_rawDesc), len(file_elohim_agent_v1_agent_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   17,
+			NumEnums:      3,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

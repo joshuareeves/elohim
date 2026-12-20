@@ -39,6 +39,7 @@ func (clock *testClock) advance(duration time.Duration) { clock.current = clock.
 type fakeDialer struct {
 	woken       []string
 	connections map[string]ConnectionStatus
+	orders      sentOrders
 	// beforeSnapshot and afterSnapshot, if set, run each time the statuses
 	// are asked for, just before and just after they are taken: what the
 	// hub does meanwhile.
@@ -47,6 +48,10 @@ type fakeDialer struct {
 }
 
 func (dialer *fakeDialer) Wake(machineID string) { dialer.woken = append(dialer.woken, machineID) }
+
+func (dialer *fakeDialer) SendUpdate(machineID string, order UpdateOrder) {
+	dialer.orders.add(machineID, order)
+}
 
 func (*fakeDialer) MetricCounts() map[string]MetricCounts { return nil }
 
@@ -117,7 +122,7 @@ func (registry testRegistry) mustRegister(test *testing.T, address string, port 
 
 func (registry testRegistry) mustList(test *testing.T) []Machine {
 	test.Helper()
-	listed, listError := registry.List(context.Background())
+	listed, listError := registry.List(context.Background(), "")
 	if listError != nil {
 		test.Fatal(listError)
 	}

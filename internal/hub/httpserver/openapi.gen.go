@@ -75,6 +75,27 @@ func (e MachineState) Valid() bool {
 	}
 }
 
+// Defines values for MachineUpdateState.
+const (
+	MachineUpdateStateAvailable MachineUpdateState = "available"
+	MachineUpdateStateFailed    MachineUpdateState = "failed"
+	MachineUpdateStateUpdating  MachineUpdateState = "updating"
+)
+
+// Valid indicates whether the value is a known member of the MachineUpdateState enum.
+func (e MachineUpdateState) Valid() bool {
+	switch e {
+	case MachineUpdateStateAvailable:
+		return true
+	case MachineUpdateStateFailed:
+		return true
+	case MachineUpdateStateUpdating:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MetricDropReason.
 const (
 	OverSeriesLimit MetricDropReason = "overSeriesLimit"
@@ -248,19 +269,130 @@ func (e ReleaseReason) Valid() bool {
 
 // Defines values for ReleaseStatusStatus.
 const (
-	Failed   ReleaseStatusStatus = "failed"
-	None     ReleaseStatusStatus = "none"
-	Verified ReleaseStatusStatus = "verified"
+	ReleaseStatusStatusFailed   ReleaseStatusStatus = "failed"
+	ReleaseStatusStatusNone     ReleaseStatusStatus = "none"
+	ReleaseStatusStatusVerified ReleaseStatusStatus = "verified"
 )
 
 // Valid indicates whether the value is a known member of the ReleaseStatusStatus enum.
 func (e ReleaseStatusStatus) Valid() bool {
 	switch e {
-	case Failed:
+	case ReleaseStatusStatusFailed:
 		return true
-	case None:
+	case ReleaseStatusStatusNone:
 		return true
-	case Verified:
+	case ReleaseStatusStatusVerified:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateFailureReason.
+const (
+	AgentImageRepositoryInvalid UpdateFailureReason = "agentImageRepositoryInvalid"
+	AgentImageRepositoryMissing UpdateFailureReason = "agentImageRepositoryMissing"
+	AgentStopped                UpdateFailureReason = "agentStopped"
+	AlreadyUpdating             UpdateFailureReason = "alreadyUpdating"
+	ContainerCreateFailed       UpdateFailureReason = "containerCreateFailed"
+	ContainerStartFailed        UpdateFailureReason = "containerStartFailed"
+	DockerUnreachable           UpdateFailureReason = "dockerUnreachable"
+	DockerUnsupported           UpdateFailureReason = "dockerUnsupported"
+	DownloadFailed              UpdateFailureReason = "downloadFailed"
+	DownloadTooLarge            UpdateFailureReason = "downloadTooLarge"
+	FileWriteFailed             UpdateFailureReason = "fileWriteFailed"
+	HashMismatch                UpdateFailureReason = "hashMismatch"
+	HelperFailed                UpdateFailureReason = "helperFailed"
+	InternalError               UpdateFailureReason = "internalError"
+	Interrupted                 UpdateFailureReason = "interrupted"
+	ManifestInvalid             UpdateFailureReason = "manifestInvalid"
+	ManifestTooLarge            UpdateFailureReason = "manifestTooLarge"
+	NoMatchingArtifact          UpdateFailureReason = "noMatchingArtifact"
+	NotDelivered                UpdateFailureReason = "notDelivered"
+	NotOnHostNetwork            UpdateFailureReason = "notOnHostNetwork"
+	NotRestartable              UpdateFailureReason = "notRestartable"
+	OldProgramNotRemoved        UpdateFailureReason = "oldProgramNotRemoved"
+	Other                       UpdateFailureReason = "other"
+	OwnContainerNotFound        UpdateFailureReason = "ownContainerNotFound"
+	PackagingUnsupported        UpdateFailureReason = "packagingUnsupported"
+	PullFailed                  UpdateFailureReason = "pullFailed"
+	ReleaseFilesUrlInvalid      UpdateFailureReason = "releaseFilesUrlInvalid"
+	ReleaseFilesUrlMissing      UpdateFailureReason = "releaseFilesUrlMissing"
+	SignatureInvalid            UpdateFailureReason = "signatureInvalid"
+	SwapFailed                  UpdateFailureReason = "swapFailed"
+	TimeLimit                   UpdateFailureReason = "timeLimit"
+	Timeout                     UpdateFailureReason = "timeout"
+	Unsupported                 UpdateFailureReason = "unsupported"
+)
+
+// Valid indicates whether the value is a known member of the UpdateFailureReason enum.
+func (e UpdateFailureReason) Valid() bool {
+	switch e {
+	case AgentImageRepositoryInvalid:
+		return true
+	case AgentImageRepositoryMissing:
+		return true
+	case AgentStopped:
+		return true
+	case AlreadyUpdating:
+		return true
+	case ContainerCreateFailed:
+		return true
+	case ContainerStartFailed:
+		return true
+	case DockerUnreachable:
+		return true
+	case DockerUnsupported:
+		return true
+	case DownloadFailed:
+		return true
+	case DownloadTooLarge:
+		return true
+	case FileWriteFailed:
+		return true
+	case HashMismatch:
+		return true
+	case HelperFailed:
+		return true
+	case InternalError:
+		return true
+	case Interrupted:
+		return true
+	case ManifestInvalid:
+		return true
+	case ManifestTooLarge:
+		return true
+	case NoMatchingArtifact:
+		return true
+	case NotDelivered:
+		return true
+	case NotOnHostNetwork:
+		return true
+	case NotRestartable:
+		return true
+	case OldProgramNotRemoved:
+		return true
+	case Other:
+		return true
+	case OwnContainerNotFound:
+		return true
+	case PackagingUnsupported:
+		return true
+	case PullFailed:
+		return true
+	case ReleaseFilesUrlInvalid:
+		return true
+	case ReleaseFilesUrlMissing:
+		return true
+	case SignatureInvalid:
+		return true
+	case SwapFailed:
+		return true
+	case TimeLimit:
+		return true
+	case Timeout:
+		return true
+	case Unsupported:
 		return true
 	default:
 		return false
@@ -375,6 +507,9 @@ type Machine struct {
 	// Agent What the machine's agent reported about itself when it last connected with a report the hub accepted; absent until it has. Agent data, so untrusted: render it as text only. The hub has checked every string: valid UTF-8 within its length (stored limits are in bytes, so no string has more characters than its maxLength), with no control or format characters, no line or paragraph separators, no U+FFFD and no whitespace at either end. A field the agent left empty is absent.
 	Agent *AgentReport `json:"agent,omitempty"`
 
+	// AgentProtocolMajor The major version of the agent protocol that the machine's agent last said it speaks; absent until it has.
+	AgentProtocolMajor *int64 `json:"agentProtocolMajor,omitempty"`
+
 	// ClockOffsetMilliseconds How far the agent's clock was ahead of the hub's at lastSeenAt, in milliseconds; negative when it was behind. Kept while the machine is down. Absent when the agent hasn't reported its time.
 	ClockOffsetMilliseconds *int64 `json:"clockOffsetMilliseconds,omitempty"`
 
@@ -401,6 +536,9 @@ type Machine struct {
 
 	// TokenExpiresAt When the machine's newest token expires or expired, in Unix milliseconds.
 	TokenExpiresAt int64 `json:"tokenExpiresAt"`
+
+	// Update Where the machine's agent stands against the hub's current release, whether or not the machine is up. Absent when the agent runs that release, when its version isn't known, and while the hub has no verified release.
+	Update *MachineUpdate `json:"update,omitempty"`
 }
 
 // MachineList defines model for MachineList.
@@ -413,6 +551,63 @@ type MachineRegistration = json.RawMessage
 
 // MachineState The state of the hub's connection to the machine's agent. awaitingEnrollment: registered, with a token that can still be used. tokenExpired: never enrolled, and its token ran out. tokenRejected: an enrollment attempt failed; a new token is needed. up: enrolled, and its agent answers the hub's heartbeats, sent every 15 seconds on the connection the hub holds. down: enrolled, and either not connected, connected with no heartbeat answered yet, or dropped after 3 heartbeats in a row went unanswered; the hub keeps redialing. certificateRejected: the agent presented a certificate that isn't the machine's current one. certificateExpired: connected only to renew. incompatible: the agent speaks a version of the agent protocol that this hub doesn't, so the hub asks nothing more of it; the agent needs a reinstall, and the hub keeps redialing.
 type MachineState string
+
+// MachineUpdate Where the machine's agent stands against the hub's current release, whether or not the machine is up. Absent when the agent runs that release, when its version isn't known, and while the hub has no verified release.
+type MachineUpdate struct {
+	// FailureReason Why an update failed; present only when its state is failed.
+	//
+	// Found by the hub:
+	// - unsupported: the agent is too old to be updated by the hub.
+	// - notDelivered: the agent couldn't be told to update, or its answer got lost.
+	// - manifestTooLarge: the release's manifest doesn't fit into a message to the agent.
+	// - interrupted: the agent no longer knows of the update and still isn't on its version.
+	// - timeout: the agent wasn't on the target version after 10 minutes.
+	// - other: a reason that this hub doesn't know.
+	//
+	// Reported by the agent, whose own log has the details:
+	// - alreadyUpdating: it was still working on another update.
+	// - packagingUnsupported: it can't update yet in the way it is packaged.
+	// - signatureInvalid: the manifest's signature isn't by a key it trusts.
+	// - manifestInvalid: the signed manifest doesn't parse.
+	// - noMatchingArtifact: the release has nothing for its packaging, operating system and architecture.
+	// - releaseFilesUrlMissing, agentImageRepositoryMissing: the setting it needs has no value.
+	// - releaseFilesUrlInvalid, agentImageRepositoryInvalid: it refused the setting's value.
+	// - timeLimit: it wasn't ready to replace itself after 5 minutes.
+	// - agentStopped: it was told to stop.
+	// - internalError: something failed that has no reason of its own.
+	// - hashMismatch: what it downloaded or pulled isn't what the manifest names.
+	//
+	// By native agents only:
+	// - notRestartable: nothing would start it again after it exits.
+	// - downloadFailed: the program couldn't be downloaded.
+	// - downloadTooLarge: the download is over the size limit.
+	// - fileWriteFailed: the temporary file couldn't be written.
+	// - swapFailed: the new program couldn't be put in place.
+	// - oldProgramNotRemoved: what an earlier update replaced couldn't be deleted.
+	//
+	// By agents in a container only:
+	// - dockerUnreachable: Docker didn't answer on its socket.
+	// - dockerUnsupported: the Docker daemon is too old.
+	// - ownContainerNotFound: it couldn't tell which container is its own.
+	// - notOnHostNetwork: its container isn't on the host's network.
+	// - pullFailed: Docker couldn't pull the image.
+	// - helperFailed: the helper container couldn't be started or ended without a reason.
+	// - containerCreateFailed: the new container couldn't be created.
+	// - containerStartFailed: the new container couldn't be started.
+	FailureReason *UpdateFailureReason `json:"failureReason,omitempty"`
+
+	// StartedAt When the update was requested, in Unix milliseconds; absent when the state is available.
+	StartedAt *int64 `json:"startedAt,omitempty"`
+
+	// State available: the agent's version differs from the hub's release, which may be the newer or the older one. updating: an update was requested and hasn't ended; it has 10 minutes. failed: the last update failed, for failureReason. It can be requested again, and it ends when the agent runs the release after all or the hub's release changes.
+	State MachineUpdateState `json:"state"`
+
+	// TargetVersion The release that is available, or that the update was or is to, e.g. v0.3.0.
+	TargetVersion string `json:"targetVersion"`
+}
+
+// MachineUpdateState available: the agent's version differs from the hub's release, which may be the newer or the older one. updating: an update was requested and hasn't ended; it has 10 minutes. failed: the last update failed, for failureReason. It can be requested again, and it ends when the agent runs the release after all or the hub's release changes.
+type MachineUpdateState string
 
 // MetricDropReason Why a single metric sample was dropped. tooOld: more than 24 hours older than the hub's clock, as some are after a long outage. tooFarAhead: more than 60 seconds ahead of it. overSeriesLimit: of a new series on a machine that already has 500. repeated: stored before, which is normal after a reconnect or a certificate renewal. tooFrequent: a second one of its series in the same second.
 type MetricDropReason string
@@ -544,6 +739,48 @@ type SettingsChange = json.RawMessage
 // TokenRequest defines model for TokenRequest.
 type TokenRequest = json.RawMessage
 
+// UpdateFailureReason Why an update failed; present only when its state is failed.
+//
+// Found by the hub:
+// - unsupported: the agent is too old to be updated by the hub.
+// - notDelivered: the agent couldn't be told to update, or its answer got lost.
+// - manifestTooLarge: the release's manifest doesn't fit into a message to the agent.
+// - interrupted: the agent no longer knows of the update and still isn't on its version.
+// - timeout: the agent wasn't on the target version after 10 minutes.
+// - other: a reason that this hub doesn't know.
+//
+// Reported by the agent, whose own log has the details:
+// - alreadyUpdating: it was still working on another update.
+// - packagingUnsupported: it can't update yet in the way it is packaged.
+// - signatureInvalid: the manifest's signature isn't by a key it trusts.
+// - manifestInvalid: the signed manifest doesn't parse.
+// - noMatchingArtifact: the release has nothing for its packaging, operating system and architecture.
+// - releaseFilesUrlMissing, agentImageRepositoryMissing: the setting it needs has no value.
+// - releaseFilesUrlInvalid, agentImageRepositoryInvalid: it refused the setting's value.
+// - timeLimit: it wasn't ready to replace itself after 5 minutes.
+// - agentStopped: it was told to stop.
+// - internalError: something failed that has no reason of its own.
+// - hashMismatch: what it downloaded or pulled isn't what the manifest names.
+//
+// By native agents only:
+// - notRestartable: nothing would start it again after it exits.
+// - downloadFailed: the program couldn't be downloaded.
+// - downloadTooLarge: the download is over the size limit.
+// - fileWriteFailed: the temporary file couldn't be written.
+// - swapFailed: the new program couldn't be put in place.
+// - oldProgramNotRemoved: what an earlier update replaced couldn't be deleted.
+//
+// By agents in a container only:
+// - dockerUnreachable: Docker didn't answer on its socket.
+// - dockerUnsupported: the Docker daemon is too old.
+// - ownContainerNotFound: it couldn't tell which container is its own.
+// - notOnHostNetwork: its container isn't on the host's network.
+// - pullFailed: Docker couldn't pull the image.
+// - helperFailed: the helper container couldn't be started or ended without a reason.
+// - containerCreateFailed: the new container couldn't be created.
+// - containerStartFailed: the new container couldn't be started.
+type UpdateFailureReason string
+
 // Version defines model for Version.
 type Version struct {
 	Version string `json:"version"`
@@ -602,6 +839,9 @@ type ServerInterface interface {
 	// IssueMachineToken Issue a new enrollment token for a machine, replacing its old one.
 	// (POST /api/v1/machines/{id}/token)
 	IssueMachineToken(w http.ResponseWriter, r *http.Request, id string)
+	// RequestMachineUpdate Ask a machine's agent to update to the hub's current release.
+	// (POST /api/v1/machines/{id}/update)
+	RequestMachineUpdate(w http.ResponseWriter, r *http.Request, id string)
 	// GetLatestMetrics The newest sample of a metric, for every machine and series.
 	// (GET /api/v1/metrics/latest)
 	GetLatestMetrics(w http.ResponseWriter, r *http.Request, params GetLatestMetricsParams)
@@ -784,6 +1024,32 @@ func (siw *ServerInterfaceWrapper) IssueMachineToken(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.IssueMachineToken(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RequestMachineUpdate operation middleware
+func (siw *ServerInterfaceWrapper) RequestMachineUpdate(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RequestMachineUpdate(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1033,6 +1299,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/machines", wrapper.ListMachines)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/machines", wrapper.RegisterMachine)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/machines/{id}/token", wrapper.IssueMachineToken)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/machines/{id}/update", wrapper.RequestMachineUpdate)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/machines/{id}/metrics", wrapper.GetMachineMetrics)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/metrics/latest", wrapper.GetLatestMetrics)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/settings", wrapper.GetSettings)
@@ -1387,6 +1654,69 @@ func (response IssueMachineTokendefaultApplicationProblemPlusJSONResponse) Visit
 	return err
 }
 
+type RequestMachineUpdateRequestObject struct {
+	Id string `json:"id"`
+}
+
+type RequestMachineUpdateResponseObject interface {
+	VisitRequestMachineUpdateResponse(w http.ResponseWriter) error
+}
+
+type RequestMachineUpdate202Response struct {
+}
+
+func (response RequestMachineUpdate202Response) VisitRequestMachineUpdateResponse(w http.ResponseWriter) error {
+	w.WriteHeader(202)
+	return nil
+}
+
+type RequestMachineUpdate404ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response RequestMachineUpdate404ApplicationProblemPlusJSONResponse) VisitRequestMachineUpdateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RequestMachineUpdate409ApplicationProblemPlusJSONResponse Problem
+
+func (response RequestMachineUpdate409ApplicationProblemPlusJSONResponse) VisitRequestMachineUpdateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RequestMachineUpdatedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RequestMachineUpdatedefaultApplicationProblemPlusJSONResponse) VisitRequestMachineUpdateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetLatestMetricsRequestObject struct {
 	Params GetLatestMetricsParams
 }
@@ -1699,6 +2029,9 @@ type StrictServerInterface interface {
 	// IssueMachineToken Issue a new enrollment token for a machine, replacing its old one.
 	// (POST /api/v1/machines/{id}/token)
 	IssueMachineToken(ctx context.Context, request IssueMachineTokenRequestObject) (IssueMachineTokenResponseObject, error)
+	// RequestMachineUpdate Ask a machine's agent to update to the hub's current release.
+	// (POST /api/v1/machines/{id}/update)
+	RequestMachineUpdate(ctx context.Context, request RequestMachineUpdateRequestObject) (RequestMachineUpdateResponseObject, error)
 	// GetLatestMetrics The newest sample of a metric, for every machine and series.
 	// (GET /api/v1/metrics/latest)
 	GetLatestMetrics(ctx context.Context, request GetLatestMetricsRequestObject) (GetLatestMetricsResponseObject, error)
@@ -1893,6 +2226,32 @@ func (sh *strictHandler) IssueMachineToken(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(IssueMachineTokenResponseObject); ok {
 		if err := validResponse.VisitIssueMachineTokenResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RequestMachineUpdate operation middleware
+func (sh *strictHandler) RequestMachineUpdate(w http.ResponseWriter, r *http.Request, id string) {
+	var request RequestMachineUpdateRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RequestMachineUpdate(ctx, request.(RequestMachineUpdateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RequestMachineUpdate")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RequestMachineUpdateResponseObject); ok {
+		if err := validResponse.VisitRequestMachineUpdateResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

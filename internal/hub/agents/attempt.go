@@ -87,6 +87,8 @@ type machineMemory struct {
 	renewal renewalMemory
 	// metrics is what is remembered about the machine's metric streams.
 	metrics metricMemory
+	// update is what is remembered about the machine's update.
+	update updateMemory
 }
 
 // auditedRejection identifies a rejected certificate for deduplication: one

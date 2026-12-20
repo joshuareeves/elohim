@@ -13,6 +13,7 @@ import (
 
 	"elohim/internal/hub/machines"
 	"elohim/internal/shared/agentprotocol"
+	"elohim/internal/shared/version"
 )
 
 // reportCallTimeout is how long the agent has to answer the one request for
@@ -146,11 +147,12 @@ func checkReport(report *agentprotocol.ConnectionReport) (machines.AgentReport, 
 // report, and stores it on the machine's record if every field is
 // acceptable. A report that is refused, or a call or a write that fails, is
 // dropped whole with one log line: what was stored before stays, and the
-// connection goes on to its heartbeats either way.
+// connection goes on to its heartbeats either way. It returns the agent's
+// version in an accepted report, stored or not, and otherwise "".
 //
 // The log never holds anything the agent sent: a refusal is logged as its
 // fixed reason and the field's name, a failed call as its gRPC code.
-func (dialer *Dialer) fetchReport(ctx context.Context, client agentprotocol.AgentClient, machineID string, logger *slog.Logger) {
+func (dialer *Dialer) fetchReport(ctx context.Context, client agentprotocol.AgentClient, machineID string, logger *slog.Logger) (agentVersion string) {
 	reportContext, cancelReport := context.WithTimeout(ctx, reportCallTimeout)
 	defer cancelReport()
 	response, callError := client.GetConnectionReport(reportContext, &agentprotocol.GetConnectionReportRequest{})
@@ -158,32 +160,40 @@ func (dialer *Dialer) fetchReport(ctx context.Context, client agentprotocol.Agen
 		if ctx.Err() == nil {
 			logger.Warn("asking the agent for its connection report failed", "code", status.Code(callError).String())
 		}
-		return
+		return ""
 	}
 	report, rejection := checkReport(response.GetConnectionReport())
 	if rejection != nil {
 		logger.Warn("the agent's connection report was rejected", "reason", string(rejection.reason), "field", rejection.field)
-		return
+		return ""
 	}
 	// Keyed by the machine that was dialed: nothing in the report says
 	// whose it is.
 	if storeError := storeReport(ctx, dialer.mainDatabase, machineID, report); storeError != nil && ctx.Err() == nil {
 		logger.Error("storing the agent's connection report failed", "error", storeError)
 	}
+	return report.Version
 }
 
 // storeReport replaces what is stored of the machine's agent's report, in
 // one update. An optional field the agent left empty, and a core count of
-// 0, are stored as NULL.
+// 0, are stored as NULL. If the agent runs the version that the machine's last
+// update was to, it's no longer a failed one, however the agent got there.
 func storeReport(ctx context.Context, mainDatabase *sql.DB, machineID string, report machines.AgentReport) error {
+	// Not a release: the version of no update.
+	releaseVersion, versionError := version.Release(report.Version)
+	if versionError != nil {
+		releaseVersion = ""
+	}
 	_, updateError := mainDatabase.ExecContext(ctx, `
 		UPDATE machines SET agent_version = ?, agent_os = ?, agent_os_version = ?, agent_os_id = ?, agent_architecture = ?,
-			agent_hostname = ?, agent_hardware_model = ?, agent_cpu_model = ?, agent_cpu_core_count = ?
+			agent_hostname = ?, agent_hardware_model = ?, agent_cpu_model = ?, agent_cpu_core_count = ?,
+			update_failure = CASE WHEN update_target_version = ? THEN NULL ELSE update_failure END
 		WHERE id = ?`,
 		report.Version, report.OS, nullIfEmpty(report.OSVersion), nullIfEmpty(report.OSID), report.Architecture,
 		report.Hostname, nullIfEmpty(report.HardwareModel), nullIfEmpty(report.CPUModel),
 		sql.NullInt64{Int64: int64(report.CPUCoreCount), Valid: report.CPUCoreCount != 0},
-		machineID)
+		releaseVersion, machineID)
 	if updateError != nil {
 		return fmt.Errorf("storing the connection report of machine %s: %w", machineID, updateError)
 	}

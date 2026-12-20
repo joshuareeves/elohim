@@ -3,66 +3,22 @@ package settings
 import (
 	"fmt"
 	"net/netip"
-	"net/url"
-	"regexp"
-	"strconv"
-	"strings"
+
+	"elohim/internal/shared/distribution"
 )
 
-const (
-	maximumReleaseFilesURLLength      = 2048
-	maximumAgentImageRepositoryLength = 255
-	maximumPort                       = 65535
-
-	hubAddressDetail = "Must be one IPv4 or IPv6 address, not a name, an unspecified or multicast address, or an address with a zone."
-)
+const hubAddressDetail = "Must be one IPv4 or IPv6 address, not a name, an unspecified or multicast address, or an address with a zone."
 
 var (
 	releaseFilesURLDetail = fmt.Sprintf(
 		"Must be an https:// URL of at most %d characters: a host, optionally a port, "+
 			"and a path of only letters, digits and . _ ~ - /, with no user info, query or fragment.",
-		maximumReleaseFilesURLLength)
+		distribution.MaximumReleaseFilesURLLength)
 	agentImageRepositoryDetail = fmt.Sprintf(
 		"Must be a registry host (a name with a dot, localhost, or either with a port from 1 to %d) "+
 			"and a repository path in lower case, such as ghcr.io/owner/elohim-agent, with no tag or digest, at most %d characters.",
-		maximumPort, maximumAgentImageRepositoryLength)
+		distribution.MaximumPort, distribution.MaximumAgentImageRepositoryLength)
 )
-
-// releaseFilesURLPattern is the whole of a release files URL: a host of
-// letters, digits, ".", "_" and "-" or an IPv6 address in brackets, an
-// optional port, and a path of letters, digits and five other characters. The
-// install scripts for Linux and Windows will have this URL in their text, in
-// quotes, and run as root (spec m1/install-bundles), so nothing that could
-// end the quotes or mean something inside them is allowed.
-var releaseFilesURLPattern = regexp.MustCompile(
-	`^https://(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]+)?(?:/[A-Za-z0-9._~/-]*)?$`)
-
-// agentImageRepositoryPattern is an image name as the Docker reference
-// grammar reads one, with its registry host required: a host of DNS-style
-// components with an optional port, then one or more path components as the
-// OCI distribution spec defines them (lower-case letters and digits, joined
-// by ".", "_", "__" or runs of "-"). A tag (":...") or digest ("@...") can't
-// match.
-var agentImageRepositoryPattern = regexp.MustCompile(
-	`^(?P<host>[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*)` +
-		`(?::(?P<port>[0-9]{1,5}))?` +
-		`(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)+$`)
-
-// normalizeReleaseFilesURL returns the stored form of a release files URL,
-// with every trailing slash removed, or the reason it isn't acceptable as
-// detail. Any host is allowed, private and loopback ones included: a lab may
-// run its own distribution point (ARCHITECTURE.md §4).
-func normalizeReleaseFilesURL(releaseFilesURL string) (normalized string, detail string) {
-	if len(releaseFilesURL) > maximumReleaseFilesURLLength || !releaseFilesURLPattern.MatchString(releaseFilesURL) {
-		return "", releaseFilesURLDetail
-	}
-	// The pattern takes any run of hex digits, dots and colons in brackets;
-	// this refuses those that aren't an IPv6 address.
-	if _, parseError := url.Parse(releaseFilesURL); parseError != nil {
-		return "", releaseFilesURLDetail
-	}
-	return strings.TrimRight(releaseFilesURL, "/"), ""
-}
 
 // normalizeHubAddress returns the stored form of the hub address, which is
 // the canonical text of one IP address with an IPv4-mapped IPv6 address
@@ -80,33 +36,6 @@ func normalizeHubAddress(hubAddress string) (normalized string, detail string) {
 		return "", hubAddressDetail
 	}
 	return address.String(), ""
-}
-
-// checkAgentImageRepository returns why repository isn't an acceptable agent
-// image repository, or "" if it is. The registry host must be explicit,
-// which, as in Docker's own reading, means a first component with a dot or a
-// port, or "localhost": otherwise "owner/elohim-agent" would silently mean
-// Docker Hub.
-func checkAgentImageRepository(repository string) (detail string) {
-	if len(repository) > maximumAgentImageRepositoryLength {
-		return agentImageRepositoryDetail
-	}
-	match := agentImageRepositoryPattern.FindStringSubmatch(repository)
-	if match == nil {
-		return agentImageRepositoryDetail
-	}
-	host := match[agentImageRepositoryPattern.SubexpIndex("host")]
-	port := match[agentImageRepositoryPattern.SubexpIndex("port")]
-	if !strings.Contains(host, ".") && port == "" && host != "localhost" {
-		return agentImageRepositoryDetail
-	}
-	if port != "" {
-		portNumber, portError := strconv.Atoi(port)
-		if portError != nil || portNumber < 1 || portNumber > maximumPort {
-			return agentImageRepositoryDetail
-		}
-	}
-	return ""
 }
 
 // The bounds of the retention settings, in hours.

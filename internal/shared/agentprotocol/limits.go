@@ -69,6 +69,7 @@ var hubReceiveLimitBytes = map[string]int{
 	Agent_GetConnectionReport_FullMethodName: MaximumMessageBytes,
 	Agent_Heartbeat_FullMethodName:           MaximumMessageBytes,
 	Agent_StreamMetrics_FullMethodName:       MaximumMetricBatchBytes,
+	Agent_StartUpdate_FullMethodName:         MaximumMessageBytes,
 }
 
 // HubDialOptions returns the options that must be passed to every

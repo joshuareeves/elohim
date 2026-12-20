@@ -23,6 +23,7 @@ import (
 	"elohim/internal/agent/collector"
 	"elohim/internal/shared/agenthandshake"
 	"elohim/internal/shared/agentprotocol"
+	"elohim/internal/shared/release"
 	"elohim/internal/shared/version"
 )
 
@@ -68,7 +69,9 @@ type Server struct {
 	limiter    *RateLimiter
 	// metricBuffer is what StreamMetrics sends from.
 	metricBuffer *MetricBuffer
-	logger       *slog.Logger
+	// updater is what StartUpdate hands updates to.
+	updater *Updater
+	logger  *slog.Logger
 	// now is the agent's clock.
 	now func() time.Time
 	// stateDirectory is where a delivered certificate is stored.
@@ -122,21 +125,24 @@ type Server struct {
 // metricBuffer is what the hub's metric streams are sent from. It may be
 // filled before the server serves, and before the agent is enrolled.
 //
+// updater is what replaces the agent when the hub asks for it. The server
+// stops it when it stops itself, so give each server its own.
+//
 // now is the agent's clock, whose time every heartbeat's answer carries:
 // time.Now outside tests. Whatever else stamps times the hub sees, such as
 // metric samples, must use the same one, so the offset the hub measures from
 // the heartbeats holds for those times too.
 func NewServer(
-	state State, stateDirectory string, details MachineDetails, limiter *RateLimiter, metricBuffer *MetricBuffer,
+	state State, stateDirectory string, details MachineDetails, limiter *RateLimiter, metricBuffer *MetricBuffer, updater *Updater,
 	now func() time.Time, logger *slog.Logger,
 ) (*Server, error) {
-	return newServer(state, stateDirectory, details, limiter, metricBuffer, now, logger, handshakeTimeout)
+	return newServer(state, stateDirectory, details, limiter, metricBuffer, updater, now, logger, handshakeTimeout)
 }
 
 // newServer is NewServer with the handshake deadline and further gRPC
 // server options chosen by the caller, for tests.
 func newServer(
-	state State, stateDirectory string, details MachineDetails, limiter *RateLimiter, metricBuffer *MetricBuffer,
+	state State, stateDirectory string, details MachineDetails, limiter *RateLimiter, metricBuffer *MetricBuffer, updater *Updater,
 	now func() time.Time, logger *slog.Logger, handshakeDeadline time.Duration, additionalOptions ...grpc.ServerOption,
 ) (*Server, error) {
 	certificate, certificateError := presentedCertificate(state, now())
@@ -144,7 +150,8 @@ func newServer(
 		return nil, certificateError
 	}
 	server := &Server{
-		limiter: limiter, metricBuffer: metricBuffer, now: now, logger: logger, stateDirectory: stateDirectory, report: newReport(details),
+		limiter: limiter, metricBuffer: metricBuffer, updater: updater, now: now, logger: logger,
+		stateDirectory: stateDirectory, report: newReport(details),
 		stopSignal: make(chan struct{}),
 	}
 	server.state.Store(&state)
@@ -222,9 +229,9 @@ func verifyHubPin(hubPin string) func(tls.ConnectionState) error {
 }
 
 // Serve accepts the hub's connections on listener until ctx is cancelled,
-// then ends any metric stream, lets the other RPCs in flight finish for up
-// to 5 seconds and returns nil, also when ctx was cancelled before it was
-// called. It closes listener before returning, and nothing it started is
+// then ends any metric stream and any update, lets the other RPCs in flight
+// finish for up to 5 seconds and returns nil, also when ctx was cancelled
+// before it was called. It closes listener before returning, and nothing it started is
 // still running then. Connection attempts over the rate
 // limits are closed before the TLS handshake, and a connection that hasn't
 // completed its handshake within 10 seconds is closed. Call it once.
@@ -251,11 +258,13 @@ func (server *Server) Serve(ctx context.Context, listener net.Listener) error {
 	return nil
 }
 
-// stop ends the metric streams at once, lets the other RPCs in flight finish
-// for up to shutdownGrace, closes every connection, and returns once the
-// handlers and the goroutines they started have ended. Call it once.
+// stop ends the metric streams and the running update at once, lets the other
+// RPCs in flight finish for up to shutdownGrace, closes every connection, and
+// returns once the handlers and the goroutines they started have ended. Call
+// it once.
 func (server *Server) stop() {
 	close(server.stopSignal)
+	server.updater.cancel()
 	gracefullyStopped := make(chan struct{})
 	go func() {
 		server.grpcServer.GracefulStop()
@@ -273,6 +282,7 @@ func (server *Server) stop() {
 	// GracefulStop has waited for every handler, so none can add a goroutine
 	// any more, and their streams have ended.
 	server.streamWorkers.Wait()
+	server.updater.wait()
 }
 
 // Run is the run command: it loads the agent's state from the state
@@ -297,7 +307,15 @@ func Run(ctx context.Context, config RunConfig, logger *slog.Logger, notifyListe
 	// NewServer asks.
 	now := time.Now
 	metricBuffer := NewMetricBuffer(now, logger)
-	server, serverError := NewServer(state, config.StateDirectory, CollectMachineDetails(config.HostRoot, logger), NewRateLimiter(time.Now), metricBuffer, now, logger)
+	trustedKeys, keysError := release.EmbeddedTrustedKeys()
+	if keysError != nil {
+		return fmt.Errorf("reading the release keys in this build: %w", keysError)
+	}
+	// Neither packaging can install an update yet (spec m1/agent-update, ACs
+	// 5 to 10): the updater refuses each one.
+	updater := NewUpdater(config.Packaging, trustedKeys, nil, logger)
+	server, serverError := NewServer(state, config.StateDirectory, CollectMachineDetails(config.HostRoot, logger),
+		NewRateLimiter(time.Now), metricBuffer, updater, now, logger)
 	if serverError != nil {
 		return serverError
 	}

@@ -43,6 +43,7 @@ func callEvery(connection *grpc.ClientConn) map[string]error {
 	_, callErrors[agentprotocol.Agent_CompleteRenewal_FullMethodName] = client.CompleteRenewal(timeoutContext, &agentprotocol.CompleteRenewalRequest{})
 	_, callErrors[agentprotocol.Agent_GetConnectionReport_FullMethodName] = client.GetConnectionReport(timeoutContext, &agentprotocol.GetConnectionReportRequest{})
 	_, callErrors[agentprotocol.Agent_Heartbeat_FullMethodName] = client.Heartbeat(timeoutContext, &agentprotocol.HeartbeatRequest{})
+	_, callErrors[agentprotocol.Agent_StartUpdate_FullMethodName] = client.StartUpdate(timeoutContext, &agentprotocol.StartUpdateRequest{})
 	stream, streamError := client.StreamMetrics(timeoutContext)
 	if streamError == nil {
 		// Ended by the hub at once, or an agent that serves it would keep it
@@ -83,7 +84,8 @@ func (counter *handlerCounter) count(method string) int {
 }
 
 // AC-12, AC-14 (settled: RPC allowlists), AC-1 of m1/metrics-collection
-// for StreamMetrics, and AC-1 of m1/agent-update for the version handshake:
+// for StreamMetrics, and ACs 1 and 4 of m1/agent-update for the version
+// handshake and StartUpdate:
 // every agent serves the version handshake; beside it a pending agent serves
 // only the enrollment pair, and an enrolled agent everything but that pair. A call
 // the agent's state doesn't serve is refused before its handler runs.
@@ -130,7 +132,7 @@ func TestCheckMethodAllowedMatchesExactly(test *testing.T) {
 	}
 	for name, state := range map[string]State{"pending": pendingState(test, validPin), "enrolled": enrolledState(test, validPin)} {
 		server, serverError := NewServer(state, test.TempDir(), testMachineDetails(), neverLimited(),
-			NewMetricBuffer(time.Now, discardLogger()), time.Now, discardLogger())
+			NewMetricBuffer(time.Now, discardLogger()), idleUpdater(), time.Now, discardLogger())
 		if serverError != nil {
 			test.Fatal(serverError)
 		}

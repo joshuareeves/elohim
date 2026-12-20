@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"crypto/x509"
+	"database/sql"
 	"log/slog"
 	"time"
 
@@ -99,7 +100,8 @@ func speaksProtocolMajor(protocolMajor uint32) bool {
 //
 // An agent of another version, or one that doesn't serve the handshake, makes
 // the machine incompatible, and is audited (recordIncompatible) before the
-// status is set. Any other failure of the call is an agent that wasn't reached: it
+// status is set. The major it speaks is stored before that too. Any other
+// failure of the call is an agent that wasn't reached: it
 // is logged and the machine is down. Nothing is done when ctx was cancelled:
 // the hub is stopping.
 //
@@ -125,6 +127,7 @@ func (dialer *Dialer) agreeOnProtocol(
 		dialer.setConnection(machine.id, machines.ConnectionNone)
 		return false
 	case speaksProtocolMajor(response.GetProtocolMajor()):
+		dialer.storeProtocolMajor(ctx, machine.id, response, logger)
 		memory.incompatible.auditedAnswer, memory.incompatible.loggedAnswer = incompatibleAnswer{}, incompatibleAnswer{}
 		return true
 	default:
@@ -132,9 +135,24 @@ func (dialer *Dialer) agreeOnProtocol(
 			reason: incompatibleMajor, protocolMajor: response.GetProtocolMajor(), agentVersion: acceptableVersion(response.GetAgentVersion()),
 		}
 	}
+	dialer.storeProtocolMajor(ctx, machine.id, response, logger)
 	dialer.recordIncompatible(ctx, machine, peerCertificate, answer, memory.incompatible, logger)
 	dialer.setConnection(machine.id, machines.ConnectionIncompatible)
 	return false
+}
+
+// storeProtocolMajor stores the major version that the agent answered the
+// version handshake with, or that it has none if response is nil: it doesn't
+// serve the handshake. It's only for the machine list, so a failure is logged
+// and changes nothing else.
+func (dialer *Dialer) storeProtocolMajor(
+	ctx context.Context, machineID string, response *agenthandshake.GetProtocolVersionResponse, logger *slog.Logger,
+) {
+	protocolMajor := sql.NullInt64{Int64: int64(response.GetProtocolMajor()), Valid: response != nil}
+	_, updateError := dialer.mainDatabase.ExecContext(ctx, "UPDATE machines SET agent_protocol_major = ? WHERE id = ?", protocolMajor, machineID)
+	if updateError != nil && ctx.Err() == nil {
+		logger.Error("storing the agent's protocol version failed", "error", updateError)
+	}
 }
 
 // acceptableVersion returns the version an agent gave in the version

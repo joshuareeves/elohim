@@ -29,7 +29,7 @@ const (
 )
 
 // agentContainer is the part of docker inspect's answer that the compose file
-// decides.
+// and the agent's image decide.
 type agentContainer struct {
 	State struct {
 		// ProcessID is the agent's on the host, or 0 if it isn't running.
@@ -41,6 +41,9 @@ type agentContainer struct {
 		IsPrivileged      bool     `json:"Privileged"`
 		AddedCapabilities []string `json:"CapAdd"`
 		RestartPolicy     struct{ Name string }
+	}
+	Config struct {
+		Environment []string `json:"Env"`
 	}
 	Mounts []agentMount
 }
@@ -127,6 +130,17 @@ func inspectAgent(test *testing.T, host containertest.Container) agentContainer 
 	return containers[0]
 }
 
+// environmentNames returns the names of a container's variables, without their
+// values: one is a token.
+func environmentNames(environment []string) []string {
+	names := make([]string, 0, len(environment))
+	for _, variable := range environment {
+		name, _, _ := strings.Cut(variable, "=")
+		names = append(names, name)
+	}
+	return names
+}
+
 // AC-7: on a Docker host the compose file from the hub's API pulls the
 // agent's image by its digest, and runs an agent that enrolls and that the hub
 // lists as up with the host's OS and name. It's in the host's network and
@@ -202,6 +216,11 @@ func TestComposeFileRunsAnAgentOnADockerHost(test *testing.T) {
 	if container.HostConfig.NetworkMode != "host" || container.HostConfig.ProcessMode != "host" || container.HostConfig.RestartPolicy.Name != "unless-stopped" ||
 		container.HostConfig.IsPrivileged || len(container.HostConfig.AddedCapabilities) > 0 {
 		test.Errorf("the container has %+v, want the host's network and processes, restart unless stopped, and no privileges", container.HostConfig)
+	}
+	// AC-4 of m1/agent-update: the image tells the agent how it's packaged, so
+	// compose files from before that need no change.
+	if !slices.Contains(container.Config.Environment, "ELOHIM_AGENT_PACKAGING=container") || strings.Contains(credentials.Bundle, "ELOHIM_AGENT_PACKAGING") {
+		test.Errorf("the container has the environment names %q, want the packaging from the image", environmentNames(container.Config.Environment))
 	}
 	wantMounts := []agentMount{
 		{Type: "bind", Source: "/", Destination: "/host", Propagation: "rslave"},

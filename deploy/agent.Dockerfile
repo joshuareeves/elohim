@@ -15,5 +15,7 @@ COPY --chmod=0755 elohim-agent-linux-$TARGETARCH /elohim-agent
 # of the copied folder itself, only of what's in it.
 COPY --from=folders --chmod=0700 /lib /var/lib
 ENV ELOHIM_AGENT_STATE_DIR=/var/lib/elohim-agent
+# How the agent updates itself: as a container, not as a program file.
+ENV ELOHIM_AGENT_PACKAGING=container
 ENTRYPOINT ["/elohim-agent"]
 CMD ["run"]

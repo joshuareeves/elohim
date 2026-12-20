@@ -60,14 +60,16 @@ type Config struct {
 // version the agent speaks, and an agent that speaks none the hub does is
 // asked nothing more. On a connection with the current certificate it stores
 // the agent's report of itself and sends heartbeats, which decide whether the
-// machine is up, stores the metrics the agent streams to it while it is, and has the agent
-// renew its certificate at two-thirds of its lifetime; once the certificate
-// has expired, a connection is used only to renew it. Make one with
-// NewDialer, queue the registered machines with WakeAll, and call Run once.
+// machine is up, stores the metrics the agent streams to it while it is, tells
+// the agent to update when that is requested and records what becomes of it,
+// and has the agent renew its certificate at two-thirds of its lifetime; once
+// the certificate has expired, a connection is used only to renew it. Make one
+// with NewDialer, queue the registered machines with WakeAll, and call Run
+// once.
 //
-// It is the machines.Dialer the registry is given: Wake, Connections and
-// MetricCounts are safe to call from any goroutine at any time, and never
-// block.
+// It is the machines.Dialer the registry is given: Wake, Connections,
+// MetricCounts and SendUpdate are safe to call from any goroutine at any time,
+// and never block.
 type Dialer struct {
 	mainDatabase   *sql.DB
 	auditLog       *audit.Log
@@ -111,7 +113,7 @@ type Dialer struct {
 	// signal at most, so sending never blocks.
 	wakeSignal chan struct{}
 
-	mutex sync.Mutex // guards pendingWakes, connections and incompatibleMemories
+	mutex sync.Mutex // guards pendingWakes, connections, incompatibleMemories and updateMailboxes
 	// pendingWakes are the machines woken since Run last looked.
 	pendingWakes map[string]struct{}
 	// connections is what the dialer last saw of each machine it dials. A
@@ -121,6 +123,10 @@ type Dialer struct {
 	// incompatible answers, by machine ID. What an entry points to is used
 	// only by the machine's one goroutine, without the lock.
 	incompatibleMemories map[string]*incompatibleMemory
+	// updateMailboxes hold, by machine ID, the update that was requested and
+	// that the machine's goroutine hasn't taken yet. Each has a lock of its
+	// own for what is in it.
+	updateMailboxes map[string]*updateMailbox
 }
 
 // NewDialer returns a dialer for config. It builds the certificate the hub
@@ -147,6 +153,7 @@ func NewDialer(config Config) (*Dialer, error) {
 		pendingWakes:         map[string]struct{}{},
 		connections:          map[string]machines.ConnectionStatus{},
 		incompatibleMemories: map[string]*incompatibleMemory{},
+		updateMailboxes:      map[string]*updateMailbox{},
 	}, nil
 }
 
@@ -300,7 +307,9 @@ func (dialer *Dialer) dialMachine(ctx context.Context, machineID string, wake <-
 	defer dialer.setConnection(machineID, machines.ConnectionNone)
 	backoff := initialBackoff
 	memory := machineMemory{metrics: newMetricMemory(), incompatible: dialer.incompatibleMemoryOf(machineID)}
+	mailbox := dialer.updateMailboxOf(machineID)
 	for ctx.Err() == nil {
+		dialer.prepareUpdate(ctx, machineID, &memory.update, logger)
 		result := attemptFailed
 		machine, found, loadError := loadMachine(ctx, dialer.mainDatabase, machineID)
 		switch {
@@ -326,15 +335,25 @@ func (dialer *Dialer) dialMachine(ctx context.Context, machineID string, wake <-
 		}
 
 		wait := dialer.startWait(jittered(backoff))
-		select {
-		case <-ctx.Done():
-			wait.Stop()
-			return
-		case <-wake:
-			wait.Stop()
-			backoff = initialBackoff
-		case <-wait.C:
-			backoff = min(2*backoff, maximumBackoff)
+	waitToRedial:
+		for {
+			select {
+			case <-ctx.Done():
+				wait.Stop()
+				return
+			case <-mailbox.orderSignal:
+				if order, found := mailbox.take(); found {
+					// The machine went down just as the update was requested.
+					dialer.refuseUndeliverable(ctx, machineID, order, &memory.update, logger)
+				}
+			case <-wake:
+				wait.Stop()
+				backoff = initialBackoff
+				break waitToRedial
+			case <-wait.C:
+				backoff = min(2*backoff, maximumBackoff)
+				break waitToRedial
+			}
 		}
 	}
 }

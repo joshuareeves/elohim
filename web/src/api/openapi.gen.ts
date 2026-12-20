@@ -85,6 +85,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/machines/{id}/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask a machine's agent to update to the hub's current release.
+         * @description 202 means that the hub recorded the request, not that the agent accepted it: what becomes of it shows in the machine's update. Refused with 409, whose detail says which, if the hub has no verified release, the machine isn't up, its agent's version isn't known yet or is already the release's, or an update is in progress.
+         */
+        post: operations["requestMachineUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/machines/{id}/metrics": {
         parameters: {
             query?: never;
@@ -274,6 +294,12 @@ export interface components {
             /** @description Whether clockOffsetMilliseconds is more than 30,000 either way; false when it is absent. */
             clockSkewed: boolean;
             agent?: components["schemas"]["AgentReport"];
+            /**
+             * Format: int64
+             * @description The major version of the agent protocol that the machine's agent last said it speaks; absent until it has.
+             */
+            agentProtocolMajor?: number;
+            update?: components["schemas"]["MachineUpdate"];
             /** @description The batches of metric samples the hub has rejected since it started, by reason, ordered by it. Only reasons that happened are listed. */
             rejectedBatches: components["schemas"]["RejectedBatchCount"][];
             /** @description The single metric samples the hub has dropped since it started, from batches it accepted, by reason, ordered by it. Only reasons that happened are listed. */
@@ -365,6 +391,67 @@ export interface components {
             /** @description The number of logical processor cores; absent when unknown. */
             cpuCoreCount?: number;
         };
+        /** @description Where the machine's agent stands against the hub's current release, whether or not the machine is up. Absent when the agent runs that release, when its version isn't known, and while the hub has no verified release. */
+        MachineUpdate: {
+            state: components["schemas"]["MachineUpdateState"];
+            /** @description The release that is available, or that the update was or is to, e.g. v0.3.0. */
+            targetVersion: string;
+            /**
+             * Format: int64
+             * @description When the update was requested, in Unix milliseconds; absent when the state is available.
+             */
+            startedAt?: number;
+            failureReason?: components["schemas"]["UpdateFailureReason"];
+        };
+        /**
+         * @description available: the agent's version differs from the hub's release, which may be the newer or the older one. updating: an update was requested and hasn't ended; it has 10 minutes. failed: the last update failed, for failureReason. It can be requested again, and it ends when the agent runs the release after all or the hub's release changes.
+         * @enum {string}
+         */
+        MachineUpdateState: "available" | "updating" | "failed";
+        /**
+         * @description Why an update failed; present only when its state is failed.
+         *
+         *     Found by the hub:
+         *     - unsupported: the agent is too old to be updated by the hub.
+         *     - notDelivered: the agent couldn't be told to update, or its answer got lost.
+         *     - manifestTooLarge: the release's manifest doesn't fit into a message to the agent.
+         *     - interrupted: the agent no longer knows of the update and still isn't on its version.
+         *     - timeout: the agent wasn't on the target version after 10 minutes.
+         *     - other: a reason that this hub doesn't know.
+         *
+         *     Reported by the agent, whose own log has the details:
+         *     - alreadyUpdating: it was still working on another update.
+         *     - packagingUnsupported: it can't update yet in the way it is packaged.
+         *     - signatureInvalid: the manifest's signature isn't by a key it trusts.
+         *     - manifestInvalid: the signed manifest doesn't parse.
+         *     - noMatchingArtifact: the release has nothing for its packaging, operating system and architecture.
+         *     - releaseFilesUrlMissing, agentImageRepositoryMissing: the setting it needs has no value.
+         *     - releaseFilesUrlInvalid, agentImageRepositoryInvalid: it refused the setting's value.
+         *     - timeLimit: it wasn't ready to replace itself after 5 minutes.
+         *     - agentStopped: it was told to stop.
+         *     - internalError: something failed that has no reason of its own.
+         *     - hashMismatch: what it downloaded or pulled isn't what the manifest names.
+         *
+         *     By native agents only:
+         *     - notRestartable: nothing would start it again after it exits.
+         *     - downloadFailed: the program couldn't be downloaded.
+         *     - downloadTooLarge: the download is over the size limit.
+         *     - fileWriteFailed: the temporary file couldn't be written.
+         *     - swapFailed: the new program couldn't be put in place.
+         *     - oldProgramNotRemoved: what an earlier update replaced couldn't be deleted.
+         *
+         *     By agents in a container only:
+         *     - dockerUnreachable: Docker didn't answer on its socket.
+         *     - dockerUnsupported: the Docker daemon is too old.
+         *     - ownContainerNotFound: it couldn't tell which container is its own.
+         *     - notOnHostNetwork: its container isn't on the host's network.
+         *     - pullFailed: Docker couldn't pull the image.
+         *     - helperFailed: the helper container couldn't be started or ended without a reason.
+         *     - containerCreateFailed: the new container couldn't be created.
+         *     - containerStartFailed: the new container couldn't be started.
+         * @enum {string}
+         */
+        UpdateFailureReason: "unsupported" | "notDelivered" | "manifestTooLarge" | "interrupted" | "timeout" | "other" | "alreadyUpdating" | "packagingUnsupported" | "signatureInvalid" | "manifestInvalid" | "noMatchingArtifact" | "releaseFilesUrlMissing" | "agentImageRepositoryMissing" | "releaseFilesUrlInvalid" | "agentImageRepositoryInvalid" | "timeLimit" | "agentStopped" | "internalError" | "hashMismatch" | "notRestartable" | "downloadFailed" | "downloadTooLarge" | "fileWriteFailed" | "swapFailed" | "oldProgramNotRemoved" | "dockerUnreachable" | "dockerUnsupported" | "ownContainerNotFound" | "notOnHostNetwork" | "pullFailed" | "helperFailed" | "containerCreateFailed" | "containerStartFailed";
         Settings: {
             /** @description Where release files are fetched from: each release's files are under v<version>/ beneath it. An HTTPS URL with no user info, query or fragment, and no trailing slash. */
             releaseFilesUrl?: string;
@@ -663,6 +750,29 @@ export interface operations {
             200: components["responses"]["EnrollmentCredentials"];
             400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    requestMachineUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request is recorded, and the hub tells the agent. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
     };

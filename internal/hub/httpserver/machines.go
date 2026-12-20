@@ -110,7 +110,11 @@ func newInvalidInputProblem(invalid *machines.InvalidInputError) Problem {
 // ListMachines lists the registered machines. The registry's Machine holds
 // no token or hash, so none can reach the response.
 func (operations operations) ListMachines(ctx context.Context, _ ListMachinesRequestObject) (ListMachinesResponseObject, error) {
-	registered, listError := operations.machines.List(ctx)
+	releaseVersion := ""
+	if verified := operations.release.Status().Verified; verified != nil {
+		releaseVersion = verified.Manifest.Version
+	}
+	registered, listError := operations.machines.List(ctx, releaseVersion)
 	if listError != nil {
 		return nil, listError
 	}
@@ -125,6 +129,8 @@ func (operations operations) ListMachines(ctx context.Context, _ ListMachinesReq
 			TokenExpiresAt:          machine.TokenExpiresAt.UnixMilli(),
 			ClockOffsetMilliseconds: machine.ClockOffsetMilliseconds,
 			ClockSkewed:             machine.ClockSkewed,
+			AgentProtocolMajor:      machine.AgentProtocolMajor,
+			Update:                  machineUpdate(machine.Update),
 			RejectedBatches:         rejectedBatchCounts(machine.MetricCounts.RejectedBatches),
 			DroppedSamples:          droppedSampleCounts(machine.MetricCounts.DroppedSamples),
 		}
@@ -154,6 +160,63 @@ func (operations operations) ListMachines(ctx context.Context, _ ListMachinesReq
 		listed = append(listed, entry)
 	}
 	return ListMachines200JSONResponse{Machines: listed}, nil
+}
+
+// machineUpdate returns status as the API lists it: versions have their "v",
+// and what a state doesn't have is absent.
+func machineUpdate(status *machines.UpdateStatus) *MachineUpdate {
+	if status == nil {
+		return nil
+	}
+	update := MachineUpdate{State: MachineUpdateState(status.State), TargetVersion: fmt.Sprintf("v%s", status.TargetVersion)}
+	if status.State != machines.UpdateAvailable {
+		startedAt := status.RequestedAt.UnixMilli()
+		update.StartedAt = &startedAt
+	}
+	if status.State == machines.UpdateFailed {
+		reason := UpdateFailureReason(status.Failure)
+		update.FailureReason = &reason
+	}
+	return &update
+}
+
+// updateRefusalDetails are the texts for the reasons not to update a machine
+// now.
+var updateRefusalDetails = map[machines.UpdateRefusal]string{
+	machines.RefusalNoVerifiedRelease: "The hub has no verified release to update to.",
+	machines.RefusalNotUp:             "The machine isn't up.",
+	machines.RefusalVersionUnknown:    "The version of the machine's agent isn't known yet.",
+	machines.RefusalAlreadyOnRelease:  "The machine's agent already runs the hub's release.",
+	machines.RefusalUpdateInProgress:  "An update of this machine is already in progress.",
+}
+
+// RequestMachineUpdate records that a machine's agent is to be updated to the
+// hub's current release. How it goes shows in the machine list.
+func (operations operations) RequestMachineUpdate(ctx context.Context, request RequestMachineUpdateRequestObject) (RequestMachineUpdateResponseObject, error) {
+	currentSettings, settingsError := operations.settings.Get(ctx)
+	if settingsError != nil {
+		return nil, settingsError
+	}
+	var offer *machines.UpdateOffer
+	if verified := operations.release.Status().Verified; verified != nil {
+		offer = &machines.UpdateOffer{
+			Version: verified.Manifest.Version, Manifest: verified.ManifestFile, ManifestSignature: verified.SignatureFile,
+			ReleaseFilesURL: currentSettings.ReleaseFilesURL, AgentImageRepository: currentSettings.AgentImageRepository,
+		}
+	}
+	requestError := operations.machines.RequestUpdate(ctx, request.Id, offer, sourceIP(ctx))
+	if errors.Is(requestError, machines.ErrNotFound) {
+		return RequestMachineUpdate404ApplicationProblemPlusJSONResponse{
+			ProblemApplicationProblemPlusJSONResponse(newProblem(http.StatusNotFound, "No machine has this ID.")),
+		}, nil
+	}
+	if refused, isRefused := errors.AsType[*machines.UpdateRefusedError](requestError); isRefused {
+		return RequestMachineUpdate409ApplicationProblemPlusJSONResponse(newProblem(http.StatusConflict, updateRefusalDetails[refused.Refusal])), nil
+	}
+	if requestError != nil {
+		return nil, requestError
+	}
+	return RequestMachineUpdate202Response{}, nil
 }
 
 // rejectedBatchCounts returns counts as the API lists them, ordered by

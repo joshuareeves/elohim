@@ -142,7 +142,7 @@ func newBubbleDialer(store history.MetricsStore, logs *lockedBuffer) *Dialer {
 		now: time.Now, metricsStore: store, logger: slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		startHeartbeats: startTicker, heartbeatTimeout: heartbeatTimeout,
 		startCertificateWait: time.NewTimer, startStreamWait: time.NewTimer,
-		metricCounters: newMetricCounters(),
+		metricCounters: newMetricCounters(), updateMailboxes: map[string]*updateMailbox{},
 	}
 }
 

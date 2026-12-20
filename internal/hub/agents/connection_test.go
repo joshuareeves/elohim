@@ -433,8 +433,8 @@ func (hub *testHub) connectTo(test *testing.T, machineID string) (agentprotocol.
 }
 
 // AC-12, AC-14, AC-20 (settled: RPC allowlists), AC-1 of
-// m1/metrics-collection for StreamMetrics, and AC-1 of m1/agent-update for
-// the version handshake: the connections the dialer
+// m1/metrics-collection for StreamMetrics, and ACs 1 and 4 of m1/agent-update
+// for the version handshake and StartUpdate: the connections the dialer
 // makes refuse, before anything is sent, every RPC their kind doesn't allow.
 // The version handshake can be called on every kind. Beside it, on an
 // enrollment connection only the enrollment pair can be called; on a
@@ -457,6 +457,7 @@ func TestDialerConnectionsAllowOnlyTheirKindsCalls(test *testing.T) {
 		_, callErrors[agentprotocol.Agent_CompleteRenewal_FullMethodName] = client.CompleteRenewal(timeoutContext, &agentprotocol.CompleteRenewalRequest{})
 		_, callErrors[agentprotocol.Agent_GetConnectionReport_FullMethodName] = client.GetConnectionReport(timeoutContext, &agentprotocol.GetConnectionReportRequest{})
 		_, callErrors[agentprotocol.Agent_Heartbeat_FullMethodName] = client.Heartbeat(timeoutContext, &agentprotocol.HeartbeatRequest{})
+		_, callErrors[agentprotocol.Agent_StartUpdate_FullMethodName] = client.StartUpdate(timeoutContext, &agentprotocol.StartUpdateRequest{})
 		stream, streamError := client.StreamMetrics(timeoutContext)
 		if streamError == nil {
 			// What the agent answered arrives with the first receive.
@@ -477,7 +478,7 @@ func TestDialerConnectionsAllowOnlyTheirKindsCalls(test *testing.T) {
 		versionMethod: {},
 		agentprotocol.Agent_BeginRenewal_FullMethodName: {}, agentprotocol.Agent_CompleteRenewal_FullMethodName: {},
 		agentprotocol.Agent_GetConnectionReport_FullMethodName: {}, agentprotocol.Agent_Heartbeat_FullMethodName: {},
-		agentprotocol.Agent_StreamMetrics_FullMethodName: {},
+		agentprotocol.Agent_StreamMetrics_FullMethodName: {}, agentprotocol.Agent_StartUpdate_FullMethodName: {},
 	}
 	check := func(test *testing.T, fake *fakeAgent, callErrors map[string]error, allowedCalls map[string]struct{}) {
 		test.Helper()

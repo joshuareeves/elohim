@@ -54,6 +54,9 @@ const testRedialDelay = 2 * time.Millisecond
 
 const testSourceIP = "192.0.2.7"
 
+// testRelease is the version of the hub's verified release in these tests.
+const testRelease = "0.3.0"
+
 // testMachineDetails is what the real agents of these tests report about
 // their machine: a fixture, never read from the machine the tests run on.
 var testMachineDetails = agent.MachineDetails{
@@ -428,7 +431,7 @@ func (hub *testHub) issueTokenWhileDialing(test *testing.T, machineID string) ma
 // state returns the machine's state as the API lists it.
 func (hub *testHub) state(test *testing.T, machineID string) machines.State {
 	test.Helper()
-	listed, listError := hub.registry.List(context.Background())
+	listed, listError := hub.registry.List(context.Background(), testRelease)
 	if listError != nil {
 		test.Fatal(listError)
 	}
@@ -444,7 +447,7 @@ func (hub *testHub) state(test *testing.T, machineID string) machines.State {
 // listed returns the machine as the API lists it.
 func (hub *testHub) listed(test *testing.T, machineID string) machines.Machine {
 	test.Helper()
-	listed, listError := hub.registry.List(context.Background())
+	listed, listError := hub.registry.List(context.Background(), testRelease)
 	if listError != nil {
 		test.Fatal(listError)
 	}
@@ -695,7 +698,9 @@ func serveAgentWith(
 	logs := &lockedBuffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, nil))
 	metrics := agent.NewMetricBuffer(now, logger)
-	server, serverError := agent.NewServer(state, stateDirectory, details, neverLimited(), metrics, now, logger)
+	// No test here updates a real agent: it refuses.
+	updater := agent.NewUpdater(agent.PackagingNative, nil, nil, logger)
+	server, serverError := agent.NewServer(state, stateDirectory, details, neverLimited(), metrics, updater, now, logger)
 	if serverError != nil {
 		test.Fatal(serverError)
 	}
@@ -780,7 +785,7 @@ func (hub *testHub) firstPresentedAt(test *testing.T, machineID string) sql.Null
 
 // fakeAgent is an agent that does what the test tells it to: it presents
 // any certificate and answers the version handshake, BeginEnrollment, the renewal pair,
-// GetConnectionReport, Heartbeat and StreamMetrics with anything. It accepts
+// GetConnectionReport, Heartbeat, StreamMetrics and StartUpdate with anything. It accepts
 // every peer, and records what the hub did.
 type fakeAgent struct {
 	agenthandshake.UnimplementedVersionHandshakeServer
@@ -808,6 +813,13 @@ type fakeAgent struct {
 	// timeMilliseconds is the agent's time in every answered heartbeat; 0,
 	// unless the test sets it, is an agent that doesn't report its time.
 	timeMilliseconds atomic.Int64
+	// updateStatus is the state of the agent's update in every answered
+	// heartbeat; nil, unless the test sets it, is an agent that doesn't
+	// report one.
+	updateStatus atomic.Pointer[agentprotocol.UpdateStatus]
+	// startUpdate answers StartUpdate, given the call's context; nil answers
+	// Unimplemented.
+	startUpdate func(ctx context.Context, request *agentprotocol.StartUpdateRequest) (*agentprotocol.StartUpdateResponse, error)
 	// beginRenewal answers BeginRenewal; nil answers Unimplemented.
 	beginRenewal func() (*agentprotocol.BeginRenewalResponse, error)
 	// completeRenewal answers CompleteRenewal, given the call's context and
@@ -881,7 +893,16 @@ func (fakeAgent *fakeAgent) Heartbeat(ctx context.Context, request *agentprotoco
 	if heartbeatError := fakeAgent.heartbeat(ctx); heartbeatError != nil {
 		return nil, heartbeatError
 	}
-	return &agentprotocol.HeartbeatResponse{AgentTimeUnixMilliseconds: fakeAgent.timeMilliseconds.Load()}, nil
+	return &agentprotocol.HeartbeatResponse{
+		AgentTimeUnixMilliseconds: fakeAgent.timeMilliseconds.Load(), UpdateStatus: fakeAgent.updateStatus.Load(),
+	}, nil
+}
+
+func (fakeAgent *fakeAgent) StartUpdate(ctx context.Context, request *agentprotocol.StartUpdateRequest) (*agentprotocol.StartUpdateResponse, error) {
+	if fakeAgent.startUpdate == nil {
+		return fakeAgent.UnimplementedAgentServer.StartUpdate(ctx, request)
+	}
+	return fakeAgent.startUpdate(ctx, request)
 }
 
 func (fakeAgent *fakeAgent) StreamMetrics(stream agentMetricStream) error {

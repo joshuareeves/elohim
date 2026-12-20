@@ -195,6 +195,7 @@ func TestCheckMethodAllowed(test *testing.T) {
 		agentprotocol.Agent_GetConnectionReport_FullMethodName: {kindNormal: {}},
 		agentprotocol.Agent_Heartbeat_FullMethodName:           {kindNormal: {}},
 		agentprotocol.Agent_StreamMetrics_FullMethodName:       {kindNormal: {}},
+		agentprotocol.Agent_StartUpdate_FullMethodName:         {kindNormal: {}},
 	}
 	kinds := []connectionKind{kindUnverified, kindEnrollment, kindNormal, kindRenewalOnly, connectionKind(99)}
 	for _, fullName := range servedMethods() {
