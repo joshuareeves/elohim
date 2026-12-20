@@ -47,7 +47,7 @@ export interface FleetTopic {
   kind: "fleet";
 }
 /**
- * How a machine is shown: its name, address, port, color and icon, its health and the conditions behind it (except those of its meters), and its update. Not the values of its meters, or the wording of a reason.
+ * How a machine is shown: its name, address, port, color and icon, the health that its connection gives it and the conditions behind that, and its update. Not the values of its meters, a health or conditions that come from them, or the wording of a reason.
  */
 export interface MachineStateTopic {
   kind: "machineState";

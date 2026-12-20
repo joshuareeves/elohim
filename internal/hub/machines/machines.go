@@ -213,9 +213,9 @@ type Machine struct {
 	Icon         Icon
 	IconOverride Icon
 	State        State
-	// Health is the severity of the worst of Conditions that count for it,
-	// which is HealthCause: nil for a healthy machine, and not always the first
-	// of Conditions, which come worst first and are never nil (healthOf).
+	// Health is the severity of HealthCause, the first of Conditions; that is
+	// nil for a healthy machine, whose conditions are informational. Conditions
+	// come worst first and are never nil (healthOf).
 	Health         Health
 	HealthCause    *Condition
 	Conditions     []Condition

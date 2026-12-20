@@ -1,11 +1,9 @@
 <script setup lang="ts">
-import PageFrame from "../components/shell/PageFrame.vue";
+import ScreenRenderer from "../components/screen/ScreenRenderer.vue";
 
-/** The Overview page: a placeholder until the host screens build the dashboard from panels. */
+/** The Overview page, where the app starts: the hub's `overview` screen, the fleet summed up. */
 </script>
 
 <template>
-  <PageFrame title="Overview">
-    <p>The overview dashboard arrives with the host screens.</p>
-  </PageFrame>
+  <ScreenRenderer screen-id="overview" fallback-title="Overview" />
 </template>

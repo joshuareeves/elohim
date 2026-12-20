@@ -57,8 +57,7 @@ var actionPanelTypes = map[string]struct{}{
 // them.
 var internalPanelTypes = map[string]struct{}{
 	"hostList":            {},
-	"needsAttention":      {},
-	"hotSpots":            {},
+	"overview":            {},
 	"groupedTemperatures": {},
 	"diskUsage":           {},
 }
@@ -213,8 +212,6 @@ type panelOptions struct {
 	// Action is a link to another page, as a header action or a banner's
 	// fix.
 	Action *linkAction `json:"action"`
-	// Link leads from each item of a list to its page.
-	Link *itemLink `json:"link"`
 	// ThresholdsOf is the meter whose thresholds a chart gets from the hub.
 	ThresholdsOf string `json:"thresholdsOf"`
 	// TotalSeries is the one of a chart's bound series that the others are
@@ -224,10 +221,6 @@ type panelOptions struct {
 
 type linkAction struct {
 	To string `json:"to"`
-}
-
-type itemLink struct {
-	Path string `json:"path"`
 }
 
 // binding holds the fields of every binding kind; the schema allows each
@@ -494,9 +487,6 @@ func (moduleRules) checkOptions(options panelOptions) error {
 	var problems []error
 	if options.Action != nil {
 		problems = append(problems, fmt.Errorf("links to %q: only core screens link to other pages", options.Action.To))
-	}
-	if options.Link != nil {
-		problems = append(problems, fmt.Errorf("links its items to %q: only core screens link to other pages", options.Link.Path))
 	}
 	if options.ThresholdsOf != "" {
 		problems = append(problems, fmt.Errorf("draws the hub's thresholds of %q: a module's chart declares its own", options.ThresholdsOf))

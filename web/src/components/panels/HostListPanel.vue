@@ -2,6 +2,7 @@
 import { computed } from "vue";
 
 import type { Panel } from "../../api/screen.gen";
+import { AddHostAction, NoHostsMessage } from "../../hosts/addHost";
 import { readHost } from "../../hosts/host";
 import {
   HostColumns,
@@ -11,6 +12,7 @@ import {
   HostTileParts,
   platformFilter,
 } from "../../hosts/hostRows";
+import { MetricsUnavailableMessage } from "../../hosts/metricsUnavailable";
 import { optionsOf } from "../../screens/panelOptions";
 import HostCell from "../host/HostCell.vue";
 import HostTileBody from "../host/HostTileBody.vue";
@@ -49,11 +51,7 @@ const options = computed(() => optionsOf(properties.panel));
 </script>
 
 <template>
-  <PageBanner
-    v-if="isMetricsUnavailable"
-    severity="warning"
-    message="The hub couldn't read its metrics, so meters and uptimes are missing. The states of the hosts are current."
-  />
+  <PageBanner v-if="isMetricsUnavailable" severity="warning" :message="MetricsUnavailableMessage" />
   <ListPage
     :keeps-filters-in-address="options.keepsFiltersInAddress"
     :list-id="`${screenId}.${panel.id}`"
@@ -64,8 +62,8 @@ const options = computed(() => optionsOf(properties.panel));
     :filters="[platformFilter]"
     default-layout="tiles"
     :tile-parts="HostTileParts"
-    empty-message="No hosts yet. Add one to start monitoring."
-    :create-action="{ label: 'Add host', to: '/hosts/new' }"
+    :empty-message="NoHostsMessage"
+    :create-action="AddHostAction"
   >
     <template #tile="{ row, columns, part }">
       <HostTileBody :host="row.host" :columns="columns" :part="part" />

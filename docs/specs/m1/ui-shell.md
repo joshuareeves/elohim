@@ -53,7 +53,7 @@ The UI foundation every screen is built on: the app shell, design tokens and bun
   - **The table panel has no records-over-time layout yet** (newest first, no health strip or State column); the demo lists items that have health, and shows module events in the code panel. Audit and alert history add that layout when they need it.
   - **Known gap, for later:** a half-open connection (after sleep or a network change) isn't detected by the client until the browser notices; browsers don't expose the hub's pings.
 - **Fixture pages for tests ship in M1 builds** (e.g. `/fixtures/list`), because the end-to-end tests run against the real hub binary. The M1 hub is development-only (no sign-in); they're removed or gated out of release builds before the first deployment (M2). *(Ruled in review, 2026-12-17.)*
-- **Panel types M1 builds** (what the M1 screens need): public: summary strip, table (table and tile layouts), stat, chart, form (from JSON Schema), banner, code (read-only, with copy), header action; internal: host tiles, Needs attention, Hot spots, grouped temperatures.
+- **Panel types M1 builds** (what the M1 screens need): public: summary strip, table (table and tile layouts), stat, chart, form (from JSON Schema), banner, code (read-only, with copy), header action; internal: host tiles, Needs attention, Hot spots, grouped temperatures. *(Since replaced in [m1/host-screens](host-screens.md): the host list, and one Overview panel with the counts, Needs attention and Hot spots.)*
 
 ## Acceptance criteria
 

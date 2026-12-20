@@ -310,7 +310,7 @@ func TestHealthOf(test *testing.T) {
 			release = ""
 		}
 		health, cause, conditions := healthOf(testCase.stored, release, now)
-		// Without meters the cause is the first condition, if any counts.
+		// The cause is the first condition, if any counts.
 		switch {
 		case testCase.want == HealthHealthy:
 			if cause != nil {

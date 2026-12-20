@@ -556,3 +556,10 @@ Review entries:
 - **Impact:** three fix rounds, one of them the rebase.
 - **Triage:** no action
 - **Action:** none. The refetch fault needed live samples and five minutes together, which no test had combined.
+
+### 2026-12-20: m1/host-screens task f2 merged
+- **Spec:** m1/host-screens
+- **What happened:** The Overview, and two rules that the owner changed on seeing it. With made-up hosts in every state, the count said 1 critical beside a list with three critical hosts: the spec had a full disk count for the list and not for the host's state. The orchestrator defended that, then changed it so that a host counted once by its worst problem, which still didn't match the list. The owner's own rule settled it: a host counts and is found under the state of each of its problems. Full review: security 0; spec 0 blocking / 2 questions; quality 3 blocking (names) / 4 warnings / 1 question. Verification 1: 2 blocking (loops in the new counting) / 2 warnings; verification 2: 0.
+- **Impact:** three rounds on the same numbers, and changes to the hub, Hosts and the fixtures after they were merged.
+- **Triage:** candidate for the spec review
+- **Action:** none yet. The question pass asked whether counts match what their links open, never whether they match the list beside them. A picture with numbers in it, before the hub's rules were built, would have shown it.

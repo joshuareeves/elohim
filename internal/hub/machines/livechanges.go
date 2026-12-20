@@ -22,7 +22,9 @@ type comparedMachine struct {
 	port        int
 	chipColor   ChipColor
 	icon        Icon
-	health      Health
+	// health is the one that the connection gives the machine: a meter past a
+	// mark can make Machine.Health worse.
+	health Health
 	// conditionCodes are those of its conditions, in order and separated by
 	// spaces. None is a meter's.
 	conditionCodes string
@@ -43,7 +45,8 @@ type comparedMachine struct {
 // token runs out. Each machine that changed, was added or was removed gets one
 // live.MachineState event, and all of them together one live.Fleet event. What
 // it compares is in comparedMachine: not the values of meters or their
-// conditions, which pages refetch by the clock, so it never reads the metrics.
+// conditions, so it never reads the metrics. A health that comes from a meter
+// reaches open pages when they refetch, which they do every 15 seconds.
 //
 // The first look has nothing to compare with, so every machine counts as added:
 // a page that read the machines before it may have missed a change. When the
@@ -95,7 +98,8 @@ func (registry *Registry) readCompared(ctx context.Context, releaseVersion strin
 	compared := make(map[string]comparedMachine, len(selected))
 	for machineIndex, machine := range selected {
 		stored := storedFacts[machineIndex]
-		// Without meters in the facts, none of the conditions is theirs.
+		// Without meters in the facts, none of the conditions is theirs, and the
+		// health is the connection's.
 		health, _, conditions := healthOf(stored, releaseVersion, now)
 		codes := make([]string, 0, len(conditions))
 		for _, condition := range conditions {

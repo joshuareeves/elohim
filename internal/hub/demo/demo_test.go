@@ -118,20 +118,35 @@ func TestStateFollowsTheMachinesHealth(test *testing.T) {
 	}
 
 	busy := source.stateAt(busyTick)
-	if busy.Banner == nil || busy.Fleet.Warning != 1 || len(busy.NeedsAttention) != 2 ||
+	if busy.Banner == nil || len(busy.Overview.NeedsAttention) != 2 ||
 		busy.Hosts[0].Health != stateWarning || busy.Hosts[0].HealthCause.Reason != busyReason {
-		test.Errorf("busy state %+v, want a banner, one warning, two problems and the demo host in warning", busy)
+		test.Errorf("busy state %+v, want a banner, two problems and the demo host in warning", busy)
 	}
-	if busy.HotSpots.CPU.Value != cpuAt(busyTick) || cpuAt(busyTick) < 0.8 {
-		test.Errorf("busy CPU hot spot %v (CPU %v), want the CPU, above 80%%", busy.HotSpots.CPU.Value, cpuAt(busyTick))
+	if busiest := busy.Overview.HotSpots.CPU.Meter.Value; busiest != cpuAt(busyTick) || busiest < 0.8 {
+		test.Errorf("busy CPU hot spot %v (CPU %v), want the CPU, above 80%%", busiest, cpuAt(busyTick))
 	}
 
 	healthy := source.stateAt(healthyTick)
-	if healthy.Banner != nil || healthy.Fleet.Warning != 0 || len(healthy.NeedsAttention) != 1 || healthy.Hosts[0].Health != stateHealthy || healthy.Hosts[0].HealthCause != nil {
-		test.Errorf("healthy state %+v, want no banner, no warning, one problem and the demo host healthy", healthy)
+	if healthy.Banner != nil || len(healthy.Overview.NeedsAttention) != 1 || healthy.Hosts[0].Health != stateHealthy || healthy.Hosts[0].HealthCause != nil {
+		test.Errorf("healthy state %+v, want no banner, one problem and the demo host healthy", healthy)
 	}
-	if healthy.Fleet.Total != len(healthy.Hosts) {
-		test.Errorf("fleet total %d, want the %d hosts", healthy.Fleet.Total, len(healthy.Hosts))
+	for _, state := range []State{busy, healthy} {
+		counted := Counts{Total: len(state.Hosts)}
+		for _, host := range state.Hosts {
+			switch host.Health {
+			case stateCritical:
+				counted.Critical++
+			case stateWarning:
+				counted.Warning++
+			case stateInformational:
+				counted.Informational++
+			case stateHealthy:
+				counted.Healthy++
+			}
+		}
+		if state.Overview.Counts != counted {
+			test.Errorf("counts %+v, want those of the hosts, %+v", state.Overview.Counts, counted)
+		}
 	}
 }
 

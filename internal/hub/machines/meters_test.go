@@ -412,23 +412,30 @@ func TestLongNamesAreShortenedInReasons(test *testing.T) {
 	}
 }
 
-// AC-1, AC-3: conditions of meters stand among the others by their severity, and
-// never change the machine's health nor are its cause.
-func TestMetersDoNotChangeTheHealth(test *testing.T) {
+// AC-1, AC-3: conditions of meters stand among the others by their severity,
+// after those of the connection, and count for the machine's health like them:
+// the first of all is its cause.
+func TestMetersCountForTheHealth(test *testing.T) {
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
-	full := currentMeters(slices.Concat(
-		diskSamples("/", 0.9), diskSamples("/var", 0.8), diskSamples("/srv", 0.1),
-		[]history.LatestSample{
-			coreSample(metrics.MemoryUsedBytes, "", 90), coreSample(metrics.MemoryTotalBytes, "", 100),
-			coreSample(metrics.TemperatureCelsius, "cpu", 99), coreSample(metrics.TemperatureCriticalCelsius, "cpu", 90),
-		})...)
-	connected := facts{
-		hasCertificate: true, certificatePresented: true, tokenUsed: true, hasBeenSeen: true, agentVersion: "v0.3.0", connection: ConnectionUp,
-		metricTimes: MetricTimes{UpSince: now.Add(-time.Hour), SampleStoredAt: now}, meters: full,
+	warningMeters := currentMeters(slices.Concat(diskSamples("/var", 0.8),
+		[]history.LatestSample{coreSample(metrics.MemoryUsedBytes, "", 90), coreSample(metrics.MemoryTotalBytes, "", 100)})...)
+	criticalMeters := currentMeters(slices.Concat(
+		diskSamples("/", 0.9), diskSamples("/srv", 0.1),
+		[]history.LatestSample{coreSample(metrics.TemperatureCelsius, "cpu", 99), coreSample(metrics.TemperatureCriticalCelsius, "cpu", 90)})...)
+	allMeters := slices.Concat(criticalMeters, warningMeters)
+	connected := func(meters []Meter, changes ...func(*facts)) facts {
+		stored := facts{
+			hasCertificate: true, certificatePresented: true, tokenUsed: true, hasBeenSeen: true, agentVersion: "v0.3.0", connection: ConnectionUp,
+			metricTimes: MetricTimes{UpSince: now.Add(-time.Hour), SampleStoredAt: now}, meters: meters,
+		}
+		for _, change := range changes {
+			change(&stored)
+		}
+		return stored
 	}
-	skewed, outdated := connected, connected
-	skewed.clockSkewed = true
-	outdated.agentVersion = "v0.2.0"
+	skewed := func(stored *facts) { stored.clockSkewed = true }
+	outdated := func(stored *facts) { stored.agentVersion = "v0.2.0" }
+	silent := func(stored *facts) { stored.metricTimes.SampleStoredAt = now.Add(-time.Hour) }
 	critical := []ConditionCode{ConditionDiskHigh, ConditionTemperatureHigh}
 	warnings := []ConditionCode{ConditionMemoryHigh, ConditionDiskHigh}
 	for name, testCase := range map[string]struct {
@@ -438,9 +445,20 @@ func TestMetersDoNotChangeTheHealth(test *testing.T) {
 		wantCause ConditionCode
 		wantCodes []ConditionCode
 	}{
-		"nothing else":     {connected, HealthHealthy, "", slices.Concat(critical, warnings)},
-		"a warning":        {skewed, HealthWarning, ConditionClockSkewed, slices.Concat(critical, []ConditionCode{ConditionClockSkewed}, warnings)},
-		"an update to get": {outdated, HealthHealthy, "", slices.Concat(critical, warnings, []ConditionCode{ConditionUpdateAvailable})},
+		"meters below their marks":                 {connected(currentMeters(diskSamples("/", 0.7)...)), HealthHealthy, "", nil},
+		"a critical disk":                          {connected(criticalMeters), HealthCritical, ConditionDiskHigh, critical},
+		"meters past their warnings":               {connected(warningMeters), HealthWarning, ConditionMemoryHigh, warnings},
+		"meters of both severities":                {connected(allMeters), HealthCritical, ConditionDiskHigh, slices.Concat(critical, warnings)},
+		"a skewed clock before warnings of meters": {connected(warningMeters, skewed), HealthWarning, ConditionClockSkewed, slices.Concat([]ConditionCode{ConditionClockSkewed}, warnings)},
+		"a skewed clock and a critical disk": {
+			connected(allMeters, skewed), HealthCritical, ConditionDiskHigh, slices.Concat(critical, []ConditionCode{ConditionClockSkewed}, warnings),
+		},
+		"no metrics before a critical disk": {
+			connected(criticalMeters, silent), HealthCritical, ConditionNoMetrics, slices.Concat([]ConditionCode{ConditionNoMetrics}, critical),
+		},
+		"a critical disk and an update to get": {
+			connected(criticalMeters, outdated), HealthCritical, ConditionDiskHigh, slices.Concat(critical, []ConditionCode{ConditionUpdateAvailable}),
+		},
 	} {
 		health, cause, conditions := healthOf(testCase.stored, "0.3.0", now)
 		codes := make([]ConditionCode, 0, len(conditions))
@@ -452,6 +470,30 @@ func TestMetersDoNotChangeTheHealth(test *testing.T) {
 				name, health, codeOf(cause), codes, testCase.want, testCase.wantCause, testCase.wantCodes)
 		}
 	}
+}
+
+// AC-1, AC-3: the stored samples of a full disk count for the health only while
+// the machine is up and they're fresh.
+func TestOnlyCurrentMetersCountForTheHealth(test *testing.T) {
+	registry := newTestRegistry(test)
+	fullID, waitingID := registry.mustEnroll(test, "NAS"), registry.mustRegister(test, "new.example", 7475, "New").MachineID
+	registry.dialer.metricTimes[waitingID] = registry.dialer.metricTimes[fullID]
+	registry.metricsStore.samples = slices.Concat(ofMachine(fullID, diskSamples("/var", 0.93)...), ofMachine(waitingID, diskSamples("/var", 0.93)...))
+	check := func(when, machineID string, want Health, wantCause ConditionCode) {
+		test.Helper()
+		machine := registry.machineNow(test, machineID)
+		if machine.Health != want || codeOf(machine.HealthCause) != wantCause || len(machine.Conditions) != 1 {
+			test.Errorf("%s: %s for %q with %+v, want %s for %q alone", when, machine.Health, codeOf(machine.HealthCause), machine.Conditions, want, wantCause)
+		}
+	}
+
+	check("up", fullID, HealthCritical, ConditionDiskHigh)
+	check("waiting for its agent", waitingID, HealthInformational, ConditionWaitingForAgent)
+	delete(registry.dialer.connections, fullID)
+	check("down, with fresh samples", fullID, HealthDown, ConditionDown)
+	registry.dialer.connections[fullID] = ConnectionUp
+	registry.clock.advance(2 * time.Minute)
+	check("up without fresh samples", fullID, HealthCritical, ConditionNoMetrics)
 }
 
 // codeOf returns the code of condition, or "" if it's nil.

@@ -10,10 +10,14 @@ export interface ListRow {
   /** The page the name links to. The name is then the row's one link, and a tile is clickable as a whole. */
   link?: string;
   state: HealthState;
+  /**
+   * States the row counts and is found under beside `state`, such as those of
+   * lesser problems it has too. Nothing else goes by them: look, word and order
+   * are `state`'s. One may be there twice, or be `state` itself.
+   */
+  furtherStates?: HealthState[];
   /** The state in the row's own words ("Waiting for agent") in place of the usual one. */
   stateWord?: string;
-  /** The worst state of the row's vital signs, where they aren't part of `state`: it orders the rows of one state. */
-  vitalState?: HealthState;
   /** The one-line reason a problem row gives, or why and since when a deliberately-off one is off. */
   reason?: string;
   /** Cell text by column key. */
@@ -46,7 +50,7 @@ export interface ListFilter {
 /** What is chosen of each filter, by its key. A filter without a choice lets every row through. */
 export type ChosenFilters = Record<string, string[]>;
 
-/** The key of the one filter every list has, which compares `state`. */
+/** The key of the one filter every list has, which compares `state` and `furtherStates`. */
 export const StatusFilterKey = "status";
 
 /** How a list shows its rows; a list can be table-only. */
@@ -107,7 +111,17 @@ export function statusFilterOf(states: HealthState[]): ListFilter {
   return { key: StatusFilterKey, label: "Status", options };
 }
 
-/** Rows per state, for the summary strip; every state is present, possibly as 0. */
+/** Every state that a row counts and is found under, each once. */
+function statesOf(row: ListRow): Set<HealthState> {
+  const states = new Set([row.state]);
+  for (const state of row.furtherStates ?? []) states.add(state);
+  return states;
+}
+
+/**
+ * Rows per state, for the summary strip; every state is present, possibly as
+ * 0. A row with further states counts under each of them.
+ */
 export function countByState(rows: ListRow[]): Record<HealthState, number> {
   const counts: Record<HealthState, number> = {
     down: 0,
@@ -117,7 +131,8 @@ export function countByState(rows: ListRow[]): Record<HealthState, number> {
     healthy: 0,
     off: 0,
   };
-  for (const row of rows) counts[row.state] += 1;
+  for (const row of rows) for (const state of statesOf(row)) counts[state] += 1;
+
   return counts;
 }
 
@@ -143,10 +158,21 @@ export function filterRows<TRow extends ListRow>(
 
 function passesFilters(row: ListRow, chosenByKey: Map<string, Set<string>>): boolean {
   for (const [key, chosenValues] of chosenByKey) {
-    const value = key === StatusFilterKey ? row.state : row.filterValues?.[key];
+    if (key === StatusFilterKey) {
+      if (!hasChosenState(row, chosenValues)) return false;
+      continue;
+    }
+    const value = row.filterValues?.[key];
     if (value === undefined || !chosenValues.has(value)) return false;
   }
   return true;
+}
+
+function hasChosenState(row: ListRow, chosenStates: Set<string>): boolean {
+  if (chosenStates.has(row.state)) return true;
+  for (const state of row.furtherStates ?? []) if (chosenStates.has(state)) return true;
+
+  return false;
 }
 
 /** The text a row shows under a column; the name is the one column every list has. */
@@ -179,14 +205,9 @@ function compareColumn(first: ListRow, second: ListRow, columnKey: string, sign:
   return sign * collator.compare(String(firstValue), String(secondValue));
 }
 
-function vitalRank(row: ListRow): number {
-  return AttentionRank[row.vitalState ?? "healthy"];
-}
-
 /**
  * Orders rows. "Needs attention first" puts the worst state first and
- * deliberately-off rows last, then those with the worse vital signs, then by
- * name; sorting by a column is a plain ordering by that column's value (its
+ * deliberately-off rows last, then by name; sorting by a column is a plain ordering by that column's value (its
  * text, unless the rows say otherwise), in the chosen direction.
  */
 export function sortRows<TRow extends ListRow>(
@@ -199,7 +220,6 @@ export function sortRows<TRow extends ListRow>(
     sorted.sort(
       (first, second) =>
         AttentionRank[first.state] - AttentionRank[second.state] ||
-        vitalRank(first) - vitalRank(second) ||
         collator.compare(first.name, second.name),
     );
     return sorted;

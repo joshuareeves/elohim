@@ -1,6 +1,7 @@
 import { hubDataSources, PanelLoadError, type ScreenDataSources } from "../screens/dataSources";
 import type { MetricsSeries } from "../screens/metrics";
 import { exampleMachine, notUp } from "./exampleMachines";
+import { exampleOverview } from "./exampleOverview";
 import { fixtureEnd, syntheticPoints } from "./metricSeries";
 
 // Data for the panel gallery's panels (internal/hub/screens/core/panel-gallery.json),
@@ -119,40 +120,7 @@ const apiData = new Map<string, unknown>([
       }),
     ],
   ],
-  [
-    "needs-attention",
-    [
-      {
-        severity: "warning",
-        reason: "Clock 4 minutes behind the hub",
-        host: "pihole",
-        chipColor: "teal",
-        machineId: "example-01",
-      },
-      {
-        severity: "down",
-        reason: "No heartbeat for 12 minutes",
-        host: "docker1",
-        chipColor: "violet",
-        machineId: "example-05",
-      },
-      {
-        severity: "critical",
-        reason: "/var 93% full",
-        host: "nas",
-        chipColor: "pink",
-        machineId: "example-03",
-      },
-    ],
-  ],
-  [
-    "hot-spots",
-    {
-      cpu: { value: 0.87, host: "docker1", chipColor: "violet" },
-      disk: { value: 0.93, host: "nas", chipColor: "pink" },
-      temperature: { value: 71, host: "nas", chipColor: "pink" },
-    },
-  ],
+  ["overview", exampleOverview],
   ["empty-example", []],
 ]);
 

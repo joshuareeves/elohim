@@ -130,7 +130,7 @@ test("long texts of a tile are cut: the name with a tooltip, hardware and OS aft
 test("the tiles of a row line up, whatever their texts take", async ({ page }) => {
   await openFleet(page);
   const tops = new Map<string, number>();
-  for (const name of ["elder", "ginkgo", "katsura", "cedar"]) {
+  for (const name of ["katsura", "aspen", "dogwood"]) {
     const tile = page.getByRole("listitem").filter({ hasText: name });
     const box = await tile.getByText("CPU", { exact: true }).boundingBox();
     tops.set(name, box?.y ?? 0);
@@ -157,7 +157,7 @@ test.describe("a table row with a reason", () => {
     // The cells' padding, 12 px on either side.
     expect(state?.width).toBeCloseTo((longestWord?.width ?? 0) + 24, 0);
 
-    for (const name of ["cedar", "juniper", "dogwood"]) {
+    for (const name of ["aspen", "dogwood"]) {
       const row = await page.getByRole("row").filter({ hasText: name }).boundingBox();
       // The style guide's 42 px and the line below.
       expect(row?.height, name).toBeLessThanOrEqual(44);
@@ -221,7 +221,7 @@ test.describe("a table row with a reason", () => {
     const bottomOf = (box: typeof name) => (box?.y ?? 0) + (box?.height ?? 0);
     expect(bottomOf(name)).toBeCloseTo(bottomOf(reason), 0);
     // One for the column headers, and one for each line.
-    const linesWithReason = 7;
+    const linesWithReason = 9;
     await expect(page.getByRole("row")).toHaveCount(1 + exampleFleet.length + linesWithReason);
   });
 

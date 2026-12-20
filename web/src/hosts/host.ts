@@ -1,12 +1,6 @@
 import type { components } from "../api/openapi.gen";
-import {
-  AttentionRank,
-  type HealthState,
-  type ProblemState,
-  StateWords,
-} from "../components/shared/healthState";
+import { type HealthState, type ProblemState, StateWords } from "../components/shared/healthState";
 import type { IconName } from "../components/shared/IconGlyph.vue";
-import { itemLinkPath } from "../screens/links";
 import { resolvePointer } from "../screens/pointer";
 import {
   asFiniteNumber,
@@ -78,6 +72,8 @@ export interface Host {
   state: HealthState;
   /** The state in words: the condition's own for an informational host. */
   stateWord: string;
+  /** The state of each problem it has, in the hub's order: several can have the same. */
+  problemStates: ProblemState[];
   /** The condition its health comes from, in the hub's words. */
   reason?: string;
   /** Model, CPU, cores and memory, as far as they're known. */
@@ -104,18 +100,29 @@ function entryOf<TValue>(table: Record<string, TValue>, key: unknown): TValue | 
   return typeof key === "string" && Object.hasOwn(table, key) ? table[key] : undefined;
 }
 
-// A meter that can't be read, its state included, is no value: never a healthy one.
-function meterAt(machine: unknown, pointer: string): HostMeter | undefined {
-  const value = asFiniteNumber(resolvePointer(machine, `${pointer}/value`));
-  const reportedState = resolvePointer(machine, `${pointer}/state`);
+/**
+ * Reads the API's meter that `pointer` leads to in an answer, with its state.
+ * One that can't be read, its state included, is no value: never a healthy one.
+ */
+export function meterAt(answer: unknown, pointer: string): HostMeter | undefined {
+  const value = asFiniteNumber(resolvePointer(answer, `${pointer}/value`));
+  const reportedState = resolvePointer(answer, `${pointer}/state`);
   const state = reportedState === "healthy" ? reportedState : asProblemState(reportedState);
   if (value === undefined || state === undefined) return undefined;
-  return { value, state, name: asText(resolvePointer(machine, `${pointer}/name`)) };
+  return { value, state, name: asText(resolvePointer(answer, `${pointer}/name`)) };
 }
 
 // A value stays in one piece where its line wraps (style guide §2).
 function unbroken(text: string): string {
   return text.replaceAll(" ", "\u00a0");
+}
+
+/**
+ * Reads the reason of the API's condition that `pointer` leads to, with the
+ * temperature at its end ("96 °C") in one piece.
+ */
+export function reasonAt(answer: unknown, pointer: string): string | undefined {
+  return asText(resolvePointer(answer, `${pointer}/reason`))?.replace(/ °C$/, "\u00a0°C");
 }
 
 function hardwareOf(machine: unknown): string | undefined {
@@ -142,13 +149,27 @@ function osOf(machine: unknown): string | undefined {
   return version === undefined ? capitalized : `${capitalized} ${version}`;
 }
 
-function hasCondition(machine: unknown, code: Schemas["MachineConditionCode"]): boolean {
+function conditionsOf(machine: unknown): unknown[] {
   const conditions = resolvePointer(machine, "/conditions");
-  if (!Array.isArray(conditions)) return false;
-  for (const condition of conditions as unknown[])
+  return Array.isArray(conditions) ? (conditions as unknown[]) : [];
+}
+
+function hasCondition(machine: unknown, code: Schemas["MachineConditionCode"]): boolean {
+  for (const condition of conditionsOf(machine))
     if (resolvePointer(condition, "/code") === code) return true;
 
   return false;
+}
+
+// An informational condition is no problem, and one of a severity this page
+// doesn't know says nothing here: `healthOf` has the words for that.
+function problemStatesOf(machine: unknown): ProblemState[] {
+  const states: ProblemState[] = [];
+  for (const condition of conditionsOf(machine)) {
+    const state = asProblemState(resolvePointer(condition, "/severity"));
+    if (state !== undefined) states.push(state);
+  }
+  return states;
 }
 
 // Whether one goes on is the condition's to say: until the hub has verified
@@ -186,11 +207,37 @@ function healthOf(machine: unknown): Pick<Host, "state" | "stateWord" | "reason"
   return {
     state,
     stateWord: ownWord ?? StateWords[state],
-    reason: asText(resolvePointer(machine, "/healthCause/reason")),
+    reason: reasonAt(machine, "/healthCause"),
   };
 }
 
-const HostLink = { path: "/hosts/{id}", parameters: { id: "/id" } };
+// Encoding leaves these as they are, and a router reads them as "this
+// segment" and "the one above".
+const PathSegmentsThatMove = new Set([".", ".."]);
+
+/**
+ * The page of the host with this ID, percent-encoded so that an ID from the
+ * API can't add path segments or a query. Undefined without an ID or with one
+ * that would lead elsewhere: the host then shows without a link rather than
+ * with a broken one.
+ */
+function hostPath(id: string | undefined): string | undefined {
+  if (id === undefined || id === "" || PathSegmentsThatMove.has(id)) return undefined;
+  return `/hosts/${encodeURIComponent(id)}`;
+}
+
+/**
+ * Reads which host one of the API's machines is, or a reference to one: its
+ * ID, name and page. For everything about a machine call `readHost`.
+ */
+export function hostIdentity(machine: unknown): Pick<Host, "id" | "name" | "link"> {
+  const id = asText(resolvePointer(machine, "/id"));
+  return {
+    id,
+    name: asText(resolvePointer(machine, "/displayName")) ?? "Unnamed",
+    link: hostPath(id),
+  };
+}
 
 /**
  * Reads one of the API's machines (listMachines, getMachine) as a host. Every
@@ -201,9 +248,7 @@ const HostLink = { path: "/hosts/{id}", parameters: { id: "/id" } };
 export function readHost(machine: unknown): Host {
   const platform = resolvePointer(machine, "/platform");
   return {
-    id: asText(resolvePointer(machine, "/id")),
-    name: asText(resolvePointer(machine, "/displayName")) ?? "Unnamed",
-    link: itemLinkPath(HostLink, machine),
+    ...hostIdentity(machine),
     address: asText(resolvePointer(machine, "/address")) ?? "",
     platform:
       typeof platform === "string" && Object.hasOwn(PlatformNames, platform)
@@ -211,6 +256,7 @@ export function readHost(machine: unknown): Host {
         : "unknown",
     kind: entryOf(Kinds, resolvePointer(machine, "/icon")) ?? UnknownKind,
     ...healthOf(machine),
+    problemStates: problemStatesOf(machine),
     hardware: hardwareOf(machine),
     os: osOf(machine),
     agentVersion: asText(resolvePointer(machine, "/agent/version")),
@@ -229,14 +275,4 @@ export function readHost(machine: unknown): Host {
 export function updateText(update: HostUpdate): string {
   if (update.state === "available") return "Update available";
   return update.targetVersion === undefined ? "Updating" : `Updating to ${update.targetVersion}`;
-}
-
-/** The worst state of a host's meters: healthy also when it has none. */
-export function worstMeterState(host: Host): HostMeter["state"] {
-  let worst: HostMeter["state"] = "healthy";
-  for (const meter of [host.cpu, host.memory, host.disk, host.temperature]) {
-    if (meter !== undefined && AttentionRank[meter.state] < AttentionRank[worst])
-      worst = meter.state;
-  }
-  return worst;
 }

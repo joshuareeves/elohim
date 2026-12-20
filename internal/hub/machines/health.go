@@ -18,9 +18,11 @@ type Health string
 const (
 	// HealthDown means there is no two-way connection to the agent.
 	HealthDown Health = "down"
-	// HealthCritical means the agent is connected and no metrics arrive.
+	// HealthCritical means the agent is connected and no metrics arrive, or a
+	// meter reached its critical mark.
 	HealthCritical Health = "critical"
-	// HealthWarning means that something else is off.
+	// HealthWarning means that something else is off, such as a meter past its
+	// warning mark.
 	HealthWarning Health = "warning"
 	// HealthInformational is a machine that isn't up with nothing wrong: the
 	// hub waits for its agent, or the agent is being updated.
@@ -76,14 +78,10 @@ type Condition struct {
 // verified release ("" if it has none) and the time, so nothing stale is ever
 // stored. The conditions are never nil, and come worst first.
 //
-// The health is the severity of the worst condition. Informational ones don't
-// count while the machine is up: an update that is available doesn't make a
-// healthy machine any less so. Those of meters never do: the health is about
-// the connection, and a full disk needs attention without being a part of it.
-//
-// cause is the condition that the health comes from, nil if it's
-// HealthHealthy. It needn't be the first: a critical disk is listed before the
-// skewed clock that makes the machine a warning.
+// The health is the severity of the worst condition, which is the first one and
+// its cause. Informational ones don't count while the machine is up: an update
+// that is available doesn't make a healthy machine any less so. A healthy
+// machine has a nil cause.
 func healthOf(stored facts, releaseVersion string, now time.Time) (health Health, cause *Condition, conditions []Condition) {
 	state := stateOf(stored, now)
 	isUp := state == StateUp
@@ -94,14 +92,9 @@ func healthOf(stored facts, releaseVersion string, now time.Time) (health Health
 	// Connected for the first time, with the first heartbeat on its way.
 	isArriving := !stored.hasBeenSeen && stored.connection == ConnectionEstablished
 
-	health, conditions = HealthInformational, []Condition{}
+	conditions = []Condition{}
 	add := func(code ConditionCode, severity Health, reason string, since time.Time) {
-		condition := Condition{Code: code, Severity: severity, Reason: reason, Since: since}
-		// Worst first, so it's the first one added.
-		if cause == nil {
-			health, cause = severity, &condition
-		}
-		conditions = append(conditions, condition)
+		conditions = append(conditions, Condition{Code: code, Severity: severity, Reason: reason, Since: since})
 	}
 	conditionsOfMeters := meterConditions(stored.meters)
 	addConditionsOfMeters := func(severity Health) {
@@ -160,8 +153,13 @@ func healthOf(stored facts, releaseVersion string, now time.Time) (health Health
 		add(ConditionUpdateAvailable, HealthInformational, "The hub can update the agent to its own release.", time.Time{})
 	}
 
-	if isUp && health == HealthInformational {
-		return HealthHealthy, nil, conditions
+	health = HealthInformational
+	if isUp {
+		health = HealthHealthy
+	}
+	if len(conditions) > 0 && (!isUp || conditions[0].Severity != HealthInformational) {
+		cause = &conditions[0]
+		health = cause.Severity
 	}
 	return health, cause, conditions
 }

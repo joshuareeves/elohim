@@ -647,8 +647,7 @@ components:
         healthCause:
           description: >-
             The one of conditions that health comes from, whose severity it
-            is; absent for a healthy machine. It isn't always the first: a
-            critical disk is listed before a warning that health comes from.
+            is: the first. Absent for a healthy machine.
           allOf:
             - $ref: "#/components/schemas/MachineCondition"
         conditions:
@@ -730,7 +729,8 @@ components:
           description: >-
             True if the hub couldn't read its metrics in time. Then meters is
             empty, and uptimeSeconds, totalMemoryBytes and the conditions of
-            meters are missing, which says nothing about the machine.
+            meters are missing, which says nothing about the machine: health
+            is then only about its connection.
           type: boolean
     MachineMeters:
       description: >-
@@ -818,12 +818,16 @@ components:
           description: >-
             True if the hub couldn't read its metrics in time. Then any of the
             hot spots may be missing, and the conditions of meters too, which
-            says nothing about the machines.
+            says nothing about the machines: counts may then be only about
+            their connections.
           type: boolean
     MachineCounts:
       description: >-
-        The machines by health. Their meters don't count for it: one with a
-        full disk can be healthy.
+        How many machines are in each state. Down, critical and warning count
+        the machines with at least one condition of that severity, so one with
+        conditions of two severities counts in both, and the counts can add up
+        to more than the total. Informational and healthy count the machines
+        of that health. The total has each machine once.
       type: object
       required: [total, down, critical, warning, informational, healthy]
       properties:
@@ -897,8 +901,8 @@ components:
         warning. Informational conditions don't count while the machine is
         up, so one without a worse condition is healthy then. informational:
         it isn't up, and nothing is wrong, since the hub waits for its agent
-        or the agent is being updated. The conditions of meters never count:
-        a healthy machine can have a full disk.
+        or the agent is being updated. The conditions of meters count like
+        any other: a machine with a disk past its critical mark is critical.
       type: string
       enum: [down, critical, warning, informational, healthy]
     MachineCondition:
@@ -1472,17 +1476,12 @@ components:
       x-go-type-import:
         path: elohim/internal/hub/demo
       type: object
-      required: [fleet, hosts, needsAttention, hotSpots, events, metrics]
+      required: [overview, hosts, events, metrics]
       properties:
-        fleet:
-          description: The hosts, counted by state.
-          type: object
-          required: [total, down, critical, warning]
-          properties:
-            total: { type: integer }
-            down: { type: integer }
-            critical: { type: integer }
-            warning: { type: integer }
+        overview:
+          description: The made-up fleet, summed up.
+          allOf:
+            - $ref: "#/components/schemas/Overview"
         banner:
           description: A problem to show at the top of the page; absent while there's none.
           type: object
@@ -1529,25 +1528,6 @@ components:
                 $ref: "#/components/schemas/MachineMeters"
               update:
                 $ref: "#/components/schemas/MachineUpdate"
-        needsAttention:
-          type: array
-          items:
-            type: object
-            required: [severity, reason, host, chipColor, machineId]
-            properties:
-              severity: { type: string, enum: [down, critical, warning] }
-              reason: { type: string }
-              host: { type: string }
-              chipColor: { type: string }
-              machineId: { type: string }
-        hotSpots:
-          description: The busiest CPU, the fullest disk and the hottest sensor, each with its host.
-          type: object
-          required: [cpu, disk, temperature]
-          properties:
-            cpu: { $ref: "#/components/schemas/DemoHotSpot" }
-            disk: { $ref: "#/components/schemas/DemoHotSpot" }
-            temperature: { $ref: "#/components/schemas/DemoHotSpot" }
         events:
           description: The latest module events, newest first.
           type: array
@@ -1582,17 +1562,6 @@ components:
                   minItems: 4
                   maxItems: 4
                   items: { type: number }
-    DemoHotSpot:
-      # Described for the UI's types only: the hub encodes demo.HotSpot.
-      x-go-type: demo.HotSpot
-      x-go-type-import:
-        path: elohim/internal/hub/demo
-      type: object
-      required: [value, host, chipColor]
-      properties:
-        value: { type: number }
-        host: { type: string }
-        chipColor: { type: string }
     Version:
       type: object
       required: [version]

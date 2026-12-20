@@ -647,7 +647,7 @@ describe("the summary strip", () => {
         ),
     });
     expect(panel("current-values").text()).toContain(
-      "The hub couldn't read this host's metrics in time, so its current values are missing.",
+      "The hub couldn't read this host's metrics, so values are missing and its state is only about the connection: with a full disk it may show as healthy.",
     );
     expect(textsOf('[data-panel="current-values"] li')[1]).toBe("—No valueCPU");
   });

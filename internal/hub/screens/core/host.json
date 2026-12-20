@@ -13,7 +13,7 @@
           "options": {
             "warning": {
               "pointer": "/metricsUnavailable",
-              "message": "The hub couldn't read this host's metrics in time, so its current values are missing. That says nothing about the host."
+              "message": "The hub couldn't read this host's metrics, so values are missing and its state is only about the connection: with a full disk it may show as healthy."
             },
             "items": [
               {

@@ -16,8 +16,7 @@ const DemoPanels = [
   "fleet",
   "cpu-now",
   "cpu",
-  "hot-spots",
-  "needs-attention",
+  "overview",
   "host-tiles",
   "temperatures",
   "host-list",
@@ -122,7 +121,7 @@ test.describe("live demo", () => {
           socket.send(JSON.stringify({ type: "subscribed", topic: sent.topic }));
       });
     });
-    await page.setViewportSize({ width: 1280, height: 2240 });
+    await page.setViewportSize({ width: 1280, height: 2400 });
     await openDemo(page);
     await expect(page.locator('[data-panel="busy-banner"]')).toContainText("demo is busy");
     await expect(page.locator("main")).toHaveScreenshot("demo.png");

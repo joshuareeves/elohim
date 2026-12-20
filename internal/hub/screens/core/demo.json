@@ -77,7 +77,7 @@
           "binding": {
             "kind": "api",
             "operation": "getDemo",
-            "pointer": "/fleet"
+            "pointer": "/overview/counts"
           },
           "live": {
             "topic": "machineState",
@@ -148,37 +148,13 @@
           }
         },
         {
-          "id": "hot-spots",
-          "type": "hotSpots",
-          "title": "Hot spots",
-          "options": {
-            "spots": [
-              {
-                "label": "Busiest CPU",
-                "pointer": "/cpu",
-                "unit": "ratio"
-              },
-              {
-                "label": "Fullest disk",
-                "pointer": "/disk",
-                "unit": "ratio"
-              },
-              {
-                "label": "Hottest sensor",
-                "pointer": "/temperature",
-                "unit": "celsius"
-              }
-            ],
-            "valuePointer": "/value",
-            "host": {
-              "namePointer": "/host",
-              "colorPointer": "/chipColor"
-            }
-          },
+          "id": "overview",
+          "type": "overview",
+          "title": "Overview",
           "binding": {
             "kind": "api",
             "operation": "getDemo",
-            "pointer": "/hotSpots"
+            "pointer": "/overview"
           },
           "live": {
             "topic": "metricSamples",
@@ -188,34 +164,7 @@
             "series": ["core.cpu_usage_ratio"]
           },
           "layout": {
-            "span": 6
-          }
-        },
-        {
-          "id": "needs-attention",
-          "type": "needsAttention",
-          "title": "Needs attention",
-          "options": {
-            "severityPointer": "/severity",
-            "reasonPointer": "/reason",
-            "host": {
-              "namePointer": "/host",
-              "colorPointer": "/chipColor"
-            }
-          },
-          "binding": {
-            "kind": "api",
-            "operation": "getDemo",
-            "pointer": "/needsAttention"
-          },
-          "live": {
-            "topic": "machineState",
-            "machine": {
-              "value": "demo"
-            }
-          },
-          "layout": {
-            "span": 6
+            "span": 12
           }
         },
         {

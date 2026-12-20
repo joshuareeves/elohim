@@ -412,48 +412,6 @@ describe("header action", () => {
   });
 });
 
-describe("needs attention", () => {
-  it("lists problems worst first, tinted, with each host's chip linked", async () => {
-    const list = await show(galleryPanel("needs-attention"));
-    const items = list.findAll("li");
-    const order: string[] = [];
-    for (const item of items) order.push(item.text().split(" ")[0] ?? "");
-    expect(order[0]).toMatch(/^Down/);
-    expect(order[2]).toMatch(/^Warning/);
-    expect(items[1]?.classes()).toContain("bg-critical-tint");
-    expect(items[1]?.get("a").attributes("href")).toBe("/fixtures/object/example-03");
-  });
-
-  it("drops items that aren't problems", async () => {
-    const list = await show(
-      galleryPanel("needs-attention"),
-      answering([{ severity: "healthy", reason: "fine", host: "nas" }]),
-    );
-    expect(list.text()).toBe("Needs attentionNothing needs attention.");
-  });
-});
-
-describe("hot spots", () => {
-  it("shows each hottest value with its host", async () => {
-    const spots = await show(galleryPanel("hot-spots"));
-    expect(spots.text()).toContain("Busiest CPU87%■docker1");
-    expect(spots.text()).toContain("Hottest sensor71 °C■nas");
-  });
-
-  it("says which spot has no data, and is empty with none", async () => {
-    const partial = await show(
-      galleryPanel("hot-spots"),
-      answering({ cpu: { value: 0.5, host: "nas" } }),
-    );
-    expect(partial.text()).toContain("Fullest diskNo data yet");
-    partial.unmount();
-    wrapper = undefined;
-    expect((await show(galleryPanel("hot-spots"), answering({}))).text()).toBe(
-      "Hot spotsNothing to show yet.",
-    );
-  });
-});
-
 describe("grouped temperatures", () => {
   it("draws the hottest sensor per group, and each sensor on request", async () => {
     const temperatures = await show(galleryPanel("temperatures"));

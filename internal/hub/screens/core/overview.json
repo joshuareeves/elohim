@@ -1,0 +1,28 @@
+{
+  "id": "overview",
+  "title": "Overview",
+  "sections": [
+    {
+      "id": "overview",
+      "title": "Overview",
+      "panels": [
+        {
+          "id": "overview",
+          "type": "overview",
+          "title": "Overview",
+          "binding": {
+            "kind": "api",
+            "operation": "getOverview",
+            "refetchIntervalSeconds": 15
+          },
+          "live": {
+            "topic": "fleet"
+          },
+          "layout": {
+            "span": 12
+          }
+        }
+      ]
+    }
+  ]
+}

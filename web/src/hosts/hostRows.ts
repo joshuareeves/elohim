@@ -1,6 +1,6 @@
 import type { ListColumn, ListFilter, ListRow } from "../lists/listModel";
 import { type HealthState } from "../components/shared/healthState";
-import { type Host, PlatformNames, updateText, worstMeterState } from "./host";
+import { type Host, PlatformNames, updateText } from "./host";
 
 /** The fields of a host that the View menu can hide: everything but its name, state and reason. */
 export type HostColumnKey =
@@ -87,8 +87,8 @@ export function hostRow(host: Host, hostIndex: number): HostRow {
     kind: host.kind,
     link: host.link,
     state: host.state,
+    furtherStates: host.problemStates,
     stateWord: host.stateWord,
-    vitalState: worstMeterState(host),
     reason: host.reason,
     values: {},
     sortValues,

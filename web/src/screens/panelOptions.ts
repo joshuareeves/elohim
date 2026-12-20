@@ -7,8 +7,7 @@ import type {
   GroupedTemperaturesOptions,
   HeaderActionOptions,
   HostListOptions,
-  HotSpotsOptions,
-  NeedsAttentionOptions,
+  OverviewOptions,
   Panel,
   PanelType,
   StatOptions,
@@ -27,8 +26,7 @@ export interface PanelOptionsByType {
   code: CodeOptions;
   headerAction: HeaderActionOptions;
   hostList: HostListOptions;
-  needsAttention: NeedsAttentionOptions;
-  hotSpots: HotSpotsOptions;
+  overview: OverviewOptions;
   groupedTemperatures: GroupedTemperaturesOptions;
   diskUsage: DiskUsageOptions;
 }

@@ -407,75 +407,20 @@
           }
         },
         {
-          "id": "needs-attention",
-          "type": "needsAttention",
-          "title": "Needs attention",
-          "options": {
-            "severityPointer": "/severity",
-            "reasonPointer": "/reason",
-            "host": {
-              "namePointer": "/host",
-              "colorPointer": "/chipColor"
-            },
-            "link": {
-              "path": "/fixtures/object/{id}",
-              "parameters": {
-                "id": "/machineId"
-              }
-            }
-          },
+          "id": "overview",
+          "type": "overview",
+          "title": "Overview",
           "binding": {
             "kind": "api",
             "operation": "getVersion",
             "parameters": {
               "panel": {
-                "value": "needs-attention"
+                "value": "overview"
               }
             }
           },
           "layout": {
-            "span": 6
-          }
-        },
-        {
-          "id": "hot-spots",
-          "type": "hotSpots",
-          "title": "Hot spots",
-          "options": {
-            "spots": [
-              {
-                "label": "Busiest CPU",
-                "pointer": "/cpu",
-                "unit": "ratio"
-              },
-              {
-                "label": "Fullest disk",
-                "pointer": "/disk",
-                "unit": "ratio"
-              },
-              {
-                "label": "Hottest sensor",
-                "pointer": "/temperature",
-                "unit": "celsius"
-              }
-            ],
-            "valuePointer": "/value",
-            "host": {
-              "namePointer": "/host",
-              "colorPointer": "/chipColor"
-            }
-          },
-          "binding": {
-            "kind": "api",
-            "operation": "getVersion",
-            "parameters": {
-              "panel": {
-                "value": "hot-spots"
-              }
-            }
-          },
-          "layout": {
-            "span": 6
+            "span": 12
           }
         },
         {

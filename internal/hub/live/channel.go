@@ -66,7 +66,8 @@ const (
 	// MachineState has an event for one or more of them.
 	Fleet TopicKind = "fleet"
 	// MachineState is how a machine is shown: its name, address, port, color and
-	// icon, its health and the conditions behind it, and its update.
+	// icon, the health that its connection gives it and the conditions behind
+	// that, and its update.
 	MachineState TopicKind = "machineState"
 	// MetricSamples are new samples of one series of a machine, as they're
 	// stored. Topic.Series names the series.

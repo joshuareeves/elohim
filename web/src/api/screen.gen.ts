@@ -55,7 +55,7 @@ export type Panel = PanelTypeRules & {
  */
 export type PanelTypeRules = unknown;
 /**
- * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, needsAttention, hotSpots, groupedTemperatures and diskUsage are internal, for core screens only.
+ * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, overview, groupedTemperatures and diskUsage are internal, for core screens only.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "PanelType".
@@ -70,8 +70,7 @@ export type PanelType =
   | "code"
   | "headerAction"
   | "hostList"
-  | "needsAttention"
-  | "hotSpots"
+  | "overview"
   | "groupedTemperatures"
   | "diskUsage";
 /**
@@ -548,18 +547,6 @@ export interface Threshold {
 export interface LinkAction {
   label: Label;
   to: InternalPath;
-}
-/**
- * A link from each item to its page: path holds {name} placeholders, each filled from the item by a pointer and escaped. Core screens only.
- *
- * This interface was referenced by `Screen`'s JSON-Schema
- * via the `definition` "ItemLink".
- */
-export interface ItemLink {
-  path: string;
-  parameters: {
-    [k: string]: Pointer;
-  };
 }
 /**
  * A value picked from the data and its label.
@@ -1385,163 +1372,12 @@ export interface HostListOptions {
   keepsFiltersInAddress?: boolean;
 }
 /**
- * Where an item names its host: the name, and the identity color of its chip.
+ * Internal. The fleet summed up: the hosts counted by state, what needs attention, and the hot spots. The panel knows the API's overview, so the data is one of those (getOverview), and there is nothing to choose.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
- * via the `definition` "HostReference".
+ * via the `definition` "OverviewOptions".
  */
-export interface HostReference {
-  namePointer: Pointer;
-  colorPointer?: Pointer;
-}
-/**
- * Internal. The problems, worst first: the data is an array of conditions.
- *
- * This interface was referenced by `Screen`'s JSON-Schema
- * via the `definition` "NeedsAttentionOptions".
- */
-export interface NeedsAttentionOptions {
-  severityPointer: Pointer;
-  reasonPointer: Pointer;
-  host: HostReference;
-  link?: ItemLink;
-  emptyMessage?: Label;
-}
-/**
- * Internal. The busiest, fullest and hottest: each spot is an object in the data holding a value and its host.
- *
- * This interface was referenced by `Screen`'s JSON-Schema
- * via the `definition` "HotSpotsOptions".
- */
-export interface HotSpotsOptions {
-  /**
-   * @minItems 1
-   * @maxItems 6
-   */
-  spots:
-    | [
-        {
-          label: Label;
-          pointer: Pointer;
-          unit?: Unit;
-        }
-      ]
-    | [
-        {
-          label: Label;
-          pointer: Pointer;
-          unit?: Unit;
-        },
-        {
-          label: Label;
-          pointer: Pointer;
-          unit?: Unit;
-        }
-      ]
-    | [
-        {
-          label: Label;
-          pointer: Pointer;
-          unit?: Unit;
-        },
-        {
-          label: Label;
-          pointer: Pointer;
-          unit?: Unit;
-        },
-        {
-          label: Label;
-          pointer: Pointer;
-          unit?: Unit;
-        }
-      ]
-    | [
-        {
-          label: Label;
-          pointer: Pointer;
-          unit?: Unit;
-        },
-        {
-          label: Label;
-          pointer: Pointer;
-          unit?: Unit;
-        },
-        {
-          label: Label;
-          pointer: Pointer;
-          unit?: Unit;
-        },
-        {
-          label: Label;
-          pointer: Pointer;
-          unit?: Unit;
-        }
-      ]
-    | [
-        {
-          label: Label;
-          pointer: Pointer;
-          unit?: Unit;
-        },
-        {
-          label: Label;
-          pointer: Pointer;
-          unit?: Unit;
-        },
-        {
-          label: Label;
-          pointer: Pointer;
-          unit?: Unit;
-        },
-        {
-          label: Label;
-          pointer: Pointer;
-          unit?: Unit;
-        },
-        {
-          label: Label;
-          pointer: Pointer;
-          unit?: Unit;
-        }
-      ]
-    | [
-        {
-          label: Label;
-          pointer: Pointer;
-          unit?: Unit;
-        },
-        {
-          label: Label;
-          pointer: Pointer;
-          unit?: Unit;
-        },
-        {
-          label: Label;
-          pointer: Pointer;
-          unit?: Unit;
-        },
-        {
-          label: Label;
-          pointer: Pointer;
-          unit?: Unit;
-        },
-        {
-          label: Label;
-          pointer: Pointer;
-          unit?: Unit;
-        },
-        {
-          label: Label;
-          pointer: Pointer;
-          unit?: Unit;
-        }
-      ];
-  /**
-   * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
-   */
-  valuePointer: string;
-  host: HostReference;
-}
+export interface OverviewOptions {}
 /**
  * Internal. Temperature sensors grouped by their names (CPU, storage, network, board), each group's hottest as a line; expanding shows each sensor with its high and critical lines. Bound to core.temperature_celsius, and optionally core.temperature_high_celsius and core.temperature_critical_celsius.
  *

@@ -8,6 +8,7 @@ import { exampleMachine, Gibibyte } from "./exampleMachines";
 import { fixtureEnd, syntheticPoints } from "./metricSeries";
 
 type Machine = components["schemas"]["Machine"];
+type Condition = components["schemas"]["MachineCondition"];
 
 /** The made-up hosts: a server with 32 threads and much of everything, a Raspberry Pi with one sensor, and a Windows PC without what Windows doesn't have. */
 export type FixtureHost = "server" | "raspberryPi" | "windows";
@@ -283,6 +284,13 @@ export function hostHistory(host: FixtureHost, query: FixtureQuery): MetricsHist
   return { pointIntervalMilliseconds, series: answered };
 }
 
+const FullDisk: Condition = { code: "diskHigh", severity: "critical", reason: "/var 93% full" };
+const FullMemory: Condition = {
+  code: "memoryHigh",
+  severity: "warning",
+  reason: "Memory 92% used",
+};
+
 /** The fixture hosts as `getMachine` answers them, by ID. */
 export const fixtureMachines: Record<FixtureHost, Machine> = {
   server: exampleMachine({
@@ -292,6 +300,12 @@ export const fixtureMachines: Record<FixtureHost, Machine> = {
     address: "server1.example",
     chipColor: "violet",
     icon: "linuxServer",
+    health: "critical",
+    healthCause: FullDisk,
+    conditions: [
+      FullDisk,
+      { code: "diskHigh", severity: "warning", reason: "/srv/media 82% full" },
+    ],
     uptimeSeconds: 4_060_800,
     totalMemoryBytes: 125.6 * Gibibyte,
     meters: {
@@ -325,6 +339,9 @@ export const fixtureMachines: Record<FixtureHost, Machine> = {
     address: "desktop1.example",
     chipColor: "teal",
     icon: "windows",
+    health: "warning",
+    healthCause: FullMemory,
+    conditions: [FullMemory, { code: "diskHigh", severity: "warning", reason: "C:\\ 85% full" }],
     uptimeSeconds: 26_000,
     totalMemoryBytes: 31.8 * Gibibyte,
     meters: {

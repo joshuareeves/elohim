@@ -5,6 +5,7 @@ import { useRoute } from "vue-router";
 
 import type { Topic } from "../../api/live.gen";
 import type { Panel, PanelType } from "../../api/screen.gen";
+import { readOverview } from "../../hosts/overview";
 import { useLiveChannel } from "../../live/liveChannel";
 import { readMetricSamples, readModuleEvent } from "../../live/liveMessages";
 import { type ResolvedBinding, resolveBinding } from "../../screens/bindings";
@@ -36,8 +37,7 @@ import FormPanel from "../panels/FormPanel.vue";
 import GroupedTemperaturesPanel from "../panels/GroupedTemperaturesPanel.vue";
 import HeaderActionPanel from "../panels/HeaderActionPanel.vue";
 import HostListPanel from "../panels/HostListPanel.vue";
-import HotSpotsPanel from "../panels/HotSpotsPanel.vue";
-import NeedsAttentionPanel from "../panels/NeedsAttentionPanel.vue";
+import OverviewPanel from "../panels/OverviewPanel.vue";
 import StatPanel from "../panels/StatPanel.vue";
 import SummaryStripPanel from "../panels/SummaryStripPanel.vue";
 import TablePanel from "../panels/TablePanel.vue";
@@ -364,14 +364,24 @@ watch(
 );
 onScopeDispose(live.onResubscribed(refetchInPlace));
 
-const ListTypes = new Set<PanelType>(["table", "hostList", "needsAttention"]);
-const shapeProblem = computed(() =>
-  ListTypes.has(properties.panel.type) &&
-  panelData.value !== undefined &&
-  !Array.isArray(panelData.value)
-    ? "The hub sent something other than a list."
-    : undefined,
+const hasData = computed(() => query.data.value !== undefined);
+
+const ListTypes = new Set<PanelType>(["table", "hostList"]);
+const overview = computed(() =>
+  properties.panel.type === "overview" ? readOverview(panelData.value) : undefined,
 );
+const shapeProblem = computed(() => {
+  if (
+    ListTypes.has(properties.panel.type) &&
+    panelData.value !== undefined &&
+    !Array.isArray(panelData.value)
+  )
+    return "The hub sent something other than a list.";
+  // Also for no answer at all: a fleet that can't be read isn't a calm one.
+  if (properties.panel.type === "overview" && hasData.value && overview.value === undefined)
+    return "The hub sent an overview the UI can't read.";
+  return undefined;
+});
 
 // A panel that throws while rendering shows its error state instead of
 // breaking the page around it; the error is a bug, so it's logged.
@@ -385,8 +395,6 @@ onErrorCaptured((failure) => {
 function loadReason(failure: Error | null): string {
   return failure instanceof PanelLoadError ? failure.message : "Something went wrong loading it.";
 }
-
-const hasData = computed(() => query.data.value !== undefined);
 
 const status = computed<PanelStatus>(() => {
   if (resolved.value.kind === "unresolved" || renderError.value !== undefined) return "error";
@@ -439,15 +447,14 @@ const FramedTypes = new Set<PanelType>([
   "chart",
   "form",
   "code",
-  "needsAttention",
-  "hotSpots",
   "groupedTemperatures",
   "diskUsage",
 ]);
 
-// A banner says what's wrong in its own words, and the host list is what its
-// page is about: neither has a heading of its own.
-const UntitledTypes = new Set<PanelType>(["banner", "hostList"]);
+// A banner says what's wrong in its own words, the host list is what its page
+// is about, and the overview is made of cards with theirs: none has a heading
+// of its own.
+const UntitledTypes = new Set<PanelType>(["banner", "hostList", "overview"]);
 const shownTitle = computed(() =>
   UntitledTypes.has(properties.panel.type) && status.value !== "error"
     ? undefined
@@ -526,12 +533,7 @@ function retry() {
       :screen-id="screenId"
       :loaded-at="query.dataUpdatedAt.value"
     />
-    <NeedsAttentionPanel
-      v-else-if="isPanelOf(panel, 'needsAttention')"
-      :panel="panel"
-      :data="panelData"
-    />
-    <HotSpotsPanel v-else-if="isPanelOf(panel, 'hotSpots')" :panel="panel" :data="panelData" />
+    <OverviewPanel v-else-if="overview !== undefined" :overview="overview" />
     <GroupedTemperaturesPanel
       v-else-if="isPanelOf(panel, 'groupedTemperatures')"
       v-model:is-expanded="areDetailsOpen"

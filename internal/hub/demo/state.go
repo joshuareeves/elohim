@@ -7,23 +7,32 @@ import "fmt"
 // JSON pointer, and the metrics panels read Metrics as the metrics store
 // will answer them.
 type State struct {
-	Fleet Fleet `json:"fleet"`
+	Overview Overview `json:"overview"`
 	// Banner is set only while the made-up machine is busy.
-	Banner         *Banner   `json:"banner,omitempty"`
-	Hosts          []Host    `json:"hosts"`
-	NeedsAttention []Problem `json:"needsAttention"`
-	HotSpots       HotSpots  `json:"hotSpots"`
+	Banner *Banner `json:"banner,omitempty"`
+	Hosts  []Host  `json:"hosts"`
 	// Events are the latest module events, newest first.
 	Events  []Event  `json:"events"`
 	Metrics []Series `json:"metrics"`
 }
 
-// Fleet counts the hosts by state.
-type Fleet struct {
-	Total    int `json:"total"`
-	Down     int `json:"down"`
-	Critical int `json:"critical"`
-	Warning  int `json:"warning"`
+// Overview sums up the made-up fleet, as the API's Overview does.
+type Overview struct {
+	Counts         Counts    `json:"counts"`
+	NeedsAttention []Problem `json:"needsAttention"`
+	HotSpots       HotSpots  `json:"hotSpots"`
+	// MetricsUnavailable is always false: nothing made up is ever missing.
+	MetricsUnavailable bool `json:"metricsUnavailable"`
+}
+
+// Counts are the hosts by state.
+type Counts struct {
+	Total         int `json:"total"`
+	Down          int `json:"down"`
+	Critical      int `json:"critical"`
+	Warning       int `json:"warning"`
+	Informational int `json:"informational"`
+	Healthy       int `json:"healthy"`
 }
 
 // Banner is a problem to show at the top of the page.
@@ -88,13 +97,24 @@ type Update struct {
 	TargetVersion string `json:"targetVersion"`
 }
 
+// HostReference is a host where another object points at it.
+type HostReference struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"displayName"`
+	ChipColor   string `json:"chipColor"`
+}
+
 // Problem is one entry of Needs attention.
 type Problem struct {
-	Severity  string `json:"severity"`
-	Reason    string `json:"reason"`
-	Host      string `json:"host"`
-	ChipColor string `json:"chipColor"`
-	MachineID string `json:"machineId"`
+	Host      HostReference `json:"machine"`
+	Condition Condition     `json:"condition"`
+}
+
+// Condition is what needs attention.
+type Condition struct {
+	Code     string `json:"code"`
+	Severity string `json:"severity"`
+	Reason   string `json:"reason"`
 }
 
 // HotSpots are the busiest CPU, the fullest disk and the hottest sensor.
@@ -106,9 +126,8 @@ type HotSpots struct {
 
 // HotSpot is one of HotSpots: the value and the host it's on.
 type HotSpot struct {
-	Value     float64 `json:"value"`
-	Host      string  `json:"host"`
-	ChipColor string  `json:"chipColor"`
+	Host  HostReference `json:"machine"`
+	Meter Meter         `json:"meter"`
 }
 
 // Event is one module event, as the events table and code panel show it.
@@ -187,25 +206,31 @@ func (source *Source) stateAt(tick int) State {
 	demoHost := demoMachine
 	demoHost.Meters.CPU = &Meter{Value: cpuAt(tick), State: stateHealthy}
 	demoHost.Meters.Temperature = &Meter{Value: sensors[0].temperatureAt(tick), State: stateHealthy, Name: sensors[0].name}
+	demoReference := HostReference{ID: MachineID, DisplayName: MachineID, ChipColor: demoChipColor}
+	fullDiskHostReference := HostReference{ID: "docker1", DisplayName: "docker1", ChipColor: "violet"}
 	state := State{
-		Fleet:          Fleet{Total: len(otherHosts) + 1, Critical: 1},
-		Hosts:          make([]Host, 0, len(otherHosts)+1),
-		NeedsAttention: []Problem{{Severity: "critical", Reason: "/var 93% full", Host: "docker1", ChipColor: "violet", MachineID: "docker1"}},
-		HotSpots: HotSpots{
-			// The made-up machine always works hardest and runs hottest.
-			CPU:         HotSpot{Value: demoHost.Meters.CPU.Value, Host: MachineID, ChipColor: demoChipColor},
-			Disk:        HotSpot{Value: 0.93, Host: "docker1", ChipColor: "violet"},
-			Temperature: HotSpot{Value: demoHost.Meters.Temperature.Value, Host: MachineID, ChipColor: demoChipColor},
+		Overview: Overview{
+			Counts:         Counts{Total: len(otherHosts) + 1, Critical: 1, Informational: 1, Healthy: 2},
+			NeedsAttention: []Problem{{Host: fullDiskHostReference, Condition: Condition{Code: "diskHigh", Severity: stateCritical, Reason: "/var 93% full"}}},
+			HotSpots: HotSpots{
+				// The machine itself always works hardest and runs hottest.
+				CPU:         HotSpot{Host: demoReference, Meter: *demoHost.Meters.CPU},
+				Disk:        HotSpot{Host: fullDiskHostReference, Meter: Meter{Value: 0.93, State: stateCritical, Name: "/var"}},
+				Temperature: HotSpot{Host: demoReference, Meter: *demoHost.Meters.Temperature},
+			},
 		},
+		Hosts:   make([]Host, 0, len(otherHosts)+1),
 		Events:  source.eventsUpTo(tick),
 		Metrics: source.seriesUpTo(tick),
 	}
 	if busy {
 		demoHost.Health, demoHost.HealthCause = stateWarning, &HealthCause{Reason: busyReason}
-		state.Fleet.Warning = 1
+		state.Overview.Counts.Warning = 1
+		state.Overview.Counts.Healthy = 1
 		state.Banner = &Banner{Message: fmt.Sprintf("%s is busy: %s.", MachineID, busyReason), Severity: "warning"}
-		state.NeedsAttention = append(state.NeedsAttention,
-			Problem{Severity: "warning", Reason: busyReason, Host: MachineID, ChipColor: demoChipColor, MachineID: MachineID})
+		// The API has no condition for a busy CPU: the code is the nearest there is.
+		state.Overview.NeedsAttention = append(state.Overview.NeedsAttention,
+			Problem{Host: demoReference, Condition: Condition{Code: "moreMetersHigh", Severity: stateWarning, Reason: busyReason}})
 	}
 	state.Hosts = append(state.Hosts, demoHost)
 	state.Hosts = append(state.Hosts, otherHosts...)

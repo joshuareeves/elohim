@@ -56,8 +56,7 @@ const panelsByType: [type: string, panel: Panel, shows: string][] = [
   ["banner", galleryPanel("problem-banner"), "install bundles can't be made"],
   ["code", galleryPanel("bundle"), "ELOHIM-BUNDLE-1"],
   ["hostList", galleryPanel("host-tiles"), "TrueNAS Mini"],
-  ["needsAttention", galleryPanel("needs-attention"), "/var 93% full"],
-  ["hotSpots", galleryPanel("hot-spots"), "Fullest disk"],
+  ["overview", galleryPanel("overview"), "/var 93% full"],
   ["groupedTemperatures", galleryPanel("temperatures"), "Show each sensor"],
 ];
 

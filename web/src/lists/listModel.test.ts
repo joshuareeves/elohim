@@ -65,18 +65,6 @@ describe("sortRows", () => {
     ]);
   });
 
-  it("puts the worse vital signs first among rows of the same state, and only there", () => {
-    const rows: ListRow[] = [
-      row("a", "healthy"),
-      { ...row("b", "healthy"), vitalState: "warning" },
-      { ...row("c", "healthy"), vitalState: "critical" },
-      { ...row("d", "informational"), vitalState: "healthy" },
-      { ...row("e", "healthy"), vitalState: "critical" },
-    ];
-    expect(ids(sortRows(rows, AttentionSortKey, "ascending"))).toEqual(["d", "c", "e", "b", "a"]);
-    expect(ids(sortRows(rows, "name", "ascending"))).toEqual(["a", "b", "c", "d", "e"]);
-  });
-
   it("sorts by a row's values where it has them, with none last in both directions", () => {
     const uptimes: [id: string, text: string, seconds: number | undefined][] = [
       ["a", "2 days", 172_800],
@@ -126,6 +114,25 @@ describe("countByState and filterRows", () => {
 
   it("keeps only the chosen states", () => {
     expect(ids(filterRows(mixed, "", { status: ["down", "off"] }))).toEqual(["off-a", "down-a"]);
+  });
+
+  // m1/host-screens, "Hosts (f1)": a row with problems of several states.
+  it("counts and finds a row under each of its states, once, and orders it by its own", () => {
+    const rows: ListRow[] = [
+      row("warning-a", "warning"),
+      { ...row("critical-a", "critical"), furtherStates: ["critical", "warning", "warning"] },
+      { ...row("healthy-a", "healthy"), furtherStates: [] },
+    ];
+
+    expect(countByState(rows)).toMatchObject({ down: 0, critical: 1, warning: 2, healthy: 1 });
+    expect(ids(filterRows(rows, "", { status: ["critical"] }))).toEqual(["critical-a"]);
+    const both = filterRows(rows, "", { status: ["critical", "warning"] });
+    expect(ids(both)).toEqual(["warning-a", "critical-a"]);
+    const warnings = filterRows(rows, "", { status: ["warning"] });
+    expect(ids(sortRows(warnings, AttentionSortKey, "ascending"))).toEqual([
+      "critical-a",
+      "warning-a",
+    ]);
   });
 });
 

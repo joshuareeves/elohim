@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { exampleMachine, NeverConnected, notUp } from "../fixtures/exampleMachines";
-import { type Host, readHost, updateText, worstMeterState } from "./host";
+import { hostIdentity, readHost, updateText } from "./host";
 import { hostRow } from "./hostRows";
 
 // m1/host-screens AC-5, with the rulings "Both screens" and "Hosts (f1)".
@@ -13,12 +13,24 @@ describe("a host's state", () => {
       severity: "warning",
       reason: "The host's clock is too far off the hub's.",
     } as const;
-    const disk = { code: "diskHigh", severity: "critical", reason: "/var 93% full" } as const;
-    // The critical disk is listed first, and isn't why the host is a warning.
+    const update = {
+      code: "updateAvailable",
+      severity: "informational",
+      reason: "The hub can update the agent to its own release.",
+    } as const;
     const host = readHost(
-      exampleMachine({ health: "warning", healthCause: clock, conditions: [disk, clock] }),
+      exampleMachine({ health: "warning", healthCause: clock, conditions: [clock, update] }),
     );
     expect([host.state, host.stateWord, host.reason]).toEqual(["warning", "Warning", clock.reason]);
+    // A healthy host has conditions too, and none is why.
+    const healthy = readHost(exampleMachine({ conditions: [update] }));
+    expect([healthy.state, healthy.reason]).toEqual(["healthy", undefined]);
+  });
+
+  it("has a reason whose temperature doesn't wrap away from its unit", () => {
+    const hot = { code: "temperatureHigh", severity: "critical", reason: "nvme at 96 °C" } as const;
+    const host = readHost(exampleMachine({ health: "critical", healthCause: hot }));
+    expect(host.reason).toBe("nvme at 96\u00a0°C");
   });
 
   it.each([
@@ -135,26 +147,27 @@ describe("a host's meters", () => {
       undefined,
     ]);
   });
-
-  it("have the worst of their states between them, healthy when there are none", () => {
-    const worst = (meters: Pick<Host, "cpu" | "memory" | "disk" | "temperature">) =>
-      worstMeterState({ ...readHost(exampleMachine({ meters: {} })), ...meters });
-    expect(worst({})).toBe("healthy");
-    expect(worst({ memory: { value: 0.91, state: "warning" } })).toBe("warning");
-    expect(
-      worst({
-        memory: { value: 0.91, state: "warning" },
-        disk: { value: 0.95, state: "critical" },
-        temperature: { value: 81, state: "warning" },
-      }),
-    ).toBe("critical");
-  });
 });
 
-it("links to the host's page, with an ID that can't change the path", () => {
-  expect(readHost(exampleMachine({ id: "a1b2" })).link).toBe("/hosts/a1b2");
-  expect(readHost(exampleMachine({ id: "../settings?x" })).link).toBe("/hosts/..%2Fsettings%3Fx");
-  expect(readHost(exampleMachine({ id: ".." })).link).toBeUndefined();
+describe("the link to a host's page", () => {
+  // A value from the API can't add path segments, a query or another origin.
+  it.each([
+    ["a1b2", "/hosts/a1b2"],
+    ["../settings?x", "/hosts/..%2Fsettings%3Fx"],
+    ["//evil.example", "/hosts/%2F%2Fevil.example"],
+    ["...", "/hosts/..."],
+  ])("has the ID %s percent-encoded", (id, link) => {
+    expect(readHost(exampleMachine({ id })).link).toBe(link);
+  });
+
+  // "/hosts/.." would be "/".
+  it.each([[undefined], [""], ["."], [".."]])("isn't there for the ID %j", (id) => {
+    expect(hostIdentity({ id, displayName: "aspen" })).toEqual({
+      id,
+      name: "aspen",
+      link: undefined,
+    });
+  });
 });
 
 it("has no ID where the hub gives none, for its row to be keyed by its place", () => {

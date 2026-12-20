@@ -219,8 +219,9 @@ func TestPassingOfTimeIsPublished(test *testing.T) {
 	})
 }
 
-// The values of meters and their conditions aren't compared, and the metrics
-// are never read for it; nor is what changes with every heartbeat.
+// The values of meters, their conditions and the health that comes from them
+// aren't compared, and the metrics are never read for it; nor is what changes
+// with every heartbeat.
 func TestMetersArentPublished(test *testing.T) {
 	synctest.Test(test, func(test *testing.T) {
 		registry := newTestRegistry(test)
@@ -240,8 +241,8 @@ func TestMetersArentPublished(test *testing.T) {
 		if count := len(registry.metricsStore.latestQueries) + len(registry.metricsStore.averageQueries); count != 0 {
 			test.Errorf("the comparisons read the metrics %d times, want never", count)
 		}
-		if conditions := registry.machineNow(test, nasID).Conditions; len(conditions) != 1 || conditions[0].Code != ConditionMemoryHigh {
-			test.Errorf("the machine has %+v, want the full memory, or this test shows nothing", conditions)
+		if machine := registry.machineNow(test, nasID); machine.Health != HealthCritical || codeOf(machine.HealthCause) != ConditionMemoryHigh {
+			test.Errorf("the machine is %s with %+v, want critical for its full memory, or this test shows nothing", machine.Health, machine.Conditions)
 		}
 	})
 }

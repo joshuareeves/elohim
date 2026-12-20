@@ -5,7 +5,7 @@ import { type HealthState, isProblem, StateTextClass, StateWords } from "../shar
 
 /**
  * Counts by state, the strip at the top of every list, of the states its rows
- * can be in. Deliberately-off items are counted separately, so a forgotten one
+ * can be in. A row with problems of two states counts in both. Deliberately-off items are counted separately, so a forgotten one
  * stays visible without alerting; so are informational ones.
  */
 const properties = defineProps<{ rows: ListRow[]; states: HealthState[] }>();

@@ -24,6 +24,7 @@ type Machine = components["schemas"]["Machine"];
 
 const HostsScreen = declaration as unknown as Screen;
 const RefetchMilliseconds = 15_000;
+const Juniper = "juniper-with-a-name-of-as-many-characters-as-the-hub-allows-here";
 
 let wrapper: VueWrapper | undefined;
 let live: TestLiveChannel;
@@ -76,6 +77,15 @@ function tile(name: string): DOMWrapper<Element> {
   throw new Error(`there is no tile ${name}`);
 }
 
+/** The counts above the list, each with its state. */
+function strip(): string[] {
+  const figures: string[] = [];
+  for (const figure of wrapper?.findAll("ul[aria-label=Summary] li") ?? [])
+    figures.push(figure.text());
+
+  return figures;
+}
+
 /** The names of the hosts, as they're ordered in either layout. */
 function names(): string[] {
   const found: string[] = [];
@@ -106,10 +116,50 @@ async function chooseFilter(menuLabel: string, option: string) {
 }
 
 describe("the Hosts screen", () => {
-  it("counts the hosts by health, with what is in progress by itself and none deliberately off", async () => {
-    const hosts = await showHosts(exampleFleet);
-    const figures = hosts.findAll("ul[aria-label=Summary] li").map((figure) => figure.text());
-    expect(figures).toEqual(["1Down", "1Critical", "2Warning", "3In progress", "4Healthy"]);
+  it("counts a host under each of its problems, what is in progress by itself and none deliberately off", async () => {
+    await showHosts(exampleFleet);
+    expect(strip()).toEqual(["1Down", "3Critical", "4Warning", "3In progress", "2Healthy"]);
+  });
+
+  it("finds a host with a critical problem and a warning under both, tinted critical in each", async () => {
+    await showHosts(exampleFleet, "/?status=critical");
+    expect(names()).toEqual(["cedar", "fir", Juniper]);
+    expect(tile("cedar").classes()).toContain("bg-critical-tint");
+    wrapper?.unmount();
+
+    await showHosts(exampleFleet, "/?status=warning");
+    // Still by health: what is critical comes first.
+    expect(names()).toEqual(["cedar", Juniper, "hawthorn", "ironwood"]);
+    expect(tile("cedar").classes()).toContain("bg-critical-tint");
+    expect(tile("cedar").text()).toContain("/var 93% full");
+    wrapper?.unmount();
+
+    await showHosts(exampleFleet, "/?status=critical&status=warning");
+    expect(names()).toEqual(["cedar", "fir", Juniper, "hawthorn", "ironwood"]);
+  });
+
+  it("never has a host in progress for an informational condition beside its health", async () => {
+    // dogwood is healthy with an update available, juniper critical while one goes on.
+    await showHosts(exampleFleet, "/?status=informational");
+    expect(names()).toEqual(["elder", "ginkgo", "katsura"]);
+    wrapper?.unmount();
+
+    await showHosts(exampleFleet, "/?status=healthy");
+    expect(names()).toEqual(["aspen", "dogwood"]);
+  });
+
+  it("counts by the health alone where the conditions can't be read", async () => {
+    const unreadable: unknown[] = [
+      undefined,
+      "warning",
+      [null, 3, {}, { severity: "resting" }, { severity: "toString" }, { severity: ["warning"] }],
+    ];
+    for (const conditions of unreadable) {
+      const machine = { ...exampleMachine({ health: "critical" }), conditions };
+      await showHosts([machine as Machine]);
+      expect(strip()).toEqual(["0Down", "1Critical", "0Warning", "0In progress", "0Healthy"]);
+      wrapper?.unmount();
+    }
   });
 
   it("shows tiles until the table is chosen", async () => {
@@ -119,13 +169,14 @@ describe("the Hosts screen", () => {
     expect(hosts.find("table").exists()).toBe(true);
   });
 
-  it("orders by health, then by the worse meters, then by name", async () => {
+  it("orders by health, then by name", async () => {
     await showHosts(exampleFleet);
-    const juniper = "juniper-with-a-name-of-as-many-characters-as-the-hub-allows-here";
     expect(names()).toEqual(
-      // Down, critical, warning, in progress; then the healthy ones, those with a critical meter first.
-      ["birch", "fir", "hawthorn", "ironwood", "elder", "ginkgo", "katsura"].concat(
-        ["cedar", juniper],
+      // Down, critical, warning, in progress, healthy.
+      ["birch"].concat(
+        ["cedar", "fir", Juniper],
+        ["hawthorn", "ironwood"],
+        ["elder", "ginkgo", "katsura"],
         ["aspen", "dogwood"],
       ),
     );
@@ -207,8 +258,8 @@ describe("the filters in the address", () => {
     expect(hosts.find("button[aria-label^='Remove filter']").exists()).toBe(false);
     wrapper?.unmount();
 
-    await showHosts(exampleFleet, "/?status=nonsense&status=critical");
-    expect(names()).toEqual(["fir"]);
+    await showHosts(exampleFleet, "/?status=nonsense&status=down");
+    expect(names()).toEqual(["birch"]);
   });
 
   it("are cleared where no host passes them, the rest of the address kept, and the search isn't in it", async () => {
@@ -234,8 +285,8 @@ describe("a host list that isn't its screen's list", () => {
 
     const hosts = await showHosts(exampleFleet, "/?status=down", withoutOptions);
     expect(names()).toHaveLength(exampleFleet.length);
-    await chooseFilter("Status", "Critical");
-    expect(names()).toEqual(["fir"]);
+    await chooseFilter("Status", "Warning");
+    expect(names()).toEqual(["cedar", Juniper, "hawthorn", "ironwood"]);
     expect(hosts.vm.$router.currentRoute.value.fullPath).toBe("/?status=down");
   });
 });
@@ -262,6 +313,7 @@ describe("a host's tile", () => {
   it.each([
     ["birch", "bg-down-tint", "Down", "The agent doesn't answer the hub."],
     ["fir", "bg-critical-tint", "Critical", "no metrics arrive from it."],
+    ["cedar", "bg-critical-tint", "Critical", "/var 93% full"],
     ["hawthorn", "bg-warning-tint", "Warning", "The host's clock is too far off the hub's."],
   ])("of a problem is tinted with its state and reason: %s", async (name, tint, word, reason) => {
     await showHosts(exampleFleet);
@@ -301,7 +353,10 @@ describe("a host's tile", () => {
       disk: { value: 1, state: "critical", name: "/" },
       temperature: { value: 79.6, state: "healthy" },
     };
-    await showHosts([exampleMachine({ meters })]);
+    const full = { code: "diskHigh", severity: "critical", reason: "/ 100% full" } as const;
+    await showHosts([
+      exampleMachine({ meters, health: "critical", healthCause: full, conditions: [full] }),
+    ]);
     expect(tile("aspen").text()).toContain("CPU89%Memory29%Disk/Critical100%");
     expect(tile("aspen").text()).toContain("Temperature79 °C");
     expect(tile("aspen").get("[role=meter]").attributes()).toMatchObject({
@@ -336,10 +391,9 @@ describe("a host's tile", () => {
     expect(tile("aspen").findAll("[data-empty-bar]")).toHaveLength(3);
   });
 
-  it("colors a meter and the temperature past a mark, with the state in words, and stays healthy", async () => {
+  it("colors a meter and the temperature past a mark, with the state in words", async () => {
     await showHosts(exampleFleet);
     const cedar = tile("cedar");
-    expect(cedar.classes()).toContain("bg-card");
     expect(cedar.text()).toContain("MemoryWarning91%Disk/varCritical93%");
     expect(cedar.text()).toContain("Temperaturedrivetemp sdbWarning71 °C");
     expect(cedar.findAll("[role=meter] .bg-critical")).toHaveLength(1);
@@ -403,7 +457,7 @@ describe("the hosts table", () => {
     const hosts = await showHosts(exampleFleet);
     expect(cells("cedar")).toMatchObject({
       name: "NAScedar",
-      state: "Healthy",
+      state: "Critical",
       cpu: "7%",
       memory: "91%Warning",
       disk: "93%Critical/var",
@@ -471,7 +525,7 @@ describe("the hosts table", () => {
       "hawthorn",
       "ironwood",
       "dogwood",
-      "juniper-with-a-name-of-as-many-characters-as-the-hub-allows-here",
+      Juniper,
     ]);
     await sortBy("CPU");
     expect(names()[0]).toMatch(/^juniper/);
@@ -503,13 +557,13 @@ describe("a hub answer that isn't as it should be", () => {
 });
 
 describe("what the hub can't say", () => {
-  it("is said above the hosts when it couldn't read its metrics, whose states stay", async () => {
+  it("is said above the hosts when it couldn't read its metrics, with what their states then mean", async () => {
     const hosts = await showHosts([
       exampleMachine({ metricsUnavailable: true, meters: {}, uptimeSeconds: undefined }),
     ]);
     const notice = hosts.get("[role=status].bg-warning-tint");
     expect(notice.text()).toBe(
-      "The hub couldn't read its metrics, so meters and uptimes are missing. The states of the hosts are current.",
+      "The hub couldn't read its metrics, so values are missing and the states are only about connections: a host with a full disk may show as healthy.",
     );
     const list = hosts.get("section[aria-label=hosts]").element;
     expect(

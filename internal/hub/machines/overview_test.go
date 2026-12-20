@@ -40,8 +40,9 @@ func checkHotSpots(test *testing.T, when string, overview Overview, wantCPU, wan
 	}
 }
 
-// AC-3, AC-6: the counts are by health, whatever the meters say. Needs attention
-// has a row for each condition at warning or worse: the worst first, then by the
+// AC-3, AC-6: a host counts under the severity of each of its problems, so each
+// count is the number of hosts with such a row in Needs attention. That has a
+// row for each condition at warning or worse: the worst first, then by the
 // host's name, then in the host's own order.
 func TestOverviewCountsAndNeedsAttention(test *testing.T) {
 	registry := newTestRegistry(test)
@@ -60,7 +61,7 @@ func TestOverviewCountsAndNeedsAttention(test *testing.T) {
 
 	overview := registry.mustOverview(test)
 
-	wantCounts := map[Health]int{HealthDown: 1, HealthCritical: 1, HealthWarning: 1, HealthInformational: 1, HealthHealthy: 2}
+	wantCounts := map[Health]int{HealthDown: 1, HealthCritical: 2, HealthWarning: 2, HealthInformational: 1, HealthHealthy: 1}
 	if overview.MachineCount != 6 || !maps.Equal(overview.HealthCounts, wantCounts) || overview.MetricsUnavailable {
 		test.Errorf("%d machines counted as %v (metrics unavailable: %v), want 6 as %v",
 			overview.MachineCount, overview.HealthCounts, overview.MetricsUnavailable, wantCounts)
@@ -76,6 +77,77 @@ func TestOverviewCountsAndNeedsAttention(test *testing.T) {
 	}
 	if !slices.Equal(rows, want) {
 		test.Errorf("what needs attention is %q, want %q", rows, want)
+	}
+
+	checkCountsAreThoseOfRows(test, overview)
+}
+
+// checkCountsAreThoseOfRows checks that each severity counts as many machines
+// as have a row of it in what needs attention, however many rows each has.
+func checkCountsAreThoseOfRows(test *testing.T, overview Overview) {
+	test.Helper()
+	for _, severity := range []Health{HealthDown, HealthCritical, HealthWarning} {
+		withRow := map[string]struct{}{}
+		for _, row := range overview.NeedsAttention {
+			if row.Condition.Severity == severity {
+				withRow[row.Machine.ID] = struct{}{}
+			}
+		}
+		if overview.HealthCounts[severity] != len(withRow) {
+			test.Errorf("%d machines are counted as %s, and %d have a row of it", overview.HealthCounts[severity], severity, len(withRow))
+		}
+	}
+}
+
+// AC-6 (settled): a machine counts under the severity of each of its problems,
+// once however many it has of one, and informational conditions put none under
+// informational: that and healthy go by its health.
+func TestOverviewCountsAMachineUnderEachOfItsProblems(test *testing.T) {
+	const releaseVersion = "0.3.0"
+	tests := map[string]struct {
+		// arrange makes the machine what it's to be. Before, it's up with nothing
+		// wrong, and its agent is older than the hub's release.
+		arrange func(registry testRegistry, machineID string)
+		want    map[Health]int
+	}{
+		"down, and its update failed": {func(registry testRegistry, machineID string) {
+			order := registry.mustRequest(test, machineID, releaseVersion)
+			registry.mustEnd(test, machineID, order.ID, UpdateInterrupted)
+			delete(registry.dialer.connections, machineID)
+		}, map[Health]int{HealthDown: 1, HealthWarning: 1}},
+		"three warnings": {func(registry testRegistry, machineID string) {
+			registry.execute(test, "UPDATE machines SET clock_offset_milliseconds = 30001 WHERE id = ?", machineID)
+			registry.metricsStore.samples = slices.Concat(ofMachine(machineID, diskSamples("/a", 0.85)...), ofMachine(machineID, diskSamples("/b", 0.85)...))
+		}, map[Health]int{HealthWarning: 1}},
+		"two critical problems and two warnings": {func(registry testRegistry, machineID string) {
+			registry.metricsStore.samples = slices.Concat(ofMachine(machineID, diskSamples("/a", 0.95)...),
+				ofMachine(machineID, diskSamples("/b", 0.95)...), ofMachine(machineID, diskSamples("/c", 0.85)...),
+				ofMachine(machineID, diskSamples("/d", 0.85)...))
+		}, map[Health]int{HealthCritical: 1, HealthWarning: 1}},
+		"an update is available": {func(testRegistry, string) {}, map[Health]int{HealthHealthy: 1}},
+		"an update goes on beside a full disk": {func(registry testRegistry, machineID string) {
+			registry.mustRequest(test, machineID, releaseVersion)
+			registry.metricsStore.samples = ofMachine(machineID, diskSamples("/", 0.95)...)
+		}, map[Health]int{HealthCritical: 1}},
+		"away for its update": {func(registry testRegistry, machineID string) {
+			registry.mustRequest(test, machineID, releaseVersion)
+			delete(registry.dialer.connections, machineID)
+		}, map[Health]int{HealthInformational: 1}},
+	}
+	for name, testCase := range tests {
+		registry := newTestRegistry(test)
+		machineID := registry.mustEnroll(test, "NAS")
+		registry.reportVersion(test, machineID, "v0.2.0")
+		testCase.arrange(registry, machineID)
+
+		overview, overviewError := registry.Overview(context.Background(), releaseVersion)
+		if overviewError != nil {
+			test.Fatal(overviewError)
+		}
+		if overview.MachineCount != 1 || !maps.Equal(overview.HealthCounts, testCase.want) {
+			test.Errorf("%s: %d machines counted as %v, want 1 as %v", name, overview.MachineCount, overview.HealthCounts, testCase.want)
+		}
+		checkCountsAreThoseOfRows(test, overview)
 	}
 }
 

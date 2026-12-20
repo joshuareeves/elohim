@@ -47,8 +47,12 @@ func panelFollowing(id, binding, live string) string {
 	return fmt.Sprintf(`{"id": %q, "type": "stat", "binding": %s, "live": %s, "layout": {"span": 4}}`, id, binding, live)
 }
 
-// hostListPanel is a valid panel of an internal type, for core screens only.
-const hostListPanel = `{"id": "hosts", "type": "hostList", "binding": {"kind": "api", "operation": "getVersion"}, "layout": {"span": 12}}`
+// hostListPanel and overviewPanel are valid panels of internal types, for core
+// screens only.
+const (
+	hostListPanel = `{"id": "hosts", "type": "hostList", "binding": {"kind": "api", "operation": "getVersion"}, "layout": {"span": 12}}`
+	overviewPanel = `{"id": "overview", "type": "overview", "binding": {"kind": "api", "operation": "getVersion"}, "layout": {"span": 12}}`
+)
 
 // ownCapability is a binding within the fixture module's scope.
 const ownCapability = `{"kind": "capability", "module": "diagnostics", "capability": "echo", "machine": {"route": "machineId"}}`
@@ -293,6 +297,11 @@ func TestModuleBindingsOutsideTheModulesScopeAreRejected(test *testing.T) {
 			`uses panel type "hostList", which only core screens may use`,
 		},
 		{
+			"the overview, which is internal too",
+			overviewPanel,
+			`uses panel type "overview", which only core screens may use`,
+		},
+		{
 			"a banner linking to another page",
 			fmt.Sprintf(`{"id": "problem", "type": "banner", "options": {"messagePointer": "/problem", "action": {"label": "Open settings", "to": "/settings"}}, "binding": %s, "layout": {"span": 12}}`, ownCapability),
 			`links to "/settings": only core screens link to other pages`,
@@ -347,7 +356,7 @@ func TestCoreBindingsMustNameRealOperationsAndCoreSeries(test *testing.T) {
 		hostListPanel,
 		`{"id": "fix", "type": "banner", "options": {"messagePointer": "/problem", "action": {"label": "Open settings", "to": "/settings?section=about"}}, "binding": {"kind": "api", "operation": "getVersion"}, "layout": {"span": 12}}`,
 		`{"id": "open", "type": "headerAction", "title": "Open hosts", "options": {"action": {"label": "Open hosts", "to": "/hosts"}}, "layout": {"span": 2}}`,
-		`{"id": "attention", "type": "needsAttention", "options": {"severityPointer": "/severity", "reasonPointer": "/reason", "host": {"namePointer": "/host"}, "link": {"path": "/hosts/{id}", "parameters": {"id": "/machineId"}}}, "binding": {"kind": "api", "operation": "getVersion"}, "layout": {"span": 6}}`,
+		overviewPanel,
 	)
 	if validateError := validator.validateCore(valid, operations); validateError != nil {
 		test.Fatalf("a valid core declaration was rejected:\n%v", validateError)
@@ -439,6 +448,8 @@ func TestPanelOptionsAreCheckedPerType(test *testing.T) {
 		{"a chart bound to an API operation", panelOf("chart", `{}`, apiBinding), "'/sections/0/panels/0/binding'"},
 		{"a chart's color left to the declaration", panelOf("chart", `{"seriesKind": "single", "color": "teal"}`, metricsBinding), "additional properties 'color' not allowed"},
 		{"grouped temperatures without a binding", `{"id": "panel", "type": "groupedTemperatures", "layout": {"span": 6}}`, "missing property 'binding'"},
+		{"an overview with an option", panelOf("overview", `{"emptyMessage": "None"}`, apiBinding), "additional properties 'emptyMessage' not allowed"},
+		{"an overview of metrics", panelOf("overview", `{}`, metricsBinding), "'/sections/0/panels/0/binding'"},
 		{"a form field with a reference", panelOf("form", `{"schema": {"type": "object", "properties": {"name": {"$ref": "https://example.com/schema.json"}}}}`, apiBinding), "additional properties '$ref' not allowed"},
 		{"a form field holding an object", panelOf("form", `{"schema": {"type": "object", "properties": {"name": {"type": "object", "title": "Name"}}}}`, apiBinding), "'/sections/0/panels/0/options/schema/properties/name/type'"},
 		{"a header action without a title", `{"id": "panel", "type": "headerAction", "options": {"action": {"label": "Hosts", "to": "/hosts"}}, "layout": {"span": 2}}`, "missing property 'title'"},
@@ -467,11 +478,6 @@ func TestPanelOptionsAreCheckedPerType(test *testing.T) {
 		{"a link to another site", bannerLinkingTo("https://example.com/"), "does not match pattern"},
 		{"a link without a scheme to another site", bannerLinkingTo("//example.com/"), "does not match pattern"},
 		{"a script link", bannerLinkingTo("javascript:alert(1)"), "does not match pattern"},
-		{
-			"an item link to another site",
-			panelOf("needsAttention", `{"severityPointer": "/severity", "reasonPointer": "/reason", "host": {"namePointer": "/host"}, "link": {"path": "//example.com/{id}", "parameters": {"id": "/machineId"}}}`, apiBinding),
-			"does not match pattern",
-		},
 	}
 	for _, testCase := range cases {
 		test.Run(testCase.name, func(test *testing.T) {
@@ -495,10 +501,10 @@ func TestChartLabelValuesKeepTheirOrder(test *testing.T) {
 	}
 }
 
-// AC-9: the module validator rejects links by reading options.action and
-// options.link (moduleRules.checkOptions). A link reachable anywhere else in
-// the schema would slip past that check, so the link definitions may be
-// referenced only where it reads them.
+// AC-9: the module validator rejects links by reading options.action
+// (moduleRules.checkOptions). A link reachable anywhere else in the schema
+// would slip past that check, so the link definitions may be referenced only
+// where it reads them.
 func TestLinksAreDeclarableOnlyWhereTheModuleCheckReadsThem(test *testing.T) {
 	var schema any
 	if decodeError := json.Unmarshal(api.ScreenSchema(), &schema); decodeError != nil {
@@ -506,7 +512,6 @@ func TestLinksAreDeclarableOnlyWhereTheModuleCheckReadsThem(test *testing.T) {
 	}
 	linkDefinitions := map[string]struct{}{
 		"#/$defs/LinkAction":   {},
-		"#/$defs/ItemLink":     {},
 		"#/$defs/InternalPath": {},
 	}
 	foundReferences := map[string]string{}
@@ -533,7 +538,6 @@ func TestLinksAreDeclarableOnlyWhereTheModuleCheckReadsThem(test *testing.T) {
 		"/$defs/LinkAction/properties/to":              "#/$defs/InternalPath",
 		"/$defs/BannerOptions/properties/action":       "#/$defs/LinkAction",
 		"/$defs/HeaderActionOptions/properties/action": "#/$defs/LinkAction",
-		"/$defs/NeedsAttentionOptions/properties/link": "#/$defs/ItemLink",
 	}
 	if !reflect.DeepEqual(foundReferences, want) {
 		test.Errorf("link definitions are referenced at:\n%v\nwant only:\n%v\n(a new place needs a check in moduleRules.checkOptions)", foundReferences, want)

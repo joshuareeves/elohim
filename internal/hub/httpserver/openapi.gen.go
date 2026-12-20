@@ -647,9 +647,6 @@ type BundleProblemCode string
 // ChipColor The color of the machine's reference chip, one of the identity palette, here in its default order.
 type ChipColor string
 
-// DemoHotSpot defines model for DemoHotSpot.
-type DemoHotSpot = demo.HotSpot
-
 // DemoState Everything the demo screen shows: each panel's binding picks its part with a JSON pointer. Made up by internal/hub/demo.
 type DemoState = demo.State
 
@@ -752,10 +749,10 @@ type Machine struct {
 	// DroppedSamples The single metric samples the hub has dropped since it started, from batches it accepted, by reason, ordered by it. Only reasons that happened are listed.
 	DroppedSamples []DroppedSampleCount `json:"droppedSamples"`
 
-	// Health How the machine is doing, by its worst condition: down, critical or warning. Informational conditions don't count while the machine is up, so one without a worse condition is healthy then. informational: it isn't up, and nothing is wrong, since the hub waits for its agent or the agent is being updated. The conditions of meters never count: a healthy machine can have a full disk.
+	// Health How the machine is doing, by its worst condition: down, critical or warning. Informational conditions don't count while the machine is up, so one without a worse condition is healthy then. informational: it isn't up, and nothing is wrong, since the hub waits for its agent or the agent is being updated. The conditions of meters count like any other: a machine with a disk past its critical mark is critical.
 	Health MachineHealth `json:"health"`
 
-	// HealthCause The one of conditions that health comes from, whose severity it is; absent for a healthy machine. It isn't always the first: a critical disk is listed before a warning that health comes from.
+	// HealthCause The one of conditions that health comes from, whose severity it is: the first. Absent for a healthy machine.
 	HealthCause *MachineCondition `json:"healthCause,omitempty"`
 
 	// Icon The icon to show: iconOverride, or without one the hub's guess from the agent's report, and from the platform before there is one.
@@ -771,7 +768,7 @@ type Machine struct {
 	// Meters The machine's current values. A value is current if the machine is up, the hub stored a sample of it in the last 2 minutes, and the value is at most a minute older than its newest sample. Any other is absent, so a machine that isn't up has none.
 	Meters MachineMeters `json:"meters"`
 
-	// MetricsUnavailable True if the hub couldn't read its metrics in time. Then meters is empty, and uptimeSeconds, totalMemoryBytes and the conditions of meters are missing, which says nothing about the machine.
+	// MetricsUnavailable True if the hub couldn't read its metrics in time. Then meters is empty, and uptimeSeconds, totalMemoryBytes and the conditions of meters are missing, which says nothing about the machine: health is then only about its connection.
 	MetricsUnavailable bool `json:"metricsUnavailable"`
 
 	// Platform What the agent is installed on, which decides the form of the install bundle. docker: a compose.yaml for a Docker host with systemd. linux: a shell command for any other Linux machine with systemd. windows: a PowerShell command for a Windows machine.
@@ -865,7 +862,7 @@ type MachineConditionCode string
 // MachineConditionSeverity defines model for MachineConditionSeverity.
 type MachineConditionSeverity string
 
-// MachineCounts The machines by health. Their meters don't count for it: one with a full disk can be healthy.
+// MachineCounts How many machines are in each state. Down, critical and warning count the machines with at least one condition of that severity, so one with conditions of two severities counts in both, and the counts can add up to more than the total. Informational and healthy count the machines of that health. The total has each machine once.
 type MachineCounts struct {
 	Critical      int `json:"critical"`
 	Down          int `json:"down"`
@@ -875,7 +872,7 @@ type MachineCounts struct {
 	Warning       int `json:"warning"`
 }
 
-// MachineHealth How the machine is doing, by its worst condition: down, critical or warning. Informational conditions don't count while the machine is up, so one without a worse condition is healthy then. informational: it isn't up, and nothing is wrong, since the hub waits for its agent or the agent is being updated. The conditions of meters never count: a healthy machine can have a full disk.
+// MachineHealth How the machine is doing, by its worst condition: down, critical or warning. Informational conditions don't count while the machine is up, so one without a worse condition is healthy then. informational: it isn't up, and nothing is wrong, since the hub waits for its agent or the agent is being updated. The conditions of meters count like any other: a machine with a disk past its critical mark is critical.
 type MachineHealth string
 
 // MachineIcon The kind of machine that its icon shows.
@@ -1040,13 +1037,13 @@ type MetricSeries struct {
 
 // Overview defines model for Overview.
 type Overview struct {
-	// Counts The machines by health. Their meters don't count for it: one with a full disk can be healthy.
+	// Counts How many machines are in each state. Down, critical and warning count the machines with at least one condition of that severity, so one with conditions of two severities counts in both, and the counts can add up to more than the total. Informational and healthy count the machines of that health. The total has each machine once.
 	Counts MachineCounts `json:"counts"`
 
 	// HotSpots The highest current value of each kind among all machines; absent if no machine has one. Of equal ones it's the first machine's in the machine list.
 	HotSpots HotSpots `json:"hotSpots"`
 
-	// MetricsUnavailable True if the hub couldn't read its metrics in time. Then any of the hot spots may be missing, and the conditions of meters too, which says nothing about the machines.
+	// MetricsUnavailable True if the hub couldn't read its metrics in time. Then any of the hot spots may be missing, and the conditions of meters too, which says nothing about the machines: counts may then be only about their connections.
 	MetricsUnavailable bool `json:"metricsUnavailable"`
 
 	// NeedsAttention Every condition at warning or worse, one entry each: the worst first, then by machine as the machine list orders them, then as the machine lists its conditions.

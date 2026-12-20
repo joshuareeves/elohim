@@ -16,7 +16,9 @@ const busiestCPUPeriod = 5 * time.Minute
 // Overview sums up all machines at one moment.
 type Overview struct {
 	MachineCount int
-	// HealthCounts has no entry for a health that no machine has.
+	// HealthCounts has the number of machines that count under each health, as
+	// countedHealths says, so they can add up to more than MachineCount. One
+	// that no machine counts under has no entry.
 	HealthCounts map[Health]int
 	// NeedsAttention has each condition of a machine at warning or worse: the
 	// worst first, then in the order of List, then in the machine's own order.
@@ -53,7 +55,9 @@ func (registry *Registry) Overview(ctx context.Context, releaseVersion string) (
 	}
 	overview := Overview{MachineCount: len(listed), HealthCounts: map[Health]int{}, NeedsAttention: conditionsAtWarningOrWorse(listed)}
 	for _, machine := range listed {
-		overview.HealthCounts[machine.Health]++
+		for _, health := range countedHealths(machine) {
+			overview.HealthCounts[health]++
+		}
 		overview.MetricsUnavailable = overview.MetricsUnavailable || machine.MetricsUnavailable
 	}
 	if overview.MetricsUnavailable || len(listed) == 0 {
@@ -104,6 +108,24 @@ func conditionsAtWarningOrWorse(machines []Machine) []Problem {
 		}
 	}
 	return needingAttention
+}
+
+// countedHealths returns what machine counts under: its health, and the severity
+// of each condition worse than informational, each once. So a machine with a
+// critical condition and a warning counts as both, and one with any problem
+// never as informational or healthy.
+func countedHealths(machine Machine) []Health {
+	healths := []Health{machine.Health}
+	// Conditions come worst first and the health is the first one's severity, so
+	// those of one severity follow each other.
+	lastCounted := machine.Health
+	for _, condition := range machine.Conditions {
+		if condition.Severity != HealthInformational && condition.Severity != lastCounted {
+			healths = append(healths, condition.Severity)
+			lastCounted = condition.Severity
+		}
+	}
+	return healths
 }
 
 // hotterOf returns hottest, or the machine's meter if that is higher. Either

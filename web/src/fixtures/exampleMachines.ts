@@ -91,6 +91,11 @@ const FullDisk: Condition = {
   severity: "critical",
   reason: "/var 93% full",
 };
+const HotSensor: Condition = {
+  code: "temperatureHigh",
+  severity: "critical",
+  reason: "nct6791 a-sensor-with-an-unusually-long… at 96 °C",
+};
 const Waiting: Condition = {
   code: "waitingForAgent",
   severity: "informational",
@@ -151,7 +156,18 @@ export const exampleFleet: Machine[] = [
       cpuModel: "AMD EPYC 3151 4-Core Processor",
       cpuCoreCount: 8,
     },
-    conditions: [FullDisk],
+    health: "critical",
+    healthCause: FullDisk,
+    conditions: [
+      FullDisk,
+      { code: "memoryHigh", severity: "warning", reason: "Memory 91% used" },
+      { code: "temperatureHigh", severity: "warning", reason: "drivetemp sdb at 71 °C" },
+      {
+        code: "moreMetersHigh",
+        severity: "warning",
+        reason: "4 more meters past their thresholds",
+      },
+    ],
     meters: {
       cpu: { value: 0.07, state: "healthy" },
       memory: { value: 0.91, state: "warning" },
@@ -271,7 +287,17 @@ export const exampleFleet: Machine[] = [
       cpuModel: "Example CPU With A Remarkably Long Marketing Name Gold 6542Y @ 2.90GHz",
       cpuCoreCount: 1,
     },
-    conditions: [Updating],
+    health: "critical",
+    healthCause: HotSensor,
+    conditions: [
+      HotSensor,
+      {
+        code: "diskHigh",
+        severity: "warning",
+        reason: "/srv/containers/volumes/a-volume-with-a… 84% full",
+      },
+      Updating,
+    ],
     meters: {
       cpu: { value: 0.99, state: "healthy" },
       memory: { value: 0.31, state: "healthy" },

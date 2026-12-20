@@ -87,18 +87,18 @@ func checkParts(test *testing.T, name, body string, parts, absentNames []string)
 
 // AC-3, AC-5: a machine carries its meters, each with its state and, for the
 // disk and the sensor, its name, with its uptime and total memory, from the
-// metrics that are stored. A full disk adds a condition and leaves it healthy.
+// metrics that are stored. A full disk adds a condition, which makes it critical.
 func TestMachineHasItsMeters(test *testing.T) {
 	api := newMachineAPI(test)
 	machineID := api.registerUp(test, api.usualSamples()...)
 	for _, path := range []string{"/api/v1/machines", machinePath(machineID)} {
 		checkParts(test, path, api.getBody(test, path), []string{
-			`"health":"healthy"`,
+			`"health":"critical"`, `"healthCause":{"code":"diskHigh","reason":"/var 93% full","severity":"critical"}`,
 			`"conditions":[{"code":"diskHigh","reason":"/var 93% full","severity":"critical"},{"code":"temperatureHigh","reason":"nvme at 85 °C","severity":"warning"}]`,
 			`"meters":{"cpu":{"state":"healthy","value":0.25},"disk":{"name":"/var","state":"critical","value":0.93},` +
 				`"memory":{"state":"healthy","value":0.5},"temperature":{"name":"nvme","state":"warning","value":85.5}}`,
 			`"uptimeSeconds":3600`, `"totalMemoryBytes":8`, `"metricsUnavailable":false`,
-		}, []string{"healthCause"})
+		}, nil)
 	}
 
 	api.connections = nil
@@ -107,7 +107,7 @@ func TestMachineHasItsMeters(test *testing.T) {
 }
 
 // AC-1 (settled: healthCause): a machine carries the condition that its health
-// comes from, also when it lists another one first.
+// comes from: the first it lists, whatever else is off.
 func TestMachineHasTheCauseOfItsHealth(test *testing.T) {
 	api := newMachineAPI(test)
 	machineID := api.registerUp(test, api.usualSamples()...)
@@ -115,8 +115,8 @@ func TestMachineHasTheCauseOfItsHealth(test *testing.T) {
 		test.Fatal(updateError)
 	}
 	checkParts(test, "clock skewed, with a critical disk", api.getBody(test, machinePath(machineID)), []string{
-		`"conditions":[{"code":"diskHigh",`, `"health":"warning"`,
-		`"healthCause":{"code":"clockSkewed","reason":"The host's clock is too far off the hub's.","severity":"warning"}`,
+		`"conditions":[{"code":"diskHigh",`, `{"code":"clockSkewed",`, `"health":"critical"`,
+		`"healthCause":{"code":"diskHigh","reason":"/var 93% full","severity":"critical"}`,
 	}, nil)
 }
 
@@ -147,7 +147,7 @@ func TestGetOverview(test *testing.T) {
 
 	machineID := api.registerUp(test, api.usualSamples()...)
 	machine := fmt.Sprintf(`"machine":{"chipColor":"aqua","displayName":"NAS","id":"%s"}`, machineID)
-	want := fmt.Sprintf(`{"counts":{"critical":0,"down":0,"healthy":1,"informational":0,"total":1,"warning":0},`+
+	want := fmt.Sprintf(`{"counts":{"critical":1,"down":0,"healthy":0,"informational":0,"total":1,"warning":1},`+
 		`"hotSpots":{"cpu":{%[1]s,"meter":{"state":"healthy","value":0.5}},"disk":{%[1]s,"meter":{"name":"/var","state":"critical","value":0.93}},`+
 		`"temperature":{%[1]s,"meter":{"name":"board","state":"healthy","value":90}}},"metricsUnavailable":false,`+
 		`"needsAttention":[{"condition":{"code":"diskHigh","reason":"/var 93%% full","severity":"critical"},%[1]s},`+

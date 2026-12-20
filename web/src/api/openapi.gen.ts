@@ -362,7 +362,7 @@ export interface components {
             iconOverride?: components["schemas"]["MachineIcon"];
             state: components["schemas"]["MachineState"];
             health: components["schemas"]["MachineHealth"];
-            /** @description The one of conditions that health comes from, whose severity it is; absent for a healthy machine. It isn't always the first: a critical disk is listed before a warning that health comes from. */
+            /** @description The one of conditions that health comes from, whose severity it is: the first. Absent for a healthy machine. */
             healthCause?: components["schemas"]["MachineCondition"];
             /** @description Everything there is to know about the machine now, worst first and then in the order of MachineConditionCode. Those with the same code are in the order of their disk's or sensor's name. */
             conditions: components["schemas"]["MachineCondition"][];
@@ -405,7 +405,7 @@ export interface components {
              * @description The machine's memory as it last reported it, whether or not it's up. Absent if it never has, and once that sample is deleted, which by default is a day later.
              */
             totalMemoryBytes?: number;
-            /** @description True if the hub couldn't read its metrics in time. Then meters is empty, and uptimeSeconds, totalMemoryBytes and the conditions of meters are missing, which says nothing about the machine. */
+            /** @description True if the hub couldn't read its metrics in time. Then meters is empty, and uptimeSeconds, totalMemoryBytes and the conditions of meters are missing, which says nothing about the machine: health is then only about its connection. */
             metricsUnavailable: boolean;
         };
         /** @description The machine's current values. A value is current if the machine is up, the hub stored a sample of it in the last 2 minutes, and the value is at most a minute older than its newest sample. Any other is absent, so a machine that isn't up has none. */
@@ -451,10 +451,10 @@ export interface components {
             /** @description Every condition at warning or worse, one entry each: the worst first, then by machine as the machine list orders them, then as the machine lists its conditions. */
             needsAttention: components["schemas"]["MachineProblem"][];
             hotSpots: components["schemas"]["HotSpots"];
-            /** @description True if the hub couldn't read its metrics in time. Then any of the hot spots may be missing, and the conditions of meters too, which says nothing about the machines. */
+            /** @description True if the hub couldn't read its metrics in time. Then any of the hot spots may be missing, and the conditions of meters too, which says nothing about the machines: counts may then be only about their connections. */
             metricsUnavailable: boolean;
         };
-        /** @description The machines by health. Their meters don't count for it: one with a full disk can be healthy. */
+        /** @description How many machines are in each state. Down, critical and warning count the machines with at least one condition of that severity, so one with conditions of two severities counts in both, and the counts can add up to more than the total. Informational and healthy count the machines of that health. The total has each machine once. */
         MachineCounts: {
             total: number;
             down: number;
@@ -497,7 +497,7 @@ export interface components {
          */
         MachineIcon: "raspberryPi" | "linuxServer" | "windows" | "nas";
         /**
-         * @description How the machine is doing, by its worst condition: down, critical or warning. Informational conditions don't count while the machine is up, so one without a worse condition is healthy then. informational: it isn't up, and nothing is wrong, since the hub waits for its agent or the agent is being updated. The conditions of meters never count: a healthy machine can have a full disk.
+         * @description How the machine is doing, by its worst condition: down, critical or warning. Informational conditions don't count while the machine is up, so one without a worse condition is healthy then. informational: it isn't up, and nothing is wrong, since the hub waits for its agent or the agent is being updated. The conditions of meters count like any other: a machine with a disk past its critical mark is critical.
          * @enum {string}
          */
         MachineHealth: "down" | "critical" | "warning" | "informational" | "healthy";
@@ -765,13 +765,8 @@ export interface components {
         };
         /** @description Everything the demo screen shows: each panel's binding picks its part with a JSON pointer. Made up by internal/hub/demo. */
         DemoState: {
-            /** @description The hosts, counted by state. */
-            fleet: {
-                total: number;
-                down: number;
-                critical: number;
-                warning: number;
-            };
+            /** @description The made-up fleet, summed up. */
+            overview: components["schemas"]["Overview"];
             /** @description A problem to show at the top of the page; absent while there's none. */
             banner?: {
                 message: string;
@@ -803,20 +798,6 @@ export interface components {
                 meters: components["schemas"]["MachineMeters"];
                 update?: components["schemas"]["MachineUpdate"];
             }[];
-            needsAttention: {
-                /** @enum {string} */
-                severity: "down" | "critical" | "warning";
-                reason: string;
-                host: string;
-                chipColor: string;
-                machineId: string;
-            }[];
-            /** @description The busiest CPU, the fullest disk and the hottest sensor, each with its host. */
-            hotSpots: {
-                cpu: components["schemas"]["DemoHotSpot"];
-                disk: components["schemas"]["DemoHotSpot"];
-                temperature: components["schemas"]["DemoHotSpot"];
-            };
             /** @description The latest module events, newest first. */
             events: {
                 id: string;
@@ -835,11 +816,6 @@ export interface components {
                 /** @description [time (Unix milliseconds), average, minimum, maximum], oldest first. */
                 points: number[][];
             }[];
-        };
-        DemoHotSpot: {
-            value: number;
-            host: string;
-            chipColor: string;
         };
         Version: {
             version: string;

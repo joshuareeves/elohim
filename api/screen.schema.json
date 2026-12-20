@@ -404,32 +404,18 @@
           "if": {
             "properties": {
               "type": {
-                "const": "needsAttention"
+                "const": "overview"
               }
             }
           },
           "then": {
-            "required": ["options"],
+            "required": ["binding"],
             "properties": {
               "options": {
-                "$ref": "#/$defs/NeedsAttentionOptions"
-              }
-            }
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "type": {
-                "const": "hotSpots"
-              }
-            }
-          },
-          "then": {
-            "required": ["options"],
-            "properties": {
-              "options": {
-                "$ref": "#/$defs/HotSpotsOptions"
+                "$ref": "#/$defs/OverviewOptions"
+              },
+              "binding": {
+                "$ref": "#/$defs/APIBinding"
               }
             }
           }
@@ -477,7 +463,7 @@
       ]
     },
     "PanelType": {
-      "description": "A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, needsAttention, hotSpots, groupedTemperatures and diskUsage are internal, for core screens only.",
+      "description": "A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, overview, groupedTemperatures and diskUsage are internal, for core screens only.",
       "type": "string",
       "enum": [
         "summaryStrip",
@@ -489,8 +475,7 @@
         "code",
         "headerAction",
         "hostList",
-        "needsAttention",
-        "hotSpots",
+        "overview",
         "groupedTemperatures",
         "diskUsage"
       ]
@@ -548,29 +533,6 @@
         },
         "to": {
           "$ref": "#/$defs/InternalPath"
-        }
-      }
-    },
-    "ItemLink": {
-      "description": "A link from each item to its page: path holds {name} placeholders, each filled from the item by a pointer and escaped. Core screens only.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["path", "parameters"],
-      "properties": {
-        "path": {
-          "type": "string",
-          "maxLength": 256,
-          "pattern": "^/([A-Za-z0-9_.~-]+|\\{[a-z][A-Za-z0-9]{0,31}\\})(/([A-Za-z0-9_.~-]+|\\{[a-z][A-Za-z0-9]{0,31}\\}))*$"
-        },
-        "parameters": {
-          "type": "object",
-          "maxProperties": 4,
-          "propertyNames": {
-            "pattern": "^[a-z][A-Za-z0-9]{0,31}$"
-          },
-          "additionalProperties": {
-            "$ref": "#/$defs/Pointer"
-          }
         }
       }
     },
@@ -970,78 +932,10 @@
         }
       }
     },
-    "HostReference": {
-      "description": "Where an item names its host: the name, and the identity color of its chip.",
+    "OverviewOptions": {
+      "description": "Internal. The fleet summed up: the hosts counted by state, what needs attention, and the hot spots. The panel knows the API's overview, so the data is one of those (getOverview), and there is nothing to choose.",
       "type": "object",
-      "additionalProperties": false,
-      "required": ["namePointer"],
-      "properties": {
-        "namePointer": {
-          "$ref": "#/$defs/Pointer"
-        },
-        "colorPointer": {
-          "$ref": "#/$defs/Pointer"
-        }
-      }
-    },
-    "NeedsAttentionOptions": {
-      "description": "Internal. The problems, worst first: the data is an array of conditions.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["severityPointer", "reasonPointer", "host"],
-      "properties": {
-        "severityPointer": {
-          "$ref": "#/$defs/Pointer"
-        },
-        "reasonPointer": {
-          "$ref": "#/$defs/Pointer"
-        },
-        "host": {
-          "$ref": "#/$defs/HostReference"
-        },
-        "link": {
-          "$ref": "#/$defs/ItemLink"
-        },
-        "emptyMessage": {
-          "$ref": "#/$defs/Label"
-        }
-      }
-    },
-    "HotSpotsOptions": {
-      "description": "Internal. The busiest, fullest and hottest: each spot is an object in the data holding a value and its host.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["spots", "valuePointer", "host"],
-      "properties": {
-        "spots": {
-          "type": "array",
-          "minItems": 1,
-          "maxItems": 6,
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["label", "pointer"],
-            "properties": {
-              "label": {
-                "$ref": "#/$defs/Label"
-              },
-              "pointer": {
-                "$ref": "#/$defs/Pointer"
-              },
-              "unit": {
-                "$ref": "#/$defs/Unit"
-              }
-            }
-          }
-        },
-        "valuePointer": {
-          "description": "The value within each spot.",
-          "$ref": "#/$defs/Pointer"
-        },
-        "host": {
-          "$ref": "#/$defs/HostReference"
-        }
-      }
+      "additionalProperties": false
     },
     "GroupedTemperaturesOptions": {
       "description": "Internal. Temperature sensors grouped by their names (CPU, storage, network, board), each group's hottest as a line; expanding shows each sensor with its high and critical lines. Bound to core.temperature_celsius, and optionally core.temperature_high_celsius and core.temperature_critical_celsius.",

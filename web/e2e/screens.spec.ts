@@ -73,7 +73,7 @@ const PanelsBySection: [section: string, panelIds: string[]][] = [
       "bundle",
     ],
   ],
-  ["internal", ["host-tiles", "needs-attention", "hot-spots", "temperatures"]],
+  ["internal", ["host-tiles", "overview", "temperatures"]],
   ["states", ["loading-example", "failing-example", "empty-example"]],
 ];
 
