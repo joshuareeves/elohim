@@ -3,26 +3,34 @@ import {
   hubDataSources,
   type ScreenDataSources,
 } from "../screens/dataSources";
-import { matchesLabels, type MetricsQuery, type MetricsSeries } from "../screens/metrics";
+import {
+  matchesLabels,
+  type MetricsHistory,
+  type MetricsQuery,
+  type MetricsSeries,
+} from "../screens/metrics";
 import { resolvePointer } from "../screens/pointer";
+
+// The demo's source makes a sample of each series every second.
+const DemoIntervalMilliseconds = 1_000;
 
 /**
  * The series of the demo's state (GET /api/v1/demo) that a metrics query
  * asks for: its names, with its labels, and only the points in its window,
- * as the metrics store will answer. Rejects as `checkedMetricsSeries` does
+ * as the metrics store answers. Rejects as `checkedMetricsSeries` does
  * when the state's metrics aren't readable.
  */
-export function demoMetrics(state: unknown, query: MetricsQuery): MetricsSeries[] {
+export function demoMetrics(state: unknown, query: MetricsQuery): MetricsHistory {
   const wantedNames = new Set(query.series);
-  const answer: MetricsSeries[] = [];
+  const answered: MetricsSeries[] = [];
   for (const series of checkedMetricsSeries(resolvePointer(state, "/metrics"))) {
     if (!wantedNames.has(series.name) || !matchesLabels(series.labels, query.labels)) continue;
     const points = [];
     for (const point of series.points)
       if (point[0] >= query.from && point[0] <= query.to) points.push(point);
-    answer.push({ ...series, points });
+    answered.push({ ...series, points });
   }
-  return answer;
+  return { pointIntervalMilliseconds: DemoIntervalMilliseconds, series: answered };
 }
 
 /**

@@ -1,6 +1,7 @@
 import type { Threshold, Unit } from "../api/screen.gen";
-import type { ChartSeries, SeriesKind } from "../components/chart/chartModel";
+import { chartPoints, type ChartSeries, type SeriesKind } from "../components/chart/chartModel";
 import { IdentityColors } from "../components/shared/identity";
+import type { MetricsPoint } from "../screens/metrics";
 import { syntheticPoints } from "./metricSeries";
 
 /** One chart on the chart fixture page: a rule of the style guide, and series that show it. */
@@ -15,6 +16,10 @@ export interface ChartRuleExample {
 
 const PointCount = 120;
 const StepMilliseconds = 30_000;
+
+function drawable(points: MetricsPoint[]): ChartSeries["points"] {
+  return chartPoints({ name: "core.example", labels: {}, points }, StepMilliseconds);
+}
 
 function syntheticSeries(
   key: string,
@@ -32,7 +37,7 @@ function syntheticSeries(
     ceiling: extra.identity === undefined ? undefined : 1,
     seed,
   });
-  return { key, name, points, ...extra };
+  return { key, name, points: drawable(points), ...extra };
 }
 
 function hosts(): ChartSeries[] {
@@ -72,16 +77,18 @@ export const chartRuleExamples: ChartRuleExample[] = [
       {
         key: "cpu",
         name: "CPU",
-        points: syntheticPoints({
-          count: PointCount,
-          stepMilliseconds: StepMilliseconds,
-          base: 0.3,
-          swing: 0.1,
-          spread: 0.2,
-          ceiling: 1,
-          spikes: new Map([[90, 0.96]]),
-          seed: 30,
-        }),
+        points: drawable(
+          syntheticPoints({
+            count: PointCount,
+            stepMilliseconds: StepMilliseconds,
+            base: 0.3,
+            swing: 0.1,
+            spread: 0.2,
+            ceiling: 1,
+            spikes: new Map([[90, 0.96]]),
+            seed: 30,
+          }),
+        ),
       },
     ],
     thresholds: [

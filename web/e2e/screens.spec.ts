@@ -185,3 +185,63 @@ test.describe("chart", () => {
     await expect(page.locator('[data-chart="single"] [data-readout]')).toHaveCount(0);
   });
 });
+
+// m1/host-screens AC-9: breaks where data is missing, one time axis and one
+// crosshair for a section, stacked parts and mirrored detail.
+test.describe("charts of a section", () => {
+  // The end of every fixture series (src/fixtures/metricSeries.ts).
+  const frozenMoment = Date.UTC(2026, 11, 1, 12, 0, 0);
+  const cases = [
+    "gap",
+    "lone-point",
+    "mirrored-gap",
+    "missing-part",
+    "interfaces",
+    "cores",
+    "cpu-states",
+    "load",
+  ];
+
+  async function openChartCases(page: Page) {
+    await page.clock.setFixedTime(frozenMoment);
+    // The shell scrolls inside its content pane: tall enough for every chart.
+    await page.setViewportSize({ width: 1280, height: 1400 });
+    await page.goto("/fixtures/chart-cases");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Chart cases");
+    await expect(page.locator("[data-line]").first()).toBeVisible();
+    await expect(page.getByText("Loading…")).toHaveCount(0);
+  }
+
+  test("match their baselines and pass axe", async ({ page, baseURL }) => {
+    const watch = await watchPage(page);
+    await openChartCases(page);
+    for (const chartCase of cases) {
+      await expect(page.locator(`[data-panel="${chartCase}"]`)).toHaveScreenshot(
+        `chart-case-${chartCase}.png`,
+      );
+    }
+    await expectNoAccessibilityViolations(page);
+    expectPageStayedWithinTheHub(watch, new URL(baseURL ?? "").origin);
+  });
+
+  test("show the moment under the pointer on every chart, and its values on one", async ({
+    page,
+  }) => {
+    await openChartCases(page);
+    const pointedChart = page.locator('[data-panel="mirrored-gap"]');
+    const otherChart = page.locator('[data-panel="missing-part"]');
+    const surface = await pointedChart.locator("svg rect").boundingBox();
+    if (surface === null) throw new Error("the chart has no hover surface");
+    // In the gap of Receive.
+    await page.mouse.move(surface.x + surface.width * 0.58, surface.y + surface.height / 2);
+    await expect(pointedChart.locator("[data-readout]")).toContainText("Receiveno data");
+    await expect(page.locator("[data-readout]")).toHaveCount(1);
+    await expect(page.locator("[data-crosshair]")).toHaveCount(cases.length);
+    await expect(pointedChart).toHaveScreenshot("chart-case-crosshair-read.png");
+    await expect(otherChart).toHaveScreenshot("chart-case-crosshair-follows.png");
+    await expectNoAccessibilityViolations(page);
+
+    await page.mouse.move(0, 0);
+    await expect(page.locator("[data-crosshair]")).toHaveCount(0);
+  });
+});

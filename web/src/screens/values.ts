@@ -86,6 +86,14 @@ export function formatValue(value: number, unit: Unit): string {
 }
 
 /**
+ * A step of a value axis in `unit`: as `formatValue`, but "5 GiB" for 5.0
+ * GiB, since the steps of `valueAxis` are round.
+ */
+export function formatAxisValue(value: number, unit: Unit): string {
+  return formatValue(value, unit).replace(".0 ", " ");
+}
+
+/**
  * The unit a metric series is in, from its name's suffix (the metrics naming
  * convention of docs/specs/m1/metrics-collection.md): `_ratio`, `_bytes`,
  * `_bytes_per_second`, `_celsius`, `_seconds`; anything else is a plain number.

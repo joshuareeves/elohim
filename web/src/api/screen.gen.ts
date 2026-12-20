@@ -264,6 +264,13 @@ export type ProblemSeverity = "down" | "critical" | "warning";
  * via the `definition` "InternalPath".
  */
 export type InternalPath = string;
+/**
+ * A value of a metric's label, exactly.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "LabelValue".
+ */
+export type LabelValue = string;
 
 /**
  * A screen declared from the panel catalog (docs/specs/m1/ui-shell.md): sections, and in each a list of panels with their catalog type, options, data binding, live topic and layout. Core screens and module screens use this one format. The hub checks every declaration against this schema and its bindings (internal/hub/screens); the UI's types are generated from it (task generate).
@@ -873,7 +880,7 @@ export interface Threshold {
  */
 export interface ChartOptions {
   /**
-   * What the series are, which decides their colors: single (light grey), pair (one grey, mirrored around the axis: the first above, the second below), partsOfWhole (grey shades, in order; at most three series), categories (the dusty palette, at most 5, the rest as Other). The default is single for one series and categories otherwise. Hosts in their identity colors aren't declarable until a binding yields one series per host (docs/specs/m1/ui-shell.md, Decisions).
+   * What the series are, which decides their colors: single (light grey), pair (one grey, mirrored around the axis: the first metric above, the second below; with a labelKey, one color for each of its values instead, such as each interface, at most 5 and the rest as Other), partsOfWhole (areas stacked in grey shades, in order; at most three series), categories (the dusty palette, at most 5, the rest as Other). The default is single for one series and categories otherwise. Hosts in their identity colors aren't declarable until a binding yields one series per host (docs/specs/m1/ui-shell.md, Decisions).
    */
   seriesKind?: "single" | "pair" | "partsOfWhole" | "categories";
   /**
@@ -886,6 +893,27 @@ export interface ChartOptions {
    * The label whose value names each series, such as interface; takes precedence over names.
    */
   labelKey?: string;
+  /**
+   * The labelKey's values in the order to show them, each with its display name if it isn't the value itself (1m as 1 min). Values that aren't listed follow.
+   *
+   * @minItems 0
+   * @maxItems 64
+   */
+  labelValues?: {
+    value: LabelValue;
+    name?: Label;
+  }[];
+  /**
+   * Values of the labelKey whose series the chart leaves out, such as idle among the CPU's states. They don't count in Other either.
+   *
+   * @minItems 0
+   * @maxItems 64
+   */
+  omittedLabelValues?: LabelValue[];
+  /**
+   * What Other is of the series past the five largest: their sum, their average or the highest of them. The default is sum; summing temperatures, for one, would mean nothing.
+   */
+  other?: "sum" | "average" | "highest";
   unit?: Unit;
   /**
    * @minItems 0

@@ -1,0 +1,210 @@
+{
+  "id": "chart-cases",
+  "title": "Chart cases",
+  "sections": [
+    {
+      "id": "cases",
+      "title": "Cases",
+      "panels": [
+        {
+          "id": "gap",
+          "type": "chart",
+          "title": "A gap",
+          "options": {
+            "names": {
+              "core.cpu_usage_ratio": "CPU"
+            }
+          },
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "value": "gallery-machine"
+            },
+            "series": ["core.cpu_usage_ratio"],
+            "range": "1h"
+          },
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "lone-point",
+          "type": "chart",
+          "title": "A lone point, then no data",
+          "options": {
+            "names": {
+              "core.cpu_usage_ratio": "CPU"
+            }
+          },
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "value": "gallery-machine"
+            },
+            "series": ["core.cpu_usage_ratio"],
+            "range": "1h"
+          },
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "mirrored-gap",
+          "type": "chart",
+          "title": "A pair with a gap on one side",
+          "options": {
+            "seriesKind": "pair",
+            "names": {
+              "core.network_receive_bytes_per_second": "Receive",
+              "core.network_transmit_bytes_per_second": "Transmit"
+            }
+          },
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "value": "gallery-machine"
+            },
+            "series": [
+              "core.network_receive_bytes_per_second",
+              "core.network_transmit_bytes_per_second"
+            ],
+            "range": "1h"
+          },
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "missing-part",
+          "type": "chart",
+          "title": "Parts of a whole, one missing",
+          "options": {
+            "seriesKind": "partsOfWhole",
+            "names": {
+              "core.memory_used_bytes": "Used",
+              "core.memory_cached_bytes": "Cached",
+              "core.memory_free_bytes": "Free"
+            }
+          },
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "value": "gallery-machine"
+            },
+            "series": [
+              "core.memory_used_bytes",
+              "core.memory_cached_bytes",
+              "core.memory_free_bytes"
+            ],
+            "range": "1h"
+          },
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "interfaces",
+          "type": "chart",
+          "title": "A pair by interface",
+          "options": {
+            "seriesKind": "pair",
+            "names": {
+              "core.network_receive_bytes_per_second": "Receive",
+              "core.network_transmit_bytes_per_second": "Transmit"
+            },
+            "labelKey": "interface"
+          },
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "value": "gallery-machine"
+            },
+            "series": [
+              "core.network_receive_bytes_per_second",
+              "core.network_transmit_bytes_per_second"
+            ],
+            "range": "1h"
+          },
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "cores",
+          "type": "chart",
+          "title": "32 cores, the rest as an average",
+          "options": {
+            "labelKey": "core",
+            "other": "average"
+          },
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "value": "gallery-machine"
+            },
+            "series": ["core.cpu_core_usage_ratio"],
+            "range": "1h"
+          },
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "cpu-states",
+          "type": "chart",
+          "title": "Label values left out",
+          "options": {
+            "seriesKind": "categories",
+            "labelKey": "state",
+            "omittedLabelValues": ["idle"]
+          },
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "value": "gallery-machine"
+            },
+            "series": ["core.cpu_time_ratio"],
+            "range": "1h"
+          },
+          "layout": {
+            "span": 6
+          }
+        },
+        {
+          "id": "load",
+          "type": "chart",
+          "title": "Label values ordered and named",
+          "options": {
+            "seriesKind": "categories",
+            "labelKey": "window",
+            "labelValues": [
+              {
+                "value": "1m",
+                "name": "1 min"
+              },
+              {
+                "value": "5m",
+                "name": "5 min"
+              },
+              {
+                "value": "15m",
+                "name": "15 min"
+              }
+            ]
+          },
+          "binding": {
+            "kind": "metrics",
+            "machine": {
+              "value": "gallery-machine"
+            },
+            "series": ["core.load_average"],
+            "range": "1h"
+          },
+          "layout": {
+            "span": 6
+          }
+        }
+      ]
+    }
+  ]
+}

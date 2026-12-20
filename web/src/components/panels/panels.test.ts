@@ -36,7 +36,9 @@ function answering(data: unknown) {
 }
 
 function answeringSeries(series: MetricsSeries[]) {
-  return testSources({ fetchMetrics: () => Promise.resolve(series) });
+  return testSources({
+    fetchMetrics: () => Promise.resolve({ pointIntervalMilliseconds: 15_000, series }),
+  });
 }
 
 // The time of a made-up point, at the gallery's fixture times.
@@ -136,7 +138,7 @@ describe("chart", () => {
     for (const label of chart.findAll('[data-margin-label^="line-"]')) labels.push(label.text());
     expect(labels).toHaveLength(6);
     expect(labels).toContain("/var");
-    expect(labels).toContain("Other");
+    expect(labels).toContain("Other (sum)");
     expect(labels).not.toContain("/boot");
   });
 
@@ -480,6 +482,21 @@ describe("grouped temperatures", () => {
     expect(toggle.attributes("aria-expanded")).toBe("true");
     expect((sensors.element as HTMLElement).style.display).toBe("");
     expect(sensors.text()).toContain("Core 1");
+  });
+
+  // m1/host-screens AC-9: summing temperatures means nothing.
+  it("draws the highest of the sensors past the fifth as Other", async () => {
+    const sensors: MetricsSeries[] = [];
+    for (let core = 0; core < 7; core += 1) {
+      const temperature = 70 - core * 5;
+      sensors.push({
+        name: "core.temperature_celsius",
+        labels: { sensor: `Core ${String(core)}`, group: "cpu" },
+        points: [[firstPointTime, temperature, temperature, temperature]],
+      });
+    }
+    const temperatures = await show(galleryPanel("temperatures"), answeringSeries(sensors));
+    expect(temperatures.text()).toContain("Other (highest): latest 45 °C");
   });
 
   it("is empty without sensors", async () => {

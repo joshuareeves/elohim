@@ -123,7 +123,9 @@ describe("a panel's own fetch", () => {
 
   it("asks for metrics over the binding's range, at a fixed number of points", async () => {
     vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 11, 1, 12));
-    const fetchMetrics = vi.fn(() => Promise.resolve([]));
+    const fetchMetrics = vi.fn(() =>
+      Promise.resolve({ pointIntervalMilliseconds: 15_000, series: [] }),
+    );
     const panel: Panel = {
       id: "cpu",
       type: "chart",
@@ -169,7 +171,9 @@ describe("a panel's own fetch", () => {
         series: ["core.cpu_usage_ratio"],
       },
     };
-    const fetchMetrics = vi.fn(() => Promise.resolve([]));
+    const fetchMetrics = vi.fn(() =>
+      Promise.resolve({ pointIntervalMilliseconds: 15_000, series: [] }),
+    );
     const shown = await host(panel, testSources({ fetchMetrics }));
     expect(shown.get('[role="alert"]').text()).toContain(
       "Couldn't load. This page's address has no machineId, which the panel needs.",

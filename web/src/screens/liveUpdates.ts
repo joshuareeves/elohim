@@ -3,7 +3,12 @@ import type { Panel } from "../api/screen.gen";
 import { readTopic } from "../live/liveMessages";
 import { resolveSource, type RouteParameters } from "./bindings";
 import { MaximumSeries } from "./dataSources";
-import { matchesLabels, type MetricsPoint, type MetricsSeries } from "./metrics";
+import {
+  FutureMarginMilliseconds,
+  matchesLabels,
+  type MetricsPoint,
+  type MetricsSeries,
+} from "./metrics";
 
 /**
  * What a panel's `live` field follows on this page: its topics (one per
@@ -57,10 +62,6 @@ function labelsKey(labels: Record<string, string>): string {
 // as a metrics answer (checkedMetricsSeries). Past it the oldest go first.
 const MaximumPoints = 10_000;
 
-// How far past now a sample may be dated and still be kept: room for the
-// clocks of the hub, its agents and this browser to disagree a little.
-const FutureMarginMilliseconds = 60_000;
-
 /** What `appendSamples` made of an event's samples. */
 export interface AppendedSamples {
   /** The panel's series after the event. */
@@ -76,8 +77,9 @@ export interface AppendedSamples {
 /**
  * Appends a metricSamples event's samples to a metrics panel's series, as
  * raw points, and returns the new series (the given ones are left as they
- * are) with how many samples were dropped for their date. The panel shows
- * the `rangeMilliseconds` up to `now`:
+ * are) with how many samples were dropped for their date. Each series that
+ * gets a sample says where its samples begin (`firstAppendedTime`). The
+ * panel shows the `rangeMilliseconds` up to `now`:
  *
  * - A sample dated before that range, or more than a minute after `now`,
  *   is dropped.
@@ -127,7 +129,12 @@ export function appendSamples(
     if (seriesIndex === undefined || series === undefined) {
       if (next.length >= MaximumSeries) continue;
       indexByLabels.set(key, next.length);
-      next.push({ name: seriesName, labels: sample.labels, points: [point] });
+      next.push({
+        name: seriesName,
+        labels: sample.labels,
+        points: [point],
+        firstAppendedTime: sample.time,
+      });
       continue;
     }
     const last = series.points[series.points.length - 1];
@@ -139,6 +146,7 @@ export function appendSamples(
     next[seriesIndex] = {
       ...series,
       points: points.length > MaximumPoints ? points.slice(-MaximumPoints) : points,
+      firstAppendedTime: series.firstAppendedTime ?? sample.time,
     };
   }
   return { series: next, samplesOutOfRange };

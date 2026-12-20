@@ -75,6 +75,22 @@ describe("appendSamples", () => {
     expect(current[0]?.points).toHaveLength(1);
   });
 
+  // m1/host-screens AC-9: samples are judged by 15 s, also after a merged history.
+  it("says from when on a series' points are samples", () => {
+    const append = (current: MetricsSeries[], time: number) =>
+      appendSamples(
+        current,
+        "core.cpu_usage_ratio",
+        [{ labels: {}, time, value: 0.5 }],
+        {},
+        60 * Minute,
+        time,
+      ).series;
+    const once = append([cpuSeries([[10 * Minute, 0.2, 0.1, 0.3]])], 11 * Minute);
+    expect(once[0]?.firstAppendedTime).toBe(11 * Minute);
+    expect(append(once, 12 * Minute)[0]?.firstAppendedTime).toBe(11 * Minute);
+  });
+
   it("skips a sample the series already has", () => {
     const current = [cpuSeries([[10 * Minute, 0.2, 0.2, 0.2]])];
     const next = appendSamples(
@@ -120,11 +136,12 @@ describe("appendSamples", () => {
       Minute,
     ).series;
     expect(next).toEqual([
-      { ...core0, points: [[Minute, 50, 50, 50]] },
+      { ...core0, points: [[Minute, 50, 50, 50]], firstAppendedTime: Minute },
       {
         name: "core.temperature_celsius",
         labels: { sensor: "nvme0" },
         points: [[Minute, 40, 40, 40]],
+        firstAppendedTime: Minute,
       },
     ]);
 

@@ -2,12 +2,13 @@
 import { computed, ref, useId } from "vue";
 
 import type { Panel } from "../../api/screen.gen";
-import type { MetricsSeries } from "../../screens/metrics";
+import { type MetricsHistory, SampleIntervalMilliseconds } from "../../screens/metrics";
 import { optionsOf } from "../../screens/panelOptions";
 import ActionButton from "../shared/ActionButton.vue";
-import { prepareChart } from "../chart/chartModel";
+import { categoryPlaces, prepareChart, type TimeSpan } from "../chart/chartModel";
+import { useChartTimeSpan } from "../chart/chartSection";
 import ChartView from "../chart/ChartView.vue";
-import { groupTemperatures } from "./temperatureGroups";
+import { type GroupedTemperatures, groupTemperatures } from "./temperatureGroups";
 
 /**
  * The grouped temperatures panel (internal): one line per sensor group (CPU,
@@ -15,30 +16,55 @@ import { groupTemperatures } from "./temperatureGroups";
  * every group shares (another group's mark would make a healthy line read as
  * a breach); expanding shows each group's sensors with their own high and
  * critical lines. Avoids the spaghetti of one line per sensor on a
- * many-core host (ARCHITECTURE §12).
+ * many-core host (ARCHITECTURE §12). `history` is what to draw, and
+ * `fetched` the last answer as it came, which decides the colors.
  */
 const properties = defineProps<{
   panel: Panel & { type: "groupedTemperatures" };
-  series?: MetricsSeries[];
+  history?: MetricsHistory;
+  fetched?: MetricsHistory;
 }>();
 
 const options = computed(() => optionsOf(properties.panel));
 const expanded = ref(false);
 const sensorsId = useId();
 
-const grouped = computed(() =>
-  groupTemperatures(
-    properties.series ?? [],
+const timeSpan = useChartTimeSpan(() => properties.history);
+
+function groupsOf(history: MetricsHistory | undefined, shownSpan?: TimeSpan): GroupedTemperatures {
+  return groupTemperatures(
+    history ?? { pointIntervalMilliseconds: SampleIntervalMilliseconds, series: [] },
     options.value.sensorLabel ?? "sensor",
     options.value.groupLabel ?? "group",
-  ),
+    shownSpan,
+  );
+}
+
+const grouped = computed(() => groupsOf(properties.history, timeSpan.value));
+
+/** The colors of the groups' lines, and of the sensors within each group, by its name. */
+const places = computed(() => {
+  const { groups, hottest } = groupsOf(properties.fetched);
+  const sensors = new Map<string, Map<string, number>>();
+  for (const group of groups) sensors.set(group.name, categoryPlaces(group.sensors));
+  return { groups: categoryPlaces(hottest), sensors };
+});
+
+const summaryLines = computed(() =>
+  prepareChart(grouped.value.hottest, "categories", {
+    other: "highest",
+    places: places.value.groups,
+  }),
 );
-const summaryLines = computed(() => prepareChart(grouped.value.hottest, "categories"));
 const groupCharts = computed(() => {
   const charts = [];
-  for (const group of grouped.value.groups)
-    charts.push({ group, lines: prepareChart(group.sensors, "categories") });
-
+  for (const group of grouped.value.groups) {
+    const lines = prepareChart(group.sensors, "categories", {
+      other: "highest",
+      places: places.value.sensors.get(group.name),
+    });
+    charts.push({ group, lines });
+  }
   return charts;
 });
 </script>

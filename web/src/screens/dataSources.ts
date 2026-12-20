@@ -5,7 +5,7 @@ import { api } from "../api/client";
 import type { components, operations, paths } from "../api/openapi.gen";
 import type { Screen } from "../api/screen.gen";
 import { LabelNamePattern } from "../live/liveMessages";
-import type { MetricsPoint, MetricsQuery, MetricsSeries } from "./metrics";
+import type { MetricsHistory, MetricsPoint, MetricsQuery, MetricsSeries } from "./metrics";
 
 /**
  * A panel couldn't get its data. The message is the reason as a sentence,
@@ -45,7 +45,7 @@ export interface ScreenDataSources {
   /** A screen's declaration, as the hub serves it (already checked against the schema). */
   fetchScreen(id: string, signal: AbortSignal): Promise<Screen>;
   fetchOperation(request: OperationRequest, signal: AbortSignal): Promise<unknown>;
-  /** Metrics history as it arrives: untrusted until `checkedMetricsSeries` has read it. */
+  /** A MetricsHistory as it arrives: untrusted until `checkedMetricsHistory` has read it. */
   fetchMetrics(query: MetricsQuery, signal: AbortSignal): Promise<unknown>;
   runCapability(request: CapabilityRequest): Promise<unknown>;
 }
@@ -93,12 +93,12 @@ function checkedLabels(value: unknown): Record<string, string> {
 }
 
 /**
- * Reads a metrics answer (from the hub, or any source) as series, checking
- * its whole shape: an array of at most 500 series, each a name, string
- * labels and at most 10,000 points of four numbers. Anything else rejects
- * with a `PanelLoadError`, so a panel shows the reason instead of drawing
- * part of it. Every series and point is copied, so nothing of the answer
- * but its checked values reaches a panel.
+ * Reads a list of metrics series, checking its whole shape: an array of at
+ * most 500 series, each a name, string labels and at most 10,000 points of
+ * four numbers. Anything else throws a `PanelLoadError`, so a panel shows
+ * the reason instead of drawing part of it. Every series and point is
+ * copied, so nothing of the list but its checked values reaches a panel.
+ * For a whole answer, use `checkedMetricsHistory`.
  */
 export function checkedMetricsSeries(answer: unknown): MetricsSeries[] {
   if (!Array.isArray(answer) || answer.length > MaximumSeries)
@@ -116,6 +116,27 @@ export function checkedMetricsSeries(answer: unknown): MetricsSeries[] {
     series.push({ name: item.name, labels: checkedLabels(item.labels), points });
   }
   return series;
+}
+
+function checkedPointInterval(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0)
+    throw new PanelLoadError(UnreadableMetrics);
+
+  return value;
+}
+
+/**
+ * Reads what `fetchMetrics` answered (from the hub, or any source) as a
+ * history, before a panel uses any of it: its series as
+ * `checkedMetricsSeries` reads them, and a point interval above zero.
+ * Anything else throws a `PanelLoadError` too.
+ */
+export function checkedMetricsHistory(answer: unknown): MetricsHistory {
+  if (!isRecord(answer)) throw new PanelLoadError(UnreadableMetrics);
+  return {
+    pointIntervalMilliseconds: checkedPointInterval(answer.pointIntervalMilliseconds),
+    series: checkedMetricsSeries(answer.series),
+  };
 }
 
 /** Overrides the data sources for every component below the one that provides it. */
@@ -265,11 +286,19 @@ export function createHubDataSources(client: Client<paths>): ScreenDataSources {
         );
       }
       const series: unknown[] = [];
+      let pointIntervalMilliseconds = 0;
       for (const history of await Promise.all(requests)) {
         if (!Array.isArray(history?.series)) throw new PanelLoadError(UnreadableMetrics);
         for (const item of history.series) series.push(item);
+        // The answers' intervals are the same, except where the history ages
+        // into a coarser tier between two requests: the longest then calls
+        // no data missing that isn't.
+        pointIntervalMilliseconds = Math.max(
+          pointIntervalMilliseconds,
+          checkedPointInterval(history.pointIntervalMilliseconds),
+        );
       }
-      return series;
+      return { pointIntervalMilliseconds, series };
     },
     runCapability() {
       return Promise.reject(new PanelLoadError("The hub can't run module capabilities yet."));

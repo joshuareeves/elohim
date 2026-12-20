@@ -507,3 +507,10 @@ Review entries:
 - **Impact:** one fix before the review, one fix round after it.
 - **Triage:** no action
 - **Action:** none.
+
+### 2026-12-20: m1/host-screens task e1 merged
+- **Spec:** m1/host-screens
+- **What happened:** the charts: breaks, a section's shared axis and crosshair, stacking, mirrored detail. Full review: security 0 blocking / 1 warning (an agent's sensor limits decided the chart's height); spec 0 blocking / 2 warnings / 1 question; quality 3 blocking, all names. The orchestrator looked at the pictures and added three more: byte axes with decimal steps (4.7, 9.3 GiB), a readout that broke values from their units, and stacked fills that looked the same. All three were there for reviewers to see, and no reviewer is asked how a picture looks. First verification: 1 blocking (a name in the new code). Second: clean.
+- **Impact:** two fix rounds. The style guide gained the two rules on axis steps and values.
+- **Triage:** open
+- **Action:** candidate for the spec review: whether someone has to look at every changed baseline before the review.

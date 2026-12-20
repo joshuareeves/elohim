@@ -27,15 +27,16 @@ const State = {
 describe("demoMetrics", () => {
   it("answers with the series named, with the labels asked for, in the window", () => {
     const query = { panelId: "p", machineId: "demo", from: 1500, to: 2500, points: 300 };
-    expect(demoMetrics(State, { ...query, series: ["core.cpu_usage_ratio"], labels: {} })).toEqual([
-      { name: "core.cpu_usage_ratio", labels: {}, points: [[2000, 0.2, 0.2, 0.2]] },
-    ]);
+    expect(demoMetrics(State, { ...query, series: ["core.cpu_usage_ratio"], labels: {} })).toEqual({
+      pointIntervalMilliseconds: 1000,
+      series: [{ name: "core.cpu_usage_ratio", labels: {}, points: [[2000, 0.2, 0.2, 0.2]] }],
+    });
     expect(
       demoMetrics(State, {
         ...query,
         series: ["core.temperature_celsius"],
         labels: { sensor: "nvme0" },
-      }),
+      }).series,
     ).toEqual([
       {
         name: "core.temperature_celsius",

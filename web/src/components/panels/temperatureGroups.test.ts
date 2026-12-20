@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { MetricsSeries } from "../../screens/metrics";
-import { groupTemperatures, hottestOf } from "./temperatureGroups";
+import type { MetricsHistory, MetricsSeries } from "../../screens/metrics";
+import { groupTemperatures } from "./temperatureGroups";
 
 function reading(name: string, sensor: string, group: string, values: number[]): MetricsSeries {
   const points: MetricsSeries["points"] = [];
@@ -11,13 +11,19 @@ function reading(name: string, sensor: string, group: string, values: number[]):
   return { name, labels: { sensor, group }, points };
 }
 
+const Interval = 15_000;
+
+function historyOf(...series: MetricsSeries[]): MetricsHistory {
+  return { pointIntervalMilliseconds: Interval, series };
+}
+
 const TemperatureSeries = "core.temperature_celsius";
 const HighSeries = "core.temperature_high_celsius";
 const CriticalSeries = "core.temperature_critical_celsius";
 
 // AC-10: the internal grouped-temperatures panel.
 describe("groupTemperatures", () => {
-  const series = [
+  const history = historyOf(
     reading(TemperatureSeries, "Core 0", "cpu", [50, 60]),
     reading(TemperatureSeries, "Core 1", "CPU", [55, 52]),
     reading(HighSeries, "Core 0", "cpu", [80]),
@@ -27,8 +33,8 @@ describe("groupTemperatures", () => {
     reading(HighSeries, "nvme0", "storage", [70]),
     reading(TemperatureSeries, "acpitz", "", [35]),
     reading(TemperatureSeries, "mystery", "gpu", [45]),
-  ];
-  const grouped = groupTemperatures(series, "sensor", "group");
+  );
+  const grouped = groupTemperatures(history, "sensor", "group");
 
   it("groups sensors in a fixed order, unknown groups on the board", () => {
     const summary: string[] = [];
@@ -52,14 +58,14 @@ describe("groupTemperatures", () => {
   it("draws on the summary only the marks every group shares", () => {
     expect(grouped.thresholds).toEqual([]);
     const shared = groupTemperatures(
-      [
+      historyOf(
         reading(TemperatureSeries, "Core 0", "cpu", [50]),
         reading(HighSeries, "Core 0", "cpu", [80]),
         reading(CriticalSeries, "Core 0", "cpu", [100]),
         reading(TemperatureSeries, "nvme0", "storage", [40]),
         reading(HighSeries, "nvme0", "storage", [70]),
         reading(CriticalSeries, "nvme0", "storage", [100]),
-      ],
+      ),
       "sensor",
       "group",
     );
@@ -73,7 +79,7 @@ describe("groupTemperatures", () => {
       labels: {},
       points: [[0, 40, 39, 41]],
     };
-    const result = groupTemperatures([sneaky], "constructor", "toString");
+    const result = groupTemperatures(historyOf(sneaky), "constructor", "toString");
     expect(result.groups[0]?.name).toBe("Board");
     expect(result.groups[0]?.sensors[0]?.name).toBe("Sensor");
   });
@@ -82,14 +88,18 @@ describe("groupTemperatures", () => {
     const cpu = grouped.hottest[0];
     expect(cpu?.name).toBe("CPU");
     expect(cpu?.points).toEqual([
-      [0, 55, 54, 56],
-      [1000, 60, 59, 61],
+      { time: 0, average: 55, minimum: 54, maximum: 56, interval: Interval },
+      { time: 1000, average: 60, minimum: 59, maximum: 61, interval: Interval },
     ]);
   });
-});
 
-describe("hottestOf", () => {
-  it("keeps a spike on any sensor in the band", () => {
-    expect(hottestOf([[[0, 50, 49, 90]], [[0, 60, 58, 61]]])).toEqual([[0, 60, 58, 90]]);
+  // m1/host-screens AC-9: a section's charts share one time span.
+  it("keeps only what's within a section's time span", () => {
+    const { groups, hottest } = groupTemperatures(history, "sensor", "group", {
+      from: 1000,
+      to: 2000,
+    });
+    expect(groups.map((group) => group.name)).toEqual(["CPU"]);
+    expect(hottest[0]?.points.map((point) => point.time)).toEqual([1000]);
   });
 });

@@ -1,6 +1,12 @@
 import type { Threshold } from "../../api/screen.gen";
-import type { MetricsPoint, MetricsSeries } from "../../screens/metrics";
-import type { ChartSeries } from "../chart/chartModel";
+import type { MetricsHistory, MetricsSeries } from "../../screens/metrics";
+import {
+  type ChartPoint,
+  chartPoints,
+  type ChartSeries,
+  mergePoints,
+  type TimeSpan,
+} from "../chart/chartModel";
 
 /** The temperature series, and each sensor's own high and critical marks. */
 export const TemperatureSeries = "core.temperature_celsius";
@@ -46,32 +52,6 @@ function latestAverage(series: MetricsSeries): number | undefined {
   return latest !== undefined && Number.isFinite(latest[1]) ? latest[1] : undefined;
 }
 
-/**
- * The hottest of several sensors at each moment: the highest average, and a
- * band from the highest minimum to the highest maximum, so a spike on any
- * sensor stays visible in the summary.
- */
-export function hottestOf(sensors: MetricsPoint[][]): MetricsPoint[] {
-  const byTime = new Map<number, MetricsPoint>();
-  for (const points of sensors) {
-    for (const [time, average, minimum, maximum] of points) {
-      const hottest = byTime.get(time);
-      if (hottest === undefined) byTime.set(time, [time, average, minimum, maximum]);
-      else {
-        byTime.set(time, [
-          time,
-          Math.max(hottest[1], average),
-          Math.max(hottest[2], minimum),
-          Math.max(hottest[3], maximum),
-        ]);
-      }
-    }
-  }
-  const merged = [...byTime.values()];
-  merged.sort((first, second) => first[0] - second[0]);
-  return merged;
-}
-
 /** A group's sensors and marks, with the keys of the marks it has (see `thresholdKey`). */
 type GroupBeingBuilt = SensorGroup & { seen: Set<string> };
 
@@ -105,12 +85,14 @@ function sharedThresholds(groups: GroupBeingBuilt[]): Threshold[] {
  * group is on the board. Each sensor's latest high and critical marks become
  * its group's threshold lines (warning and critical), counted once per value.
  * The mapping from a sensor's name to its group is the agent's or the hub's;
- * this only reads the label.
+ * this only reads the label. Only the points within `timeSpan` are kept, if
+ * there is one; a sensor without any isn't shown.
  */
 export function groupTemperatures(
-  series: MetricsSeries[],
+  { series, pointIntervalMilliseconds }: MetricsHistory,
   sensorLabel: string,
   groupLabel: string,
+  timeSpan?: TimeSpan,
 ): GroupedTemperatures {
   const marks = new Map<string, { high?: number; critical?: number }>();
   for (const mark of series) {
@@ -130,16 +112,14 @@ export function groupTemperatures(
 
   for (const sensorSeries of series) {
     if (sensorSeries.name !== TemperatureSeries) continue;
+    const points = chartPoints(sensorSeries, pointIntervalMilliseconds, timeSpan);
+    if (points.length === 0) continue;
     const sensor = labelOf(sensorSeries, sensorLabel) ?? "Sensor";
     const groupName =
       GroupNames.get((labelOf(sensorSeries, groupLabel) ?? "").toLowerCase()) ?? BoardGroup;
     const group = groups.get(groupName);
     if (group === undefined) continue;
-    group.sensors.push({
-      key: `${groupName}/${sensor}`,
-      name: sensor,
-      points: sensorSeries.points,
-    });
+    group.sensors.push({ key: `${groupName}/${sensor}`, name: sensor, points });
     const sensorMarks = marks.get(sensor);
     if (sensorMarks?.high !== undefined) {
       addThreshold(group.thresholds, group.seen, {
@@ -164,9 +144,14 @@ export function groupTemperatures(
     if (group.sensors.length === 0) continue;
     groupsWithSensors.push(group);
     shownGroups.push({ name: group.name, sensors: group.sensors, thresholds: group.thresholds });
-    const sensorPoints: MetricsPoint[][] = [];
+    const sensorPoints: ChartPoint[][] = [];
     for (const sensor of group.sensors) sensorPoints.push(sensor.points);
-    hottest.push({ key: group.name, name: group.name, points: hottestOf(sensorPoints) });
+    // So that a spike on any sensor stays visible in the summary.
+    hottest.push({
+      key: group.name,
+      name: group.name,
+      points: mergePoints(sensorPoints, "highest"),
+    });
   }
 
   return { groups: shownGroups, hottest, thresholds: sharedThresholds(groupsWithSensors) };

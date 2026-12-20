@@ -423,6 +423,10 @@ func TestPanelOptionsAreCheckedPerType(test *testing.T) {
 		},
 		// No binding yields one series per host yet (ui-shell Decisions).
 		{"a chart of hosts", panelOf("chart", `{"seriesKind": "hosts"}`, metricsBinding), "'/sections/0/panels/0/options/seriesKind'"},
+		{"an Other that isn't one of the kinds", panelOf("chart", `{"other": "median"}`, metricsBinding), "'/sections/0/panels/0/options/other'"},
+		{"label values without the label they're of", panelOf("chart", `{"labelValues": [{"value": "1m"}]}`, metricsBinding), "'labelKey'"},
+		{"omitted label values without the label they're of", panelOf("chart", `{"omittedLabelValues": ["idle"]}`, metricsBinding), "'labelKey'"},
+		{"label values by name, which have no order", panelOf("chart", `{"labelKey": "window", "labelValues": {"1m": "1 min"}}`, metricsBinding), "'/sections/0/panels/0/options/labelValues'"},
 		{
 			"a form default longer than a form needs",
 			panelOf("form", fmt.Sprintf(`{"schema": {"type": "object", "properties": {"name": {"type": "string", "default": %q}}}}`, strings.Repeat("a", 1001)), apiBinding),
@@ -441,6 +445,21 @@ func TestPanelOptionsAreCheckedPerType(test *testing.T) {
 		test.Run(testCase.name, func(test *testing.T) {
 			checkRejected(test, validator.validateCore(declarationWithPanels(testCase.panel), operations), testCase.wantReason)
 		})
+	}
+}
+
+// m1/host-screens AC-9: a chart's options say which label values to leave out
+// and in which order and by which names to show the rest, also in a module's
+// screen, which is served re-encoded: the order is kept, unlike an object's.
+func TestChartLabelValuesKeepTheirOrder(test *testing.T) {
+	const labelValues = `[{"name":"15 min","value":"15m"},{"name":"1 min","value":"1m"},{"value":"5m"}]`
+	chart := fmt.Sprintf(`{"id": "load", "type": "chart", "options": {"seriesKind": "categories", "labelKey": "window", "labelValues": %s, "omittedLabelValues": ["60m"], "other": "highest"}, "binding": {"kind": "metrics", "machine": {"route": "machineId"}, "series": ["diagnostics.heartbeat"]}, "layout": {"span": 6}}`, labelValues)
+	validated, validateError := newTestValidator(test).ValidateModule(declarationWithPanels(chart), diagnosticsModule)
+	if validateError != nil {
+		test.Fatalf("the declaration was rejected:\n%v", validateError)
+	}
+	if !strings.Contains(string(validated), labelValues) {
+		test.Errorf("the served declaration lacks the label values in their order, %s:\n%s", labelValues, validated)
 	}
 }
 

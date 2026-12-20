@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { paths } from "../api/openapi.gen";
 import {
+  checkedMetricsHistory,
   checkedMetricsSeries,
   createHubDataSources,
   failureReason,
@@ -142,10 +143,13 @@ describe("hub metrics history", () => {
     });
     const answer = await sources.fetchMetrics(query, signal);
 
-    expect(checkedMetricsSeries(answer)).toEqual([
-      ...answerFor("core.network_receive_bytes_per_second").series,
-      ...answerFor("core.network_transmit_bytes_per_second").series,
-    ]);
+    expect(checkedMetricsHistory(answer)).toEqual({
+      pointIntervalMilliseconds: 15_000,
+      series: [
+        ...answerFor("core.network_receive_bytes_per_second").series,
+        ...answerFor("core.network_transmit_bytes_per_second").series,
+      ],
+    });
     const sentQueries: Record<string, string>[] = [];
     for (const request of Requests) {
       const url = new URL(request.url);
@@ -188,7 +192,23 @@ describe("hub metrics history", () => {
 
   it("gives no series when the hub has none", async () => {
     const sources = sourcesAnswering(() => json({ pointIntervalMilliseconds: 15_000, series: [] }));
-    await expect(sources.fetchMetrics(query, signal)).resolves.toEqual([]);
+    await expect(sources.fetchMetrics(query, signal)).resolves.toEqual({
+      pointIntervalMilliseconds: 15_000,
+      series: [],
+    });
+  });
+
+  // The history ages into a coarser tier between two requests.
+  it("takes the longest point interval of the answers", async () => {
+    const sources = sourcesAnswering((request) =>
+      json({
+        pointIntervalMilliseconds: request.url.includes("transmit") ? 60_000 : 15_000,
+        series: [],
+      }),
+    );
+    await expect(sources.fetchMetrics(query, signal)).resolves.toMatchObject({
+      pointIntervalMilliseconds: 60_000,
+    });
   });
 
   it("gives the reason when one of the requests fails", async () => {
@@ -202,9 +222,37 @@ describe("hub metrics history", () => {
     );
   });
 
-  it.each([[{}], [{ series: "x" }], [[]]])("can't read an answer of %j", async (body) => {
+  it.each([
+    [{}],
+    [{ pointIntervalMilliseconds: 15_000, series: "x" }],
+    [{ pointIntervalMilliseconds: "15000", series: [] }],
+    [{ series: [] }],
+    [[]],
+  ])("can't read an answer of %j", async (body) => {
     const sources = sourcesAnswering(() => json(body));
     await expect(sources.fetchMetrics(query, signal)).rejects.toThrow(
+      new PanelLoadError("The hub sent metrics in a shape the UI can't read."),
+    );
+  });
+});
+
+// m1/host-screens AC-9: breaks are judged by the history's point interval, so it's checked too.
+describe("checkedMetricsHistory", () => {
+  it("reads the point interval and the series", () => {
+    const history = { pointIntervalMilliseconds: 60_000, series: [] };
+    expect(checkedMetricsHistory(history)).toEqual(history);
+  });
+
+  it.each([
+    ["no object", []],
+    ["no interval", { series: [] }],
+    ["an interval of 0", { pointIntervalMilliseconds: 0, series: [] }],
+    ["an interval below 0", { pointIntervalMilliseconds: -1, series: [] }],
+    ["an endless interval", { pointIntervalMilliseconds: Infinity, series: [] }],
+    ["an interval in text", { pointIntervalMilliseconds: "15000", series: [] }],
+    ["no series", { pointIntervalMilliseconds: 15_000 }],
+  ])("rejects an answer with %s", (_, answer) => {
+    expect(() => checkedMetricsHistory(answer)).toThrow(
       new PanelLoadError("The hub sent metrics in a shape the UI can't read."),
     );
   });

@@ -24,6 +24,10 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
       { path: "/fixtures/screen/:id", component: () => import("./pages/FixtureScreenPage.vue") },
       { path: "/fixtures/panels", component: () => import("./pages/FixturePanelsPage.vue") },
       { path: "/fixtures/chart", component: () => import("./pages/FixtureChartPage.vue") },
+      {
+        path: "/fixtures/chart-cases",
+        component: () => import("./pages/FixtureChartCasesPage.vue"),
+      },
       { path: "/fixtures/demo", component: () => import("./pages/FixtureDemoPage.vue") },
       { path: "/:unknownPath(.*)*", component: NotFoundPage },
     ],

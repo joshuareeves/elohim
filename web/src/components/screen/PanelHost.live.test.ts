@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Topic } from "../../api/live.gen";
 import type { Panel } from "../../api/screen.gen";
 import { type ScreenDataSources } from "../../screens/dataSources";
-import type { MetricsSeries } from "../../screens/metrics";
+import type { MetricsHistory, MetricsPoint } from "../../screens/metrics";
 import { galleryPanel } from "../../testing/gallery";
 import {
   mountWithScreens,
@@ -66,9 +66,12 @@ const CpuNow: Panel = {
   live: { topic: "metricSamples", machine: { value: "nas" }, series: ["core.cpu_usage_ratio"] },
 };
 
-function cpuHistory(): MetricsSeries[] {
+function cpuHistory(): MetricsHistory {
   const now = Date.now();
-  return [{ name: "core.cpu_usage_ratio", labels: {}, points: [[now - 1000, 0.2, 0.2, 0.2]] }];
+  return {
+    pointIntervalMilliseconds: 15_000,
+    series: [{ name: "core.cpu_usage_ratio", labels: {}, points: [[now - 1000, 0.2, 0.2, 0.2]] }],
+  };
 }
 
 // AC-13: panels follow their live topics and update in place.
@@ -190,6 +193,108 @@ describe("a panel with a live topic", () => {
     live.emit(NasEvents, { module: "backup", event: "snapshot_taken", time: 1, summary: "" });
     await flushPromises();
     expect(fetchOperation).toHaveBeenCalledTimes(2);
+  });
+});
+
+// m1/host-screens AC-9: the chart panel takes live samples at 1 h.
+describe("a chart with a live topic", () => {
+  const start = Date.UTC(2026, 11, 1, 11);
+  const coreTopic: Topic = {
+    kind: "metricSamples",
+    machineId: "nas",
+    series: "core.cpu_core_usage_ratio",
+  };
+  const coresChart: Panel = {
+    id: "cores",
+    type: "chart",
+    title: "Cores",
+    layout: { span: 6 },
+    options: { seriesKind: "categories", labelKey: "core" },
+    binding: {
+      kind: "metrics",
+      machine: { value: "nas" },
+      series: ["core.cpu_core_usage_ratio"],
+      range: "1h",
+    },
+    live: {
+      topic: "metricSamples",
+      machine: { value: "nas" },
+      series: ["core.cpu_core_usage_ratio"],
+    },
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: start + 60_000 });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A history of cores, the first the busiest, with a point 0, 15 and 30 s after the start. */
+  function coreHistory(coreCount: number): MetricsHistory {
+    const history: MetricsHistory = { pointIntervalMilliseconds: 15_000, series: [] };
+    for (let core = 0; core < coreCount; core += 1) {
+      const ratio = 0.9 - core * 0.1;
+      const points: MetricsPoint[] = [];
+      for (const second of [0, 15, 30]) points.push([start + second * 1000, ratio, ratio, ratio]);
+      history.series.push({
+        name: "core.cpu_core_usage_ratio",
+        labels: { core: String(core) },
+        points,
+      });
+    }
+    return history;
+  }
+
+  function lineStarts(shown: VueWrapper): number {
+    const path = shown.get("[data-line]").attributes("d") ?? "";
+    return path.split("M").length - 1;
+  }
+
+  it("breaks its line where a sample comes long after the history", async () => {
+    const shown = await host(
+      coresChart,
+      testSources({ fetchMetrics: () => Promise.resolve(coreHistory(1)) }),
+    );
+    expect(lineStarts(shown)).toBe(1);
+    live.emit(coreTopic, {
+      samples: [
+        { labels: { core: "0" }, time: start + 68_000, value: 0.5 },
+        { labels: { core: "0" }, time: start + 83_000, value: 0.5 },
+      ],
+    });
+    await flushPromises();
+    expect(lineStarts(shown)).toBe(2);
+  });
+
+  it("goes on with its line where a sample follows in time", async () => {
+    const shown = await host(
+      coresChart,
+      testSources({ fetchMetrics: () => Promise.resolve(coreHistory(1)) }),
+    );
+    live.emit(coreTopic, {
+      samples: [{ labels: { core: "0" }, time: start + 45_000, value: 0.5 }],
+    });
+    await flushPromises();
+    expect(lineStarts(shown)).toBe(1);
+    expect(shown.text()).toContain("latest 50%");
+  });
+
+  it("keeps each color until the next fetch, whatever the samples say", async () => {
+    const shown = await host(
+      coresChart,
+      testSources({ fetchMetrics: () => Promise.resolve(coreHistory(6)) }),
+    );
+    const labels = () => shown.findAll("[data-margin-label]").map((label) => label.text());
+    const before = [...labels()].sort();
+    expect(before).toEqual(["0", "1", "2", "3", "4", "Other (sum)"]);
+    // The sixth, in Other, is now the busiest by far.
+    live.emit(coreTopic, {
+      samples: [{ labels: { core: "5" }, time: start + 45_000, value: 100 }],
+    });
+    await flushPromises();
+    expect([...labels()].sort()).toEqual(before);
+    expect(shown.text()).toContain("highest 10000%");
   });
 });
 

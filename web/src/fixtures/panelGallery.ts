@@ -340,7 +340,10 @@ export const panelGallerySources: ScreenDataSources = {
     if (query.panelId === "failing-example")
       return Promise.reject(new PanelLoadError("The hub didn't answer within 10 s."));
     if (query.panelId === "loading-example") return pending(signal);
-    return Promise.resolve(metricsData.get(query.panelId) ?? []);
+    return Promise.resolve({
+      pointIntervalMilliseconds: StepMilliseconds,
+      series: metricsData.get(query.panelId) ?? [],
+    });
   },
   runCapability: () => Promise.reject(new PanelLoadError("The gallery runs no capabilities.")),
 };

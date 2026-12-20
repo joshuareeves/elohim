@@ -106,13 +106,15 @@ Eight pastels, alternating two lightness levels so neighbors stay apart. They si
 | Series | Color |
 |---|---|
 | One series | Light grey |
-| A pair (in/out, read/write) | One grey, mirrored around the axis |
-| Parts of a whole (memory used / cache / free) | Grey shades, in order |
+| A pair (in/out, read/write) | One grey, mirrored around the axis; by label (one per interface or disk), each label has one dusty color on both sides |
+| Parts of a whole (memory used / cache / free) | Stacked areas in grey shades, in order, each fill clearly apart from the next |
 | Hosts | Each host's identity color |
-| Other categories (sensor groups, containers, interfaces) | The dusty palette in a fixed order; at most 5, the rest as "Other" in grey |
+| Other categories (sensor groups, containers, interfaces) | The dusty palette in a fixed order; at most 5, the rest as "Other" in grey, whose label says whether it is their sum, average or highest |
 | Thresholds | The status color, dashed |
 
 - **Every colored series has a direct label** at its line's end, not only a legend.
+- **Axis steps are round in the unit shown:** bytes step in KiB, MiB or GiB (5, 10, 15 GiB), never in decimal steps relabeled.
+- **A value never wraps away from its unit,** and a range stays on one line.
 - **Series never change color.** A line past a threshold keeps its own color; the dashed threshold line and a value label at the peak show the breach. Two lines past a threshold together stay distinguishable.
 
 #### Dusty palette

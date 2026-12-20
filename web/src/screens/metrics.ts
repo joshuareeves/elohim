@@ -13,7 +13,31 @@ export interface MetricsSeries {
   name: string;
   labels: Record<string, string>;
   points: MetricsPoint[];
+  /**
+   * The time of the first point that came live, which `appendSamples` sets:
+   * from there on points are samples, however the history before is merged.
+   */
+  firstAppendedTime?: number;
 }
+
+/** The answer to a metrics history query. */
+export interface MetricsHistory {
+  /**
+   * How far apart the points of a series normally are; a longer distance
+   * means that data is missing (docs/specs/m1/metrics-store.md).
+   */
+  pointIntervalMilliseconds: number;
+  series: MetricsSeries[];
+}
+
+/** How far apart samples are: an agent collects every 15 seconds. */
+export const SampleIntervalMilliseconds = 15_000;
+
+/**
+ * How far past now a sample may be dated and still be shown: room for the
+ * clocks of the hub, its agents and this browser to disagree a little.
+ */
+export const FutureMarginMilliseconds = 60_000;
 
 /** Whether `labels` has every label of `wanted`, with the same value. */
 export function matchesLabels(

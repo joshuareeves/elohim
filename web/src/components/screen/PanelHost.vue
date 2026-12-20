@@ -9,12 +9,12 @@ import { useLiveChannel } from "../../live/liveChannel";
 import { readMetricSamples, readModuleEvent } from "../../live/liveMessages";
 import { type ResolvedBinding, resolveBinding } from "../../screens/bindings";
 import {
-  checkedMetricsSeries,
+  checkedMetricsHistory,
   PanelLoadError,
   useScreenDataSources,
 } from "../../screens/dataSources";
 import { appendSamples, type PanelLiveTopics, resolveLiveTopics } from "../../screens/liveUpdates";
-import { type MetricsSeries, PointsPerSeries, RangeMilliseconds } from "../../screens/metrics";
+import { type MetricsHistory, PointsPerSeries, RangeMilliseconds } from "../../screens/metrics";
 import { isPanelOf } from "../../screens/panelOptions";
 import { resolvePointer } from "../../screens/pointer";
 import BannerPanel from "../panels/BannerPanel.vue";
@@ -71,7 +71,10 @@ const loadsOnMount = computed(
 
 interface PanelData {
   data?: unknown;
-  series?: MetricsSeries[];
+  /** A metrics binding's history, with the live samples since it was fetched. */
+  history?: MetricsHistory;
+  /** The same history as it was fetched. */
+  fetched?: MetricsHistory;
 }
 
 async function load(binding: ResolvedBinding, signal: AbortSignal): Promise<PanelData> {
@@ -94,7 +97,8 @@ async function load(binding: ResolvedBinding, signal: AbortSignal): Promise<Pane
         },
         signal,
       );
-      return { series: checkedMetricsSeries(answer) };
+      const history = checkedMetricsHistory(answer);
+      return { history, fetched: history };
     }
     case "capability":
       // Belt and braces: a form or header action runs its capability only
@@ -209,16 +213,19 @@ function applyLiveEvent(topic: Topic, data: Record<string, unknown>, following: 
     return;
   }
   const current = queryClient.getQueryData<PanelData>(queryKey.value);
-  if (current?.series === undefined) return;
+  if (current?.history === undefined) return;
   const appended = appendSamples(
-    current.series,
+    current.history.series,
     topic.series,
     samples,
     binding.labels,
     RangeMilliseconds[binding.range],
     Date.now(),
   );
-  queryClient.setQueryData<PanelData>(queryKey.value, { ...current, series: appended.series });
+  queryClient.setQueryData<PanelData>(queryKey.value, {
+    ...current,
+    history: { ...current.history, series: appended.series },
+  });
   if (appended.samplesOutOfRange > 0 && !hasWarnedOfSampleDates) {
     hasWarnedOfSampleDates = true;
     console.warn(
@@ -376,12 +383,13 @@ function retry() {
       v-else-if="isPanelOf(panel, 'stat')"
       :panel="panel"
       :data="query.data.value?.data"
-      :series="query.data.value?.series"
+      :series="query.data.value?.history?.series"
     />
     <ChartPanel
       v-else-if="isPanelOf(panel, 'chart')"
       :panel="panel"
-      :series="query.data.value?.series"
+      :history="query.data.value?.history"
+      :fetched="query.data.value?.fetched"
     />
     <FormPanel
       v-else-if="isPanelOf(panel, 'form')"
@@ -413,7 +421,8 @@ function retry() {
     <GroupedTemperaturesPanel
       v-else-if="isPanelOf(panel, 'groupedTemperatures')"
       :panel="panel"
-      :series="query.data.value?.series"
+      :history="query.data.value?.history"
+      :fetched="query.data.value?.fetched"
     />
   </PanelCard>
 </template>
