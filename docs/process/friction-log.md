@@ -414,3 +414,10 @@ Review entries:
 - **Impact:** one fix round.
 - **Triage:** review later
 - **Action:** pre-existing, to raise at the spec review: rejected certificates are audited once per certificate, so a peer that presents a new one each time gets an entry at every redial. Recommended: the same limit of one entry per machine in 24 hours. Also from the developer: Task runs the same `sh:` text once per run, so two tasks with `mktemp -d` get the same folder.
+
+### 2026-12-19: m1/agent-update task b merged
+- **Spec:** m1/agent-update
+- **What happened:** full review: security 0 blocking / 2 questions (no change); spec 1 blocking (no test that the agent also checks the address it doesn't need) / 2 questions (both deliberate, now in the spec); quality 2 blocking (a list rebuilt and searched for every listed machine; a channel send under a lock that couldn't block) / 1 warning. Verification: clean.
+- **Impact:** one fix round.
+- **Triage:** review later
+- **Action:** none yet. The untested decision was one that the orchestrator wrote into the spec after the build, from the developer's report: such a line needs its test named at the same time.
