@@ -149,6 +149,8 @@ Updating agents to the hub's current verified release: the hub tells an agent to
   - **The rule is one function in `internal/shared/distribution`** for the hub's fetch and the agents' download: HTTPS, at most 10 redirects, and host and port (443 if none is given) equal to an allowed server's, whatever the case. It compares names, not addresses: a name that is pointed elsewhere fails at the certificate.
   - **The hub sends the list with each update** (a new field). An agent that gets none follows redirects only to the server of the release files URL.
   - **A refusal has its own code,** `redirectRefused`, also for a redirect that isn't HTTPS, so it's clear that the list is what to look at. The log names the refused server, never the rest of the URL.
+  - **The hub's own fetch gets the same code** as the reason of a failed release, instead of `unreachable`. After a change at GitHub that's where the problem shows first.
+  - *Settled while building it:* an eleventh redirect stays `downloadFailed` (or `unreachable`), since the list isn't what to look at then. A list equal to the default is stored as the default, so it follows a later version's.
   - **Docker isn't covered:** it fetches images itself, and an agent can't tell it which redirects to follow.
   - **The install commands get the same rule** in a task of their own, e, after c: it amends `m1/install-bundles`, whose `curl`, `wget` and PowerShell downloads follow any redirect today.
 - **Docs** (AC 12): `docs/updating-agents.md`, made by whichever of c and d comes first, and extended by the other.
