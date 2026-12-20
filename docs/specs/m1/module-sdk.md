@@ -1,6 +1,6 @@
 # Spec m1/module-sdk
 
-**Status:** Agreed · **Milestone:** M1 · **Depends on:** [m1/agent-enrollment](agent-enrollment.md) · [M1 index](README.md)
+**Status:** In build · **Milestone:** M1 · **Depends on:** [m1/agent-enrollment](agent-enrollment.md) · [M1 index](README.md)
 
 The module contract every agent module implements, first- or third-party: the `Module` interface in the public `sdk/`, the agent enforcing the set of modules the hub enables, the go-plugin gRPC adapter that runs a module out of process, protocol version negotiation, and the conformance suite that runs every module both ways.
 
@@ -29,6 +29,13 @@ The module contract every agent module implements, first- or third-party: the `M
   - **Library:** `santhosh-tekuri/jsonschema` (pure Go, passes the official test suite, remote loading off). The agent validates again with it before calling the module.
 - **The agent keeps the enabled set and module config in memory only.** After a restart only the core runs until the hub connects (within a minute) and sends the set again. The hub stays the only source of truth, the agent fails closed, and module config, which will hold credentials (e.g. a TrueNAS API key), is never written to the host, as §7 requires. The cost: after a reboot while the hub is down, modules don't run until it's back. Persisting it is a later change if a real need shows up, together with how to protect secrets at rest.
 - **Modules declare UI panels from the core-owned catalog** and ship no UI code; the catalog itself is `m1/ui-shell`'s.
+- **Tasks** *(2026-12-20)*, in this order except where noted:
+  - a = the contract in `sdk/`: the `Module` interface and its types, and the checks the agent and the hub share: a `Describe` answer (IDs, names, restricted schemas) and a payload against its schema (ACs 1, 6);
+  - b = the module protocol in `api/proto` and the go-plugin adapter both ways, version negotiation, `elohim-agent module <id>` (ACs 2, 3), after a;
+  - c = the agent's module host, in process: deadlines, panics, hangs, output limits, the event rate limit, the enabled set in memory, `Collect` on the core's schedule with namespaces and the series limit's event; the fault-injection module behind its build tag (ACs 5, 9 and 12 on the agent), after a, beside b;
+  - d = out of process in the host (kill, restart with backoff), the conformance suite, `diagnostics`, and the check that a release agent has no fault injection (ACs 4, 5, 14), after b and c;
+  - e = the hub–agent protocol for modules: availability after connecting and every 5 minutes, the enabled set and config on every connection and change, capability calls, events forwarded (ACs 7, 8, 10 and 11 between hub and agent), after c;
+  - f = the hub's API: developer mode, enablement stored and audited, the modules list, running a capability, the latest 100 events (ACs 8, 9, 10, 11 and 13 on the hub), after e.
 
 ## Acceptance criteria
 
