@@ -646,3 +646,10 @@ Review entries:
 - **Impact:** one fix round so far each. The 4 MiB limit was the orchestrator's ruling: a limit on encoded bytes doesn't bound decoded memory when the message repeats small entries. The orchestrator's briefs for d and e left out the required "name an edit that would break it" line.
 - **Triage:** review later
 - **Action:** none yet.
+
+### 2026-12-21: reviewers use up the weekly Fable limit
+- **Spec:** all; noticed by the owner during m1/module-sdk
+- **What happened:** 76% of the weekly Fable limit was used with almost five days left, all of it by the three reviewers. By estimate from the session logs: re-checks 45%, full reviews 44%, question passes 11%. Each re-check resumed the earlier reviewer, whose cached context had expired, so it reloaded about 100,000 tokens, often for a fix of a few dozen lines.
+- **Impact:** about 30% of the Fable use went to reloading.
+- **Triage:** process
+- **Action:** agreed with the owner, in orchestration.md: re-checks use new agents, question passes run on Opus, and if the limit runs short, reviews move to Opus with security last. Full reviews stay on Fable. Watch whether new agents miss what resumed ones caught.
