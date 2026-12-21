@@ -170,7 +170,7 @@ The M1 screens, built on [m1/ui-shell](ui-shell.md): the Overview landing page, 
     - **Identity colors** appear on the host's own page only in the color picker, as chips named by their color.
     - **The browser's tab** has the host's name too ("pi1 · Elohim"), so several open hosts can be told apart.
     - **In a narrow window the section list stands above the content,** on every page with sections, until the phone layout has its own pass.
-    - **Only the core groups sections:** a module that declares a group is refused. Allowing it later is compatible, taking it away isn't.
+    - **Only the core groups sections:** a module that declares a group is refused. Allowing it later is compatible, taking it away isn't. *(Since changed in [m1/settings-screens](settings-screens.md): a module names one of the core's groups.)*
     - **The `note` panel type goes with task g2,** which gives Settings its content.
   - **Banners:**
     - **One for each condition about the connection** at warning or worse, in the hub's order and words, with "since" where it's known and "last seen" for the condition `down`. A test goes through the API's list of condition codes, so a new one can't be forgotten.
