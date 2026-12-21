@@ -604,3 +604,10 @@ Review entries:
 - **Impact:** one fix round so far. Each limit on hostile schemas found the next way round it: a byte limit doesn't bound what the bytes cost.
 - **Triage:** review later
 - **Action:** none yet.
+
+### 2026-12-20: test containers left running filled the inotify limit
+- **Spec:** process (found during m1/module-sdk)
+- **What happened:** three systemd test containers from earlier runs (15:13 and 16:37, labelled `elohim.test`) were still running, with their `elohim-test-*` networks. They held the machine's inotify instances, so `TestLinuxAgentUpdatesItself` and `TestLinuxBundleInstallsAnAgentAndReplacesIt` failed with "Too many open files" in the orchestrator's check of task a, and Docker ran out of address pools in task b's. Also, two developers wrote their check logs to the same file in the shared scratchpad.
+- **Impact:** a repeated check, and a question to the owner before removing what the orchestrator hadn't started.
+- **Triage:** review later
+- **Action:** none yet. Candidate: a test run removes containers labelled `elohim.test` whose run has ended, or `task check` warns about them.
