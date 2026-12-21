@@ -790,7 +790,7 @@ See §9.4.
   - **Zones:** a zone can be marked **exposed** (faces the internet). It's display-only, never a trust level (§5). Exposed zones get a purple chip, all others grey (style guide §2).
   - **Host page:**
     - **Header:** icon, name and state, then zone chip, hardware, OS, address, agent version, uptime and the SSH key exchange. Actions: Open terminal, Reboot, Pause.
-    - **Sections:** **System** (Overview, Services, Updates), **Workloads** (Docker, Proxy, later scheduled jobs and TrueNAS apps), **Host** (Settings: identity, chip color, zone, modules).
+    - **Sections:** **System** (Overview, Services, Updates), **Workloads** (Docker, Proxy, later scheduled jobs and TrueNAS apps), **Host** (Settings: identity, chip color, zone; Modules).
     - **A module declares where its panels go:** a card on the host's Overview (e.g. GPU), an action in the header (e.g. Power), or its own section, only for modules with real depth. Most small modules add no navigation.
     - **Temperatures group sensors** (CPU, storage, network, board) and show a summary per group, e.g. CPU package or hottest core, with thresholds marked. Individual sensors expand on demand. That avoids the 14-line spaghetti a flat per-sensor chart becomes on a many-core host.
     - **Services:** every service with state, start-at-boot, since when, and Logs / Restart.
