@@ -721,3 +721,10 @@ Review entries:
 - **Impact:** two review fix rounds, and four rounds of added limits before or between them.
 - **Triage:** review later
 - **Action:** none yet. A ruling on a limit came without asking how it could be got round, and what it doesn't bound.
+
+### 2026-12-21: m1/settings-screens task c merged
+- **Spec:** m1/settings-screens, task c (AC 2, and AC 10's declaration)
+- **What happened:** full review: security 0 (one question, answered in the spec), spec 1 blocking (a ruling without a test) / 1 warning, quality 0 blocking / 3 warnings. Asked for others of the same kind, the developer found eight more rules whose tests wouldn't have noticed their removal. Verification: security and spec clean, quality 1 warning (a name in a test). **Deviation:** the orchestrator made that rename itself, without a second round.
+- **Impact:** one fix round.
+- **Triage:** review later
+- **Action:** none yet. Three flaky tests of `internal/hub/agents` seen under load are being looked into on a branch of their own.
