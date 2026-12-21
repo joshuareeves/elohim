@@ -660,3 +660,10 @@ Review entries:
 - **Impact:** one fix round each. The new reviewers for d cost about 18% less per run than this week's average re-check, on a larger diff than most; they found nothing on d and traced the code around the fixes.
 - **Triage:** review later
 - **Action:** none yet.
+
+### 2026-12-21: two flaky hub tests under load
+- **Spec:** none; found while building m1/module-sdk task f, on code from earlier specs
+- **What happened:** with 60 runs in parallel, `TestRunServesTheLiveChannelAndClosesItOnShutdown` fails about 5% of the time (the connection ends with EOF instead of the going-away close) and `TestNothingFromTheOldAddressIsKept` about 3% (a data race in the test: its fake agent starts before the hub's restart has replaced the dialer). Same rates on `main` before task f.
+- **Impact:** one red `task check`. The first could be a real fault in the hub's shutdown; its cause isn't known.
+- **Triage:** open
+- **Action:** none yet; both need a fix outside this spec.
