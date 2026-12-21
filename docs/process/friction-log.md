@@ -653,3 +653,10 @@ Review entries:
 - **Impact:** about 30% of the Fable use went to reloading.
 - **Triage:** process
 - **Action:** agreed with the owner, in orchestration.md: re-checks use new agents, question passes run on Opus, and if the limit runs short, reviews move to Opus with security last. Full reviews stay on Fable. Watch whether new agents miss what resumed ones caught.
+
+### 2026-12-21: m1/module-sdk task e merged; first re-checks with new reviewers
+- **Spec:** m1/module-sdk, task e (ACs 7, 8, 10, 11 between hub and agent)
+- **What happened:** full review plus one verification round. Verification: security and quality clean, spec 1 warning (a protocol comment) and 1 question (the orchestrator's own spec wording). d's first verification was clean from all three. One disputed finding (`Host.Close` racing `Apply`), settled for the developer from grpc-go's source. **Deviation:** the comment fix wasn't sent to three reviewers again; the orchestrator made it, and it goes into d's next verification.
+- **Impact:** one fix round each. The new reviewers for d cost about 18% less per run than this week's average re-check, on a larger diff than most; they found nothing on d and traced the code around the fixes.
+- **Triage:** review later
+- **Action:** none yet.
