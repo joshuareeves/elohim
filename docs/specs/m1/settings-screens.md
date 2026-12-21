@@ -138,6 +138,7 @@ The M1 settings and the modules UI: Settings → Fleet and Advanced, and the Mod
     - **A module's live series are capped,** so that the core's subscriptions and every module's at their caps fit the 256 one connection may hold: the hub's module validator limits the distinct topics that one module's cards follow together, and those its section follows. The numbers come from counting the core's, with a test that counts.
     - **A capability's result is refused when a string in it has a character the SDK forbids in text,** other than newline and tab, as declarations and event summaries are: the run fails with `resultInvalid`.
     - **A header action's status line is clipped like its button,** so a module's title can't paint over the host header.
+    - **Every tooltip clips what it shows,** since a tooltip is drawn outside the card it belongs to, and may show a module's text.
     - **Known limit:** integers above 2^53 in a result are shown rounded.
   - **Known limits:** no request has a time limit in the browser, so a network that dies silently leaves "Running…" until the browser gives up. What was typed in a one-shot form is lost when its section goes.
 - **Settled before building task h (AC 11), and what it asks of tasks d to g** *(pre-build question pass, 2026-12-21)*:
