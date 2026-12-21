@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -372,7 +371,7 @@ func TestNothingFromTheOldAddressIsKept(test *testing.T) {
 		// stopped.
 		prepare func(test *testing.T, hub *testHub, machine reachableMachine)
 		// arrange has the agent call move, and then let the hub find
-		// something out. Without it the move comes before the handshake.
+		// something out. Without it the move comes right before the dial.
 		arrange func(fake *fakeAgent, move func())
 		// wantState is the machine's after the change; down if it's "".
 		wantState machines.State
@@ -469,38 +468,53 @@ func TestNothingFromTheOldAddressIsKept(test *testing.T) {
 			if finding.prepare != nil {
 				finding.prepare(test, hub, machine)
 			}
-			// Nothing there ever completes a handshake.
+			// Nothing there ever completes a handshake. It listens until the test
+			// ends, so that no agent of another test process gets the port and
+			// answers the hub's next dials.
 			newListener, newPort := listenLoopback(test)
+			move := &silentMove{newPort: newPort}
 			dialedSignal := make(chan struct{})
+			signalDialed := sync.OnceFunc(func() { close(dialedSignal) })
 			var accepting sync.WaitGroup
 			accepting.Go(func() {
-				connection, acceptError := newListener.Accept()
-				if acceptError != nil {
-					return // the test has ended
+				for {
+					connection, acceptError := newListener.Accept()
+					if acceptError != nil {
+						return // the test has ended
+					}
+					if closeError := connection.Close(); closeError != nil {
+						test.Error(closeError)
+					}
+					// Before the move it isn't this hub, but another test
+					// process's, dialing a port that was once its own agent's.
+					if move.hasRun.Load() {
+						signalDialed()
+					}
 				}
-				// The dials after the first are refused. Before the signal: the test
-				// may end once it has that, and close the listener as well.
-				if closeError := errors.Join(connection.Close(), newListener.Close()); closeError != nil {
-					test.Error(closeError)
-				}
-				close(dialedSignal)
 			})
 			test.Cleanup(func() {
-				// It fails if the listener was closed after its first connection,
-				// as it should be. Either way it's closed.
-				_ = newListener.Close()
+				if closeError := newListener.Close(); closeError != nil {
+					test.Error(closeError)
+				}
 				accepting.Wait()
 			})
 
-			move := &silentMove{newPort: newPort}
 			runMove := func() { move.run(test, hub, machine.id) }
-			listener := machine.listener
 			if finding.arrange != nil {
 				finding.arrange(machine.fake, runMove)
 			} else {
-				listener = &hookedListener{Listener: listener, onAccept: runMove}
+				// When the restarted hub looks the address up. Not when the agent
+				// accepts a connection: the stopped dialer's last one may still
+				// wait there, and would make the move before the restart.
+				hub.execute(test, "UPDATE machines SET address = 'old.example' WHERE id = ?", machine.id)
+				hub.resolver.mutex.Lock()
+				hub.resolver.resolve = func(string, int) ([]netip.Addr, error) {
+					runMove()
+					return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+				}
+				hub.resolver.mutex.Unlock()
 			}
-			serveFakeAgent(test, machine.fake, listener)
+			serveFakeAgent(test, machine.fake, machine.listener)
 			hub.clock.advance(time.Minute)
 			hub.restart(test)
 

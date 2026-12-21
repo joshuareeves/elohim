@@ -77,6 +77,13 @@ linters:
               desc: the SDK must not depend on internals (ARCHITECTURE.md §8)
             - pkg: elohim/extensions
               desc: the SDK must not depend on extensions (ARCHITECTURE.md §8)
+        internals-know-extensions-through-sdk:
+          files:
+            - "${config-path}/internal/**" # not an extension's own internal/
+            - "!$test"
+          deny:
+            - pkg: elohim/extensions
+              desc: extensions are wired in cmd/; internal/ knows them only through elohim/sdk (ARCHITECTURE.md §15)
 
 formatters:
   enable:

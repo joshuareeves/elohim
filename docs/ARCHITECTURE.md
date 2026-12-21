@@ -999,6 +999,7 @@ CLAUDE.md, README.md
 **Rules:**
 - **`extensions/` imports only `sdk/`** (and third-party libraries), never `internal/`. Enforced by `depguard` in `task check`.
 - **`sdk/` imports nothing from `internal/` or `extensions/`.**
+- **`internal/` imports nothing from `extensions/`,** except in tests: modules and providers are wired in `cmd/`, and `internal/` knows them only through `sdk/`. Enforced by `depguard` too.
 - **One Go module at the root for v1.** `sdk/` becomes its own Go module when the plugin framework ships and the contract is declared stable, so plugin authors get a minimal dependency graph and independent SDK versioning.
 - **No `src/` folder.** Go conventions put `go.mod`, `cmd/` and `internal/` at the root. A `src/` leaks into import paths and fights module fetching and `embed`.
 

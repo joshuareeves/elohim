@@ -451,11 +451,13 @@ tasks:
         for expected in \
           "sdk/importsinternal/importsinternal.go:4:8: import 'elohim/internal/fixture' is not allowed from list 'sdk-stands-alone'" \
           "sdk/importsextensions/importsextensions.go:4:8: import 'elohim/extensions/fixture' is not allowed from list 'sdk-stands-alone'" \
-          "extensions/importsinternal/importsinternal.go:4:8: import 'elohim/internal/fixture' is not allowed from list 'extensions-use-sdk-only'"; do
+          "extensions/importsinternal/importsinternal.go:4:8: import 'elohim/internal/fixture' is not allowed from list 'extensions-use-sdk-only'" \
+          "internal/importsextensions/importsextensions.go:4:8: import 'elohim/extensions/fixture' is not allowed from list 'internals-know-extensions-through-sdk'"; do
           echo "$output" | grep --quiet --fixed-strings "$expected" || { echo "Not reported: $expected"; failed=1; }
         done
-        # Only those: extensions/importssdk imports the SDK, which is allowed.
-        [ "$(echo "$output" | grep --count '(depguard)$')" -eq 3 ] || failed=1
+        # Only those: extensions/importssdk imports the SDK, and the test in
+        # internal/importsextensions an extension, which is allowed.
+        [ "$(echo "$output" | grep --count '(depguard)$')" -eq 4 ] || failed=1
         if [ "$failed" -ne 0 ]; then
           echo "depguard didn't report exactly the fixture's forbidden imports (exit $result). It said:"
           echo "$output"

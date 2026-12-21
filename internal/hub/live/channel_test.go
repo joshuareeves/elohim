@@ -50,7 +50,14 @@ func newTestChannel(test *testing.T, logger *slog.Logger) *Channel {
 // channel is closed, and the server stopped, when the test ends.
 func serveChannel(test *testing.T, channel *Channel) string {
 	test.Helper()
-	server := httptest.NewServer(http.HandlerFunc(channel.Serve))
+	return serveChannelWith(test, channel, channel.Serve)
+}
+
+// serveChannelWith is serveChannel with the handler, which calls channel.Serve,
+// chosen by the test.
+func serveChannelWith(test *testing.T, channel *Channel, handler http.HandlerFunc) string {
+	test.Helper()
+	server := httptest.NewServer(handler)
 	test.Cleanup(server.Close)
 	// Runs before server.Close: the server doesn't wait for taken-over
 	// connections, the channel does.
@@ -559,8 +566,12 @@ func TestConnectionEndsAreLoggedOnce(test *testing.T) {
 			connection := dial(test, url)
 			subscribe(test, connection, machineOneState)
 			testCase.end(test, connection)
-			waitFor(test, "the connection to end", func() bool {
-				return channel.subscriberCount(machineOneState) == 0
+			// The channel releases a connection after all it logs about it; the
+			// subscriptions are gone before that.
+			waitFor(test, "the connection to be released", func() bool {
+				channel.mutex.Lock()
+				defer channel.mutex.Unlock()
+				return channel.connectionCount == 0
 			})
 			lines := recorder.lines()
 			if len(lines) != 1 || !strings.Contains(lines[0], testCase.wantLine) || !strings.Contains(lines[0], "level=INFO") {
@@ -584,6 +595,32 @@ func TestCloseStopsWaitingWhenItsContextEnds(test *testing.T) {
 	channel.Close(closeContext)
 	// The library waits 5 s for the peer's close; dropping the connection
 	// ends it well before.
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		test.Errorf("Close took %v after its context ended", elapsed)
+	}
+}
+
+// When Close's context ends, a connection whose peer doesn't take what is being
+// written to it is dropped too.
+func TestCloseStopsWaitingForAStuckWrite(test *testing.T) {
+	channel, url := startChannel(test)
+	// The client never reads again. This is more than the connection buffers,
+	// in fewer messages than the queue holds.
+	connection := dial(test, url)
+	subscribe(test, connection, machineOneCPU)
+	const messageCount = outboxCapacity / 2
+	padding := strings.Repeat("x", 256<<10)
+	for range messageCount {
+		if publishError := channel.Publish(machineOneCPU, map[string]string{"padding": padding}); publishError != nil {
+			test.Fatal(publishError)
+		}
+	}
+
+	closeContext, cancelClose := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancelClose()
+	started := time.Now()
+	channel.Close(closeContext)
+	// Well before writeTimeout.
 	if elapsed := time.Since(started); elapsed > 2*time.Second {
 		test.Errorf("Close took %v after its context ended", elapsed)
 	}
@@ -724,6 +761,225 @@ func TestCloseDisconnectsClientsAsGoingAway(test *testing.T) {
 	closeBody(test, response)
 	if dialError == nil || response == nil || response.StatusCode != http.StatusServiceUnavailable {
 		test.Fatalf("dialing a closed channel gave %v, want 503", dialError)
+	}
+}
+
+// quietPeriod is how long a test watches that something doesn't happen. A
+// channel that does it needs a few milliseconds.
+const quietPeriod = 200 * time.Millisecond
+
+// The first byte of each kind of frame the hub writes (RFC 6455, section 5.2).
+const (
+	messageFrame byte = 0x81
+	closeFrame   byte = 0x88
+	pingFrame    byte = 0x89
+	pongFrame    byte = 0x8a
+)
+
+// heldConnection is the hub's end of a connection whose first write of a frame
+// that starts with heldFrame is sent, but doesn't return until it's let go: a
+// write that is under way.
+type heldConnection struct {
+	net.Conn
+	heldFrame byte
+	holdOnce  sync.Once
+	// heldSignal is closed once that write is held.
+	heldSignal chan struct{}
+	// letGo lets it return, by closing letGoSignal.
+	letGo       func()
+	letGoSignal chan struct{}
+	closeOnce   sync.Once
+	// closeSignal is closed once the hub has closed the connection.
+	closeSignal chan struct{}
+}
+
+func (connection *heldConnection) Write(data []byte) (int, error) {
+	written, writeError := connection.Conn.Write(data)
+	if data[0] == connection.heldFrame {
+		connection.holdOnce.Do(func() {
+			close(connection.heldSignal)
+			<-connection.letGoSignal
+		})
+	}
+	return written, writeError
+}
+
+func (connection *heldConnection) Close() error {
+	connection.closeOnce.Do(func() { close(connection.closeSignal) })
+	return connection.Conn.Close()
+}
+
+// heldConnectionWriter hands out held, around the server's connection, when the
+// channel takes that over.
+type heldConnectionWriter struct {
+	http.ResponseWriter
+	held *heldConnection
+}
+
+func (writer heldConnectionWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	connection, buffered, hijackError := http.NewResponseController(writer.ResponseWriter).Hijack()
+	if hijackError != nil {
+		return nil, nil, fmt.Errorf("taking over the server's connection: %w", hijackError)
+	}
+	writer.held.Conn = connection
+	// The server may have read the client's first message already.
+	return writer.held, bufio.NewReadWriter(buffered.Reader, bufio.NewWriter(writer.held)), nil
+}
+
+// dialHeld opens a client connection to channel, and holds the hub's first write
+// to it of a frame that starts with heldFrame until the test lets go of it or
+// ends.
+func dialHeld(test *testing.T, channel *Channel, heldFrame byte) (*websocket.Conn, *heldConnection) {
+	test.Helper()
+	letGoSignal := make(chan struct{})
+	held := &heldConnection{
+		heldFrame: heldFrame, heldSignal: make(chan struct{}), letGoSignal: letGoSignal, closeSignal: make(chan struct{}),
+		letGo: sync.OnceFunc(func() { close(letGoSignal) }),
+	}
+	client := dial(test, serveChannelWith(test, channel, func(writer http.ResponseWriter, request *http.Request) {
+		channel.Serve(heldConnectionWriter{ResponseWriter: writer, held: held}, request)
+	}))
+	// The connection can't end before.
+	test.Cleanup(held.letGo)
+	return client, held
+}
+
+// awaitHeld waits until the write to hold is under way.
+func (connection *heldConnection) awaitHeld(test *testing.T) {
+	test.Helper()
+	select {
+	case <-connection.heldSignal:
+	case <-time.After(testTimeout):
+		test.Fatal("the hub didn't write the frame to hold")
+	}
+}
+
+// AC-12: a client whose queue is full is dropped at once, whatever the hub is
+// stuck writing to it: a message, a ping, the answer to its ping or the close.
+func TestAStuckWriteIsCutForAClientThatCantKeepUp(test *testing.T) {
+	// Before the library gives up on a ping, a pong or a close by itself.
+	const atOnce = 3 * time.Second
+	for name, testCase := range map[string]struct {
+		heldFrame byte
+		// slowCloseTimeout is the channel's: long for what is cut without it.
+		slowCloseTimeout time.Duration
+		// arrange subscribes the client to machineOneState and has the hub
+		// write the frame to hold.
+		arrange func(test *testing.T, channel *Channel, client *websocket.Conn, held *heldConnection)
+	}{
+		"a message": {messageFrame, time.Hour, func(test *testing.T, _ *Channel, client *websocket.Conn, _ *heldConnection) {
+			// The acknowledgment is what's held.
+			subscribe(test, client, machineOneState)
+		}},
+		"a ping": {pingFrame, time.Hour, func(test *testing.T, channel *Channel, client *websocket.Conn, held *heldConnection) {
+			held.awaitHeld(test)
+			// Not acknowledged: that waits for the ping.
+			send(test, client, subscribeMessage(subscribeType, machineOneState))
+			waitFor(test, "the subscription", func() bool { return channel.subscriberCount(machineOneState) == 1 })
+		}},
+		"the answer to a ping": {pongFrame, slowCloseTimeout, func(test *testing.T, _ *Channel, client *websocket.Conn, _ *heldConnection) {
+			subscribe(test, client, machineOneState)
+			pingContext, cancelPing := context.WithCancel(context.Background())
+			var pinging sync.WaitGroup
+			pinging.Go(func() {
+				// It fails: the client doesn't read, so it never sees an answer.
+				_ = client.Ping(pingContext)
+			})
+			test.Cleanup(func() {
+				cancelPing()
+				pinging.Wait()
+			})
+		}},
+		"the close": {closeFrame, slowCloseTimeout, func(test *testing.T, channel *Channel, client *websocket.Conn, _ *heldConnection) {
+			subscribe(test, client, machineOneState)
+			// As when the queue is full between two writes: there is none to cut.
+			// The acknowledgment's may not have returned, and cutting that would
+			// drop the connection without a close.
+			recipients, recipientsError := channel.recipientsOf(machineOneState)
+			if recipientsError != nil {
+				test.Fatal(recipientsError)
+			}
+			recipients[0].disconnect(tooSlowReason)
+		}},
+	} {
+		test.Run(name, func(test *testing.T) {
+			channel := newTestChannel(test, slog.New(slog.DiscardHandler))
+			channel.slowCloseTimeout = testCase.slowCloseTimeout
+			if testCase.heldFrame == pingFrame {
+				channel.pingInterval = time.Millisecond
+			}
+			client, held := dialHeld(test, channel, testCase.heldFrame)
+			testCase.arrange(test, channel, client, held)
+			held.awaitHeld(test)
+			// More than the queue holds and the one message being written.
+			for range outboxCapacity + 2 {
+				if publishError := channel.Publish(machineOneState, ChangeData{}); publishError != nil {
+					test.Fatal(publishError)
+				}
+			}
+			select {
+			case <-held.closeSignal:
+			case <-time.After(atOnce):
+				test.Error("the hub still waits for a client that's too slow")
+			}
+		})
+	}
+}
+
+// AC-12: a client that's too slow, but to which nothing is stuck, is still told
+// why it's disconnected, as live.schema.json says.
+func TestAClientThatCantKeepUpGetsTheCloseMessage(test *testing.T) {
+	channel, url := startChannel(test)
+	client := dial(test, url)
+	subscribe(test, client, machineOneState)
+	recipients, recipientsError := channel.recipientsOf(machineOneState)
+	if recipientsError != nil {
+		test.Fatal(recipientsError)
+	}
+	// As when the queue is full between two writes: there is none to cut.
+	recipients[0].disconnect(tooSlowReason)
+	expectClosed(test, client, websocket.StatusPolicyViolation)
+}
+
+// A client that is disconnected while the hub writes a message or a ping to it
+// is still told why: the write is finished, and the close message follows it.
+func TestAWriteUnderWayDoesNotCostTheCloseMessage(test *testing.T) {
+	closeChannel := func(test *testing.T, channel *Channel, _ *websocket.Conn) {
+		var closing sync.WaitGroup
+		closing.Go(func() { channel.Close(context.Background()) })
+		test.Cleanup(closing.Wait)
+	}
+	sendInvalid := func(test *testing.T, _ *Channel, client *websocket.Conn) { send(test, client, `{"type": "publish"}`) }
+	for name, testCase := range map[string]struct {
+		heldFrame  byte
+		disconnect func(test *testing.T, channel *Channel, client *websocket.Conn)
+		wantStatus websocket.StatusCode
+	}{
+		"a message, when the channel closes":      {heldFrame: messageFrame, disconnect: closeChannel, wantStatus: websocket.StatusGoingAway},
+		"a ping, when the channel closes":         {heldFrame: pingFrame, disconnect: closeChannel, wantStatus: websocket.StatusGoingAway},
+		"a message, when the client breaks rules": {heldFrame: messageFrame, disconnect: sendInvalid, wantStatus: websocket.StatusPolicyViolation},
+		"a ping, when the client breaks rules":    {heldFrame: pingFrame, disconnect: sendInvalid, wantStatus: websocket.StatusPolicyViolation},
+	} {
+		test.Run(name, func(test *testing.T) {
+			channel := newTestChannel(test, slog.New(slog.DiscardHandler))
+			if testCase.heldFrame == pingFrame {
+				channel.pingInterval = time.Millisecond
+			}
+			client, held := dialHeld(test, channel, testCase.heldFrame)
+			if testCase.heldFrame == messageFrame {
+				subscribe(test, client, machineOneState)
+			}
+			held.awaitHeld(test)
+
+			testCase.disconnect(test, channel, client)
+			select {
+			case <-held.closeSignal:
+				test.Error("the hub dropped the connection during the write")
+			case <-time.After(quietPeriod):
+			}
+			held.letGo()
+			expectClosed(test, client, testCase.wantStatus)
+		})
 	}
 }
 

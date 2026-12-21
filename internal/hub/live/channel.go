@@ -51,6 +51,9 @@ const (
 	// hold its slot.
 	pingInterval = 30 * time.Second
 	pingTimeout  = pingInterval
+	// slowCloseTimeout bounds closing the connection of a client that's too
+	// slow, so that it's gone at once also if it doesn't take the close message.
+	slowCloseTimeout = time.Second
 )
 
 // liveSchemaURL names live.schema.json inside the schema compiler; it appears
@@ -132,11 +135,12 @@ type Channel struct {
 	logger         *slog.Logger
 	envelopeSchema *jsonschema.Schema
 	topicSchema    *jsonschema.Schema
-	// maxConnections, pingInterval and pingTimeout are the package
-	// constants; tests lower them.
-	maxConnections int
-	pingInterval   time.Duration
-	pingTimeout    time.Duration
+	// maxConnections, pingInterval, pingTimeout and slowCloseTimeout are the
+	// package constants; tests change them.
+	maxConnections   int
+	pingInterval     time.Duration
+	pingTimeout      time.Duration
+	slowCloseTimeout time.Duration
 	// closing is closed by Close, which ends every connection.
 	closing chan struct{}
 	// abandoning is closed when Close's context ends, which drops the
@@ -164,8 +168,12 @@ type subscriber struct {
 	outbox chan []byte
 	// topics are the client's subscriptions, guarded by Channel.mutex.
 	topics map[Topic]struct{}
-	// disconnect ends the connection, with the reason as its cause.
+	// disconnect ends the connection, with the reason as its cause. A message
+	// being written is finished first.
 	disconnect context.CancelCauseFunc
+	// cutWrite drops the connection if a message or a ping is being written,
+	// instead of waiting until it's finished.
+	cutWrite context.CancelFunc
 }
 
 // NewChannel returns a live channel with no clients. The caller closes it
@@ -189,15 +197,16 @@ func NewChannel(logger *slog.Logger) (*Channel, error) {
 		return nil, fmt.Errorf("compiling the live channel schema's topic: %w", compileTopicError)
 	}
 	return &Channel{
-		logger:         logger,
-		envelopeSchema: envelopeSchema,
-		topicSchema:    topicSchema,
-		maxConnections: maxConnections,
-		pingInterval:   pingInterval,
-		pingTimeout:    pingTimeout,
-		closing:        make(chan struct{}),
-		abandoning:     make(chan struct{}),
-		subscribers:    map[Topic]map[*subscriber]struct{}{},
+		logger:           logger,
+		envelopeSchema:   envelopeSchema,
+		topicSchema:      topicSchema,
+		maxConnections:   maxConnections,
+		pingInterval:     pingInterval,
+		pingTimeout:      pingTimeout,
+		slowCloseTimeout: slowCloseTimeout,
+		closing:          make(chan struct{}),
+		abandoning:       make(chan struct{}),
+		subscribers:      map[Topic]map[*subscriber]struct{}{},
 	}, nil
 }
 
@@ -301,7 +310,8 @@ func (channel *Channel) release() {
 
 // Close disconnects every client, telling each the hub is going away, and
 // waits for their connections to end. A peer that doesn't answer the close
-// can hold its connection for the close handshake's few seconds; when ctx
+// can hold its connection for the close handshake's few seconds, and one that
+// doesn't read what is being written to it for up to writeTimeout; when ctx
 // ends, the connections still open are dropped without waiting. Call it
 // after the HTTP server has stopped taking requests: http.Server.Shutdown
 // doesn't wait for connections that were taken over. Closing again only
@@ -329,10 +339,17 @@ func (channel *Channel) Close(ctx context.Context) {
 func (channel *Channel) serveConnection(ctx context.Context, connection *websocket.Conn, underlying net.Conn) {
 	connectionContext, disconnect := context.WithCancelCause(ctx)
 	defer disconnect(nil)
+	// Reads, writes and pings don't end with connectionContext: cancelling one
+	// closes the connection at once, even when its bytes are already sent, which
+	// would cut off the close message below. Writes and pings end with cutWrite.
+	callContext := context.WithoutCancel(connectionContext)
+	writeContext, cutWrite := context.WithCancel(callContext)
+	defer cutWrite()
 	client := &subscriber{
 		outbox:     make(chan []byte, outboxCapacity),
 		topics:     map[Topic]struct{}{},
 		disconnect: disconnect,
+		cutWrite:   cutWrite,
 	}
 	defer channel.unsubscribeAll(client)
 
@@ -346,17 +363,15 @@ func (channel *Channel) serveConnection(ctx context.Context, connection *websock
 		channel.watchClosing(connectionContext, closed, underlying, disconnect)
 	})
 	workers.Go(func() {
-		// Reads don't end with connectionContext: cancelling a read closes
-		// the connection at once, which would cut off the close message
-		// below. Closing the connection ends the read instead.
+		// Closing the connection ends the read.
 		readGuarded(disconnect, func() error {
-			return channel.readMessages(context.WithoutCancel(connectionContext), connection, client)
+			return channel.readMessages(callContext, connection, client)
 		})
 	})
 	workers.Go(func() {
-		disconnect(channel.pingUntilDone(connectionContext, connection))
+		disconnect(channel.pingUntilDone(connectionContext, writeContext, connection))
 	})
-	writeMessages(connectionContext, connection, client)
+	writeMessages(connectionContext, writeContext, connection, client)
 	// Stop queueing events for the client now, not after the close
 	// handshake; the deferred call catches a subscribe read meanwhile.
 	channel.unsubscribeAll(client)
@@ -373,20 +388,27 @@ func (channel *Channel) serveConnection(ctx context.Context, connection *websock
 }
 
 // watchClosing disconnects the client when the channel closes. Then, if
-// Close's context ends before the connection has closed, it drops the
-// network connection rather than wait on the peer: the WebSocket's own
-// close can't be cut short once it has started.
+// Close's context ends before the connection has closed, or slowCloseTimeout
+// passes for a client that's too slow, it drops the network connection rather
+// than wait on the peer: the WebSocket's own close can't be cut short once it
+// has started, and neither can the answer to a client's ping, which it waits for.
 func (channel *Channel) watchClosing(ctx context.Context, closed <-chan struct{}, underlying net.Conn, disconnect context.CancelCauseFunc) {
 	select {
 	case <-channel.closing:
 		disconnect(shuttingDownReason)
 	case <-ctx.Done():
 	}
+	var slowCloseEnd <-chan time.Time // never, but for a client that's too slow
+	if errors.Is(context.Cause(ctx), tooSlowReason) {
+		slowCloseEnd = time.After(channel.slowCloseTimeout)
+	}
 	select {
 	case <-channel.abandoning:
-		_ = underlying.Close() // dropping it is the point; there's no one to tell
+	case <-slowCloseEnd:
 	case <-closed:
+		return
 	}
+	_ = underlying.Close() // dropping it is the point; there's no one to tell
 }
 
 // readGuarded runs read and disconnects with what it returns. A panic in
@@ -428,8 +450,9 @@ func isClientClose(cause error) bool {
 
 // pingUntilDone pings the client every pingInterval until ctx ends, and
 // returns why it stopped: a ping that wasn't answered within pingTimeout,
-// or ctx's end.
-func (channel *Channel) pingUntilDone(ctx context.Context, connection *websocket.Conn) error {
+// or ctx's end. A ping under way when ctx ends goes on, within writeContext,
+// until it's answered or the connection is closed.
+func (channel *Channel) pingUntilDone(ctx, writeContext context.Context, connection *websocket.Conn) error {
 	ticker := time.NewTicker(channel.pingInterval)
 	defer ticker.Stop()
 	for {
@@ -438,7 +461,7 @@ func (channel *Channel) pingUntilDone(ctx context.Context, connection *websocket
 			return context.Cause(ctx)
 		case <-ticker.C:
 		}
-		pingContext, cancelPing := context.WithTimeout(ctx, channel.pingTimeout)
+		pingContext, cancelPing := context.WithTimeout(writeContext, channel.pingTimeout)
 		pingError := connection.Ping(pingContext)
 		cancelPing()
 		if pingError != nil {
@@ -589,18 +612,21 @@ func (subscriber *subscriber) send(message []byte) {
 	case subscriber.outbox <- message:
 	default:
 		subscriber.disconnect(tooSlowReason)
+		// What holds the queue up may take until writeTimeout.
+		subscriber.cutWrite()
 	}
 }
 
 // writeMessages writes the client's queued messages in order until ctx ends
-// or a write fails, which disconnects the client.
-func writeMessages(ctx context.Context, connection *websocket.Conn, client *subscriber) {
-	for {
+// or a write fails, which disconnects the client. A write under way when ctx
+// ends is finished, within writeContext; no other is begun.
+func writeMessages(ctx, writeContext context.Context, connection *websocket.Conn, client *subscriber) {
+	for ctx.Err() == nil { // select picks at random when ctx is done and a message waits
 		select {
 		case <-ctx.Done():
 			return
 		case message := <-client.outbox:
-			if writeError := writeMessage(ctx, connection, message); writeError != nil {
+			if writeError := writeMessage(writeContext, connection, message); writeError != nil {
 				client.disconnect(writeError)
 				return
 			}
@@ -609,13 +635,12 @@ func writeMessages(ctx context.Context, connection *websocket.Conn, client *subs
 }
 
 // writeMessage writes one message within writeTimeout. A write cut off by
-// ctx or the timeout closes the connection on the spot, so the close code
-// the client gets is best-effort: a client disconnected while a write to it
-// is stuck (as a slow one's is) may see the connection drop without one.
+// ctx or the timeout closes the connection on the spot, without a close code:
+// that's for a client that's too slow, or takes nothing for writeTimeout.
 func writeMessage(ctx context.Context, connection *websocket.Conn, message []byte) error {
-	writeContext, cancelWrite := context.WithTimeout(ctx, writeTimeout)
-	defer cancelWrite()
-	if writeError := connection.Write(writeContext, websocket.MessageText, message); writeError != nil {
+	timeoutContext, cancelTimeout := context.WithTimeout(ctx, writeTimeout)
+	defer cancelTimeout()
+	if writeError := connection.Write(timeoutContext, websocket.MessageText, message); writeError != nil {
 		return fmt.Errorf("writing to a live channel client: %w", writeError)
 	}
 	return nil

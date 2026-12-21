@@ -230,12 +230,14 @@ type fakeResolver struct {
 
 func (resolver *fakeResolver) lookupIP(_ context.Context, hostname string) ([]netip.Addr, error) {
 	resolver.mutex.Lock()
-	defer resolver.mutex.Unlock()
 	resolver.lookups[hostname]++
-	if resolver.resolve == nil {
+	lookup, resolve := resolver.lookups[hostname], resolver.resolve
+	resolver.mutex.Unlock()
+	if resolve == nil {
 		return nil, fmt.Errorf("no such host %s", hostname)
 	}
-	return resolver.resolve(hostname, resolver.lookups[hostname])
+	// Unlocked: it may do as much as change what's stored.
+	return resolve(hostname, lookup)
 }
 
 func (resolver *fakeResolver) lookupCount(hostname string) int {
