@@ -3,7 +3,14 @@ package sdk
 import (
 	"context"
 	"encoding/json"
+	"errors"
 )
+
+// ErrUnknownCapability is what Execute returns, or wraps, for a capability
+// the module's Description doesn't declare. The plugin adapter carries it
+// across the process boundary, so a caller tells it apart with errors.Is in
+// either mode.
+var ErrUnknownCapability = errors.New("the module has no such capability")
 
 // Module is the contract every agent module implements, first- or
 // third-party (docs/specs/m1/module-sdk.md). The agent runs it in process or,
@@ -50,7 +57,8 @@ type Module interface {
 
 	// Execute runs the named capability with input, which the agent has
 	// checked against the capability's input schema. The result must match
-	// the output schema and be at most MaximumOutputSize bytes.
+	// the output schema and be at most MaximumOutputSize bytes. A capability
+	// the module doesn't declare gets ErrUnknownCapability.
 	Execute(ctx context.Context, capability string, input json.RawMessage) (json.RawMessage, error)
 
 	// Events runs the module's background work and reports what happens

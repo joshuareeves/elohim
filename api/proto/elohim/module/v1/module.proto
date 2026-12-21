@@ -1,0 +1,174 @@
+// The module protocol (ARCHITECTURE.md §8, spec m1/module-sdk): how an agent
+// talks to a module that runs in a process of its own. It carries the
+// sdk.Module interface of elohim/sdk call for call, so one adapter
+// (elohim/sdk/plugin) serves every module, and a module written in another
+// language implements this service.
+//
+// The module serves it, and the agent is the gRPC client, through
+// hashicorp/go-plugin: the agent starts the module's process with
+// go-plugin's handshake, on a local socket with go-plugin's mutual TLS
+// (AutoMTLS). The magic cookie is ELOHIM_MODULE_PLUGIN=elohim-module. The
+// package's version is the protocol version both sides name in that
+// handshake (1 for elohim.module.v1): changes within it are additive only.
+//
+// Schemas, config and payloads are JSON documents carried as bytes; the
+// schemas are in the restricted JSON Schema subset of elohim/sdk/schema. The
+// size limits are elohim/sdk's (sdk/limits.go). Everything a module returns
+// is untrusted input to the agent, whatever the field comments ask of the
+// module: the agent checks every field.
+//
+// Errors are gRPC status codes, each with a fixed meaning: DEADLINE_EXCEEDED
+// (the call's deadline passed), CANCELLED (the agent cancelled the call),
+// RESOURCE_EXHAUSTED (a payload over its size limit), NOT_FOUND (Execute of a
+// capability the module doesn't have). Any other code is the module's own
+// failure, which its message describes for people only.
+syntax = "proto3";
+
+package elohim.module.v1;
+
+option go_package = "elohim/sdk/internal/moduleprotocol";
+
+// Module is the service every module of this protocol version serves. The
+// agent calls it as sdk.Module documents: Describe and Detect at any time,
+// Configure at most once and before Collect, Execute and StreamEvents.
+// Collect, Execute, Detect and StreamEvents may be called concurrently.
+service Module {
+  // Describe says what the module is and what it offers. Its answer is the
+  // same every time.
+  rpc Describe(DescribeRequest) returns (DescribeResponse);
+
+  // Detect says whether the module can run on this host. It changes
+  // nothing.
+  rpc Detect(DetectRequest) returns (DetectResponse);
+
+  // Configure gives the module its config, which the agent has checked
+  // against the config schema.
+  rpc Configure(ConfigureRequest) returns (ConfigureResponse);
+
+  // Collect returns the module's metric samples, on the agent's schedule.
+  rpc Collect(CollectRequest) returns (CollectResponse);
+
+  // Execute runs a capability with an input the agent has checked against
+  // the capability's input schema.
+  rpc Execute(ExecuteRequest) returns (ExecuteResponse);
+
+  // StreamEvents runs the module's background work and sends its events for
+  // as long as the agent keeps the stream open. The agent opens it once
+  // after Configure and ends it to disable or reconfigure the module. The
+  // module ends it, with its status, only if its work fails; a stream that
+  // breaks marks the module failed.
+  rpc StreamEvents(StreamEventsRequest) returns (stream Event);
+}
+
+message DescribeRequest {}
+
+// DescribeResponse is sdk.Description: at most 256 KiB of strings and JSON
+// documents in all.
+message DescribeResponse {
+  // The module's ID and metrics namespace, e.g. "docker":
+  // ^[a-z][a-z0-9_]{0,31}$, and never "core".
+  string id = 1;
+
+  // The module's name as the Modules list shows it: 1 to 64 bytes of UTF-8
+  // without control characters.
+  string title = 2;
+
+  // The module's own version: 1 to 64 bytes of printable ASCII without
+  // spaces.
+  string version = 3;
+
+  // The JSON Schema of Configure's config, with type "object" at its root.
+  bytes config_schema = 4;
+
+  // What Execute can run, at most 64, each name once.
+  repeated Capability capabilities = 5;
+
+  // The names of the events StreamEvents sends, at most 64, each once:
+  // ^[a-z][a-z0-9_]{0,63}$.
+  repeated string event_names = 6;
+
+  // The module's UI panel declarations as one JSON document, at most
+  // 64 KiB; empty for none.
+  bytes panels = 7;
+}
+
+// Capability is sdk.Capability: one operation Execute can run.
+message Capability {
+  // ^[a-z][a-z0-9_]{0,63}$.
+  string name = 1;
+
+  // The JSON Schema of Execute's input, with type "object" at its root.
+  bytes input_schema = 2;
+
+  // The JSON Schema of Execute's output.
+  bytes output_schema = 3;
+
+  // True if the capability changes nothing, so a screen may run it as it
+  // loads.
+  bool read_only = 4;
+}
+
+message DetectRequest {}
+
+message DetectResponse {
+  // True if the module can run on this host.
+  bool available = 1;
+
+  // Briefly why it can't, or what it found, for people.
+  string reason = 2;
+}
+
+message ConfigureRequest {
+  // The config as JSON, at most 32 KiB.
+  //
+  // It may hold credentials: this message must never be logged or
+  // formatted. The generated String method, and so any %v or %s of the
+  // message, prints every field.
+  bytes config = 1;
+}
+
+message ConfigureResponse {}
+
+message CollectRequest {}
+
+message CollectResponse {
+  repeated Sample samples = 1;
+}
+
+// Sample is sdk.Sample: one metric value. It has no namespace and no time,
+// which the agent stamps.
+message Sample {
+  // The series' name within the module's namespace.
+  string name = 1;
+
+  // Tell apart the series of one name.
+  map<string, string> labels = 2;
+
+  double value = 3;
+}
+
+message ExecuteRequest {
+  // The name of one of the module's capabilities.
+  string capability = 1;
+
+  // The input as JSON, at most 32 KiB.
+  bytes input = 2;
+}
+
+message ExecuteResponse {
+  // The result as JSON, matching the capability's output schema, at most
+  // 256 KiB.
+  bytes output = 1;
+}
+
+message StreamEventsRequest {}
+
+// Event is sdk.Event: something that happened in the module. The agent
+// stamps the module and the time.
+message Event {
+  // One of the event names in the module's DescribeResponse.
+  string name = 1;
+
+  // One line of at most 256 bytes.
+  string summary = 2;
+}

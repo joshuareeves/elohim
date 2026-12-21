@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net"
@@ -16,6 +17,8 @@ import (
 	"time"
 
 	"elohim/internal/agent"
+	"elohim/sdk"
+	"elohim/sdk/plugin"
 )
 
 // runMainVariable makes the test binary run the agent's main instead of the
@@ -25,6 +28,11 @@ const runMainVariable = "ELOHIM_AGENT_TEST_RUN_MAIN"
 const testPin = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 func TestMain(testMain *testing.M) {
+	// A module process gets no environment from the agent, so its command
+	// line says what to run: the module command, with the test's modules.
+	if len(os.Args) > 1 && os.Args[1] == moduleCommand {
+		os.Exit(run(context.Background(), os.Args[1:], os.Getenv, os.Stdout, os.Stderr, testModules))
+	}
 	if os.Getenv(runMainVariable) == "1" {
 		// The test binary's own flags aren't the agent's: the command line
 		// comes from a variable.
@@ -33,6 +41,33 @@ func TestMain(testMain *testing.M) {
 		return
 	}
 	os.Exit(testMain.Run())
+}
+
+// testModules are the built-in modules of the agent under test.
+var testModules = map[string]sdk.Constructor{"stub": func() sdk.Module { return stubModule{} }}
+
+// stubModule is a built-in module for the tests, which only describes itself.
+type stubModule struct{}
+
+func (stubModule) Describe(context.Context) (sdk.Description, error) {
+	return sdk.Description{ID: "stub", Title: "Stub", Version: "1.0.0", ConfigSchema: json.RawMessage(`{"type":"object"}`)}, nil
+}
+
+func (stubModule) Detect(context.Context) (sdk.Availability, error) {
+	return sdk.Availability{Available: true}, nil
+}
+
+func (stubModule) Configure(context.Context, json.RawMessage) error { return nil }
+
+func (stubModule) Collect(context.Context) ([]sdk.Sample, error) { return nil, nil }
+
+func (stubModule) Execute(context.Context, string, json.RawMessage) (json.RawMessage, error) {
+	return nil, sdk.ErrUnknownCapability
+}
+
+func (stubModule) Events(ctx context.Context, _ func(sdk.Event)) error {
+	<-ctx.Done()
+	return nil
 }
 
 // testToken returns a token's text that no real hub issued: a fixed pattern
@@ -52,7 +87,7 @@ type commandResult struct {
 func runCommand(variables map[string]string, arguments ...string) commandResult {
 	standardOutput := &bytes.Buffer{}
 	standardError := &bytes.Buffer{}
-	exitCode := run(context.Background(), arguments, func(name string) string { return variables[name] }, standardOutput, standardError)
+	exitCode := run(context.Background(), arguments, func(name string) string { return variables[name] }, standardOutput, standardError, testModules)
 	return commandResult{exitCode: exitCode, standardOutput: standardOutput.String(), standardError: standardError.String()}
 }
 
@@ -83,6 +118,53 @@ func TestHelperCommandIsNotInTheUsage(test *testing.T) {
 	}
 	if bare := runCommand(nil); strings.Contains(bare.standardError, "replace-container") {
 		test.Errorf("the usage text has the helper's command: %s", bare.standardError)
+	}
+}
+
+// m1/module-sdk AC-3: "elohim-agent module <id>" serves a built-in module
+// in plugin mode: the real process, through go-plugin's handshake on its
+// socket, answers the agent's calls.
+func TestModuleCommandServesABuiltInModule(test *testing.T) {
+	executable, executableError := os.Executable()
+	if executableError != nil {
+		test.Fatal(executableError)
+	}
+	// Not test.TempDir, whose long path could make the socket's too long.
+	socketFolder, folderError := os.MkdirTemp("", "module-test")
+	if folderError != nil {
+		test.Fatal(folderError)
+	}
+	test.Cleanup(func() {
+		if removeError := os.RemoveAll(socketFolder); removeError != nil {
+			test.Error(removeError)
+		}
+	})
+	client, startError := plugin.Start(test.Context(), plugin.Options{
+		ModuleID: "stub", Program: executable, Arguments: []string{"module", "stub"},
+		SocketFolder: socketFolder, Logger: slog.New(slog.DiscardHandler),
+	})
+	if startError != nil {
+		test.Fatal(startError)
+	}
+	description, describeError := client.Describe(test.Context())
+	client.Kill()
+	if describeError != nil || description.ID != "stub" || description.Version != "1.0.0" {
+		test.Errorf("Describe = %+v, %v; want the stub module's answer", description, describeError)
+	}
+}
+
+// m1/module-sdk AC-3 (settled: the command): the module command without a
+// built-in module's ID exits 2 and says why on standard error, leaving
+// standard output to the handshake; it isn't in the usage text.
+func TestModuleCommandRefusesAnUnknownModule(test *testing.T) {
+	for _, arguments := range [][]string{{"module", "nothing"}, {"module"}, {"module", "stub", "extra"}} {
+		result := runCommand(nil, arguments...)
+		if result.exitCode != 2 || result.standardOutput != "" || !strings.Contains(result.standardError, `"level":"ERROR"`) {
+			test.Errorf("%v: exit code %d, standard output %q, standard error %q; want 2, nothing and an error log line", arguments, result.exitCode, result.standardOutput, result.standardError)
+		}
+	}
+	if bare := runCommand(nil); strings.Contains(bare.standardError, "module") {
+		test.Errorf("the usage text has the module command: %s", bare.standardError)
 	}
 }
 

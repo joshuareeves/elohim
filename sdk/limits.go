@@ -1,13 +1,19 @@
 package sdk
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 )
 
-// The contract's size limits, in bytes. The agent applies them to a module in
-// process and the plugin adapter to one out of process, so a module meets the
-// same limits either way; the hub applies them to what it sends.
+// The contract's size limits, in bytes, which a module meets the same way in
+// process and out. The agent's module host applies all of them in both
+// modes: the config, input and output limits on each call, the event
+// summary's on each event, and the Describe limits through sdk/schema
+// CheckDescription. Out of process, the plugin adapter (sdk/plugin) also
+// applies the config, input and output limits as it carries a call, and
+// bounds every message it receives, but leaves the event summary and the
+// Describe answer to the host. The hub applies them to what it sends.
 const (
 	// MaximumConfigSize caps the config given to Configure.
 	MaximumConfigSize = 32 << 10
@@ -38,6 +44,11 @@ const (
 	// MaximumNameSize caps a capability or event name.
 	MaximumNameSize = 64
 )
+
+// ErrTooLarge is the error of a call whose payload is over one of the size
+// limits above, whichever side found it: the agent's module host in process,
+// or the plugin adapter out of process. Compare with errors.Is.
+var ErrTooLarge = errors.New("the payload is over the module contract's size limit")
 
 // The contract's count and nesting limits.
 const (

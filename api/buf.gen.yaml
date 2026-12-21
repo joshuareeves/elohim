@@ -1,4 +1,5 @@
-# Generates the hub ↔ agent protocol's Go code from api/proto (task generate).
+# Generates the Go code of the hub ↔ agent and module protocols from api/proto
+# (task generate).
 # Both plugins are local and pinned as tool lines in go.mod, so generating
 # needs no network.
 version: v2

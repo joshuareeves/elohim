@@ -70,7 +70,7 @@ tasks:
       - golangci-lint fmt --diff ./...
 
   generate:
-    desc: Regenerate the Go server and TypeScript types from api/openapi.yaml, TypeScript types from the JSON Schemas in api/, and the hub ↔ agent protocol's Go code from api/proto.
+    desc: Regenerate the Go server and TypeScript types from api/openapi.yaml, TypeScript types from the JSON Schemas in api/, and the Go code of the hub ↔ agent and module protocols from api/proto.
     deps: [web-install]
     preconditions: &bufInstalled
       - sh: '[ "$(buf --version)" = "{{.BUF_VERSION}}" ]'
@@ -168,6 +168,7 @@ tasks:
       SCRATCH: { sh: mktemp -d -t proto-breaking-test.XXXXXX }
       HANDSHAKE_PROTO_PATH: api/proto/elohim/agent/handshake/handshake.proto
       AGENT_PROTO_PATH: api/proto/elohim/agent/v1/agent.proto
+      MODULE_PROTO_PATH: api/proto/elohim/module/v1/module.proto
     cmds:
       - defer: rm -rf "{{.SCRATCH}}"
       - |
@@ -207,6 +208,8 @@ tasks:
         expect "a field removed" 1 'Previously present field "1" with name "agent_time_unix_milliseconds"'
         sed -i '/rpc Heartbeat(/d' {{.AGENT_PROTO_PATH}}
         expect "an RPC removed" 1 'Previously present RPC "Heartbeat"'
+        sed -i '/bytes output = 1;/d' {{.MODULE_PROTO_PATH}}
+        expect "a module protocol field removed" 1 'Previously present field "1" with name "output"'
         sed -i 's/uint32 protocol_major = 1;/string protocol_major = 1;/' {{.HANDSHAKE_PROTO_PATH}}
         expect "the handshake changed" 1 'Field "1" with name "protocol_major"'
         rm {{.HANDSHAKE_PROTO_PATH}}

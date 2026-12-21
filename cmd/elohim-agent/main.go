@@ -4,7 +4,9 @@
 // pin and token are in its environment. Settings are ELOHIM_AGENT_*
 // environment variables or the matching flags (elohim-agent <command> -help).
 // Logs are JSON lines on stdout; as a Windows service, "run" writes them to
-// the Event Log instead.
+// the Event Log instead. "elohim-agent module <id>" is for the agent itself:
+// it runs a built-in module in plugin mode, out of the agent's process, and
+// logs to stderr, since stdout carries go-plugin's handshake.
 package main
 
 import (
@@ -18,6 +20,8 @@ import (
 	"syscall"
 
 	"elohim/internal/agent"
+	"elohim/sdk"
+	"elohim/sdk/plugin"
 )
 
 const usage = `Usage:
@@ -37,6 +41,14 @@ Every flag is also an ELOHIM_AGENT_* variable: elohim-agent <command> -help.
 // for which systemd shows names that would mislead.
 const replacedExitCode = 10
 
+// moduleCommand runs a built-in module in plugin mode. It isn't in the usage
+// text: only the agent starts it, through sdk/plugin.
+const moduleCommand = "module"
+
+// builtInModules are the modules compiled into the agent, by ID, which
+// moduleCommand can run. None yet.
+var builtInModules = map[string]sdk.Constructor{}
+
 func main() {
 	os.Exit(runProcess(os.Args[1:]))
 }
@@ -45,6 +57,11 @@ func main() {
 // a service when the Windows service manager started it, and otherwise until
 // SIGTERM or SIGINT. It returns the exit code.
 func runProcess(arguments []string) int {
+	if len(arguments) > 0 && arguments[0] == moduleCommand {
+		// Without the signals: go-plugin ignores SIGINT in a module, which the
+		// agent stops itself, and SIGTERM keeps ending the process.
+		return run(context.Background(), arguments, os.Getenv, os.Stdout, os.Stderr, builtInModules)
+	}
 	if len(arguments) > 0 && arguments[0] == "run" {
 		if exitCode, isService := runAsWindowsService(arguments[1:]); isService {
 			return exitCode
@@ -54,12 +71,15 @@ func runProcess(arguments []string) int {
 	// a user logged off into SIGTERM, which would stop the agent.
 	signalContext, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stopSignals()
-	return run(signalContext, arguments, os.Getenv, os.Stdout, os.Stderr)
+	return run(signalContext, arguments, os.Getenv, os.Stdout, os.Stderr, builtInModules)
 }
 
 // run is main without the process: it runs the command in arguments until
-// it ends or ctx is cancelled, and returns the exit code.
-func run(ctx context.Context, arguments []string, lookupEnvironment func(string) string, standardOutput, standardError io.Writer) int {
+// it ends or ctx is cancelled, and returns the exit code. modules are the
+// built-in modules, by ID.
+func run(
+	ctx context.Context, arguments []string, lookupEnvironment func(string) string, standardOutput, standardError io.Writer, modules map[string]sdk.Constructor,
+) int {
 	if len(arguments) == 0 {
 		writeUsage(standardError)
 		return 2
@@ -85,10 +105,32 @@ func run(ctx context.Context, arguments []string, lookupEnvironment func(string)
 		return runAgent(ctx, arguments[1:], lookupEnvironment, logger, standardError, func() {})
 	case agent.ReplaceContainerCommand:
 		return agent.ReplaceContainer(ctx, agent.DockerSocketPath, arguments[1:], logger)
+	case moduleCommand:
+		return runModule(arguments[1:], modules, standardError)
 	default:
 		writeUsage(standardError)
 		return 2
 	}
+}
+
+// runModule is the module command, with arguments after its name: it serves
+// the built-in module that arguments name to the agent that started this
+// process, and returns 0 once that agent ends the connection, or 2 for a
+// missing or unknown module ID. It logs JSON to standardError, which must be
+// the process's standard error from before plugin.Serve.
+func runModule(arguments []string, modules map[string]sdk.Constructor, standardError io.Writer) int {
+	logger := slog.New(newJSONHandler(standardError))
+	if len(arguments) != 1 {
+		logger.Error("the module command takes one module ID", "argumentCount", len(arguments))
+		return 2
+	}
+	constructor, found := modules[arguments[0]]
+	if !found {
+		logger.Error("no built-in module has this ID", "module", arguments[0])
+		return 2
+	}
+	plugin.Serve(constructor)
+	return 0
 }
 
 // runAgent is the run command, with arguments after its name, the same for a
