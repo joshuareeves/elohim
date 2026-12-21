@@ -611,3 +611,10 @@ Review entries:
 - **Impact:** a repeated check, and a question to the owner before removing what the orchestrator hadn't started.
 - **Triage:** review later
 - **Action:** none yet. Candidate: a test run removes containers labelled `elohim.test` whose run has ended, or `task check` warns about them.
+
+### 2026-12-20: m1/module-sdk task a merged
+- **Spec:** m1/module-sdk, task a (ACs 1, 6)
+- **What happened:** full review plus three verification rounds (the cap, nothing open). Round 1: security 1 warning (a refused pattern still compiled in full first), spec 2 warnings, quality 1 blocking (two booleans) / 2 warnings. Round 2: 1 warning (two names). Round 3: clean. The orchestrator's first check failed on leftover test containers (separate entry).
+- **Impact:** four fix rounds, each on a narrower way round the same limits on hostile schemas.
+- **Triage:** review later
+- **Action:** none yet.
