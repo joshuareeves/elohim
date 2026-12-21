@@ -684,3 +684,10 @@ Review entries:
 - **Impact:** one fix round.
 - **Triage:** review later
 - **Action:** the spec has one rule now; the import rule goes to the spec review.
+
+### 2026-12-21: Review: m1/module-sdk
+- **Went well:** the question passes before the build settled nearly everything, and tasks d, e and f needed one round of review fixes each. The reviewers caught small inputs from a hostile module that could crash the hub or use up its memory. The Windows trial passed on its first run.
+- **Didn't:** tasks a, b and c took ten fix rounds between them: in a, each round found a narrower way round the same limits; in b and c, a fix caused the next finding. The orchestrator set a size limit that was itself a memory hole, left two conflicting rules in the spec, and didn't offer Windows Sandbox for the trial. It also only logged two flaky tests, though a reported flake is to be looked into at once (2026-12-17).
+- **Improvement for next spec:** when a finding is one case of a wider kind, the developer lists the other cases and handles them in the same round. Now in `orchestration.md`. This is the candidate kept open at the review of m1/host-screens, seen in a second spec. The changes for the Fable limit were agreed earlier, during the build.
+- **CLAUDE.md:** no change.
+- **Left open:** the two flaky hub tests, and a lint rule that keeps the hub's production code from importing `extensions/`.

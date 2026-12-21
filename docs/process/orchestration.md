@@ -31,6 +31,8 @@ The orchestrator plans with the user, writes and splits specs, dispatches agents
    2. Send **blocking findings and warnings** to a developer. Exceptions are recorded in the friction log:
       - warnings whose fix needs a product decision: accept them for now and raise them with the user;
       - `pre-existing` warnings: log them, don't fix them in this task.
+
+      **When a finding is one case of a wider kind** (one way round a limit, one answer that arrives late), the brief says so: the developer lists the other cases of that kind and handles them in the same round.
    3. Then dispatch **all three reviewers** in `verification` mode, **as new agents** (a resumed one reloads everything it read before), each with its own previous findings (possibly none) plus **the diff of the fixes only**. A reviewer that came back clean still checks the fix lines, because one reviewer's fixes can break another's domain (e.g. a quality fix that introduces a security problem).
    4. **Disputed findings:** you rule on them with the evidence, or escalate to the user. Record the ruling.
    5. **When the Fable limit runs short,** move reviews to Opus in this order: quality, spec, security last. Log it in the friction log.
