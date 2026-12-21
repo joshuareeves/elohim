@@ -639,3 +639,10 @@ Review entries:
 - **Impact:** three fix rounds. Like task b, a fix in one round (drop all cancellation) caused a finding in the next (shutdown no longer reached calls).
 - **Triage:** review later
 - **Action:** none yet.
+
+### 2026-12-21: m1/module-sdk tasks d and e, full reviews
+- **Spec:** m1/module-sdk, tasks d (out of process, conformance, diagnostics) and e (hub–agent protocol), built side by side on separate files.
+- **What happened:** d: security 0 blocking / 1 warning (killing a module can hang on a child process it left); spec 1 blocking (three conformance checks without a failing test) / 2 warnings / 1 question; quality 1 / 1 / 1 question. e: security 1 blocking (a 4 MiB answer, the size the question pass settled, decodes to about 450 MB before any check); spec 1 blocking (two size limits untested) / 4 / 3 questions; quality 2 / 3. All four questions were settled from the spec.
+- **Impact:** one fix round so far each. The 4 MiB limit was the orchestrator's ruling: a limit on encoded bytes doesn't bound decoded memory when the message repeats small entries. The orchestrator's briefs for d and e left out the required "name an edit that would break it" line.
+- **Triage:** review later
+- **Action:** none yet.
