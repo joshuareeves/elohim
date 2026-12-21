@@ -744,3 +744,11 @@ Review entries:
 - **Impact:** two fix rounds; about 15 min of reruns.
 - **Triage:** review later
 - **Action:** none yet. The developer suspects the meter labels' tooltips on tiles have the same covering-link problem (existing code, unchecked).
+
+### 2026-12-21: flaky tests of internal/hub/agents merged
+- **Spec:** none; a brief in the orchestrator's reviews folder stood in for one.
+- **What happened:** three tests seen failing under load while building m1/settings-screens. The developer reproduced them under load (the package failed 71 of 120 runs, 18 of 36 with `-race`), found eight kinds of cause, all in the tests, and fixed each kind across the package: 0 of 120 and 0 of 36 after. Full review: security 0, spec 0 blocking / 2 warnings, quality 0 blocking / 2 warnings / 1 question, ruled blocking: four tests ticked heartbeats until a failure showed, so they no longer pinned how many the hub needs. A debug line when the hub takes the answer lets them wait and then tick once. The fix round's load run found a ninth flake of a known kind (a fake metrics store unlike the real one), fixed in the same round. Verification: clean.
+- **Check failures not caused by the change:** the developer's `task check` needed four runs: timeouts in a Vitest test, a container's boot and three Firefox cases, at load averages of 49 to 74 while other worktrees ran their checks.
+- **Impact:** one fix round.
+- **Triage:** review later
+- **Action:** done for `listenOn` and `leaveEnrolled` (a loopback address per process). Still open: `TestHubExitsCleanlyOnSignals` and its race for a free port, and timeouts under heavy load from parallel worktrees.
