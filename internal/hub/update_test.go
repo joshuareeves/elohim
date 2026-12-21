@@ -40,13 +40,26 @@ func requestUpdate(test *testing.T, address, machineID string) int {
 // waitForMachineList polls the hub's machine list until it contains want.
 func waitForMachineList(test *testing.T, hub runningHub, want string) {
 	test.Helper()
+	waitForAnswer(test, hub, "/api/v1/machines", want)
+}
+
+// waitForMachine polls one machine until the hub's answer contains want: for a
+// test with several machines, where the list doesn't say whose want is.
+func waitForMachine(test *testing.T, hub runningHub, machineID, want string) {
+	test.Helper()
+	waitForAnswer(test, hub, fmt.Sprintf("/api/v1/machines/%s", machineID), want)
+}
+
+// waitForAnswer polls a path of the hub's until the answer contains want.
+func waitForAnswer(test *testing.T, hub runningHub, path, want string) {
+	test.Helper()
 	body := ""
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		if _, body = get(test, fmt.Sprintf("http://%s/api/v1/machines", hub.address)); strings.Contains(body, want) {
+		if _, body = get(test, fmt.Sprintf("http://%s%s", hub.address, path)); strings.Contains(body, want) {
 			return
 		}
 	}
-	test.Fatalf("the machine list is %s, want %s in it; hub logs:\n%s", body, want, hub.logs.String())
+	test.Fatalf("%s is %s, want %s in it; hub logs:\n%s", path, body, want, hub.logs.String())
 }
 
 // AC-3, AC-4, AC-11: the running hub sends a real agent its verified release
@@ -99,7 +112,10 @@ func TestRunUpdatesAnAgentOnRequest(test *testing.T) {
 	secondListener, secondPort := listenLoopback(test)
 	refusing := registerMachine(test, hub.address, secondPort)
 	startAgent(test, secondListener, refusing)
-	waitForMachineList(test, hub, `"state":"available"`)
+	// The agent's report, and with it the update, is listed a moment before the
+	// machine is up, and until then the hub refuses to update it.
+	waitForMachine(test, hub, refusing.MachineID, `"state":"up"`)
+	waitForMachine(test, hub, refusing.MachineID, `"update":{"state":"available"`)
 	if status := requestUpdate(test, hub.address, refusing.MachineID); status != http.StatusAccepted {
 		test.Fatalf("requesting the second update = %d, want 202", status)
 	}
