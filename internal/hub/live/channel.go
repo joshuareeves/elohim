@@ -63,11 +63,12 @@ type TopicKind string
 // The M1 topic kinds. All but Fleet are per machine.
 const (
 	// Fleet is every registered machine: one was added or removed, or
-	// MachineState has an event for one or more of them.
+	// MachineState has an event for one or more of them, besides the state of
+	// their modules.
 	Fleet TopicKind = "fleet"
 	// MachineState is how a machine is shown: its name, address, port, color and
 	// icon, the health that its connection gives it and the conditions behind
-	// that, and its update.
+	// that, its update, and the state of each module its agent reports.
 	MachineState TopicKind = "machineState"
 	// MetricSamples are new samples of one series of a machine, as they're
 	// stored. Topic.Series names the series.

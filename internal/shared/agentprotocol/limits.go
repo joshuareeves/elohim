@@ -8,12 +8,54 @@ import (
 	"google.golang.org/grpc/status"
 
 	"elohim/internal/shared/agenthandshake"
+	"elohim/sdk"
 )
 
 // MaximumMessageBytes is the largest encoded message accepted in any RPC,
-// except a MetricBatch. The largest legitimate ones, a certificate or a
-// certificate signing request, are a few kilobytes.
+// except those the limits below name. The largest legitimate ones, a
+// certificate or a certificate signing request, are a few kilobytes.
 const MaximumMessageBytes = 64 * 1024
+
+// MaximumHubMessageBytes is the largest encoded message the agent accepts
+// from the hub, in any RPC. Only a SetModulesRequest comes near it: up to
+// MaximumModulesPerSet configs of sdk.MaximumConfigSize each. The agent can
+// afford one limit for every RPC because the hub has proven its pinned key
+// before it sends any message; the hub still holds every other request it
+// sends to MaximumMessageBytes.
+const MaximumHubMessageBytes = 1024 * 1024
+
+// The limits on the messages of the module RPCs that the hub receives.
+const (
+	// MaximumModuleDescriptionBytes is the largest encoded
+	// ModuleDescription, one message of a DescribeModules answer: a Describe
+	// answer of sdk.MaximumDescriptionSize, and 4 KiB for the availability's
+	// reason and the framing of 64 capabilities and 64 event names. Like
+	// MaximumMetricBatchBytes it doesn't bound what a message takes decoded:
+	// one full of empty capabilities takes about 20 MiB, until the hub has
+	// counted them. So the modules come one to a message, each checked before
+	// the next is read.
+	MaximumModuleDescriptionBytes = sdk.MaximumDescriptionSize + 4*1024
+	// MaximumCapabilityResponseBytes is the largest encoded
+	// ExecuteCapabilityResponse: a result of sdk.MaximumOutputSize and the
+	// few bytes of its framing and failure code.
+	MaximumCapabilityResponseBytes = sdk.MaximumOutputSize + 16
+	// MaximumModuleEventBytes is the largest encoded ModuleEvent. A real one,
+	// a module ID, an event name and a summary at their limits, is under
+	// 400 bytes.
+	MaximumModuleEventBytes = 4 * 1024
+)
+
+// The limits on how many modules the module RPCs carry, which both sides
+// keep to.
+const (
+	// MaximumModulesPerSet is how many modules a SetModulesRequest may
+	// enable. The agent refuses a larger set.
+	MaximumModulesPerSet = 16
+	// MaximumReportedModules is how many modules a DescribeModules stream,
+	// a SetModulesResponse or a heartbeat's module statuses may hold. The hub
+	// refuses an answer with more.
+	MaximumReportedModules = 16
+)
 
 // MaximumMetricBatchBytes is the largest encoded MetricBatch the agent sends
 // and the hub accepts, the same on both sides so that the agent never sends
@@ -56,20 +98,30 @@ const (
 	MaximumReportCPUCoreCount = 4096
 )
 
-// hubReceiveLimitBytes is the largest response message the hub accepts, per
-// RPC (by full method name). An RPC missing here can't be called through
-// HubDialOptions, so adding an RPC forces a decision about its limit.
-var hubReceiveLimitBytes = map[string]int{
-	agenthandshake.VersionHandshake_GetProtocolVersion_FullMethodName: MaximumMessageBytes,
+// messageLimits are the largest messages the hub accepts and sends in one
+// RPC.
+type messageLimits struct {
+	receiveBytes, sendBytes int
+}
 
-	Agent_BeginEnrollment_FullMethodName:     MaximumMessageBytes,
-	Agent_CompleteEnrollment_FullMethodName:  MaximumMessageBytes,
-	Agent_BeginRenewal_FullMethodName:        MaximumMessageBytes,
-	Agent_CompleteRenewal_FullMethodName:     MaximumMessageBytes,
-	Agent_GetConnectionReport_FullMethodName: MaximumMessageBytes,
-	Agent_Heartbeat_FullMethodName:           MaximumMessageBytes,
-	Agent_StreamMetrics_FullMethodName:       MaximumMetricBatchBytes,
-	Agent_StartUpdate_FullMethodName:         MaximumMessageBytes,
+// hubLimits are the hub's limits per RPC (by full method name). An RPC
+// missing here can't be called through HubDialOptions, so adding an RPC
+// forces a decision about its limits.
+var hubLimits = map[string]messageLimits{
+	agenthandshake.VersionHandshake_GetProtocolVersion_FullMethodName: {MaximumMessageBytes, MaximumMessageBytes},
+
+	Agent_BeginEnrollment_FullMethodName:     {MaximumMessageBytes, MaximumMessageBytes},
+	Agent_CompleteEnrollment_FullMethodName:  {MaximumMessageBytes, MaximumMessageBytes},
+	Agent_BeginRenewal_FullMethodName:        {MaximumMessageBytes, MaximumMessageBytes},
+	Agent_CompleteRenewal_FullMethodName:     {MaximumMessageBytes, MaximumMessageBytes},
+	Agent_GetConnectionReport_FullMethodName: {MaximumMessageBytes, MaximumMessageBytes},
+	Agent_Heartbeat_FullMethodName:           {MaximumMessageBytes, MaximumMessageBytes},
+	Agent_StreamMetrics_FullMethodName:       {MaximumMetricBatchBytes, MaximumMessageBytes},
+	Agent_StartUpdate_FullMethodName:         {MaximumMessageBytes, MaximumMessageBytes},
+	Agent_DescribeModules_FullMethodName:     {MaximumModuleDescriptionBytes, MaximumMessageBytes},
+	Agent_SetModules_FullMethodName:          {MaximumMessageBytes, MaximumHubMessageBytes},
+	Agent_ExecuteCapability_FullMethodName:   {MaximumCapabilityResponseBytes, MaximumMessageBytes},
+	Agent_StreamModuleEvents_FullMethodName:  {MaximumModuleEventBytes, MaximumMessageBytes},
 }
 
 // HubDialOptions returns the options that must be passed to every
@@ -78,10 +130,13 @@ var hubReceiveLimitBytes = map[string]int{
 //
 //   - per RPC, the size of each response message the hub accepts and of each
 //     request message it sends: MaximumMetricBatchBytes for a batch from
-//     StreamMetrics, and MaximumMessageBytes for everything else. A response
-//     over the limit fails the call with codes.ResourceExhausted before it is
-//     decoded. The limits can't be raised by call options passed at the call
-//     site;
+//     StreamMetrics, MaximumModuleDescriptionBytes for a module from
+//     DescribeModules, MaximumCapabilityResponseBytes for
+//     ExecuteCapability's answer, MaximumModuleEventBytes for an event from
+//     StreamModuleEvents, MaximumHubMessageBytes for a SetModules request, and
+//     MaximumMessageBytes for everything else. A response over the limit
+//     fails the call with codes.ResourceExhausted before it is decoded. The
+//     limits can't be raised by call options passed at the call site;
 //   - per response, the headers and the trailers, at MaximumMessageBytes
 //     each. A failed RPC's status text and details arrive in the trailers,
 //     outside the per-RPC limit; one over the limit fails the call and its
@@ -103,16 +158,16 @@ func HubDialOptions() []grpc.DialOption {
 
 // AgentServerOptions returns the options that must be passed to every
 // grpc.NewServer on an agent. They cap any message the agent accepts at
-// MaximumMessageBytes: a request over the limit fails with
+// MaximumHubMessageBytes: a request over the limit fails with
 // codes.ResourceExhausted before it is decoded, and its handler never runs.
 //
 // They cap any message the agent sends at MaximumMetricBatchBytes. Only a
 // MetricBatch may be that large, but a gRPC server has one send limit for
 // all its methods; the hub's limits (HubDialOptions) hold every other
-// response to MaximumMessageBytes.
+// response to its own.
 func AgentServerOptions() []grpc.ServerOption {
 	return []grpc.ServerOption{
-		grpc.MaxRecvMsgSize(MaximumMessageBytes),
+		grpc.MaxRecvMsgSize(MaximumHubMessageBytes),
 		grpc.MaxSendMsgSize(MaximumMetricBatchBytes),
 	}
 }
@@ -121,15 +176,15 @@ func AgentServerOptions() []grpc.ServerOption {
 // method. gRPC applies call options in order, so the limits win over any
 // the caller passed.
 func limitCallOptions(method string, callOptions []grpc.CallOption) ([]grpc.CallOption, error) {
-	receiveLimitBytes, found := hubReceiveLimitBytes[method]
+	limits, found := hubLimits[method]
 	if !found {
 		return nil, status.Errorf(codes.Internal, "agentprotocol: no message size limit for %s", method)
 	}
 	limited := make([]grpc.CallOption, 0, len(callOptions)+2)
 	limited = append(limited, callOptions...)
 	limited = append(limited,
-		grpc.MaxCallRecvMsgSize(receiveLimitBytes),
-		grpc.MaxCallSendMsgSize(MaximumMessageBytes),
+		grpc.MaxCallRecvMsgSize(limits.receiveBytes),
+		grpc.MaxCallSendMsgSize(limits.sendBytes),
 	)
 	return limited, nil
 }

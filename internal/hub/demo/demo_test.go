@@ -184,7 +184,7 @@ func TestPublishTickPublishesWhatChanged(test *testing.T) {
 	if calls[2].data != (live.ChangeData{}) {
 		test.Errorf("the change of state carries %+v, want nothing: the page refetches", calls[2].data)
 	}
-	if event, isEvent := calls[3].data.(ModuleEventData); !isEvent || event.Summary != stateAtTick.Events[0].Summary {
+	if event, isEvent := calls[3].data.(live.ModuleEventData); !isEvent || event.Summary != stateAtTick.Events[0].Summary {
 		test.Errorf("module event %+v, want State's newest, %+v", calls[3].data, stateAtTick.Events[0])
 	}
 

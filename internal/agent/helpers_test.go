@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"elohim/internal/agent/modules"
 	"elohim/internal/shared/agentprotocol"
 )
 
@@ -175,3 +177,11 @@ func (buffer *synchronizedBuffer) String() string {
 }
 
 var _ io.Writer = (*synchronizedBuffer)(nil)
+
+// noModules returns a module host with no modules, closed when the test ends.
+func noModules(test *testing.T) *modules.Host {
+	test.Helper()
+	host := modules.New(context.Background(), nil, time.Now, discardLogger())
+	test.Cleanup(host.Close)
+	return host
+}

@@ -298,7 +298,7 @@ func TestServiceRunsTheRealAgent(test *testing.T) {
 	}
 	eventLog := &eventRecorder{}
 	service := startService(func(ctx context.Context, notifyListening func()) int {
-		return runAgent(ctx, nil, func(name string) string { return variables[name] }, slog.New(eventLog.handler()), &bytes.Buffer{}, notifyListening)
+		return runAgent(ctx, nil, func(name string) string { return variables[name] }, slog.New(eventLog.handler()), &bytes.Buffer{}, nil, notifyListening)
 	})
 	service.wantStatus(test, startPendingStatus)
 	service.wantStatus(test, runningStatus)
@@ -330,7 +330,7 @@ func TestServiceRunsTheRealAgent(test *testing.T) {
 func TestServiceFailsWithoutAnEnrollment(test *testing.T) {
 	eventLog := &eventRecorder{}
 	service := startService(func(ctx context.Context, notifyListening func()) int {
-		return runAgent(ctx, []string{"--state-dir", test.TempDir()}, func(string) string { return "" }, slog.New(eventLog.handler()), &bytes.Buffer{}, notifyListening)
+		return runAgent(ctx, []string{"--state-dir", test.TempDir()}, func(string) string { return "" }, slog.New(eventLog.handler()), &bytes.Buffer{}, nil, notifyListening)
 	})
 	service.wantStatus(test, startPendingStatus)
 	service.wantFailed(test, 1)
@@ -424,7 +424,7 @@ func TestServiceRunsWithAnEventLogThatCannotBeWritten(test *testing.T) {
 	}
 	eventLog := &eventRecorder{writeError: os.ErrClosed}
 	service := startService(func(ctx context.Context, notifyListening func()) int {
-		return runAgent(ctx, nil, func(name string) string { return variables[name] }, slog.New(eventLog.handler()), &bytes.Buffer{}, notifyListening)
+		return runAgent(ctx, nil, func(name string) string { return variables[name] }, slog.New(eventLog.handler()), &bytes.Buffer{}, nil, notifyListening)
 	})
 	service.wantStatus(test, startPendingStatus)
 	service.wantStatus(test, runningStatus)

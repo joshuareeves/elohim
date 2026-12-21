@@ -1,5 +1,5 @@
 // The hub ↔ agent protocol (ARCHITECTURE.md §7, specs m1/agent-enrollment,
-// m1/metrics-collection and m1/agent-update).
+// m1/metrics-collection, m1/agent-update and m1/module-sdk).
 //
 // The hub is the gRPC client and the agent the server, on one long-lived
 // mutual-TLS connection that the hub dials. The package's version is the
@@ -73,6 +73,41 @@ service Agent {
   // The hub calls it once per update. A second update while one runs is
   // refused. The agent accepts any signed release, older ones included.
   rpc StartUpdate(StartUpdateRequest) returns (StartUpdateResponse);
+
+  // DescribeModules returns what each module offered by the agent is, and
+  // whether it can run on this host: its Describe answer, kept from the
+  // agent's start, and the answer of a Detect run for this call. There is one
+  // message per module, at most 16, each ID once, and the stream then ends. At
+  // a 17th the hub refuses the whole answer and reads no further. If it ends
+  // with an error, what came before counts for nothing. A module whose Describe answer the agent refused isn't in
+  // it. The hub calls it after the first answered heartbeat on a connection
+  // and every 5 minutes. An agent from before modules answers UNIMPLEMENTED:
+  // it has none.
+  rpc DescribeModules(DescribeModulesRequest) returns (stream ModuleDescription);
+
+  // SetModules replaces the set of enabled modules with the one sent, which
+  // is the whole set: a module that isn't in it is disabled. A module is
+  // configured again only when it wasn't enabled or its revision changed, so
+  // the same set sent again changes nothing. The answer has the status of
+  // each module in the set, in its order, once each was configured or
+  // failed. A set of more than 16 modules fails with INVALID_ARGUMENT, and
+  // one replaced by a newer call before it was applied with ABORTED. The
+  // agent keeps the set in memory only: after a restart it runs none until
+  // the hub sends it again.
+  rpc SetModules(SetModulesRequest) returns (SetModulesResponse);
+
+  // ExecuteCapability runs a capability of a running module, within the
+  // call's deadline or 30 seconds, whichever is sooner. The agent checks the
+  // input against the capability's input schema, and the result against its
+  // output schema, before answering.
+  rpc ExecuteCapability(ExecuteCapabilityRequest) returns (ExecuteCapabilityResponse);
+
+  // StreamModuleEvents carries the events the agent's modules emit, and
+  // those the agent raises about them, for as long as the hub keeps it open.
+  // Events that arrive while no stream is open wait in a bounded queue, and
+  // are dropped once it is full. When the hub opens a second stream the
+  // agent ends the first with ABORTED.
+  rpc StreamModuleEvents(StreamModuleEventsRequest) returns (stream ModuleEvent);
 }
 
 message BeginEnrollmentRequest {}
@@ -168,6 +203,11 @@ message HeartbeatResponse {
   // The state of the agent's last update. Missing means not reported: the
   // agent was built before updates.
   UpdateStatus update_status = 2;
+
+  // The status of every module built into the agent, by ID, so a failure
+  // shows within a heartbeat. Empty for an agent with no modules, and for
+  // one built before modules. At most 16.
+  repeated ModuleStatus module_statuses = 3;
 }
 
 message StartUpdateRequest {
@@ -398,4 +438,243 @@ enum BatchResult {
   // The batch's content breaks a limit and nothing of it was stored. Sending
   // it again would get the same answer: the agent drops it.
   BATCH_RESULT_REJECTED = 2;
+}
+
+message DescribeModulesRequest {}
+
+// ModuleDescription is one module's Describe answer (sdk.Description) and its
+// availability, at most 260 KiB encoded. The limits on its fields are the SDK's (sdk/limits.go), which
+// the hub checks with sdk/schema CheckDescription.
+message ModuleDescription {
+  // The module's ID and metrics namespace: ^[a-z][a-z0-9_]{0,31}$, never
+  // "core".
+  string id = 1;
+
+  // The module's name as the Modules list shows it.
+  string title = 2;
+
+  // The module's own version.
+  string version = 3;
+
+  // The JSON Schema of the module's config, with type "object" at its root.
+  bytes config_schema = 4;
+
+  // What ExecuteCapability can run on the module, at most 64.
+  repeated ModuleCapability capabilities = 5;
+
+  // The names of the events the module emits, at most 64.
+  repeated string event_names = 6;
+
+  // The module's UI panel declarations as one JSON document; empty for none.
+  bytes panels = 7;
+
+  // Whether the module can run on this host, by the Detect run for this
+  // call or, for a module that has failed, the last one before.
+  bool available = 8;
+
+  // Briefly why it can't, or what it found, for people: at most 256 bytes
+  // of UTF-8 without control characters.
+  string availability_reason = 9;
+}
+
+// ModuleCapability is one operation a module offers (sdk.Capability).
+message ModuleCapability {
+  // ^[a-z][a-z0-9_]{0,63}$.
+  string name = 1;
+
+  // The JSON Schema of the input, with type "object" at its root.
+  bytes input_schema = 2;
+
+  // The JSON Schema of the result.
+  bytes output_schema = 3;
+
+  // True if the capability changes nothing.
+  bool read_only = 4;
+}
+
+// SetModulesRequest is at most 1 MiB encoded.
+//
+// Its modules' config may hold credentials: this message must never be
+// logged or formatted. The generated String method, and so any %v or %s of
+// the message, prints every field.
+message SetModulesRequest {
+  // The enabled modules, at most 16, each ID once.
+  repeated ModuleSetting modules = 1;
+}
+
+// ModuleSetting is the hub's word on one enabled module.
+//
+// Its config may hold credentials: this message must never be logged or
+// formatted. The generated String method, and so any %v or %s of the
+// message, prints every field.
+message ModuleSetting {
+  // The module's ID.
+  string id = 1;
+
+  // The module's config as JSON, at most 32 KiB, which the agent checks
+  // against the module's config schema before the module sees it.
+  bytes config = 2;
+
+  // Changes with every change of the module's settings that the user saves,
+  // even one that changes nothing.
+  uint64 revision = 3;
+}
+
+message SetModulesResponse {
+  // The status of each module in the set, in its order. A module the agent
+  // doesn't have is left out.
+  repeated ModuleStatus modules = 1;
+}
+
+// ModuleStatus is where one module is on the agent.
+message ModuleStatus {
+  // The module's ID.
+  string id = 1;
+
+  ModuleState state = 2;
+
+  // Why the module failed, with MODULE_STATE_FAILED only.
+  ModuleFailure failure = 3;
+
+  // The revision of the settings last applied to the module; 0 before any.
+  uint64 revision = 4;
+
+  // How many of the module's events the agent dropped since it started:
+  // undeclared, too long, over the module's rate limit, or past a full
+  // queue.
+  uint64 dropped_event_count = 5;
+}
+
+// ModuleState is where a module is in its life on the agent.
+enum ModuleState {
+  // Never sent. The hub treats it, and a state it doesn't know, as not
+  // reported.
+  MODULE_STATE_UNSPECIFIED = 0;
+
+  // The hub hasn't enabled the module.
+  MODULE_STATE_DISABLED = 1;
+
+  // The module is enabled, and its configuration hasn't finished.
+  MODULE_STATE_CONFIGURING = 2;
+
+  // The module is enabled and configured.
+  MODULE_STATE_RUNNING = 3;
+
+  // The module did something the agent contains, and is called for nothing
+  // until the hub sends a new revision of its settings or the agent
+  // restarts.
+  MODULE_STATE_FAILED = 4;
+}
+
+// ModuleFailure is why a module failed. A fixed code is all the hub gets,
+// never the module's own text; the details are in the agent's own log. The
+// hub shows a code it doesn't know as "other".
+enum ModuleFailure {
+  // No failure.
+  MODULE_FAILURE_UNSPECIFIED = 0;
+
+  // A call, or the module's event stream, panicked.
+  MODULE_FAILURE_PANICKED = 1;
+
+  // A call didn't return within a second of its deadline, or the module's
+  // configuration returned after it.
+  MODULE_FAILURE_TIMED_OUT = 2;
+
+  // The module's event stream ended before it was stopped.
+  MODULE_FAILURE_CRASHED = 3;
+
+  // The config doesn't match the module's schema, or the module refused it.
+  MODULE_FAILURE_CONFIG_REFUSED = 4;
+
+  // The module's Describe answer failed the agent's check: it isn't offered.
+  MODULE_FAILURE_DESCRIBE_INVALID = 5;
+
+  // Out of process only: the module's process exited.
+  MODULE_FAILURE_EXITED = 6;
+
+  // Out of process only: the module's process didn't complete the plugin
+  // handshake.
+  MODULE_FAILURE_HANDSHAKE_FAILED = 7;
+
+  // Out of process only: the module speaks no module protocol version the
+  // agent does.
+  MODULE_FAILURE_VERSION_MISMATCH = 8;
+}
+
+message ExecuteCapabilityRequest {
+  // The ID of a module in the set the hub sent.
+  string module = 1;
+
+  // The name of one of the module's capabilities.
+  string capability = 2;
+
+  // The input as JSON, at most 32 KiB, which the hub has checked against the
+  // capability's input schema. It may quote what the user typed: this
+  // message must never be logged or formatted.
+  bytes input = 3;
+}
+
+// ExecuteCapabilityResponse is at most 256 KiB of result and a few bytes
+// more.
+message ExecuteCapabilityResponse {
+  // The result as JSON, matching the capability's output schema, at most
+  // 256 KiB; empty when the call failed.
+  bytes output = 1;
+
+  // Why the call failed. CAPABILITY_FAILURE_UNSPECIFIED means it succeeded.
+  CapabilityFailure failure = 2;
+}
+
+// CapabilityFailure is why a capability call failed: a fixed code, never the
+// module's own text. The hub shows a code it doesn't know as a refusal.
+enum CapabilityFailure {
+  // No failure.
+  CAPABILITY_FAILURE_UNSPECIFIED = 0;
+
+  // The agent has no module with this ID.
+  CAPABILITY_FAILURE_UNKNOWN_MODULE = 1;
+
+  // The module isn't in the set the hub sent.
+  CAPABILITY_FAILURE_MODULE_DISABLED = 2;
+
+  // The module is still being configured.
+  CAPABILITY_FAILURE_MODULE_NOT_RUNNING = 3;
+
+  // The module has failed, or failed during the call.
+  CAPABILITY_FAILURE_MODULE_FAILED = 4;
+
+  // The module declares no capability with this name.
+  CAPABILITY_FAILURE_UNKNOWN_CAPABILITY = 5;
+
+  // The input is over its size limit or doesn't match the capability's
+  // schema.
+  CAPABILITY_FAILURE_INPUT_INVALID = 6;
+
+  // The call passed its deadline.
+  CAPABILITY_FAILURE_TIMED_OUT = 7;
+
+  // The module returned an error.
+  CAPABILITY_FAILURE_MODULE_ERROR = 8;
+
+  // The module's result is over its size limit.
+  CAPABILITY_FAILURE_OUTPUT_TOO_LARGE = 9;
+
+  // The module's result doesn't match the capability's output schema.
+  CAPABILITY_FAILURE_OUTPUT_INVALID = 10;
+}
+
+message StreamModuleEventsRequest {}
+
+// ModuleEvent is one event a module emitted, or the agent raised about one.
+// It is at most 4 KiB encoded.
+message ModuleEvent {
+  // The ID of the module that emitted it, or "core" for one the agent
+  // raised, whose summary names the module.
+  string module = 1;
+
+  // One of the event names the module declares.
+  string name = 2;
+
+  // One line of at most 256 bytes.
+  string summary = 3;
 }

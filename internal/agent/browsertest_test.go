@@ -37,7 +37,7 @@ func TestAgentForBrowserTests(test *testing.T) {
 	signalContext, stopSignals := signal.NotifyContext(test.Context(), syscall.SIGTERM, syscall.SIGINT)
 	defer stopSignals()
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if runError := run(signalContext, config, logger, func() {}, startMadeUpCollection); runError != nil {
+	if runError := run(signalContext, config, nil, logger, func() {}, startMadeUpCollection); runError != nil {
 		test.Fatal(runError)
 	}
 }

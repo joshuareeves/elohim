@@ -73,7 +73,12 @@ type Server struct {
 	metricBuffer *MetricBuffer
 	// updater is what StartUpdate hands updates to.
 	updater *Updater
-	logger  *slog.Logger
+	// moduleHost runs the agent's modules, which the module RPCs reach.
+	moduleHost *modules.Host
+	// endModuleCalls ends the context moduleHost was made with, and so the
+	// calls in progress in it.
+	endModuleCalls context.CancelFunc
+	logger         *slog.Logger
 	// now is the agent's clock.
 	now func() time.Time
 	// stateDirectory is where a delivered certificate is stored.
@@ -104,6 +109,11 @@ type Server struct {
 	// streamWorkers are the goroutines of the metric streams, which outlive
 	// their handlers by a moment. Serve waits for them.
 	streamWorkers sync.WaitGroup
+	// eventStreamMutex guards eventStreamReplaced, the signal that ends the
+	// open module event stream when a newer one replaces it; nil when none
+	// is open.
+	eventStreamMutex    sync.Mutex
+	eventStreamReplaced chan struct{}
 }
 
 // NewServer returns the agent's server for state, as loaded at start by
@@ -130,22 +140,29 @@ type Server struct {
 // updater is what replaces the agent when the hub asks for it. The server
 // stops it when it stops itself, so give each server its own.
 //
+// moduleHost runs the agent's modules, for the hub's module RPCs. The server
+// doesn't close it: close it once Serve has returned, when no RPC uses it any
+// more. endModuleCalls cancels the context it was made with: the server calls
+// it as it stops, so that an RPC waiting for a module doesn't hold up the stop
+// for the module's whole deadline.
+//
 // now is the agent's clock, whose time every heartbeat's answer carries:
 // time.Now outside tests. Whatever else stamps times the hub sees, such as
 // metric samples, must use the same one, so the offset the hub measures from
 // the heartbeats holds for those times too.
 func NewServer(
 	state State, stateDirectory string, details MachineDetails, limiter *RateLimiter, metricBuffer *MetricBuffer, updater *Updater,
-	now func() time.Time, logger *slog.Logger,
+	moduleHost *modules.Host, endModuleCalls context.CancelFunc, now func() time.Time, logger *slog.Logger,
 ) (*Server, error) {
-	return newServer(state, stateDirectory, details, limiter, metricBuffer, updater, now, logger, handshakeTimeout)
+	return newServer(state, stateDirectory, details, limiter, metricBuffer, updater, moduleHost, endModuleCalls, now, logger, handshakeTimeout)
 }
 
 // newServer is NewServer with the handshake deadline and further gRPC
 // server options chosen by the caller, for tests.
 func newServer(
 	state State, stateDirectory string, details MachineDetails, limiter *RateLimiter, metricBuffer *MetricBuffer, updater *Updater,
-	now func() time.Time, logger *slog.Logger, handshakeDeadline time.Duration, additionalOptions ...grpc.ServerOption,
+	moduleHost *modules.Host, endModuleCalls context.CancelFunc, now func() time.Time, logger *slog.Logger, handshakeDeadline time.Duration,
+	additionalOptions ...grpc.ServerOption,
 ) (*Server, error) {
 	certificate, certificateError := presentedCertificate(state, now())
 	if certificateError != nil {
@@ -153,6 +170,7 @@ func newServer(
 	}
 	server := &Server{
 		limiter: limiter, metricBuffer: metricBuffer, updater: updater, now: now, logger: logger,
+		moduleHost: moduleHost, endModuleCalls: endModuleCalls,
 		stateDirectory: stateDirectory, report: newReport(details),
 		stopSignal: make(chan struct{}),
 	}
@@ -231,10 +249,12 @@ func verifyHubPin(hubPin string) func(tls.ConnectionState) error {
 }
 
 // Serve accepts the hub's connections on listener until ctx is cancelled,
-// then ends any metric stream and any update, lets the other RPCs in flight
-// finish for up to 5 seconds and returns nil, also when ctx was cancelled
-// before it was called. It closes listener before returning, and nothing it started is
-// still running then. Connection attempts over the rate
+// then ends any metric or module event stream, any call in a module and any
+// update, lets the other RPCs in flight finish for up to 5 seconds and returns
+// nil, also when ctx was cancelled before it was called. It returns an error
+// if accepting connections fails by itself, after stopping the same way. It
+// closes listener before returning, and nothing it started is still running
+// then, RPCs included. Connection attempts over the rate
 // limits are closed before the TLS handshake, and a connection that hasn't
 // completed its handshake within 10 seconds is closed. Call it once.
 func (server *Server) Serve(ctx context.Context, listener net.Listener) error {
@@ -260,13 +280,16 @@ func (server *Server) Serve(ctx context.Context, listener net.Listener) error {
 	return nil
 }
 
-// stop ends the metric streams and the running update at once, lets the other
-// RPCs in flight finish for up to shutdownGrace, closes every connection, and
-// returns once the handlers and the goroutines they started have ended. Call
-// it once.
+// stop ends the metric and module event streams, the calls in the modules and
+// the running update at once, lets the other RPCs in flight finish for up to
+// shutdownGrace, closes every connection, and returns once the handlers and
+// the goroutines they started have ended. Call it once.
 func (server *Server) stop() {
 	close(server.stopSignal)
 	server.updater.cancel()
+	// Before the wait below: when Serve failed by itself, nothing else has
+	// ended them.
+	server.endModuleCalls()
 	gracefullyStopped := make(chan struct{})
 	go func() {
 		server.grpcServer.GracefulStop()
@@ -277,7 +300,8 @@ func (server *Server) stop() {
 	select {
 	case <-gracefullyStopped:
 	case <-graceTimer.C:
-		// Stop makes the pending GracefulStop return too.
+		// Stop closes the connections, and doesn't wait for the handlers. The
+		// pending GracefulStop does, and then returns too.
 		server.grpcServer.Stop()
 		<-gracefullyStopped
 	}
@@ -291,7 +315,8 @@ func (server *Server) stop() {
 // folder, enrolling first when config.Enrollment calls for it, reads the
 // machine's details for the connection report, listens on
 // config.ListenAddress, and then serves the hub and collects metrics, enrolled
-// or not, until ctx is cancelled.
+// or not, until ctx is cancelled. registry is the modules built into the
+// agent, by ID, which it runs as the hub enables them.
 //
 // notifyListening is called once, as soon as the listener is bound, and never
 // when Run fails before that: a Windows service reports then that it runs.
@@ -302,8 +327,8 @@ func (server *Server) stop() {
 // returns nil only after ctx was cancelled, and ErrReplaced when an update has
 // put a new program in this one's place: the process then has to end in a way
 // that makes the service manager start it again.
-func Run(ctx context.Context, config RunConfig, logger *slog.Logger, notifyListening func()) error {
-	return run(ctx, config, logger, notifyListening, collector.Start)
+func Run(ctx context.Context, config RunConfig, registry map[string]sdk.Constructor, logger *slog.Logger, notifyListening func()) error {
+	return run(ctx, config, registry, logger, notifyListening, collector.Start)
 }
 
 // collectionStarter starts collecting the machine's metrics and returns the
@@ -315,7 +340,10 @@ type collectionStarter func(
 
 // run is Run with what collects the metrics as a parameter. Run uses the
 // machine's own collector; the browser tests pass one that makes them up.
-func run(ctx context.Context, config RunConfig, logger *slog.Logger, notifyListening func(), startCollecting collectionStarter) error {
+func run(
+	ctx context.Context, config RunConfig, registry map[string]sdk.Constructor, logger *slog.Logger, notifyListening func(),
+	startCollecting collectionStarter,
+) error {
 	state, stateError := stateForRun(config, logger)
 	if stateError != nil {
 		return stateError
@@ -341,8 +369,14 @@ func run(ctx context.Context, config RunConfig, logger *slog.Logger, notifyListe
 		install = installer.install
 	}
 	updater := NewUpdater(config.Packaging, trustedKeys, install, logger)
+	moduleContext, endModuleCalls := context.WithCancel(runContext)
+	defer endModuleCalls()
+	moduleHost := modules.New(moduleContext, registry, now, logger)
+	// Runs once the server's RPCs (Serve waits for them) and the collector,
+	// all that call the host, have ended.
+	defer moduleHost.Close()
 	server, serverError := NewServer(state, config.StateDirectory, CollectMachineDetails(config.HostRoot, logger),
-		NewRateLimiter(time.Now), metricBuffer, updater, now, logger)
+		NewRateLimiter(time.Now), metricBuffer, updater, moduleHost, endModuleCalls, now, logger)
 	if serverError != nil {
 		return serverError
 	}
@@ -353,10 +387,6 @@ func run(ctx context.Context, config RunConfig, logger *slog.Logger, notifyListe
 	logger.Info("agent listening for the hub",
 		"address", listener.Addr().String(), "version", version.String(), "enrolled", state.Enrolled(), "hubPin", state.HubPin)
 	notifyListening()
-	// No built-in modules yet, so the host runs none; the hub can't reach it
-	// yet either. Closed after the collector, the last to call it.
-	moduleHost := modules.New(runContext, map[string]sdk.Constructor{}, now, logger)
-	defer moduleHost.Close()
 	stopCollecting := startCollecting(runContext, config.HostRoot, now, moduleHost, metricBuffer.Add, logger)
 	// Also when the server fails. A collection that ends after the server has
 	// stopped only goes to memory: the buffer has no stream left to wake.

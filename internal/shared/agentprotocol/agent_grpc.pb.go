@@ -1,5 +1,5 @@
 // The hub ↔ agent protocol (ARCHITECTURE.md §7, specs m1/agent-enrollment,
-// m1/metrics-collection and m1/agent-update).
+// m1/metrics-collection, m1/agent-update and m1/module-sdk).
 //
 // The hub is the gRPC client and the agent the server, on one long-lived
 // mutual-TLS connection that the hub dials. The package's version is the
@@ -37,6 +37,10 @@ const (
 	Agent_Heartbeat_FullMethodName           = "/elohim.agent.v1.Agent/Heartbeat"
 	Agent_StreamMetrics_FullMethodName       = "/elohim.agent.v1.Agent/StreamMetrics"
 	Agent_StartUpdate_FullMethodName         = "/elohim.agent.v1.Agent/StartUpdate"
+	Agent_DescribeModules_FullMethodName     = "/elohim.agent.v1.Agent/DescribeModules"
+	Agent_SetModules_FullMethodName          = "/elohim.agent.v1.Agent/SetModules"
+	Agent_ExecuteCapability_FullMethodName   = "/elohim.agent.v1.Agent/ExecuteCapability"
+	Agent_StreamModuleEvents_FullMethodName  = "/elohim.agent.v1.Agent/StreamModuleEvents"
 )
 
 // AgentClient is the client API for Agent service.
@@ -96,6 +100,37 @@ type AgentClient interface {
 	// The hub calls it once per update. A second update while one runs is
 	// refused. The agent accepts any signed release, older ones included.
 	StartUpdate(ctx context.Context, in *StartUpdateRequest, opts ...grpc.CallOption) (*StartUpdateResponse, error)
+	// DescribeModules returns what each module offered by the agent is, and
+	// whether it can run on this host: its Describe answer, kept from the
+	// agent's start, and the answer of a Detect run for this call. There is one
+	// message per module, at most 16, each ID once, and the stream then ends. At
+	// a 17th the hub refuses the whole answer and reads no further. If it ends
+	// with an error, what came before counts for nothing. A module whose Describe answer the agent refused isn't in
+	// it. The hub calls it after the first answered heartbeat on a connection
+	// and every 5 minutes. An agent from before modules answers UNIMPLEMENTED:
+	// it has none.
+	DescribeModules(ctx context.Context, in *DescribeModulesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ModuleDescription], error)
+	// SetModules replaces the set of enabled modules with the one sent, which
+	// is the whole set: a module that isn't in it is disabled. A module is
+	// configured again only when it wasn't enabled or its revision changed, so
+	// the same set sent again changes nothing. The answer has the status of
+	// each module in the set, in its order, once each was configured or
+	// failed. A set of more than 16 modules fails with INVALID_ARGUMENT, and
+	// one replaced by a newer call before it was applied with ABORTED. The
+	// agent keeps the set in memory only: after a restart it runs none until
+	// the hub sends it again.
+	SetModules(ctx context.Context, in *SetModulesRequest, opts ...grpc.CallOption) (*SetModulesResponse, error)
+	// ExecuteCapability runs a capability of a running module, within the
+	// call's deadline or 30 seconds, whichever is sooner. The agent checks the
+	// input against the capability's input schema, and the result against its
+	// output schema, before answering.
+	ExecuteCapability(ctx context.Context, in *ExecuteCapabilityRequest, opts ...grpc.CallOption) (*ExecuteCapabilityResponse, error)
+	// StreamModuleEvents carries the events the agent's modules emit, and
+	// those the agent raises about them, for as long as the hub keeps it open.
+	// Events that arrive while no stream is open wait in a bounded queue, and
+	// are dropped once it is full. When the hub opens a second stream the
+	// agent ends the first with ABORTED.
+	StreamModuleEvents(ctx context.Context, in *StreamModuleEventsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ModuleEvent], error)
 }
 
 type agentClient struct {
@@ -189,6 +224,64 @@ func (c *agentClient) StartUpdate(ctx context.Context, in *StartUpdateRequest, o
 	return out, nil
 }
 
+func (c *agentClient) DescribeModules(ctx context.Context, in *DescribeModulesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ModuleDescription], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Agent_ServiceDesc.Streams[1], Agent_DescribeModules_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[DescribeModulesRequest, ModuleDescription]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Agent_DescribeModulesClient = grpc.ServerStreamingClient[ModuleDescription]
+
+func (c *agentClient) SetModules(ctx context.Context, in *SetModulesRequest, opts ...grpc.CallOption) (*SetModulesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetModulesResponse)
+	err := c.cc.Invoke(ctx, Agent_SetModules_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentClient) ExecuteCapability(ctx context.Context, in *ExecuteCapabilityRequest, opts ...grpc.CallOption) (*ExecuteCapabilityResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ExecuteCapabilityResponse)
+	err := c.cc.Invoke(ctx, Agent_ExecuteCapability_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentClient) StreamModuleEvents(ctx context.Context, in *StreamModuleEventsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ModuleEvent], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Agent_ServiceDesc.Streams[2], Agent_StreamModuleEvents_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[StreamModuleEventsRequest, ModuleEvent]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Agent_StreamModuleEventsClient = grpc.ServerStreamingClient[ModuleEvent]
+
 // AgentServer is the server API for Agent service.
 // All implementations must embed UnimplementedAgentServer
 // for forward compatibility.
@@ -246,6 +339,37 @@ type AgentServer interface {
 	// The hub calls it once per update. A second update while one runs is
 	// refused. The agent accepts any signed release, older ones included.
 	StartUpdate(context.Context, *StartUpdateRequest) (*StartUpdateResponse, error)
+	// DescribeModules returns what each module offered by the agent is, and
+	// whether it can run on this host: its Describe answer, kept from the
+	// agent's start, and the answer of a Detect run for this call. There is one
+	// message per module, at most 16, each ID once, and the stream then ends. At
+	// a 17th the hub refuses the whole answer and reads no further. If it ends
+	// with an error, what came before counts for nothing. A module whose Describe answer the agent refused isn't in
+	// it. The hub calls it after the first answered heartbeat on a connection
+	// and every 5 minutes. An agent from before modules answers UNIMPLEMENTED:
+	// it has none.
+	DescribeModules(*DescribeModulesRequest, grpc.ServerStreamingServer[ModuleDescription]) error
+	// SetModules replaces the set of enabled modules with the one sent, which
+	// is the whole set: a module that isn't in it is disabled. A module is
+	// configured again only when it wasn't enabled or its revision changed, so
+	// the same set sent again changes nothing. The answer has the status of
+	// each module in the set, in its order, once each was configured or
+	// failed. A set of more than 16 modules fails with INVALID_ARGUMENT, and
+	// one replaced by a newer call before it was applied with ABORTED. The
+	// agent keeps the set in memory only: after a restart it runs none until
+	// the hub sends it again.
+	SetModules(context.Context, *SetModulesRequest) (*SetModulesResponse, error)
+	// ExecuteCapability runs a capability of a running module, within the
+	// call's deadline or 30 seconds, whichever is sooner. The agent checks the
+	// input against the capability's input schema, and the result against its
+	// output schema, before answering.
+	ExecuteCapability(context.Context, *ExecuteCapabilityRequest) (*ExecuteCapabilityResponse, error)
+	// StreamModuleEvents carries the events the agent's modules emit, and
+	// those the agent raises about them, for as long as the hub keeps it open.
+	// Events that arrive while no stream is open wait in a bounded queue, and
+	// are dropped once it is full. When the hub opens a second stream the
+	// agent ends the first with ABORTED.
+	StreamModuleEvents(*StreamModuleEventsRequest, grpc.ServerStreamingServer[ModuleEvent]) error
 	mustEmbedUnimplementedAgentServer()
 }
 
@@ -279,6 +403,18 @@ func (UnimplementedAgentServer) StreamMetrics(grpc.BidiStreamingServer[BatchAckn
 }
 func (UnimplementedAgentServer) StartUpdate(context.Context, *StartUpdateRequest) (*StartUpdateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method StartUpdate not implemented")
+}
+func (UnimplementedAgentServer) DescribeModules(*DescribeModulesRequest, grpc.ServerStreamingServer[ModuleDescription]) error {
+	return status.Error(codes.Unimplemented, "method DescribeModules not implemented")
+}
+func (UnimplementedAgentServer) SetModules(context.Context, *SetModulesRequest) (*SetModulesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetModules not implemented")
+}
+func (UnimplementedAgentServer) ExecuteCapability(context.Context, *ExecuteCapabilityRequest) (*ExecuteCapabilityResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ExecuteCapability not implemented")
+}
+func (UnimplementedAgentServer) StreamModuleEvents(*StreamModuleEventsRequest, grpc.ServerStreamingServer[ModuleEvent]) error {
+	return status.Error(codes.Unimplemented, "method StreamModuleEvents not implemented")
 }
 func (UnimplementedAgentServer) mustEmbedUnimplementedAgentServer() {}
 func (UnimplementedAgentServer) testEmbeddedByValue()               {}
@@ -434,6 +570,64 @@ func _Agent_StartUpdate_Handler(srv interface{}, ctx context.Context, dec func(i
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Agent_DescribeModules_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(DescribeModulesRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(AgentServer).DescribeModules(m, &grpc.GenericServerStream[DescribeModulesRequest, ModuleDescription]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Agent_DescribeModulesServer = grpc.ServerStreamingServer[ModuleDescription]
+
+func _Agent_SetModules_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetModulesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentServer).SetModules(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Agent_SetModules_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentServer).SetModules(ctx, req.(*SetModulesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Agent_ExecuteCapability_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ExecuteCapabilityRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentServer).ExecuteCapability(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Agent_ExecuteCapability_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentServer).ExecuteCapability(ctx, req.(*ExecuteCapabilityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Agent_StreamModuleEvents_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(StreamModuleEventsRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(AgentServer).StreamModuleEvents(m, &grpc.GenericServerStream[StreamModuleEventsRequest, ModuleEvent]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Agent_StreamModuleEventsServer = grpc.ServerStreamingServer[ModuleEvent]
+
 // Agent_ServiceDesc is the grpc.ServiceDesc for Agent service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -469,6 +663,14 @@ var Agent_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "StartUpdate",
 			Handler:    _Agent_StartUpdate_Handler,
 		},
+		{
+			MethodName: "SetModules",
+			Handler:    _Agent_SetModules_Handler,
+		},
+		{
+			MethodName: "ExecuteCapability",
+			Handler:    _Agent_ExecuteCapability_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
@@ -476,6 +678,16 @@ var Agent_ServiceDesc = grpc.ServiceDesc{
 			Handler:       _Agent_StreamMetrics_Handler,
 			ServerStreams: true,
 			ClientStreams: true,
+		},
+		{
+			StreamName:    "DescribeModules",
+			Handler:       _Agent_DescribeModules_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "StreamModuleEvents",
+			Handler:       _Agent_StreamModuleEvents_Handler,
+			ServerStreams: true,
 		},
 	},
 	Metadata: "elohim/agent/v1/agent.proto",

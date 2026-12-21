@@ -68,6 +68,10 @@ var allowedMethods = map[connectionKind]map[string]struct{}{
 		agentprotocol.Agent_Heartbeat_FullMethodName:           {},
 		agentprotocol.Agent_StreamMetrics_FullMethodName:       {},
 		agentprotocol.Agent_StartUpdate_FullMethodName:         {},
+		agentprotocol.Agent_DescribeModules_FullMethodName:     {},
+		agentprotocol.Agent_SetModules_FullMethodName:          {},
+		agentprotocol.Agent_ExecuteCapability_FullMethodName:   {},
+		agentprotocol.Agent_StreamModuleEvents_FullMethodName:  {},
 	},
 	kindRenewalOnly: {
 		agenthandshake.VersionHandshake_GetProtocolVersion_FullMethodName: {},

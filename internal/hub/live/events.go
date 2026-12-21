@@ -30,3 +30,14 @@ type MetricSample struct {
 	Time  int64   `json:"time"`
 	Value float64 `json:"value"`
 }
+
+// ModuleEventData is the data of moduleEvents events: one event a module
+// emitted, kept by the hub.
+type ModuleEventData struct {
+	Module string `json:"module"`
+	Event  string `json:"event"`
+	// Time is when it happened, in Unix milliseconds: for a machine's
+	// module, when the hub received it.
+	Time    int64  `json:"time"`
+	Summary string `json:"summary"`
+}

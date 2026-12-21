@@ -51,7 +51,7 @@ func runAsWindowsService(arguments []string) (exitCode int, isService bool) {
 	}
 
 	handler := &serviceHandler{runAgent: func(ctx context.Context, notifyListening func()) int {
-		return runAgent(ctx, arguments, os.Getenv, logger, os.Stderr, notifyListening)
+		return runAgent(ctx, arguments, os.Getenv, logger, os.Stderr, builtInModules, notifyListening)
 	}}
 	handler.exitCode.Store(1)
 	if serviceError := svc.Run(serviceName, handler); serviceError != nil {

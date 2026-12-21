@@ -15,10 +15,12 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"elohim/internal/shared/agenthandshake"
 	"elohim/internal/shared/agentprotocol"
+	"elohim/sdk"
 )
 
 // overheadBytes is more than a message's encoding adds around one bytes
@@ -33,10 +35,14 @@ const overheadBytes = 16
 // BeginEnrollment answers with a certificate signing request of responseBytes
 // bytes, Heartbeat fails with a status text of statusTextBytes bytes (or
 // succeeds when that is 0), and StreamMetrics sends batch, once, and ends
-// when it has the hub's acknowledgement. All four count their calls. Every
-// other RPC is unimplemented.
+// when it has the hub's acknowledgement. All four count their calls.
+// DescribeModules sends description and StreamModuleEvents event, once, when
+// they aren't nil. Every other RPC is unimplemented.
 type stubAgent struct {
 	agentprotocol.UnimplementedAgentServer
+	// description and event are set before the hub calls.
+	description *agentprotocol.ModuleDescription
+	event       *agentprotocol.ModuleEvent
 	// batch is set before the stub serves.
 	batch           *agentprotocol.MetricBatch
 	responseBytes   atomic.Int64
@@ -76,6 +82,24 @@ func (agent *stubAgent) StreamMetrics(stream grpc.BidiStreamingServer[agentproto
 		return status.Errorf(codes.InvalidArgument, "acknowledgement %v", acknowledgement)
 	}
 	return nil
+}
+
+func (agent *stubAgent) DescribeModules(
+	request *agentprotocol.DescribeModulesRequest, stream grpc.ServerStreamingServer[agentprotocol.ModuleDescription],
+) error {
+	if agent.description == nil {
+		return agent.UnimplementedAgentServer.DescribeModules(request, stream)
+	}
+	return stream.Send(agent.description)
+}
+
+func (agent *stubAgent) StreamModuleEvents(
+	request *agentprotocol.StreamModuleEventsRequest, stream grpc.ServerStreamingServer[agentprotocol.ModuleEvent],
+) error {
+	if agent.event == nil {
+		return agent.UnimplementedAgentServer.StreamModuleEvents(request, stream)
+	}
+	return stream.Send(agent.event)
 }
 
 // connectToStub serves stub over loopback with the agent's TLS policy and
@@ -121,22 +145,23 @@ func wantCode(test *testing.T, callError error, want codes.Code) {
 	}
 }
 
-// AC-3: the agent refuses a request over the limit with ResourceExhausted
-// and its handler never runs, even when the peer set no limit of its own. A
-// request within the limit is handled.
+// AC-3, and m1/module-sdk (settled before tasks e and f: the agent's limit
+// is 1 MiB): the agent refuses a request over the limit with
+// ResourceExhausted and its handler never runs, even when the peer set no
+// limit of its own. A request within the limit is handled.
 func TestAgentRefusesOversizedRequestBeforeTheHandler(test *testing.T) {
 	stub := &stubAgent{}
 	unlimitedHub := agentprotocol.NewAgentClient(connectToStub(test, stub, agentprotocol.AgentServerOptions(), nil))
 
 	_, callError := unlimitedHub.CompleteEnrollment(context.Background(),
-		&agentprotocol.CompleteEnrollmentRequest{Certificate: make([]byte, agentprotocol.MaximumMessageBytes+1)})
+		&agentprotocol.CompleteEnrollmentRequest{Certificate: make([]byte, agentprotocol.MaximumHubMessageBytes+1)})
 	wantCode(test, callError, codes.ResourceExhausted)
 	if calls := stub.handlerCalls.Load(); calls != 0 {
 		test.Fatalf("the handler ran %d times for an oversized request", calls)
 	}
 
 	_, callError = unlimitedHub.CompleteEnrollment(context.Background(),
-		&agentprotocol.CompleteEnrollmentRequest{Certificate: make([]byte, agentprotocol.MaximumMessageBytes-overheadBytes)})
+		&agentprotocol.CompleteEnrollmentRequest{Certificate: make([]byte, agentprotocol.MaximumHubMessageBytes-overheadBytes)})
 	wantCode(test, callError, codes.OK)
 	if calls := stub.handlerCalls.Load(); calls != 1 {
 		test.Fatalf("the handler ran %d times for a request within the limit, want 1", calls)
@@ -207,6 +232,117 @@ func TestHubDoesNotSendOversizedRequest(test *testing.T) {
 	}
 }
 
+// m1/module-sdk (settled before tasks e and f: sizes): the hub sends a set of
+// modules of up to 1 MiB, which 16 configs of 32 KiB need, and no larger one.
+func TestHubSendsASetOfModulesOfUpToOneMebibyte(test *testing.T) {
+	stub := &stubAgent{}
+	hub := agentprotocol.NewAgentClient(connectToStub(test, stub, agentprotocol.AgentServerOptions(), agentprotocol.HubDialOptions()))
+	settings := make([]*agentprotocol.ModuleSetting, 0, agentprotocol.MaximumModulesPerSet)
+	for range agentprotocol.MaximumModulesPerSet {
+		settings = append(settings, &agentprotocol.ModuleSetting{Id: "module", Config: make([]byte, sdk.MaximumConfigSize), Revision: 1})
+	}
+	// The stub doesn't serve it: Unimplemented says the request was sent.
+	_, callError := hub.SetModules(context.Background(), &agentprotocol.SetModulesRequest{Modules: settings})
+	wantCode(test, callError, codes.Unimplemented)
+
+	oversized := []*agentprotocol.ModuleSetting{{Id: "module", Config: make([]byte, agentprotocol.MaximumHubMessageBytes)}}
+	_, callError = hub.SetModules(context.Background(), &agentprotocol.SetModulesRequest{Modules: oversized})
+	wantCode(test, callError, codes.ResourceExhausted)
+}
+
+// largestDescription returns a module description with every field at its SDK
+// limit: the most capabilities and event names, and text and schemas of
+// sdk.MaximumDescriptionSize bytes in all.
+func largestDescription() *agentprotocol.ModuleDescription {
+	description := &agentprotocol.ModuleDescription{
+		Id: strings.Repeat("a", sdk.MaximumModuleIDSize), Title: strings.Repeat("a", sdk.MaximumTitleSize),
+		Version: strings.Repeat("a", sdk.MaximumVersionSize), Available: true, AvailabilityReason: strings.Repeat("a", sdk.MaximumReasonSize),
+		Panels: make([]byte, sdk.MaximumPanelsSize),
+	}
+	remainingBytes := sdk.MaximumDescriptionSize - len(description.GetId()) - len(description.GetTitle()) - len(description.GetVersion()) -
+		len(description.GetPanels())
+	for range sdk.MaximumEvents {
+		description.EventNames = append(description.EventNames, strings.Repeat("a", sdk.MaximumNameSize))
+		remainingBytes -= sdk.MaximumNameSize
+	}
+	schemaBytes := (remainingBytes - sdk.MaximumCapabilities*sdk.MaximumNameSize) / (2*sdk.MaximumCapabilities + 1)
+	for range sdk.MaximumCapabilities {
+		description.Capabilities = append(description.Capabilities, &agentprotocol.ModuleCapability{
+			Name: strings.Repeat("a", sdk.MaximumNameSize), InputSchema: make([]byte, schemaBytes), OutputSchema: make([]byte, schemaBytes), ReadOnly: true,
+		})
+		remainingBytes -= sdk.MaximumNameSize + 2*schemaBytes
+	}
+	description.ConfigSchema = make([]byte, remainingBytes)
+	return description
+}
+
+// m1/module-sdk (settled before tasks e and f: sizes): a module description as
+// large as the SDK allows, and any other message of up to the limit, reaches
+// the hub from an agent with its own limits. The hub refuses one a byte larger
+// before decoding it, also when the call site asks for more.
+func TestHubLimitsAModuleDescription(test *testing.T) {
+	// receive returns what the hub receives when the agent sends description.
+	receive := func(description *agentprotocol.ModuleDescription) (*agentprotocol.ModuleDescription, error) {
+		stub := &stubAgent{description: description}
+		hub := agentprotocol.NewAgentClient(connectToStub(test, stub, agentprotocol.AgentServerOptions(), agentprotocol.HubDialOptions()))
+		stream, callError := hub.DescribeModules(context.Background(), &agentprotocol.DescribeModulesRequest{},
+			grpc.MaxCallRecvMsgSize(16*agentprotocol.MaximumModuleDescriptionBytes))
+		if callError != nil {
+			return nil, callError
+		}
+		return stream.Recv()
+	}
+	if largest, receiveError := receive(largestDescription()); receiveError != nil || len(largest.GetCapabilities()) != sdk.MaximumCapabilities {
+		test.Errorf("the largest description the SDK allows: %.200v, want it delivered", receiveError)
+	}
+
+	// descriptionOfBytes returns a description of exactly size bytes encoded:
+	// its one field takes a tag and a length of 3 bytes.
+	descriptionOfBytes := func(size int) *agentprotocol.ModuleDescription {
+		description := &agentprotocol.ModuleDescription{ConfigSchema: make([]byte, size-4)}
+		if encodedBytes := proto.Size(description); encodedBytes != size {
+			test.Fatalf("the description is %d bytes, want %d", encodedBytes, size)
+		}
+		return description
+	}
+	if agentprotocol.MaximumModuleDescriptionBytes <= agentprotocol.MaximumMessageBytes {
+		test.Error("the limit is no larger than any other message's, which shows nothing about it")
+	}
+	if _, receiveError := receive(descriptionOfBytes(agentprotocol.MaximumModuleDescriptionBytes)); receiveError != nil {
+		test.Errorf("a description of exactly the limit: %.200v, want it delivered", receiveError)
+	}
+	_, receiveError := receive(descriptionOfBytes(agentprotocol.MaximumModuleDescriptionBytes + 1))
+	wantCode(test, receiveError, codes.ResourceExhausted)
+}
+
+// m1/module-sdk (settled before tasks e and f: sizes): the hub accepts a
+// module event of up to 4 KiB encoded, and refuses one a byte larger before
+// decoding it.
+func TestHubLimitsAModuleEvent(test *testing.T) {
+	receive := func(size int) error {
+		// The summary takes a tag and a length of 2 bytes.
+		event := &agentprotocol.ModuleEvent{Summary: strings.Repeat("a", size-3)}
+		if encodedBytes := proto.Size(event); encodedBytes != size {
+			test.Fatalf("the event is %d bytes, want %d", encodedBytes, size)
+		}
+		stub := &stubAgent{event: event}
+		hub := agentprotocol.NewAgentClient(connectToStub(test, stub, agentprotocol.AgentServerOptions(), agentprotocol.HubDialOptions()))
+		stream, callError := hub.StreamModuleEvents(context.Background(), &agentprotocol.StreamModuleEventsRequest{})
+		if callError != nil {
+			return callError
+		}
+		_, receiveError := stream.Recv()
+		return receiveError
+	}
+	if agentprotocol.MaximumModuleEventBytes != 4*1024 {
+		test.Errorf("the limit is %d bytes, want 4 KiB", agentprotocol.MaximumModuleEventBytes)
+	}
+	if receiveError := receive(agentprotocol.MaximumModuleEventBytes); receiveError != nil {
+		test.Errorf("an event of exactly the limit: %v, want it delivered", receiveError)
+	}
+	wantCode(test, receive(agentprotocol.MaximumModuleEventBytes+1), codes.ResourceExhausted)
+}
+
 // AC-3: the agent doesn't send a response over its send limit, the largest
 // of any RPC's: the call fails with ResourceExhausted, even to a peer with no
 // limit of its own.
@@ -222,8 +358,9 @@ func TestAgentDoesNotSendOversizedResponse(test *testing.T) {
 	}
 }
 
-// AC-3, AC-1 of m1/metrics-collection, and AC-1 of m1/agent-update for the
-// version handshake: every RPC an agent serves has a
+// AC-3, AC-1 of m1/metrics-collection, AC-1 of m1/agent-update for the
+// version handshake, and m1/module-sdk for the module RPCs: every RPC an
+// agent serves has a
 // limit on the hub. Each one, called through the hub's connection, reaches
 // the agent (which answers Unimplemented) instead of being refused for having
 // no limit.
@@ -248,15 +385,33 @@ func TestEveryAgentRPCHasAHubLimit(test *testing.T) {
 			test.Errorf("%s: call error = %v, want code Unimplemented", fullMethodName, callError)
 		}
 	}
-	// The stub serves the one streaming RPC, and answers with a batch.
+	// The stub serves StreamMetrics, and answers with a batch; it doesn't
+	// serve the other streams.
 	for _, stream := range agentprotocol.Agent_ServiceDesc.Streams {
 		fullMethodName := fmt.Sprintf("/%s/%s", agentprotocol.Agent_ServiceDesc.ServiceName, stream.StreamName)
 		streamContext, endStream := context.WithCancel(context.Background())
 		opened, openError := connection.NewStream(streamContext, &stream, fullMethodName)
 		if openError != nil {
 			test.Errorf("%s: opening the stream: %v", fullMethodName, openError)
-		} else if receiveError := opened.RecvMsg(&emptypb.Empty{}); receiveError != nil {
-			test.Errorf("%s: receiving: %v", fullMethodName, receiveError)
+			endStream()
+			continue
+		}
+		if !stream.ClientStreams {
+			// A server stream begins with the hub's one request.
+			if sendError := opened.SendMsg(&emptypb.Empty{}); sendError != nil {
+				test.Errorf("%s: sending: %v", fullMethodName, sendError)
+			}
+			if closeError := opened.CloseSend(); closeError != nil {
+				test.Errorf("%s: closing: %v", fullMethodName, closeError)
+			}
+		}
+		receiveError := opened.RecvMsg(&emptypb.Empty{})
+		want := codes.Unimplemented
+		if fullMethodName == agentprotocol.Agent_StreamMetrics_FullMethodName {
+			want = codes.OK
+		}
+		if status.Code(receiveError) != want {
+			test.Errorf("%s: receiving: %v, want code %v", fullMethodName, receiveError, want)
 		}
 		endStream()
 	}

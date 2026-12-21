@@ -137,7 +137,7 @@ func (source *Source) publishTick(tick int) {
 	if tick%eventEveryTicks == 0 {
 		event := source.eventAt(tick / eventEveryTicks)
 		source.publish(live.Topic{Kind: live.ModuleEvents, MachineID: MachineID},
-			ModuleEventData{Module: event.Module, Event: event.Event, Time: event.Time, Summary: event.Summary})
+			live.ModuleEventData{Module: event.Module, Event: event.Event, Time: event.Time, Summary: event.Summary})
 	}
 }
 
@@ -147,14 +147,6 @@ func (source *Source) publish(topic live.Topic, data any) {
 		// the demo carries on with the next change.
 		source.logger.Error("the demo couldn't publish a change", "kind", string(topic.Kind), "error", publishError)
 	}
-}
-
-// ModuleEventData is a moduleEvents event's data (api/live.schema.json).
-type ModuleEventData struct {
-	Module  string `json:"module"`
-	Event   string `json:"event"`
-	Time    int64  `json:"time"`
-	Summary string `json:"summary"`
 }
 
 // busyReason is why the made-up machine is in Warning while it's busy.

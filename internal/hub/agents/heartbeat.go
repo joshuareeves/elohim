@@ -112,8 +112,9 @@ type heartbeatCount struct {
 // tried again on this connection after the renewal backoff.
 //
 // From the first answered heartbeat the agent's metric stream runs beside
-// the heartbeats (keepStreamingMetrics), also during a renewal. It has ended
-// when keepConnection returns. A batch it was storing then is stored or not;
+// the heartbeats (keepStreamingMetrics), and so do the module RPCs
+// (keepModules), also during a renewal. Both have ended when keepConnection
+// returns. A batch it was storing then is stored or not;
 // either way the agent sends it again on its next connection.
 //
 // Beside the heartbeats, also during a renewal, the agent is told about an
@@ -171,14 +172,29 @@ func (dialer *Dialer) keepConnection(
 			}
 		}
 	}()
+	// answeredHeartbeats tells keepModules that a heartbeat was answered, at
+	// which it makes again a call that failed. It holds one signal at most.
+	answeredHeartbeats := make(chan struct{}, 1)
 	// exchangeHeartbeat sends a heartbeat, judges the update by its answer,
-	// and starts streaming metrics after the first that is answered.
+	// records the modules' statuses in it, and starts streaming metrics and
+	// running the module RPCs after the first that is answered.
 	exchangeHeartbeat := func() {
 		wasUp := count.wasUp
-		updateStatus := dialer.countHeartbeat(attemptContext, client, machine, &count, logger)
-		dialer.judgeUpdate(ctx, machine.id, agentVersion, updateStatus, &memory.update, logger)
-		if count.wasUp && !wasUp {
+		response := dialer.countHeartbeat(attemptContext, client, machine, &count, logger)
+		dialer.judgeUpdate(ctx, machine.id, agentVersion, response.GetUpdateStatus(), &memory.update, logger)
+		if response == nil {
+			return
+		}
+		dialer.recordModuleStatuses(machine.id, response.GetModuleStatuses(), logger)
+		if !wasUp {
 			streamer.Go(func() { dialer.keepStreamingMetrics(streamContext, client, machine, &memory.metrics, logger) })
+			streamer.Go(func() { dialer.keepModules(streamContext, client, machine, answeredHeartbeats, logger) })
+			return
+		}
+		select {
+		case answeredHeartbeats <- struct{}{}:
+		default:
+			// One waits already, and one is enough.
 		}
 	}
 	// The first heartbeat can't be the third missed.
@@ -308,12 +324,11 @@ func (dialer *Dialer) certificateDelay(certificate *x509.Certificate, memory *re
 // countHeartbeat sends one heartbeat and counts its outcome. An answer
 // starts the count of misses over, is stored as the machine's last seen with
 // the offset of the agent's clock and, if it is the connection's first, makes
-// the machine up. It returns what the answer says of the agent's update, or
-// nil if that is nothing or there was no answer. One from an address the
-// machine has left counts for nothing.
+// the machine up. It returns the answer, or nil if there was none. One from an
+// address the machine has left counts for nothing, and is returned as none.
 func (dialer *Dialer) countHeartbeat(
 	ctx context.Context, client agentprotocol.AgentClient, machine machineFacts, count *heartbeatCount, logger *slog.Logger,
-) *agentprotocol.UpdateStatus {
+) *agentprotocol.HeartbeatResponse {
 	sentAt := dialer.now()
 	response, heartbeatError := dialer.sendHeartbeat(ctx, client)
 	if ctx.Err() != nil {
@@ -345,7 +360,7 @@ func (dialer *Dialer) countHeartbeat(
 		dialer.setConnection(machine, machines.ConnectionUp)
 		logger.Info("the machine is up: its agent answered a heartbeat")
 	}
-	return response.GetUpdateStatus()
+	return response
 }
 
 // sendHeartbeat sends one heartbeat and waits up to the heartbeat timeout

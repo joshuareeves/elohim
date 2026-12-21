@@ -28,6 +28,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"elohim/internal/shared/agentprotocol"
+	"elohim/sdk"
 )
 
 // neverLimited returns a limiter that admits every attempt: its clock moves
@@ -134,7 +135,7 @@ func startServerIn(
 ) runningServer {
 	test.Helper()
 	server, serverError := newServer(state, stateDirectory, testMachineDetails(), limiter, NewMetricBuffer(time.Now, logger), idleUpdater(),
-		time.Now, logger, handshakeDeadline, additionalOptions...)
+		noModules(test), func() {}, time.Now, logger, handshakeDeadline, additionalOptions...)
 	if serverError != nil {
 		test.Fatal(serverError)
 	}
@@ -552,10 +553,17 @@ func startRunUnder(test *testing.T, stateDirectory, hostRoot string) string {
 // caller, who also gets the log, in logOutput.
 func startRunWith(test *testing.T, config RunConfig, logOutput *synchronizedBuffer) string {
 	test.Helper()
+	return startRunWithModules(test, config, logOutput, nil)
+}
+
+// startRunWithModules is startRunWith with the agent's built-in modules, by
+// ID, chosen by the caller too.
+func startRunWithModules(test *testing.T, config RunConfig, logOutput *synchronizedBuffer, registry map[string]sdk.Constructor) string {
+	test.Helper()
 	runContext, stopRunning := context.WithCancel(context.Background())
 	finished := make(chan error, 1)
 	go func() {
-		finished <- Run(runContext, config, slog.New(slog.NewJSONHandler(logOutput, nil)), func() {})
+		finished <- Run(runContext, config, registry, slog.New(slog.NewJSONHandler(logOutput, nil)), func() {})
 	}()
 	test.Cleanup(func() {
 		stopRunning()
@@ -638,7 +646,9 @@ func TestRunCollectsMetricsUnderTheHostRoot(test *testing.T) {
 	defer stopRunning()
 	config := RunConfig{StateDirectory: stateDirectory, ListenAddress: "127.0.0.1:0", HostRoot: hostRoot}
 	finished := make(chan error, 1)
-	go func() { finished <- Run(runContext, config, slog.New(slog.NewJSONHandler(logOutput, nil)), func() {}) }()
+	go func() {
+		finished <- Run(runContext, config, nil, slog.New(slog.NewJSONHandler(logOutput, nil)), func() {})
+	}()
 	isCollecting := func() bool {
 		return strings.Contains(logOutput.String(), `"source":"proc/uptime","error":"is a directory"`)
 	}
@@ -658,7 +668,7 @@ func TestRunCollectsMetricsUnderTheHostRoot(test *testing.T) {
 // has begun is a clean stop, not an error.
 func TestServeReturnsNilWhenAlreadyCancelled(test *testing.T) {
 	server, serverError := NewServer(pendingState(test, validPin), test.TempDir(), testMachineDetails(), neverLimited(),
-		NewMetricBuffer(time.Now, discardLogger()), idleUpdater(), time.Now, discardLogger())
+		NewMetricBuffer(time.Now, discardLogger()), idleUpdater(), noModules(test), func() {}, time.Now, discardLogger())
 	if serverError != nil {
 		test.Fatal(serverError)
 	}
@@ -681,7 +691,7 @@ func TestServeReturnsNilWhenAlreadyCancelled(test *testing.T) {
 // certificate nor a pending enrollment: no state at all, or a key alone.
 func TestRunFailsWithoutACertificateOrPendingEnrollment(test *testing.T) {
 	emptyDirectory := test.TempDir()
-	runError := Run(context.Background(), RunConfig{StateDirectory: emptyDirectory, ListenAddress: "127.0.0.1:0"}, discardLogger(), func() {})
+	runError := Run(context.Background(), RunConfig{StateDirectory: emptyDirectory, ListenAddress: "127.0.0.1:0"}, nil, discardLogger(), func() {})
 	if !errors.Is(runError, ErrNoState) {
 		test.Errorf("empty state folder: error = %v, want ErrNoState", runError)
 	}
@@ -693,7 +703,7 @@ func TestRunFailsWithoutACertificateOrPendingEnrollment(test *testing.T) {
 	stored := readStoredState(test, keyOnlyDirectory)
 	delete(stored, "token")
 	writeStoredState(test, keyOnlyDirectory, stored)
-	runError = Run(context.Background(), RunConfig{StateDirectory: keyOnlyDirectory, ListenAddress: "127.0.0.1:0"}, discardLogger(), func() {})
+	runError = Run(context.Background(), RunConfig{StateDirectory: keyOnlyDirectory, ListenAddress: "127.0.0.1:0"}, nil, discardLogger(), func() {})
 	if !errors.Is(runError, ErrInvalidState) || !strings.Contains(runError.Error(), "neither an enrollment token nor a certificate") {
 		test.Errorf("key alone: error = %v, want ErrInvalidState naming the problem", runError)
 	}
@@ -715,13 +725,13 @@ func TestRunRefusesAnOversizedMessage(test *testing.T) {
 	defer cancel()
 
 	_, callError := unlimitedHub.CompleteEnrollment(timeoutContext,
-		&agentprotocol.CompleteEnrollmentRequest{Certificate: make([]byte, agentprotocol.MaximumMessageBytes+1)})
+		&agentprotocol.CompleteEnrollmentRequest{Certificate: make([]byte, agentprotocol.MaximumHubMessageBytes+1)})
 	if status.Code(callError) != codes.ResourceExhausted {
 		test.Errorf("oversized request: call error = %v, want ResourceExhausted", callError)
 	}
 
 	_, callError = unlimitedHub.CompleteEnrollment(timeoutContext,
-		&agentprotocol.CompleteEnrollmentRequest{Certificate: make([]byte, agentprotocol.MaximumMessageBytes-16)})
+		&agentprotocol.CompleteEnrollmentRequest{Certificate: make([]byte, agentprotocol.MaximumHubMessageBytes-16)})
 	if status.Code(callError) != codes.InvalidArgument {
 		test.Errorf("request within the limit: call error = %v, want InvalidArgument from the agent's handler", callError)
 	}

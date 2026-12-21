@@ -180,7 +180,7 @@ func run(ctx context.Context, config Config, logger *slog.Logger, source release
 		LookupIP: func(ctx context.Context, hostname string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", hostname)
 		},
-		MetricsStore: metricsStore, LivePublisher: liveChannel,
+		MetricsStore: metricsStore, LivePublisher: liveChannel, ModuleSettings: noModuleSettings{},
 	})
 	if dialerError != nil {
 		return dialerError
@@ -225,6 +225,16 @@ func run(ctx context.Context, config Config, logger *slog.Logger, source release
 	return serveUntilDone(ctx, httpserver.New(logger, web.BuiltUI(), listener.Addr(), liveChannel, demoSource, machineRegistry, identity.Pin,
 		settingsStore, metricsStore, releaseFetcher),
 		listener, drainTimeout, logger)
+}
+
+// noModuleSettings is the set of enabled modules every machine's agent is
+// sent until the hub stores one (spec m1/module-sdk, task f): none, so every
+// module is disabled.
+type noModuleSettings struct{}
+
+// ModuleSettings returns no module.
+func (noModuleSettings) ModuleSettings(context.Context, string) ([]agents.ModuleSetting, error) {
+	return nil, nil
 }
 
 // startDemo starts the demo's fake live source, publishing to liveChannel,

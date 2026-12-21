@@ -45,7 +45,8 @@ type metricAgent struct {
 func newMetricServer(test *testing.T, hub testHub, buffer *MetricBuffer, clock *testClock) *Server {
 	test.Helper()
 	server, serverError := NewServer(
-		enrolledState(test, hub.pin), test.TempDir(), testMachineDetails(), neverLimited(), buffer, idleUpdater(), clock.now, buffer.logger)
+		enrolledState(test, hub.pin), test.TempDir(), testMachineDetails(), neverLimited(), buffer, idleUpdater(), noModules(test), func() {}, clock.now,
+		buffer.logger)
 	if serverError != nil {
 		test.Fatal(serverError)
 	}

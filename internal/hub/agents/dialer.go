@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"elohim/internal/hub/audit"
@@ -52,10 +53,14 @@ type Config struct {
 	// MetricsStore is where the agents' metric samples go. It must stay open
 	// until Run has returned.
 	MetricsStore history.MetricsStore
-	// LivePublisher is where stored samples that are new are published, for
-	// open pages. Close the live channel only once Run has returned.
+	// LivePublisher is where stored samples that are new, and the module
+	// events kept, are published, for open pages. Close the live channel only
+	// once Run has returned.
 	LivePublisher live.Publisher
-	Logger        *slog.Logger
+	// ModuleSettings is where the set of enabled modules to send each
+	// machine's agent is read.
+	ModuleSettings ModuleSettingsSource
+	Logger         *slog.Logger
 }
 
 // Dialer keeps the hub connected to the agents of registered machines. It
@@ -69,14 +74,17 @@ type Config struct {
 // publishing the new ones on the live channel, tells the agent to update when
 // that is requested and records what becomes of it, and has the agent renew its
 // certificate at two-thirds of its lifetime; once the certificate has expired, a
-// connection is used only to renew it. When a machine's address or port changes,
+// connection is used only to renew it. While a machine is up it keeps the
+// report of its agent's modules, sends the agent the set of enabled modules,
+// runs capability calls and keeps the latest module events (keepModules). When a machine's address or port changes,
 // the dialer closes its connection and dials the new one (attemptUntilMoved).
 // Make one with NewDialer, queue the registered machines with WakeAll, and call
 // Run once.
 //
 // It is the machines.Dialer the registry is given: Wake, Connections,
 // MetricCounts, MetricTimes and SendUpdate are safe to call from any goroutine
-// at any time, and never block.
+// at any time, and never block. So are SendModules, ModuleReport and
+// ModuleEvents; RunCapability waits for the agent.
 type Dialer struct {
 	mainDatabase   *sql.DB
 	auditLog       *audit.Log
@@ -86,6 +94,8 @@ type Dialer struct {
 	now            func() time.Time
 	lookupIP       func(ctx context.Context, hostname string) ([]netip.Addr, error)
 	metricsStore   history.MetricsStore
+	livePublisher  live.Publisher
+	moduleSettings ModuleSettingsSource
 	logger         *slog.Logger
 	// startWait starts the wait between two attempts: time.NewTimer, which
 	// tests replace to see each wait and to end it at once.
@@ -111,6 +121,15 @@ type Dialer struct {
 	// startStreamWait starts the wait before a connection's next metric
 	// stream: time.NewTimer, which tests replace.
 	startStreamWait func(delay time.Duration) *time.Timer
+	// startDescribeTicks starts the ticks at which a connection asks its
+	// agent for its modules again: startTicker, which tests replace.
+	startDescribeTicks func(interval time.Duration) (ticks <-chan time.Time, stop func())
+	// startEventStreamWait starts the wait before a connection's next module
+	// event stream: time.NewTimer, which tests replace.
+	startEventStreamWait func(delay time.Duration) *time.Timer
+	// moduleEventSequence is the ID of the module event kept last, of any
+	// machine.
+	moduleEventSequence atomic.Uint64
 
 	// metricCounters counts the metrics that weren't stored. It has a lock
 	// of its own.
@@ -124,7 +143,7 @@ type Dialer struct {
 	wakeSignal chan struct{}
 
 	// mutex guards pendingWakes, connections, metricTimes, rejectionMemories,
-	// incompatibleMemories and updateMailboxes.
+	// incompatibleMemories, updateMailboxes and machineModules.
 	mutex sync.Mutex
 	// pendingWakes are the machines woken since Run last looked.
 	pendingWakes map[string]struct{}
@@ -146,6 +165,9 @@ type Dialer struct {
 	// that the machine's goroutine hasn't taken yet. Each has a lock of its
 	// own for what is in it.
 	updateMailboxes map[string]*updateMailbox
+	// machineModules is what is known of each machine's modules, by machine
+	// ID. Each has a lock of its own for what is in it.
+	machineModules map[string]*machineModules
 }
 
 // NewDialer returns a dialer for config. It builds the certificate the hub
@@ -160,13 +182,16 @@ func NewDialer(config Config) (*Dialer, error) {
 	agentCARoots.AddCert(config.AgentCA.Certificate)
 	return &Dialer{
 		mainDatabase: config.MainDatabase, auditLog: config.AuditLog, agentCA: config.AgentCA, agentCARoots: agentCARoots,
-		hubCertificate: hubCertificate, now: config.Now, lookupIP: config.LookupIP, metricsStore: config.MetricsStore, logger: config.Logger,
+		hubCertificate: hubCertificate, now: config.Now, lookupIP: config.LookupIP, metricsStore: config.MetricsStore,
+		livePublisher: config.LivePublisher, moduleSettings: config.ModuleSettings, logger: config.Logger,
 		startWait:       time.NewTimer,
 		startHeartbeats: startTicker, heartbeatTimeout: heartbeatTimeout,
 		versionCallTimeout:   versionCallTimeout,
 		renewalCallTimeout:   renewalCallTimeout,
 		startCertificateWait: time.NewTimer,
 		startStreamWait:      time.NewTimer,
+		startDescribeTicks:   startTicker,
+		startEventStreamWait: time.NewTimer,
 		metricCounters:       newMetricCounters(),
 		samplePublisher:      newSamplePublisher(config.LivePublisher),
 		wakeSignal:           make(chan struct{}, 1),
@@ -176,6 +201,7 @@ func NewDialer(config Config) (*Dialer, error) {
 		rejectionMemories:    map[string]*rejectionMemories{},
 		incompatibleMemories: map[string]*incompatibleMemory{},
 		updateMailboxes:      map[string]*updateMailbox{},
+		machineModules:       map[string]*machineModules{},
 	}, nil
 }
 

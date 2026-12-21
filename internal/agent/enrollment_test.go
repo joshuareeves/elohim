@@ -54,6 +54,22 @@ func callEvery(connection *grpc.ClientConn) map[string]error {
 		_, streamError = stream.Recv()
 	}
 	callErrors[agentprotocol.Agent_StreamMetrics_FullMethodName] = streamError
+	descriptions, descriptionsError := client.DescribeModules(timeoutContext, &agentprotocol.DescribeModulesRequest{})
+	if descriptionsError == nil {
+		_, descriptionsError = descriptions.Recv()
+	}
+	callErrors[agentprotocol.Agent_DescribeModules_FullMethodName] = descriptionsError
+	_, callErrors[agentprotocol.Agent_SetModules_FullMethodName] = client.SetModules(timeoutContext, &agentprotocol.SetModulesRequest{})
+	_, callErrors[agentprotocol.Agent_ExecuteCapability_FullMethodName] = client.ExecuteCapability(timeoutContext, &agentprotocol.ExecuteCapabilityRequest{})
+	// An agent that serves it keeps it open, with nothing to send: the
+	// stream's deadline ends it, and only a refusal comes sooner.
+	eventsContext, endEvents := context.WithTimeout(timeoutContext, 500*time.Millisecond)
+	defer endEvents()
+	events, eventsError := client.StreamModuleEvents(eventsContext, &agentprotocol.StreamModuleEventsRequest{})
+	if eventsError == nil {
+		_, eventsError = events.Recv()
+	}
+	callErrors[agentprotocol.Agent_StreamModuleEvents_FullMethodName] = eventsError
 	return callErrors
 }
 
@@ -84,8 +100,9 @@ func (counter *handlerCounter) count(method string) int {
 }
 
 // AC-12, AC-14 (settled: RPC allowlists), AC-1 of m1/metrics-collection
-// for StreamMetrics, and ACs 1 and 4 of m1/agent-update for the version
-// handshake and StartUpdate:
+// for StreamMetrics, ACs 1 and 4 of m1/agent-update for the version
+// handshake and StartUpdate, and m1/module-sdk (settled before tasks e and
+// f) for the module RPCs:
 // every agent serves the version handshake; beside it a pending agent serves
 // only the enrollment pair, and an enrolled agent everything but that pair. A call
 // the agent's state doesn't serve is refused before its handler runs.
@@ -132,7 +149,7 @@ func TestCheckMethodAllowedMatchesExactly(test *testing.T) {
 	}
 	for name, state := range map[string]State{"pending": pendingState(test, validPin), "enrolled": enrolledState(test, validPin)} {
 		server, serverError := NewServer(state, test.TempDir(), testMachineDetails(), neverLimited(),
-			NewMetricBuffer(time.Now, discardLogger()), idleUpdater(), time.Now, discardLogger())
+			NewMetricBuffer(time.Now, discardLogger()), idleUpdater(), noModules(test), func() {}, time.Now, discardLogger())
 		if serverError != nil {
 			test.Fatal(serverError)
 		}

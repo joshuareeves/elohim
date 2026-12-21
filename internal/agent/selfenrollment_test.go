@@ -93,7 +93,7 @@ func runUntilListening(test *testing.T, config RunConfig) (listened bool, logTex
 	defer stopRunning()
 	config.ListenAddress = "127.0.0.1:0"
 	config.HostRoot = test.TempDir()
-	runError = Run(runContext, config, slog.New(slog.NewJSONHandler(logOutput, nil)), func() {
+	runError = Run(runContext, config, nil, slog.New(slog.NewJSONHandler(logOutput, nil)), func() {
 		listened = true
 		stopRunning()
 	})
@@ -337,7 +337,7 @@ func TestRunDoesNotNotifyWithoutAListener(test *testing.T) {
 	}
 	config := RunConfig{StateDirectory: stateDirectory, ListenAddress: occupyingListener.Addr().String(), HostRoot: test.TempDir()}
 
-	runError := Run(context.Background(), config, discardLogger(), func() { test.Error("notified without a listener") })
+	runError := Run(context.Background(), config, nil, discardLogger(), func() { test.Error("notified without a listener") })
 
 	if runError == nil {
 		test.Error("Run on an occupied address: no error")

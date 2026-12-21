@@ -31,6 +31,7 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	"elohim/internal/agent"
+	"elohim/internal/agent/modules"
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
 	"elohim/internal/hub/history"
@@ -39,6 +40,7 @@ import (
 	"elohim/internal/hub/vault"
 	"elohim/internal/shared/agenthandshake"
 	"elohim/internal/shared/agentprotocol"
+	"elohim/sdk"
 )
 
 // Tests for spec m1/agent-enrollment; AC numbers refer to it. They run the
@@ -268,6 +270,13 @@ type testHub struct {
 	livePublisher *recordingPublisher
 	// streamWaits are the waits before another metric stream.
 	streamWaits *recordedWaits
+	// moduleSettings is the set of enabled modules its dialers send.
+	moduleSettings *testModuleSettings
+	// describeTicks are the ticks at which a connection asks for its agent's
+	// modules again.
+	describeTicks *manualHeartbeats
+	// eventStreamWaits are the waits before another module event stream.
+	eventStreamWaits *recordedWaits
 	// stopDialer stops the running dialer; nil until start.
 	stopDialer func()
 }
@@ -309,6 +318,8 @@ func newTestHub(test *testing.T) *testHub {
 		heartbeats:       &manualHeartbeats{ticks: make(chan time.Time)},
 		certificateWaits: &manualCertificateWaits{},
 		metricsStore:     &fakeMetricsStore{}, livePublisher: &recordingPublisher{}, streamWaits: &recordedWaits{},
+		moduleSettings: &testModuleSettings{}, describeTicks: &manualHeartbeats{ticks: make(chan time.Time)},
+		eventStreamWaits: &recordedWaits{},
 	}
 	hub.replaceDialer(test)
 	return hub
@@ -322,7 +333,8 @@ func (hub *testHub) replaceDialer(test *testing.T) {
 	dialer, dialerError := NewDialer(Config{
 		MainDatabase: hub.mainDatabase, AuditLog: hub.auditLog, AgentCA: hub.agentCA, Identity: hub.identity, Now: hub.clock.now,
 		LookupIP: hub.resolver.lookupIP, MetricsStore: hub.metricsStore, LivePublisher: hub.livePublisher,
-		Logger: slog.New(slog.NewJSONHandler(hub.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		ModuleSettings: hub.moduleSettings,
+		Logger:         slog.New(slog.NewJSONHandler(hub.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	})
 	if dialerError != nil {
 		test.Fatal(dialerError)
@@ -331,6 +343,8 @@ func (hub *testHub) replaceDialer(test *testing.T) {
 	dialer.startHeartbeats = hub.heartbeats.start
 	dialer.startCertificateWait = hub.certificateWaits.start
 	dialer.startStreamWait = hub.streamWaits.start
+	dialer.startDescribeTicks = hub.describeTicks.start
+	dialer.startEventStreamWait = hub.eventStreamWaits.start
 	hub.dialer = dialer
 	hub.registry = machines.NewRegistry(hub.mainDatabase, hub.auditLog, hub.clock.now, dialer, hub.metricsStore, slog.New(slog.DiscardHandler))
 }
@@ -698,6 +712,16 @@ func serveAgentWith(
 	test *testing.T, stateDirectory string, listener net.Listener, details agent.MachineDetails, now func() time.Time,
 ) *realAgent {
 	test.Helper()
+	return serveAgentWithModules(test, stateDirectory, listener, details, now, nil)
+}
+
+// serveAgentWithModules is serveAgentWith with the agent's built-in modules,
+// by ID, chosen by the test too.
+func serveAgentWithModules(
+	test *testing.T, stateDirectory string, listener net.Listener, details agent.MachineDetails, now func() time.Time,
+	registry map[string]sdk.Constructor,
+) *realAgent {
+	test.Helper()
 	state, loadError := agent.LoadState(stateDirectory)
 	if loadError != nil {
 		test.Fatal(loadError)
@@ -707,8 +731,12 @@ func serveAgentWith(
 	metrics := agent.NewMetricBuffer(now, logger)
 	// No test here updates a real agent: it refuses.
 	updater := agent.NewUpdater(agent.PackagingNative, nil, nil, logger)
-	server, serverError := agent.NewServer(state, stateDirectory, details, neverLimited(), metrics, updater, now, logger)
+	moduleContext, endModuleCalls := context.WithCancel(context.Background())
+	moduleHost := modules.New(moduleContext, registry, now, logger)
+	server, serverError := agent.NewServer(state, stateDirectory, details, neverLimited(), metrics, updater, moduleHost, endModuleCalls, now, logger)
 	if serverError != nil {
+		endModuleCalls()
+		moduleHost.Close()
 		test.Fatal(serverError)
 	}
 	serveContext, stopServing := context.WithCancel(context.Background())
@@ -721,6 +749,7 @@ func serveAgentWith(
 			if serveError := <-served; serveError != nil {
 				test.Errorf("the agent's Serve: %v", serveError)
 			}
+			moduleHost.Close()
 		})
 	}
 	test.Cleanup(stop)
@@ -790,6 +819,9 @@ func (hub *testHub) firstPresentedAt(test *testing.T, machineID string) sql.Null
 	return firstPresentedAt
 }
 
+// descriptionStream is the agent's side of a DescribeModules call.
+type descriptionStream = grpc.ServerStreamingServer[agentprotocol.ModuleDescription]
+
 // fakeAgent is an agent that does what the test tells it to: it presents
 // any certificate and answers the version handshake, BeginEnrollment, the renewal pair,
 // GetConnectionReport, Heartbeat, StreamMetrics and StartUpdate with anything. It accepts
@@ -836,6 +868,21 @@ type fakeAgent struct {
 	// streamMetrics serves each StreamMetrics call until it returns; nil
 	// answers Unimplemented.
 	streamMetrics func(stream agentMetricStream) error
+	// moduleStatuses are the module statuses in every answered heartbeat;
+	// nil, unless the test sets them, is an agent that reports none.
+	moduleStatuses atomic.Pointer[[]*agentprotocol.ModuleStatus]
+	// describeModules serves each DescribeModules call until it returns; nil
+	// answers Unimplemented.
+	describeModules func(stream descriptionStream) error
+	// setModules answers SetModules, given the request; nil answers
+	// Unimplemented.
+	setModules func(request *agentprotocol.SetModulesRequest) (*agentprotocol.SetModulesResponse, error)
+	// executeCapability answers ExecuteCapability, given the call's context
+	// and the request; nil answers Unimplemented.
+	executeCapability func(ctx context.Context, request *agentprotocol.ExecuteCapabilityRequest) (*agentprotocol.ExecuteCapabilityResponse, error)
+	// streamModuleEvents serves each StreamModuleEvents call until it
+	// returns; nil answers Unimplemented.
+	streamModuleEvents func(stream grpc.ServerStreamingServer[agentprotocol.ModuleEvent]) error
 	// refusing fails every handshake from when it is set: the agent is as
 	// good as gone, without its port being free for another.
 	refusing atomic.Bool
@@ -900,9 +947,46 @@ func (fakeAgent *fakeAgent) Heartbeat(ctx context.Context, request *agentprotoco
 	if heartbeatError := fakeAgent.heartbeat(ctx); heartbeatError != nil {
 		return nil, heartbeatError
 	}
+	var moduleStatuses []*agentprotocol.ModuleStatus
+	if statuses := fakeAgent.moduleStatuses.Load(); statuses != nil {
+		moduleStatuses = *statuses
+	}
 	return &agentprotocol.HeartbeatResponse{
 		AgentTimeUnixMilliseconds: fakeAgent.timeMilliseconds.Load(), UpdateStatus: fakeAgent.updateStatus.Load(),
+		ModuleStatuses: moduleStatuses,
 	}, nil
+}
+
+func (fakeAgent *fakeAgent) DescribeModules(request *agentprotocol.DescribeModulesRequest, stream descriptionStream) error {
+	if fakeAgent.describeModules == nil {
+		return fakeAgent.UnimplementedAgentServer.DescribeModules(request, stream)
+	}
+	return fakeAgent.describeModules(stream)
+}
+
+func (fakeAgent *fakeAgent) SetModules(ctx context.Context, request *agentprotocol.SetModulesRequest) (*agentprotocol.SetModulesResponse, error) {
+	if fakeAgent.setModules == nil {
+		return fakeAgent.UnimplementedAgentServer.SetModules(ctx, request)
+	}
+	return fakeAgent.setModules(request)
+}
+
+func (fakeAgent *fakeAgent) ExecuteCapability(
+	ctx context.Context, request *agentprotocol.ExecuteCapabilityRequest,
+) (*agentprotocol.ExecuteCapabilityResponse, error) {
+	if fakeAgent.executeCapability == nil {
+		return fakeAgent.UnimplementedAgentServer.ExecuteCapability(ctx, request)
+	}
+	return fakeAgent.executeCapability(ctx, request)
+}
+
+func (fakeAgent *fakeAgent) StreamModuleEvents(
+	request *agentprotocol.StreamModuleEventsRequest, stream grpc.ServerStreamingServer[agentprotocol.ModuleEvent],
+) error {
+	if fakeAgent.streamModuleEvents == nil {
+		return fakeAgent.UnimplementedAgentServer.StreamModuleEvents(request, stream)
+	}
+	return fakeAgent.streamModuleEvents(stream)
 }
 
 func (fakeAgent *fakeAgent) StartUpdate(ctx context.Context, request *agentprotocol.StartUpdateRequest) (*agentprotocol.StartUpdateResponse, error) {
@@ -1155,4 +1239,46 @@ func wantNoToken(test *testing.T, where, text, tokenText string) {
 func sha256Of(content []byte) []byte {
 	digest := sha256.Sum256(content)
 	return digest[:]
+}
+
+// testModuleSettings is the set of enabled modules a test hub sends: none,
+// until the test sets one.
+type testModuleSettings struct {
+	mutex sync.Mutex // guards the fields below
+	// enabled is what every read returns, unless failure is set.
+	enabled []ModuleSetting
+	failure error
+	// readCount counts the reads.
+	readCount int
+}
+
+func (settings *testModuleSettings) ModuleSettings(context.Context, string) ([]ModuleSetting, error) {
+	settings.mutex.Lock()
+	defer settings.mutex.Unlock()
+	settings.readCount++
+	if settings.failure != nil {
+		return nil, settings.failure
+	}
+	return append([]ModuleSetting(nil), settings.enabled...), nil
+}
+
+// set makes enabled what every read returns from now on.
+func (settings *testModuleSettings) set(enabled ...ModuleSetting) {
+	settings.mutex.Lock()
+	defer settings.mutex.Unlock()
+	settings.enabled = enabled
+}
+
+// failWith makes every read fail with failure from now on; nil ends that.
+func (settings *testModuleSettings) failWith(failure error) {
+	settings.mutex.Lock()
+	defer settings.mutex.Unlock()
+	settings.failure = failure
+}
+
+// reads returns how many times the hub read the set.
+func (settings *testModuleSettings) reads() int {
+	settings.mutex.Lock()
+	defer settings.mutex.Unlock()
+	return settings.readCount
 }

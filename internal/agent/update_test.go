@@ -67,7 +67,7 @@ func (source updateSource) newUpdater(test *testing.T, packaging Packaging, inst
 func newUpdateServer(test *testing.T, hub testHub, updater *Updater) *Server {
 	test.Helper()
 	server, serverError := NewServer(enrolledState(test, hub.pin), test.TempDir(), testMachineDetails(), neverLimited(),
-		NewMetricBuffer(time.Now, discardLogger()), updater, time.Now, updater.logger)
+		NewMetricBuffer(time.Now, discardLogger()), updater, noModules(test), func() {}, time.Now, updater.logger)
 	if serverError != nil {
 		test.Fatal(serverError)
 	}

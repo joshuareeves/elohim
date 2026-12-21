@@ -138,7 +138,7 @@ func TestAgentAnswersTheVersionHandshakeInEveryState(test *testing.T) {
 func TestHeartbeatCarriesTheAgentsTime(test *testing.T) {
 	clock := newTestClock()
 	server, serverError := NewServer(enrolledState(test, validPin), test.TempDir(), testMachineDetails(), neverLimited(),
-		NewMetricBuffer(clock.now, discardLogger()), idleUpdater(), clock.now, discardLogger())
+		NewMetricBuffer(clock.now, discardLogger()), idleUpdater(), noModules(test), func() {}, clock.now, discardLogger())
 	if serverError != nil {
 		test.Fatal(serverError)
 	}

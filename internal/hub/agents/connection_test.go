@@ -632,7 +632,7 @@ func TestWakeAllDialsTheMachinesRegisteredBefore(test *testing.T) {
 	// woke it for these machines.
 	restarted, dialerError := NewDialer(Config{
 		MainDatabase: hub.mainDatabase, AuditLog: hub.auditLog, AgentCA: hub.agentCA, Identity: hub.identity, Now: hub.clock.now,
-		LookupIP: hub.resolver.lookupIP, Logger: hub.dialer.logger,
+		LookupIP: hub.resolver.lookupIP, ModuleSettings: hub.moduleSettings, Logger: hub.dialer.logger,
 	})
 	if dialerError != nil {
 		test.Fatal(dialerError)
@@ -710,8 +710,9 @@ func (hub *testHub) connectTo(test *testing.T, machineID string) (agentprotocol.
 }
 
 // AC-12, AC-14, AC-20 (settled: RPC allowlists), AC-1 of
-// m1/metrics-collection for StreamMetrics, and ACs 1 and 4 of m1/agent-update
-// for the version handshake and StartUpdate: the connections the dialer
+// m1/metrics-collection for StreamMetrics, ACs 1 and 4 of m1/agent-update
+// for the version handshake and StartUpdate, and m1/module-sdk (settled
+// before tasks e and f) for the module RPCs: the connections the dialer
 // makes refuse, before anything is sent, every RPC their kind doesn't allow.
 // The version handshake can be called on every kind. Beside it, on an
 // enrollment connection only the enrollment pair can be called; on a
@@ -741,6 +742,18 @@ func TestDialerConnectionsAllowOnlyTheirKindsCalls(test *testing.T) {
 			_, streamError = stream.Recv()
 		}
 		callErrors[agentprotocol.Agent_StreamMetrics_FullMethodName] = streamError
+		descriptions, descriptionsError := client.DescribeModules(timeoutContext, &agentprotocol.DescribeModulesRequest{})
+		if descriptionsError == nil {
+			_, descriptionsError = descriptions.Recv()
+		}
+		callErrors[agentprotocol.Agent_DescribeModules_FullMethodName] = descriptionsError
+		_, callErrors[agentprotocol.Agent_SetModules_FullMethodName] = client.SetModules(timeoutContext, &agentprotocol.SetModulesRequest{})
+		_, callErrors[agentprotocol.Agent_ExecuteCapability_FullMethodName] = client.ExecuteCapability(timeoutContext, &agentprotocol.ExecuteCapabilityRequest{})
+		events, eventsError := client.StreamModuleEvents(timeoutContext, &agentprotocol.StreamModuleEventsRequest{})
+		if eventsError == nil {
+			_, eventsError = events.Recv()
+		}
+		callErrors[agentprotocol.Agent_StreamModuleEvents_FullMethodName] = eventsError
 		return callErrors
 	}
 	enrollmentCalls := map[string]struct{}{
@@ -756,6 +769,8 @@ func TestDialerConnectionsAllowOnlyTheirKindsCalls(test *testing.T) {
 		agentprotocol.Agent_BeginRenewal_FullMethodName: {}, agentprotocol.Agent_CompleteRenewal_FullMethodName: {},
 		agentprotocol.Agent_GetConnectionReport_FullMethodName: {}, agentprotocol.Agent_Heartbeat_FullMethodName: {},
 		agentprotocol.Agent_StreamMetrics_FullMethodName: {}, agentprotocol.Agent_StartUpdate_FullMethodName: {},
+		agentprotocol.Agent_DescribeModules_FullMethodName: {}, agentprotocol.Agent_SetModules_FullMethodName: {},
+		agentprotocol.Agent_ExecuteCapability_FullMethodName: {}, agentprotocol.Agent_StreamModuleEvents_FullMethodName: {},
 	}
 	check := func(test *testing.T, fake *fakeAgent, callErrors map[string]error, allowedCalls map[string]struct{}) {
 		test.Helper()

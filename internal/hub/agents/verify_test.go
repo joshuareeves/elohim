@@ -178,8 +178,9 @@ func TestClassifyPeer(test *testing.T) {
 }
 
 // AC-12, AC-14, AC-20 (settled: RPC allowlists), AC-1 of
-// m1/metrics-collection for StreamMetrics, and AC-1 of m1/agent-update for
-// the version handshake: every RPC an agent serves is allowed only on the
+// m1/metrics-collection for StreamMetrics, AC-1 of m1/agent-update for
+// the version handshake, and m1/module-sdk (settled before tasks e and f:
+// the module RPCs only with the current certificate): every RPC an agent serves is allowed only on the
 // kinds of connection listed here: the version handshake on every kind
 // whose certificate was accepted, the enrollment pair
 // on an enrollment connection, the rest on a normal one, and on a
@@ -196,6 +197,10 @@ func TestCheckMethodAllowed(test *testing.T) {
 		agentprotocol.Agent_Heartbeat_FullMethodName:           {kindNormal: {}},
 		agentprotocol.Agent_StreamMetrics_FullMethodName:       {kindNormal: {}},
 		agentprotocol.Agent_StartUpdate_FullMethodName:         {kindNormal: {}},
+		agentprotocol.Agent_DescribeModules_FullMethodName:     {kindNormal: {}},
+		agentprotocol.Agent_SetModules_FullMethodName:          {kindNormal: {}},
+		agentprotocol.Agent_ExecuteCapability_FullMethodName:   {kindNormal: {}},
+		agentprotocol.Agent_StreamModuleEvents_FullMethodName:  {kindNormal: {}},
 	}
 	kinds := []connectionKind{kindUnverified, kindEnrollment, kindNormal, kindRenewalOnly, connectionKind(99)}
 	for _, fullName := range servedMethods() {

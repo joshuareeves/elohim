@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"elohim/internal/agent"
+	"elohim/internal/agent/modules"
 )
 
 // Tests for spec m1/agent-enrollment; AC numbers refer to it.
@@ -93,8 +94,10 @@ func startAgentWith(
 		test.Fatal(loadError)
 	}
 	discardLogger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	moduleHost := modules.New(context.Background(), nil, time.Now, discardLogger)
+	test.Cleanup(moduleHost.Close)
 	server, serverError := agent.NewServer(state, stateDirectory, agent.MachineDetails{Hostname: "test-machine", CPUCoreCount: 4},
-		agent.NewRateLimiter(time.Now), metrics, updater, time.Now, discardLogger)
+		agent.NewRateLimiter(time.Now), metrics, updater, moduleHost, func() {}, time.Now, discardLogger)
 	if serverError != nil {
 		test.Fatal(serverError)
 	}

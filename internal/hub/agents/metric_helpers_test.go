@@ -156,6 +156,8 @@ func newBubbleDialer(store history.MetricsStore, logs *lockedBuffer) *Dialer {
 		startHeartbeats: startTicker, heartbeatTimeout: heartbeatTimeout,
 		startCertificateWait: time.NewTimer, startStreamWait: time.NewTimer,
 		metricCounters: newMetricCounters(), samplePublisher: newSamplePublisher(&recordingPublisher{}), metricTimes: map[string]machines.MetricTimes{}, updateMailboxes: map[string]*updateMailbox{},
+		startDescribeTicks: startTicker, startEventStreamWait: time.NewTimer, moduleSettings: &testModuleSettings{},
+		livePublisher: &recordingPublisher{}, machineModules: map[string]*machineModules{},
 	}
 }
 

@@ -120,9 +120,11 @@ func (server *Server) GetConnectionReport(
 
 // Heartbeat answers the hub's liveness check. The answer itself is the
 // proof; it carries the agent's time, so the hub can measure how far this
-// machine's clock is off, and the state of the agent's last update.
+// machine's clock is off, the state of the agent's last update, and the
+// status of every module, so a module's failure shows within a heartbeat.
 func (server *Server) Heartbeat(context.Context, *agentprotocol.HeartbeatRequest) (*agentprotocol.HeartbeatResponse, error) {
 	return &agentprotocol.HeartbeatResponse{
 		AgentTimeUnixMilliseconds: server.now().UnixMilli(), UpdateStatus: server.updater.currentStatus(),
+		ModuleStatuses: moduleStatuses(server.moduleHost.States()),
 	}, nil
 }

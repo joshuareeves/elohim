@@ -102,7 +102,7 @@ func run(
 		return 0
 	case "run":
 		// Nothing waits for the listener: the process stands on its own.
-		return runAgent(ctx, arguments[1:], lookupEnvironment, logger, standardError, func() {})
+		return runAgent(ctx, arguments[1:], lookupEnvironment, logger, standardError, modules, func() {})
 	case agent.ReplaceContainerCommand:
 		return agent.ReplaceContainer(ctx, agent.DockerSocketPath, arguments[1:], logger)
 	case moduleCommand:
@@ -137,9 +137,11 @@ func runModule(arguments []string, modules map[string]sdk.Constructor, standardE
 // process of its own and for a Windows service. It runs until ctx is
 // cancelled or the agent fails, calls notifyListening once the agent listens
 // for the hub, and returns the exit code: 0 for a requested stop (or -help),
-// 1 for an error, and replacedExitCode after an update.
+// 1 for an error, and replacedExitCode after an update. modules are the
+// built-in modules, by ID, which the agent runs as the hub enables them.
 func runAgent(
-	ctx context.Context, arguments []string, lookupEnvironment func(string) string, logger *slog.Logger, usageOutput io.Writer, notifyListening func(),
+	ctx context.Context, arguments []string, lookupEnvironment func(string) string, logger *slog.Logger, usageOutput io.Writer,
+	modules map[string]sdk.Constructor, notifyListening func(),
 ) int {
 	config, configError := agent.LoadRunConfig(arguments, lookupEnvironment, usageOutput)
 	if errors.Is(configError, flag.ErrHelp) {
@@ -149,7 +151,7 @@ func runAgent(
 		logger.Error("invalid configuration", "error", configError)
 		return 1
 	}
-	return exitCodeOf(ctx, agent.Run(ctx, config, logger, notifyListening), logger)
+	return exitCodeOf(ctx, agent.Run(ctx, config, modules, logger, notifyListening), logger)
 }
 
 // exitCodeOf returns the exit code of an agent that agent.Run ended with

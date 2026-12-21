@@ -1,5 +1,5 @@
 // The hub ↔ agent protocol (ARCHITECTURE.md §7, specs m1/agent-enrollment,
-// m1/metrics-collection and m1/agent-update).
+// m1/metrics-collection, m1/agent-update and m1/module-sdk).
 //
 // The hub is the gRPC client and the agent the server, on one long-lived
 // mutual-TLS connection that the hub dials. The package's version is the
@@ -313,6 +313,239 @@ func (x BatchResult) Number() protoreflect.EnumNumber {
 // Deprecated: Use BatchResult.Descriptor instead.
 func (BatchResult) EnumDescriptor() ([]byte, []int) {
 	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{2}
+}
+
+// ModuleState is where a module is in its life on the agent.
+type ModuleState int32
+
+const (
+	// Never sent. The hub treats it, and a state it doesn't know, as not
+	// reported.
+	ModuleState_MODULE_STATE_UNSPECIFIED ModuleState = 0
+	// The hub hasn't enabled the module.
+	ModuleState_MODULE_STATE_DISABLED ModuleState = 1
+	// The module is enabled, and its configuration hasn't finished.
+	ModuleState_MODULE_STATE_CONFIGURING ModuleState = 2
+	// The module is enabled and configured.
+	ModuleState_MODULE_STATE_RUNNING ModuleState = 3
+	// The module did something the agent contains, and is called for nothing
+	// until the hub sends a new revision of its settings or the agent
+	// restarts.
+	ModuleState_MODULE_STATE_FAILED ModuleState = 4
+)
+
+// Enum value maps for ModuleState.
+var (
+	ModuleState_name = map[int32]string{
+		0: "MODULE_STATE_UNSPECIFIED",
+		1: "MODULE_STATE_DISABLED",
+		2: "MODULE_STATE_CONFIGURING",
+		3: "MODULE_STATE_RUNNING",
+		4: "MODULE_STATE_FAILED",
+	}
+	ModuleState_value = map[string]int32{
+		"MODULE_STATE_UNSPECIFIED": 0,
+		"MODULE_STATE_DISABLED":    1,
+		"MODULE_STATE_CONFIGURING": 2,
+		"MODULE_STATE_RUNNING":     3,
+		"MODULE_STATE_FAILED":      4,
+	}
+)
+
+func (x ModuleState) Enum() *ModuleState {
+	p := new(ModuleState)
+	*p = x
+	return p
+}
+
+func (x ModuleState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ModuleState) Descriptor() protoreflect.EnumDescriptor {
+	return file_elohim_agent_v1_agent_proto_enumTypes[3].Descriptor()
+}
+
+func (ModuleState) Type() protoreflect.EnumType {
+	return &file_elohim_agent_v1_agent_proto_enumTypes[3]
+}
+
+func (x ModuleState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ModuleState.Descriptor instead.
+func (ModuleState) EnumDescriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{3}
+}
+
+// ModuleFailure is why a module failed. A fixed code is all the hub gets,
+// never the module's own text; the details are in the agent's own log. The
+// hub shows a code it doesn't know as "other".
+type ModuleFailure int32
+
+const (
+	// No failure.
+	ModuleFailure_MODULE_FAILURE_UNSPECIFIED ModuleFailure = 0
+	// A call, or the module's event stream, panicked.
+	ModuleFailure_MODULE_FAILURE_PANICKED ModuleFailure = 1
+	// A call didn't return within a second of its deadline, or the module's
+	// configuration returned after it.
+	ModuleFailure_MODULE_FAILURE_TIMED_OUT ModuleFailure = 2
+	// The module's event stream ended before it was stopped.
+	ModuleFailure_MODULE_FAILURE_CRASHED ModuleFailure = 3
+	// The config doesn't match the module's schema, or the module refused it.
+	ModuleFailure_MODULE_FAILURE_CONFIG_REFUSED ModuleFailure = 4
+	// The module's Describe answer failed the agent's check: it isn't offered.
+	ModuleFailure_MODULE_FAILURE_DESCRIBE_INVALID ModuleFailure = 5
+	// Out of process only: the module's process exited.
+	ModuleFailure_MODULE_FAILURE_EXITED ModuleFailure = 6
+	// Out of process only: the module's process didn't complete the plugin
+	// handshake.
+	ModuleFailure_MODULE_FAILURE_HANDSHAKE_FAILED ModuleFailure = 7
+	// Out of process only: the module speaks no module protocol version the
+	// agent does.
+	ModuleFailure_MODULE_FAILURE_VERSION_MISMATCH ModuleFailure = 8
+)
+
+// Enum value maps for ModuleFailure.
+var (
+	ModuleFailure_name = map[int32]string{
+		0: "MODULE_FAILURE_UNSPECIFIED",
+		1: "MODULE_FAILURE_PANICKED",
+		2: "MODULE_FAILURE_TIMED_OUT",
+		3: "MODULE_FAILURE_CRASHED",
+		4: "MODULE_FAILURE_CONFIG_REFUSED",
+		5: "MODULE_FAILURE_DESCRIBE_INVALID",
+		6: "MODULE_FAILURE_EXITED",
+		7: "MODULE_FAILURE_HANDSHAKE_FAILED",
+		8: "MODULE_FAILURE_VERSION_MISMATCH",
+	}
+	ModuleFailure_value = map[string]int32{
+		"MODULE_FAILURE_UNSPECIFIED":      0,
+		"MODULE_FAILURE_PANICKED":         1,
+		"MODULE_FAILURE_TIMED_OUT":        2,
+		"MODULE_FAILURE_CRASHED":          3,
+		"MODULE_FAILURE_CONFIG_REFUSED":   4,
+		"MODULE_FAILURE_DESCRIBE_INVALID": 5,
+		"MODULE_FAILURE_EXITED":           6,
+		"MODULE_FAILURE_HANDSHAKE_FAILED": 7,
+		"MODULE_FAILURE_VERSION_MISMATCH": 8,
+	}
+)
+
+func (x ModuleFailure) Enum() *ModuleFailure {
+	p := new(ModuleFailure)
+	*p = x
+	return p
+}
+
+func (x ModuleFailure) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ModuleFailure) Descriptor() protoreflect.EnumDescriptor {
+	return file_elohim_agent_v1_agent_proto_enumTypes[4].Descriptor()
+}
+
+func (ModuleFailure) Type() protoreflect.EnumType {
+	return &file_elohim_agent_v1_agent_proto_enumTypes[4]
+}
+
+func (x ModuleFailure) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ModuleFailure.Descriptor instead.
+func (ModuleFailure) EnumDescriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{4}
+}
+
+// CapabilityFailure is why a capability call failed: a fixed code, never the
+// module's own text. The hub shows a code it doesn't know as a refusal.
+type CapabilityFailure int32
+
+const (
+	// No failure.
+	CapabilityFailure_CAPABILITY_FAILURE_UNSPECIFIED CapabilityFailure = 0
+	// The agent has no module with this ID.
+	CapabilityFailure_CAPABILITY_FAILURE_UNKNOWN_MODULE CapabilityFailure = 1
+	// The module isn't in the set the hub sent.
+	CapabilityFailure_CAPABILITY_FAILURE_MODULE_DISABLED CapabilityFailure = 2
+	// The module is still being configured.
+	CapabilityFailure_CAPABILITY_FAILURE_MODULE_NOT_RUNNING CapabilityFailure = 3
+	// The module has failed, or failed during the call.
+	CapabilityFailure_CAPABILITY_FAILURE_MODULE_FAILED CapabilityFailure = 4
+	// The module declares no capability with this name.
+	CapabilityFailure_CAPABILITY_FAILURE_UNKNOWN_CAPABILITY CapabilityFailure = 5
+	// The input is over its size limit or doesn't match the capability's
+	// schema.
+	CapabilityFailure_CAPABILITY_FAILURE_INPUT_INVALID CapabilityFailure = 6
+	// The call passed its deadline.
+	CapabilityFailure_CAPABILITY_FAILURE_TIMED_OUT CapabilityFailure = 7
+	// The module returned an error.
+	CapabilityFailure_CAPABILITY_FAILURE_MODULE_ERROR CapabilityFailure = 8
+	// The module's result is over its size limit.
+	CapabilityFailure_CAPABILITY_FAILURE_OUTPUT_TOO_LARGE CapabilityFailure = 9
+	// The module's result doesn't match the capability's output schema.
+	CapabilityFailure_CAPABILITY_FAILURE_OUTPUT_INVALID CapabilityFailure = 10
+)
+
+// Enum value maps for CapabilityFailure.
+var (
+	CapabilityFailure_name = map[int32]string{
+		0:  "CAPABILITY_FAILURE_UNSPECIFIED",
+		1:  "CAPABILITY_FAILURE_UNKNOWN_MODULE",
+		2:  "CAPABILITY_FAILURE_MODULE_DISABLED",
+		3:  "CAPABILITY_FAILURE_MODULE_NOT_RUNNING",
+		4:  "CAPABILITY_FAILURE_MODULE_FAILED",
+		5:  "CAPABILITY_FAILURE_UNKNOWN_CAPABILITY",
+		6:  "CAPABILITY_FAILURE_INPUT_INVALID",
+		7:  "CAPABILITY_FAILURE_TIMED_OUT",
+		8:  "CAPABILITY_FAILURE_MODULE_ERROR",
+		9:  "CAPABILITY_FAILURE_OUTPUT_TOO_LARGE",
+		10: "CAPABILITY_FAILURE_OUTPUT_INVALID",
+	}
+	CapabilityFailure_value = map[string]int32{
+		"CAPABILITY_FAILURE_UNSPECIFIED":        0,
+		"CAPABILITY_FAILURE_UNKNOWN_MODULE":     1,
+		"CAPABILITY_FAILURE_MODULE_DISABLED":    2,
+		"CAPABILITY_FAILURE_MODULE_NOT_RUNNING": 3,
+		"CAPABILITY_FAILURE_MODULE_FAILED":      4,
+		"CAPABILITY_FAILURE_UNKNOWN_CAPABILITY": 5,
+		"CAPABILITY_FAILURE_INPUT_INVALID":      6,
+		"CAPABILITY_FAILURE_TIMED_OUT":          7,
+		"CAPABILITY_FAILURE_MODULE_ERROR":       8,
+		"CAPABILITY_FAILURE_OUTPUT_TOO_LARGE":   9,
+		"CAPABILITY_FAILURE_OUTPUT_INVALID":     10,
+	}
+)
+
+func (x CapabilityFailure) Enum() *CapabilityFailure {
+	p := new(CapabilityFailure)
+	*p = x
+	return p
+}
+
+func (x CapabilityFailure) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (CapabilityFailure) Descriptor() protoreflect.EnumDescriptor {
+	return file_elohim_agent_v1_agent_proto_enumTypes[5].Descriptor()
+}
+
+func (CapabilityFailure) Type() protoreflect.EnumType {
+	return &file_elohim_agent_v1_agent_proto_enumTypes[5]
+}
+
+func (x CapabilityFailure) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use CapabilityFailure.Descriptor instead.
+func (CapabilityFailure) EnumDescriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{5}
 }
 
 type BeginEnrollmentRequest struct {
@@ -905,9 +1138,13 @@ type HeartbeatResponse struct {
 	AgentTimeUnixMilliseconds int64 `protobuf:"varint,1,opt,name=agent_time_unix_milliseconds,json=agentTimeUnixMilliseconds,proto3" json:"agent_time_unix_milliseconds,omitempty"`
 	// The state of the agent's last update. Missing means not reported: the
 	// agent was built before updates.
-	UpdateStatus  *UpdateStatus `protobuf:"bytes,2,opt,name=update_status,json=updateStatus,proto3" json:"update_status,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	UpdateStatus *UpdateStatus `protobuf:"bytes,2,opt,name=update_status,json=updateStatus,proto3" json:"update_status,omitempty"`
+	// The status of every module built into the agent, by ID, so a failure
+	// shows within a heartbeat. Empty for an agent with no modules, and for
+	// one built before modules. At most 16.
+	ModuleStatuses []*ModuleStatus `protobuf:"bytes,3,rep,name=module_statuses,json=moduleStatuses,proto3" json:"module_statuses,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *HeartbeatResponse) Reset() {
@@ -950,6 +1187,13 @@ func (x *HeartbeatResponse) GetAgentTimeUnixMilliseconds() int64 {
 func (x *HeartbeatResponse) GetUpdateStatus() *UpdateStatus {
 	if x != nil {
 		return x.UpdateStatus
+	}
+	return nil
+}
+
+func (x *HeartbeatResponse) GetModuleStatuses() []*ModuleStatus {
+	if x != nil {
+		return x.ModuleStatuses
 	}
 	return nil
 }
@@ -1372,6 +1616,711 @@ func (x *BatchAcknowledgement) GetResult() BatchResult {
 	return BatchResult_BATCH_RESULT_UNSPECIFIED
 }
 
+type DescribeModulesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DescribeModulesRequest) Reset() {
+	*x = DescribeModulesRequest{}
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DescribeModulesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DescribeModulesRequest) ProtoMessage() {}
+
+func (x *DescribeModulesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DescribeModulesRequest.ProtoReflect.Descriptor instead.
+func (*DescribeModulesRequest) Descriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{19}
+}
+
+// ModuleDescription is one module's Describe answer (sdk.Description) and its
+// availability, at most 260 KiB encoded. The limits on its fields are the SDK's (sdk/limits.go), which
+// the hub checks with sdk/schema CheckDescription.
+type ModuleDescription struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The module's ID and metrics namespace: ^[a-z][a-z0-9_]{0,31}$, never
+	// "core".
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The module's name as the Modules list shows it.
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// The module's own version.
+	Version string `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
+	// The JSON Schema of the module's config, with type "object" at its root.
+	ConfigSchema []byte `protobuf:"bytes,4,opt,name=config_schema,json=configSchema,proto3" json:"config_schema,omitempty"`
+	// What ExecuteCapability can run on the module, at most 64.
+	Capabilities []*ModuleCapability `protobuf:"bytes,5,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	// The names of the events the module emits, at most 64.
+	EventNames []string `protobuf:"bytes,6,rep,name=event_names,json=eventNames,proto3" json:"event_names,omitempty"`
+	// The module's UI panel declarations as one JSON document; empty for none.
+	Panels []byte `protobuf:"bytes,7,opt,name=panels,proto3" json:"panels,omitempty"`
+	// Whether the module can run on this host, by the Detect run for this
+	// call or, for a module that has failed, the last one before.
+	Available bool `protobuf:"varint,8,opt,name=available,proto3" json:"available,omitempty"`
+	// Briefly why it can't, or what it found, for people: at most 256 bytes
+	// of UTF-8 without control characters.
+	AvailabilityReason string `protobuf:"bytes,9,opt,name=availability_reason,json=availabilityReason,proto3" json:"availability_reason,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *ModuleDescription) Reset() {
+	*x = ModuleDescription{}
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ModuleDescription) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ModuleDescription) ProtoMessage() {}
+
+func (x *ModuleDescription) ProtoReflect() protoreflect.Message {
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ModuleDescription.ProtoReflect.Descriptor instead.
+func (*ModuleDescription) Descriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *ModuleDescription) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ModuleDescription) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *ModuleDescription) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *ModuleDescription) GetConfigSchema() []byte {
+	if x != nil {
+		return x.ConfigSchema
+	}
+	return nil
+}
+
+func (x *ModuleDescription) GetCapabilities() []*ModuleCapability {
+	if x != nil {
+		return x.Capabilities
+	}
+	return nil
+}
+
+func (x *ModuleDescription) GetEventNames() []string {
+	if x != nil {
+		return x.EventNames
+	}
+	return nil
+}
+
+func (x *ModuleDescription) GetPanels() []byte {
+	if x != nil {
+		return x.Panels
+	}
+	return nil
+}
+
+func (x *ModuleDescription) GetAvailable() bool {
+	if x != nil {
+		return x.Available
+	}
+	return false
+}
+
+func (x *ModuleDescription) GetAvailabilityReason() string {
+	if x != nil {
+		return x.AvailabilityReason
+	}
+	return ""
+}
+
+// ModuleCapability is one operation a module offers (sdk.Capability).
+type ModuleCapability struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ^[a-z][a-z0-9_]{0,63}$.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// The JSON Schema of the input, with type "object" at its root.
+	InputSchema []byte `protobuf:"bytes,2,opt,name=input_schema,json=inputSchema,proto3" json:"input_schema,omitempty"`
+	// The JSON Schema of the result.
+	OutputSchema []byte `protobuf:"bytes,3,opt,name=output_schema,json=outputSchema,proto3" json:"output_schema,omitempty"`
+	// True if the capability changes nothing.
+	ReadOnly      bool `protobuf:"varint,4,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ModuleCapability) Reset() {
+	*x = ModuleCapability{}
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ModuleCapability) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ModuleCapability) ProtoMessage() {}
+
+func (x *ModuleCapability) ProtoReflect() protoreflect.Message {
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ModuleCapability.ProtoReflect.Descriptor instead.
+func (*ModuleCapability) Descriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *ModuleCapability) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ModuleCapability) GetInputSchema() []byte {
+	if x != nil {
+		return x.InputSchema
+	}
+	return nil
+}
+
+func (x *ModuleCapability) GetOutputSchema() []byte {
+	if x != nil {
+		return x.OutputSchema
+	}
+	return nil
+}
+
+func (x *ModuleCapability) GetReadOnly() bool {
+	if x != nil {
+		return x.ReadOnly
+	}
+	return false
+}
+
+// SetModulesRequest is at most 1 MiB encoded.
+//
+// Its modules' config may hold credentials: this message must never be
+// logged or formatted. The generated String method, and so any %v or %s of
+// the message, prints every field.
+type SetModulesRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The enabled modules, at most 16, each ID once.
+	Modules       []*ModuleSetting `protobuf:"bytes,1,rep,name=modules,proto3" json:"modules,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetModulesRequest) Reset() {
+	*x = SetModulesRequest{}
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetModulesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetModulesRequest) ProtoMessage() {}
+
+func (x *SetModulesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetModulesRequest.ProtoReflect.Descriptor instead.
+func (*SetModulesRequest) Descriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *SetModulesRequest) GetModules() []*ModuleSetting {
+	if x != nil {
+		return x.Modules
+	}
+	return nil
+}
+
+// ModuleSetting is the hub's word on one enabled module.
+//
+// Its config may hold credentials: this message must never be logged or
+// formatted. The generated String method, and so any %v or %s of the
+// message, prints every field.
+type ModuleSetting struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The module's ID.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The module's config as JSON, at most 32 KiB, which the agent checks
+	// against the module's config schema before the module sees it.
+	Config []byte `protobuf:"bytes,2,opt,name=config,proto3" json:"config,omitempty"`
+	// Changes with every change of the module's settings that the user saves,
+	// even one that changes nothing.
+	Revision      uint64 `protobuf:"varint,3,opt,name=revision,proto3" json:"revision,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ModuleSetting) Reset() {
+	*x = ModuleSetting{}
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ModuleSetting) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ModuleSetting) ProtoMessage() {}
+
+func (x *ModuleSetting) ProtoReflect() protoreflect.Message {
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ModuleSetting.ProtoReflect.Descriptor instead.
+func (*ModuleSetting) Descriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *ModuleSetting) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ModuleSetting) GetConfig() []byte {
+	if x != nil {
+		return x.Config
+	}
+	return nil
+}
+
+func (x *ModuleSetting) GetRevision() uint64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+type SetModulesResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The status of each module in the set, in its order. A module the agent
+	// doesn't have is left out.
+	Modules       []*ModuleStatus `protobuf:"bytes,1,rep,name=modules,proto3" json:"modules,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetModulesResponse) Reset() {
+	*x = SetModulesResponse{}
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetModulesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetModulesResponse) ProtoMessage() {}
+
+func (x *SetModulesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetModulesResponse.ProtoReflect.Descriptor instead.
+func (*SetModulesResponse) Descriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *SetModulesResponse) GetModules() []*ModuleStatus {
+	if x != nil {
+		return x.Modules
+	}
+	return nil
+}
+
+// ModuleStatus is where one module is on the agent.
+type ModuleStatus struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The module's ID.
+	Id    string      `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	State ModuleState `protobuf:"varint,2,opt,name=state,proto3,enum=elohim.agent.v1.ModuleState" json:"state,omitempty"`
+	// Why the module failed, with MODULE_STATE_FAILED only.
+	Failure ModuleFailure `protobuf:"varint,3,opt,name=failure,proto3,enum=elohim.agent.v1.ModuleFailure" json:"failure,omitempty"`
+	// The revision of the settings last applied to the module; 0 before any.
+	Revision uint64 `protobuf:"varint,4,opt,name=revision,proto3" json:"revision,omitempty"`
+	// How many of the module's events the agent dropped since it started:
+	// undeclared, too long, over the module's rate limit, or past a full
+	// queue.
+	DroppedEventCount uint64 `protobuf:"varint,5,opt,name=dropped_event_count,json=droppedEventCount,proto3" json:"dropped_event_count,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *ModuleStatus) Reset() {
+	*x = ModuleStatus{}
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ModuleStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ModuleStatus) ProtoMessage() {}
+
+func (x *ModuleStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ModuleStatus.ProtoReflect.Descriptor instead.
+func (*ModuleStatus) Descriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *ModuleStatus) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ModuleStatus) GetState() ModuleState {
+	if x != nil {
+		return x.State
+	}
+	return ModuleState_MODULE_STATE_UNSPECIFIED
+}
+
+func (x *ModuleStatus) GetFailure() ModuleFailure {
+	if x != nil {
+		return x.Failure
+	}
+	return ModuleFailure_MODULE_FAILURE_UNSPECIFIED
+}
+
+func (x *ModuleStatus) GetRevision() uint64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *ModuleStatus) GetDroppedEventCount() uint64 {
+	if x != nil {
+		return x.DroppedEventCount
+	}
+	return 0
+}
+
+type ExecuteCapabilityRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The ID of a module in the set the hub sent.
+	Module string `protobuf:"bytes,1,opt,name=module,proto3" json:"module,omitempty"`
+	// The name of one of the module's capabilities.
+	Capability string `protobuf:"bytes,2,opt,name=capability,proto3" json:"capability,omitempty"`
+	// The input as JSON, at most 32 KiB, which the hub has checked against the
+	// capability's input schema. It may quote what the user typed: this
+	// message must never be logged or formatted.
+	Input         []byte `protobuf:"bytes,3,opt,name=input,proto3" json:"input,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExecuteCapabilityRequest) Reset() {
+	*x = ExecuteCapabilityRequest{}
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExecuteCapabilityRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExecuteCapabilityRequest) ProtoMessage() {}
+
+func (x *ExecuteCapabilityRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExecuteCapabilityRequest.ProtoReflect.Descriptor instead.
+func (*ExecuteCapabilityRequest) Descriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *ExecuteCapabilityRequest) GetModule() string {
+	if x != nil {
+		return x.Module
+	}
+	return ""
+}
+
+func (x *ExecuteCapabilityRequest) GetCapability() string {
+	if x != nil {
+		return x.Capability
+	}
+	return ""
+}
+
+func (x *ExecuteCapabilityRequest) GetInput() []byte {
+	if x != nil {
+		return x.Input
+	}
+	return nil
+}
+
+// ExecuteCapabilityResponse is at most 256 KiB of result and a few bytes
+// more.
+type ExecuteCapabilityResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The result as JSON, matching the capability's output schema, at most
+	// 256 KiB; empty when the call failed.
+	Output []byte `protobuf:"bytes,1,opt,name=output,proto3" json:"output,omitempty"`
+	// Why the call failed. CAPABILITY_FAILURE_UNSPECIFIED means it succeeded.
+	Failure       CapabilityFailure `protobuf:"varint,2,opt,name=failure,proto3,enum=elohim.agent.v1.CapabilityFailure" json:"failure,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExecuteCapabilityResponse) Reset() {
+	*x = ExecuteCapabilityResponse{}
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExecuteCapabilityResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExecuteCapabilityResponse) ProtoMessage() {}
+
+func (x *ExecuteCapabilityResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExecuteCapabilityResponse.ProtoReflect.Descriptor instead.
+func (*ExecuteCapabilityResponse) Descriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *ExecuteCapabilityResponse) GetOutput() []byte {
+	if x != nil {
+		return x.Output
+	}
+	return nil
+}
+
+func (x *ExecuteCapabilityResponse) GetFailure() CapabilityFailure {
+	if x != nil {
+		return x.Failure
+	}
+	return CapabilityFailure_CAPABILITY_FAILURE_UNSPECIFIED
+}
+
+type StreamModuleEventsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StreamModuleEventsRequest) Reset() {
+	*x = StreamModuleEventsRequest{}
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StreamModuleEventsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StreamModuleEventsRequest) ProtoMessage() {}
+
+func (x *StreamModuleEventsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StreamModuleEventsRequest.ProtoReflect.Descriptor instead.
+func (*StreamModuleEventsRequest) Descriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{28}
+}
+
+// ModuleEvent is one event a module emitted, or the agent raised about one.
+// It is at most 4 KiB encoded.
+type ModuleEvent struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The ID of the module that emitted it, or "core" for one the agent
+	// raised, whose summary names the module.
+	Module string `protobuf:"bytes,1,opt,name=module,proto3" json:"module,omitempty"`
+	// One of the event names the module declares.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// One line of at most 256 bytes.
+	Summary       string `protobuf:"bytes,3,opt,name=summary,proto3" json:"summary,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ModuleEvent) Reset() {
+	*x = ModuleEvent{}
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ModuleEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ModuleEvent) ProtoMessage() {}
+
+func (x *ModuleEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_elohim_agent_v1_agent_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ModuleEvent.ProtoReflect.Descriptor instead.
+func (*ModuleEvent) Descriptor() ([]byte, []int) {
+	return file_elohim_agent_v1_agent_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *ModuleEvent) GetModule() string {
+	if x != nil {
+		return x.Module
+	}
+	return ""
+}
+
+func (x *ModuleEvent) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ModuleEvent) GetSummary() string {
+	if x != nil {
+		return x.Summary
+	}
+	return ""
+}
+
 var File_elohim_agent_v1_agent_proto protoreflect.FileDescriptor
 
 const file_elohim_agent_v1_agent_proto_rawDesc = "" +
@@ -1404,10 +2353,11 @@ const file_elohim_agent_v1_agent_proto_rawDesc = "" +
 	"\x0ehardware_model\x18\a \x01(\tR\rhardwareModel\x12\x1b\n" +
 	"\tcpu_model\x18\b \x01(\tR\bcpuModel\x12$\n" +
 	"\x0ecpu_core_count\x18\t \x01(\rR\fcpuCoreCount\"\x12\n" +
-	"\x10HeartbeatRequest\"\x98\x01\n" +
+	"\x10HeartbeatRequest\"\xe0\x01\n" +
 	"\x11HeartbeatResponse\x12?\n" +
 	"\x1cagent_time_unix_milliseconds\x18\x01 \x01(\x03R\x19agentTimeUnixMilliseconds\x12B\n" +
-	"\rupdate_status\x18\x02 \x01(\v2\x1d.elohim.agent.v1.UpdateStatusR\fupdateStatus\"\x98\x02\n" +
+	"\rupdate_status\x18\x02 \x01(\v2\x1d.elohim.agent.v1.UpdateStatusR\fupdateStatus\x12F\n" +
+	"\x0fmodule_statuses\x18\x03 \x03(\v2\x1d.elohim.agent.v1.ModuleStatusR\x0emoduleStatuses\"\x98\x02\n" +
 	"\x12StartUpdateRequest\x12\x1b\n" +
 	"\tupdate_id\x18\x01 \x01(\tR\bupdateId\x12\x1a\n" +
 	"\bmanifest\x18\x02 \x01(\fR\bmanifest\x12-\n" +
@@ -1435,7 +2385,52 @@ const file_elohim_agent_v1_agent_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"o\n" +
 	"\x14BatchAcknowledgement\x12!\n" +
 	"\fbatch_number\x18\x01 \x01(\x04R\vbatchNumber\x124\n" +
-	"\x06result\x18\x02 \x01(\x0e2\x1c.elohim.agent.v1.BatchResultR\x06result*u\n" +
+	"\x06result\x18\x02 \x01(\x0e2\x1c.elohim.agent.v1.BatchResultR\x06result\"\x18\n" +
+	"\x16DescribeModulesRequest\"\xc7\x02\n" +
+	"\x11ModuleDescription\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x18\n" +
+	"\aversion\x18\x03 \x01(\tR\aversion\x12#\n" +
+	"\rconfig_schema\x18\x04 \x01(\fR\fconfigSchema\x12E\n" +
+	"\fcapabilities\x18\x05 \x03(\v2!.elohim.agent.v1.ModuleCapabilityR\fcapabilities\x12\x1f\n" +
+	"\vevent_names\x18\x06 \x03(\tR\n" +
+	"eventNames\x12\x16\n" +
+	"\x06panels\x18\a \x01(\fR\x06panels\x12\x1c\n" +
+	"\tavailable\x18\b \x01(\bR\tavailable\x12/\n" +
+	"\x13availability_reason\x18\t \x01(\tR\x12availabilityReason\"\x8b\x01\n" +
+	"\x10ModuleCapability\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12!\n" +
+	"\finput_schema\x18\x02 \x01(\fR\vinputSchema\x12#\n" +
+	"\routput_schema\x18\x03 \x01(\fR\foutputSchema\x12\x1b\n" +
+	"\tread_only\x18\x04 \x01(\bR\breadOnly\"M\n" +
+	"\x11SetModulesRequest\x128\n" +
+	"\amodules\x18\x01 \x03(\v2\x1e.elohim.agent.v1.ModuleSettingR\amodules\"S\n" +
+	"\rModuleSetting\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
+	"\x06config\x18\x02 \x01(\fR\x06config\x12\x1a\n" +
+	"\brevision\x18\x03 \x01(\x04R\brevision\"M\n" +
+	"\x12SetModulesResponse\x127\n" +
+	"\amodules\x18\x01 \x03(\v2\x1d.elohim.agent.v1.ModuleStatusR\amodules\"\xd8\x01\n" +
+	"\fModuleStatus\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x122\n" +
+	"\x05state\x18\x02 \x01(\x0e2\x1c.elohim.agent.v1.ModuleStateR\x05state\x128\n" +
+	"\afailure\x18\x03 \x01(\x0e2\x1e.elohim.agent.v1.ModuleFailureR\afailure\x12\x1a\n" +
+	"\brevision\x18\x04 \x01(\x04R\brevision\x12.\n" +
+	"\x13dropped_event_count\x18\x05 \x01(\x04R\x11droppedEventCount\"h\n" +
+	"\x18ExecuteCapabilityRequest\x12\x16\n" +
+	"\x06module\x18\x01 \x01(\tR\x06module\x12\x1e\n" +
+	"\n" +
+	"capability\x18\x02 \x01(\tR\n" +
+	"capability\x12\x14\n" +
+	"\x05input\x18\x03 \x01(\fR\x05input\"q\n" +
+	"\x19ExecuteCapabilityResponse\x12\x16\n" +
+	"\x06output\x18\x01 \x01(\fR\x06output\x12<\n" +
+	"\afailure\x18\x02 \x01(\x0e2\".elohim.agent.v1.CapabilityFailureR\afailure\"\x1b\n" +
+	"\x19StreamModuleEventsRequest\"S\n" +
+	"\vModuleEvent\x12\x16\n" +
+	"\x06module\x18\x01 \x01(\tR\x06module\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
+	"\asummary\x18\x03 \x01(\tR\asummary*u\n" +
 	"\vUpdateState\x12\x1c\n" +
 	"\x18UPDATE_STATE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11UPDATE_STATE_NONE\x10\x01\x12\x18\n" +
@@ -1475,7 +2470,36 @@ const file_elohim_agent_v1_agent_proto_rawDesc = "" +
 	"\vBatchResult\x12\x1c\n" +
 	"\x18BATCH_RESULT_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15BATCH_RESULT_ACCEPTED\x10\x01\x12\x19\n" +
-	"\x15BATCH_RESULT_REJECTED\x10\x022\x99\x06\n" +
+	"\x15BATCH_RESULT_REJECTED\x10\x02*\x97\x01\n" +
+	"\vModuleState\x12\x1c\n" +
+	"\x18MODULE_STATE_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15MODULE_STATE_DISABLED\x10\x01\x12\x1c\n" +
+	"\x18MODULE_STATE_CONFIGURING\x10\x02\x12\x18\n" +
+	"\x14MODULE_STATE_RUNNING\x10\x03\x12\x17\n" +
+	"\x13MODULE_STATE_FAILED\x10\x04*\xb3\x02\n" +
+	"\rModuleFailure\x12\x1e\n" +
+	"\x1aMODULE_FAILURE_UNSPECIFIED\x10\x00\x12\x1b\n" +
+	"\x17MODULE_FAILURE_PANICKED\x10\x01\x12\x1c\n" +
+	"\x18MODULE_FAILURE_TIMED_OUT\x10\x02\x12\x1a\n" +
+	"\x16MODULE_FAILURE_CRASHED\x10\x03\x12!\n" +
+	"\x1dMODULE_FAILURE_CONFIG_REFUSED\x10\x04\x12#\n" +
+	"\x1fMODULE_FAILURE_DESCRIBE_INVALID\x10\x05\x12\x19\n" +
+	"\x15MODULE_FAILURE_EXITED\x10\x06\x12#\n" +
+	"\x1fMODULE_FAILURE_HANDSHAKE_FAILED\x10\a\x12#\n" +
+	"\x1fMODULE_FAILURE_VERSION_MISMATCH\x10\b*\xbf\x03\n" +
+	"\x11CapabilityFailure\x12\"\n" +
+	"\x1eCAPABILITY_FAILURE_UNSPECIFIED\x10\x00\x12%\n" +
+	"!CAPABILITY_FAILURE_UNKNOWN_MODULE\x10\x01\x12&\n" +
+	"\"CAPABILITY_FAILURE_MODULE_DISABLED\x10\x02\x12)\n" +
+	"%CAPABILITY_FAILURE_MODULE_NOT_RUNNING\x10\x03\x12$\n" +
+	" CAPABILITY_FAILURE_MODULE_FAILED\x10\x04\x12)\n" +
+	"%CAPABILITY_FAILURE_UNKNOWN_CAPABILITY\x10\x05\x12$\n" +
+	" CAPABILITY_FAILURE_INPUT_INVALID\x10\x06\x12 \n" +
+	"\x1cCAPABILITY_FAILURE_TIMED_OUT\x10\a\x12#\n" +
+	"\x1fCAPABILITY_FAILURE_MODULE_ERROR\x10\b\x12'\n" +
+	"#CAPABILITY_FAILURE_OUTPUT_TOO_LARGE\x10\t\x12%\n" +
+	"!CAPABILITY_FAILURE_OUTPUT_INVALID\x10\n" +
+	"2\xa0\t\n" +
 	"\x05Agent\x12d\n" +
 	"\x0fBeginEnrollment\x12'.elohim.agent.v1.BeginEnrollmentRequest\x1a(.elohim.agent.v1.BeginEnrollmentResponse\x12m\n" +
 	"\x12CompleteEnrollment\x12*.elohim.agent.v1.CompleteEnrollmentRequest\x1a+.elohim.agent.v1.CompleteEnrollmentResponse\x12[\n" +
@@ -1484,7 +2508,12 @@ const file_elohim_agent_v1_agent_proto_rawDesc = "" +
 	"\x13GetConnectionReport\x12+.elohim.agent.v1.GetConnectionReportRequest\x1a,.elohim.agent.v1.GetConnectionReportResponse\x12R\n" +
 	"\tHeartbeat\x12!.elohim.agent.v1.HeartbeatRequest\x1a\".elohim.agent.v1.HeartbeatResponse\x12X\n" +
 	"\rStreamMetrics\x12%.elohim.agent.v1.BatchAcknowledgement\x1a\x1c.elohim.agent.v1.MetricBatch(\x010\x01\x12X\n" +
-	"\vStartUpdate\x12#.elohim.agent.v1.StartUpdateRequest\x1a$.elohim.agent.v1.StartUpdateResponseB&Z$elohim/internal/shared/agentprotocolb\x06proto3"
+	"\vStartUpdate\x12#.elohim.agent.v1.StartUpdateRequest\x1a$.elohim.agent.v1.StartUpdateResponse\x12`\n" +
+	"\x0fDescribeModules\x12'.elohim.agent.v1.DescribeModulesRequest\x1a\".elohim.agent.v1.ModuleDescription0\x01\x12U\n" +
+	"\n" +
+	"SetModules\x12\".elohim.agent.v1.SetModulesRequest\x1a#.elohim.agent.v1.SetModulesResponse\x12j\n" +
+	"\x11ExecuteCapability\x12).elohim.agent.v1.ExecuteCapabilityRequest\x1a*.elohim.agent.v1.ExecuteCapabilityResponse\x12`\n" +
+	"\x12StreamModuleEvents\x12*.elohim.agent.v1.StreamModuleEventsRequest\x1a\x1c.elohim.agent.v1.ModuleEvent0\x01B&Z$elohim/internal/shared/agentprotocolb\x06proto3"
 
 var (
 	file_elohim_agent_v1_agent_proto_rawDescOnce sync.Once
@@ -1498,63 +2527,92 @@ func file_elohim_agent_v1_agent_proto_rawDescGZIP() []byte {
 	return file_elohim_agent_v1_agent_proto_rawDescData
 }
 
-var file_elohim_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_elohim_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_elohim_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
+var file_elohim_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
 var file_elohim_agent_v1_agent_proto_goTypes = []any{
 	(UpdateState)(0),                    // 0: elohim.agent.v1.UpdateState
 	(UpdateFailure)(0),                  // 1: elohim.agent.v1.UpdateFailure
 	(BatchResult)(0),                    // 2: elohim.agent.v1.BatchResult
-	(*BeginEnrollmentRequest)(nil),      // 3: elohim.agent.v1.BeginEnrollmentRequest
-	(*BeginEnrollmentResponse)(nil),     // 4: elohim.agent.v1.BeginEnrollmentResponse
-	(*CompleteEnrollmentRequest)(nil),   // 5: elohim.agent.v1.CompleteEnrollmentRequest
-	(*CompleteEnrollmentResponse)(nil),  // 6: elohim.agent.v1.CompleteEnrollmentResponse
-	(*BeginRenewalRequest)(nil),         // 7: elohim.agent.v1.BeginRenewalRequest
-	(*BeginRenewalResponse)(nil),        // 8: elohim.agent.v1.BeginRenewalResponse
-	(*CompleteRenewalRequest)(nil),      // 9: elohim.agent.v1.CompleteRenewalRequest
-	(*CompleteRenewalResponse)(nil),     // 10: elohim.agent.v1.CompleteRenewalResponse
-	(*GetConnectionReportRequest)(nil),  // 11: elohim.agent.v1.GetConnectionReportRequest
-	(*GetConnectionReportResponse)(nil), // 12: elohim.agent.v1.GetConnectionReportResponse
-	(*ConnectionReport)(nil),            // 13: elohim.agent.v1.ConnectionReport
-	(*HeartbeatRequest)(nil),            // 14: elohim.agent.v1.HeartbeatRequest
-	(*HeartbeatResponse)(nil),           // 15: elohim.agent.v1.HeartbeatResponse
-	(*StartUpdateRequest)(nil),          // 16: elohim.agent.v1.StartUpdateRequest
-	(*StartUpdateResponse)(nil),         // 17: elohim.agent.v1.StartUpdateResponse
-	(*UpdateStatus)(nil),                // 18: elohim.agent.v1.UpdateStatus
-	(*MetricBatch)(nil),                 // 19: elohim.agent.v1.MetricBatch
-	(*MetricSample)(nil),                // 20: elohim.agent.v1.MetricSample
-	(*BatchAcknowledgement)(nil),        // 21: elohim.agent.v1.BatchAcknowledgement
-	nil,                                 // 22: elohim.agent.v1.MetricSample.LabelsEntry
+	(ModuleState)(0),                    // 3: elohim.agent.v1.ModuleState
+	(ModuleFailure)(0),                  // 4: elohim.agent.v1.ModuleFailure
+	(CapabilityFailure)(0),              // 5: elohim.agent.v1.CapabilityFailure
+	(*BeginEnrollmentRequest)(nil),      // 6: elohim.agent.v1.BeginEnrollmentRequest
+	(*BeginEnrollmentResponse)(nil),     // 7: elohim.agent.v1.BeginEnrollmentResponse
+	(*CompleteEnrollmentRequest)(nil),   // 8: elohim.agent.v1.CompleteEnrollmentRequest
+	(*CompleteEnrollmentResponse)(nil),  // 9: elohim.agent.v1.CompleteEnrollmentResponse
+	(*BeginRenewalRequest)(nil),         // 10: elohim.agent.v1.BeginRenewalRequest
+	(*BeginRenewalResponse)(nil),        // 11: elohim.agent.v1.BeginRenewalResponse
+	(*CompleteRenewalRequest)(nil),      // 12: elohim.agent.v1.CompleteRenewalRequest
+	(*CompleteRenewalResponse)(nil),     // 13: elohim.agent.v1.CompleteRenewalResponse
+	(*GetConnectionReportRequest)(nil),  // 14: elohim.agent.v1.GetConnectionReportRequest
+	(*GetConnectionReportResponse)(nil), // 15: elohim.agent.v1.GetConnectionReportResponse
+	(*ConnectionReport)(nil),            // 16: elohim.agent.v1.ConnectionReport
+	(*HeartbeatRequest)(nil),            // 17: elohim.agent.v1.HeartbeatRequest
+	(*HeartbeatResponse)(nil),           // 18: elohim.agent.v1.HeartbeatResponse
+	(*StartUpdateRequest)(nil),          // 19: elohim.agent.v1.StartUpdateRequest
+	(*StartUpdateResponse)(nil),         // 20: elohim.agent.v1.StartUpdateResponse
+	(*UpdateStatus)(nil),                // 21: elohim.agent.v1.UpdateStatus
+	(*MetricBatch)(nil),                 // 22: elohim.agent.v1.MetricBatch
+	(*MetricSample)(nil),                // 23: elohim.agent.v1.MetricSample
+	(*BatchAcknowledgement)(nil),        // 24: elohim.agent.v1.BatchAcknowledgement
+	(*DescribeModulesRequest)(nil),      // 25: elohim.agent.v1.DescribeModulesRequest
+	(*ModuleDescription)(nil),           // 26: elohim.agent.v1.ModuleDescription
+	(*ModuleCapability)(nil),            // 27: elohim.agent.v1.ModuleCapability
+	(*SetModulesRequest)(nil),           // 28: elohim.agent.v1.SetModulesRequest
+	(*ModuleSetting)(nil),               // 29: elohim.agent.v1.ModuleSetting
+	(*SetModulesResponse)(nil),          // 30: elohim.agent.v1.SetModulesResponse
+	(*ModuleStatus)(nil),                // 31: elohim.agent.v1.ModuleStatus
+	(*ExecuteCapabilityRequest)(nil),    // 32: elohim.agent.v1.ExecuteCapabilityRequest
+	(*ExecuteCapabilityResponse)(nil),   // 33: elohim.agent.v1.ExecuteCapabilityResponse
+	(*StreamModuleEventsRequest)(nil),   // 34: elohim.agent.v1.StreamModuleEventsRequest
+	(*ModuleEvent)(nil),                 // 35: elohim.agent.v1.ModuleEvent
+	nil,                                 // 36: elohim.agent.v1.MetricSample.LabelsEntry
 }
 var file_elohim_agent_v1_agent_proto_depIdxs = []int32{
-	13, // 0: elohim.agent.v1.GetConnectionReportResponse.connection_report:type_name -> elohim.agent.v1.ConnectionReport
-	18, // 1: elohim.agent.v1.HeartbeatResponse.update_status:type_name -> elohim.agent.v1.UpdateStatus
-	1,  // 2: elohim.agent.v1.StartUpdateResponse.refusal:type_name -> elohim.agent.v1.UpdateFailure
-	0,  // 3: elohim.agent.v1.UpdateStatus.state:type_name -> elohim.agent.v1.UpdateState
-	1,  // 4: elohim.agent.v1.UpdateStatus.failure:type_name -> elohim.agent.v1.UpdateFailure
-	20, // 5: elohim.agent.v1.MetricBatch.samples:type_name -> elohim.agent.v1.MetricSample
-	22, // 6: elohim.agent.v1.MetricSample.labels:type_name -> elohim.agent.v1.MetricSample.LabelsEntry
-	2,  // 7: elohim.agent.v1.BatchAcknowledgement.result:type_name -> elohim.agent.v1.BatchResult
-	3,  // 8: elohim.agent.v1.Agent.BeginEnrollment:input_type -> elohim.agent.v1.BeginEnrollmentRequest
-	5,  // 9: elohim.agent.v1.Agent.CompleteEnrollment:input_type -> elohim.agent.v1.CompleteEnrollmentRequest
-	7,  // 10: elohim.agent.v1.Agent.BeginRenewal:input_type -> elohim.agent.v1.BeginRenewalRequest
-	9,  // 11: elohim.agent.v1.Agent.CompleteRenewal:input_type -> elohim.agent.v1.CompleteRenewalRequest
-	11, // 12: elohim.agent.v1.Agent.GetConnectionReport:input_type -> elohim.agent.v1.GetConnectionReportRequest
-	14, // 13: elohim.agent.v1.Agent.Heartbeat:input_type -> elohim.agent.v1.HeartbeatRequest
-	21, // 14: elohim.agent.v1.Agent.StreamMetrics:input_type -> elohim.agent.v1.BatchAcknowledgement
-	16, // 15: elohim.agent.v1.Agent.StartUpdate:input_type -> elohim.agent.v1.StartUpdateRequest
-	4,  // 16: elohim.agent.v1.Agent.BeginEnrollment:output_type -> elohim.agent.v1.BeginEnrollmentResponse
-	6,  // 17: elohim.agent.v1.Agent.CompleteEnrollment:output_type -> elohim.agent.v1.CompleteEnrollmentResponse
-	8,  // 18: elohim.agent.v1.Agent.BeginRenewal:output_type -> elohim.agent.v1.BeginRenewalResponse
-	10, // 19: elohim.agent.v1.Agent.CompleteRenewal:output_type -> elohim.agent.v1.CompleteRenewalResponse
-	12, // 20: elohim.agent.v1.Agent.GetConnectionReport:output_type -> elohim.agent.v1.GetConnectionReportResponse
-	15, // 21: elohim.agent.v1.Agent.Heartbeat:output_type -> elohim.agent.v1.HeartbeatResponse
-	19, // 22: elohim.agent.v1.Agent.StreamMetrics:output_type -> elohim.agent.v1.MetricBatch
-	17, // 23: elohim.agent.v1.Agent.StartUpdate:output_type -> elohim.agent.v1.StartUpdateResponse
-	16, // [16:24] is the sub-list for method output_type
-	8,  // [8:16] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	16, // 0: elohim.agent.v1.GetConnectionReportResponse.connection_report:type_name -> elohim.agent.v1.ConnectionReport
+	21, // 1: elohim.agent.v1.HeartbeatResponse.update_status:type_name -> elohim.agent.v1.UpdateStatus
+	31, // 2: elohim.agent.v1.HeartbeatResponse.module_statuses:type_name -> elohim.agent.v1.ModuleStatus
+	1,  // 3: elohim.agent.v1.StartUpdateResponse.refusal:type_name -> elohim.agent.v1.UpdateFailure
+	0,  // 4: elohim.agent.v1.UpdateStatus.state:type_name -> elohim.agent.v1.UpdateState
+	1,  // 5: elohim.agent.v1.UpdateStatus.failure:type_name -> elohim.agent.v1.UpdateFailure
+	23, // 6: elohim.agent.v1.MetricBatch.samples:type_name -> elohim.agent.v1.MetricSample
+	36, // 7: elohim.agent.v1.MetricSample.labels:type_name -> elohim.agent.v1.MetricSample.LabelsEntry
+	2,  // 8: elohim.agent.v1.BatchAcknowledgement.result:type_name -> elohim.agent.v1.BatchResult
+	27, // 9: elohim.agent.v1.ModuleDescription.capabilities:type_name -> elohim.agent.v1.ModuleCapability
+	29, // 10: elohim.agent.v1.SetModulesRequest.modules:type_name -> elohim.agent.v1.ModuleSetting
+	31, // 11: elohim.agent.v1.SetModulesResponse.modules:type_name -> elohim.agent.v1.ModuleStatus
+	3,  // 12: elohim.agent.v1.ModuleStatus.state:type_name -> elohim.agent.v1.ModuleState
+	4,  // 13: elohim.agent.v1.ModuleStatus.failure:type_name -> elohim.agent.v1.ModuleFailure
+	5,  // 14: elohim.agent.v1.ExecuteCapabilityResponse.failure:type_name -> elohim.agent.v1.CapabilityFailure
+	6,  // 15: elohim.agent.v1.Agent.BeginEnrollment:input_type -> elohim.agent.v1.BeginEnrollmentRequest
+	8,  // 16: elohim.agent.v1.Agent.CompleteEnrollment:input_type -> elohim.agent.v1.CompleteEnrollmentRequest
+	10, // 17: elohim.agent.v1.Agent.BeginRenewal:input_type -> elohim.agent.v1.BeginRenewalRequest
+	12, // 18: elohim.agent.v1.Agent.CompleteRenewal:input_type -> elohim.agent.v1.CompleteRenewalRequest
+	14, // 19: elohim.agent.v1.Agent.GetConnectionReport:input_type -> elohim.agent.v1.GetConnectionReportRequest
+	17, // 20: elohim.agent.v1.Agent.Heartbeat:input_type -> elohim.agent.v1.HeartbeatRequest
+	24, // 21: elohim.agent.v1.Agent.StreamMetrics:input_type -> elohim.agent.v1.BatchAcknowledgement
+	19, // 22: elohim.agent.v1.Agent.StartUpdate:input_type -> elohim.agent.v1.StartUpdateRequest
+	25, // 23: elohim.agent.v1.Agent.DescribeModules:input_type -> elohim.agent.v1.DescribeModulesRequest
+	28, // 24: elohim.agent.v1.Agent.SetModules:input_type -> elohim.agent.v1.SetModulesRequest
+	32, // 25: elohim.agent.v1.Agent.ExecuteCapability:input_type -> elohim.agent.v1.ExecuteCapabilityRequest
+	34, // 26: elohim.agent.v1.Agent.StreamModuleEvents:input_type -> elohim.agent.v1.StreamModuleEventsRequest
+	7,  // 27: elohim.agent.v1.Agent.BeginEnrollment:output_type -> elohim.agent.v1.BeginEnrollmentResponse
+	9,  // 28: elohim.agent.v1.Agent.CompleteEnrollment:output_type -> elohim.agent.v1.CompleteEnrollmentResponse
+	11, // 29: elohim.agent.v1.Agent.BeginRenewal:output_type -> elohim.agent.v1.BeginRenewalResponse
+	13, // 30: elohim.agent.v1.Agent.CompleteRenewal:output_type -> elohim.agent.v1.CompleteRenewalResponse
+	15, // 31: elohim.agent.v1.Agent.GetConnectionReport:output_type -> elohim.agent.v1.GetConnectionReportResponse
+	18, // 32: elohim.agent.v1.Agent.Heartbeat:output_type -> elohim.agent.v1.HeartbeatResponse
+	22, // 33: elohim.agent.v1.Agent.StreamMetrics:output_type -> elohim.agent.v1.MetricBatch
+	20, // 34: elohim.agent.v1.Agent.StartUpdate:output_type -> elohim.agent.v1.StartUpdateResponse
+	26, // 35: elohim.agent.v1.Agent.DescribeModules:output_type -> elohim.agent.v1.ModuleDescription
+	30, // 36: elohim.agent.v1.Agent.SetModules:output_type -> elohim.agent.v1.SetModulesResponse
+	33, // 37: elohim.agent.v1.Agent.ExecuteCapability:output_type -> elohim.agent.v1.ExecuteCapabilityResponse
+	35, // 38: elohim.agent.v1.Agent.StreamModuleEvents:output_type -> elohim.agent.v1.ModuleEvent
+	27, // [27:39] is the sub-list for method output_type
+	15, // [15:27] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_elohim_agent_v1_agent_proto_init() }
@@ -1567,8 +2625,8 @@ func file_elohim_agent_v1_agent_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_elohim_agent_v1_agent_proto_rawDesc), len(file_elohim_agent_v1_agent_proto_rawDesc)),
-			NumEnums:      3,
-			NumMessages:   20,
+			NumEnums:      6,
+			NumMessages:   31,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
