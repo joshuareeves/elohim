@@ -72,9 +72,15 @@ func TestDialerKeepsWhenASampleWasLastStored(test *testing.T) {
 // nothing is critical after 2 minutes, until a sample arrives. It stays so
 // for another 2 minutes after a restart of the hub.
 func TestMachineWithoutMetricsIsCritical(test *testing.T) {
-	hub := startTestHub(test)
+	hub := newTestHub(test)
+	// The real store: the restart may cut off the sample's acknowledgement,
+	// and the agent then sends it again, which only the real store drops as
+	// repeated.
+	hub.metricsStore, _ = hub.openMetricsStore(test, hub.clock.now)
+	hub.replaceDialer(test)
+	hub.start(test)
 	listener, port := listenLoopback(test)
-	issued := hub.register(test, "127.0.0.1", port)
+	issued := hub.register(test, loopbackAddress, port)
 	machineID := issued.MachineID
 	stateDirectory := test.TempDir()
 	enrollAgent(test, stateDirectory, hub.identity.Pin, issued.Token)

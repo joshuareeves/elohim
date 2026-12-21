@@ -35,7 +35,7 @@ type moduleMachine struct {
 func (hub *testHub) enrollModuleAgent(test *testing.T) moduleMachine {
 	test.Helper()
 	listener, port := listenLoopback(test)
-	issued := hub.register(test, "127.0.0.1", port)
+	issued := hub.register(test, loopbackAddress, port)
 	stateDirectory := test.TempDir()
 	enrollAgent(test, stateDirectory, hub.identity.Pin, issued.Token)
 	probe := faultinjection.NewProbe()

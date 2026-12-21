@@ -63,12 +63,21 @@ type moduleFake struct {
 func (hub *testHub) serveModuleFake(test *testing.T, configure func(fake *fakeAgent)) moduleFake {
 	test.Helper()
 	enrolled := hub.enrollRealAgent(test)
+	// Nothing of the real agent's connection is under way when the fake one
+	// takes over: a call that its end cut off would be one more failure, and one
+	// that came later one more call, than the test counts.
+	hub.eventually(test, "the real agent has described its modules", func() bool {
+		report, found := hub.dialer.ModuleReport(enrolled.machineID)
+		return found && !report.Stale
+	})
+	// An attempt that finds the port closed follows the connection's end.
+	unreachedBefore := hub.loggedTimes(enrolled.machineID, "the agent wasn't reached")
 	fake := hub.takeOver(test, enrolled)
+	hub.eventually(test, "the connection to the real agent is over", func() bool {
+		return hub.loggedTimes(enrolled.machineID, "the agent wasn't reached") > unreachedBefore
+	})
 	fake.heartbeat = func(context.Context) error { return nil }
 	configure(fake)
-	hub.eventually(test, "the machine is down after its agent stopped", func() bool {
-		return hub.dialer.Connections()[enrolled.machineID].Status != machines.ConnectionUp
-	})
 	machine := moduleFake{machineID: enrolled.machineID, fake: fake, port: enrolled.port}
 	hub.connectModuleFake(test, &machine)
 	return machine

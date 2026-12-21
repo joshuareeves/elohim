@@ -73,7 +73,7 @@ func (hub *testHub) wantOffset(test *testing.T, machineID string, wantMillisecon
 func TestHubMeasuresTheAgentsClockOffset(test *testing.T) {
 	hub := startTestHub(test)
 	listener, port := listenLoopback(test)
-	issued := hub.register(test, "127.0.0.1", port)
+	issued := hub.register(test, loopbackAddress, port)
 	if listed := hub.listed(test, issued.MachineID); listed.ClockOffsetMilliseconds != nil || listed.ClockSkewed {
 		test.Errorf("before any heartbeat: offset %v, skewed %v, want neither", listed.ClockOffsetMilliseconds, listed.ClockSkewed)
 	}

@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -251,7 +252,7 @@ func TestFailedRenewalIsRetriedWithBackoffLoggedAndAudited(test *testing.T) {
 		test.Errorf("the failure's audit entry %+v, want the system's failure on the machine", entry.Entry)
 	}
 	wantDetails := map[string]any{
-		"reason": "beginFailed", "fingerprint": oldRow.fingerprint, "address": "127.0.0.1", "port": float64(enrolled.port),
+		"reason": "beginFailed", "fingerprint": oldRow.fingerprint, "address": loopbackAddress, "port": float64(enrolled.port),
 	}
 	if len(entry.Details) != len(wantDetails) {
 		test.Errorf("the failure's audit details %+v, want exactly %+v", entry.Details, wantDetails)
@@ -419,8 +420,12 @@ func TestRenewalRefusesTheKeyOfThePendingCertificate(test *testing.T) {
 
 	// The agent answers with the same key again.
 	hub.clock.advance(time.Second)
+	waitsBefore = hub.certificateWaits.startedCount()
 	hub.certificateWaits.endLast()
-	hub.eventually(test, "the second renewal's failure is audited", func() bool { return len(hub.renewalFailures(test)) == 2 })
+	// The backoff is counted from the renewal's end, after the audit entry.
+	hub.eventually(test, "the second renewal's failure is audited and the hub waits to retry", func() bool {
+		return len(hub.renewalFailures(test)) == 2 && hub.certificateWaits.startedCount() > waitsBefore
+	})
 	if reasons := hub.renewalFailures(test); reasons[0] != "deliveryFailed" || reasons[1] != "keyAlreadyCertified" {
 		test.Errorf("audited failures %v, want an undelivered certificate and then a key already certified", reasons)
 	}
@@ -514,11 +519,23 @@ func TestAgentThatNeverPresentsItsRenewedCertificateWaitsOutTheBackoff(test *tes
 // longer accepted.
 func TestRenewalSurvivesInterruptionAtEachStep(test *testing.T) {
 	const promotionFailedMessage = "making the renewed certificate the machine's current one failed"
+	// isRetryAwaited reports whether a renewal has failed and the hub waits on
+	// a connection to the agent, the same or a new one, to try again. The
+	// failure's audit entry alone comes before the backoff is counted, and
+	// before a connection it ends is over.
+	isRetryAwaited := func(test *testing.T, hub *testHub, machineID string, waitsBefore int) bool {
+		test.Helper()
+		return len(hub.renewalFailures(test)) == 1 && hub.certificateWaits.startedCount() > waitsBefore &&
+			hub.dialer.Connections()[machineID].Status == machines.ConnectionUp
+	}
+	hubGaveUp, certificateStored := make(chan struct{}), make(chan struct{})
 	cases := map[string]struct {
 		// interrupt arranges the interruption before the renewal is due.
 		interrupt func(test *testing.T, hub *testHub, renewer *renewingAgent)
-		// interrupted reports whether the interruption has happened.
-		interrupted func(test *testing.T, hub *testHub, machineID string) bool
+		// interrupted reports whether the interruption has happened and the
+		// hub is done with the renewal. waitsBefore is how many certificate
+		// waits it had started before the renewal.
+		interrupted func(test *testing.T, hub *testHub, machineID string, waitsBefore int) bool
 		// wantFailures are the reasons audited by then.
 		wantFailures []string
 		// wantPending says the hub then holds, and accepts, a newly issued
@@ -536,7 +553,7 @@ func TestRenewalSurvivesInterruptionAtEachStep(test *testing.T) {
 			interrupt: func(_ *testing.T, _ *testHub, renewer *renewingAgent) {
 				renewer.change(func(renewer *renewingAgent) { renewer.beginError = status.Error(codes.Unavailable, reportSecret) })
 			},
-			interrupted:  func(test *testing.T, hub *testHub, _ string) bool { return len(hub.renewalFailures(test)) == 1 },
+			interrupted:  isRetryAwaited,
 			wantFailures: []string{"beginFailed"},
 			heal: func(_ *testing.T, _ *testHub, renewer *renewingAgent) {
 				renewer.change(func(renewer *renewingAgent) { renewer.beginError = nil })
@@ -548,7 +565,7 @@ func TestRenewalSurvivesInterruptionAtEachStep(test *testing.T) {
 					CREATE TRIGGER refuse_certificate BEFORE INSERT ON agent_certificates
 					BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`)
 			},
-			interrupted:  func(test *testing.T, hub *testHub, _ string) bool { return len(hub.renewalFailures(test)) == 1 },
+			interrupted:  isRetryAwaited,
 			wantFailures: []string{"issuingFailed"},
 			heal: func(test *testing.T, hub *testHub, _ *renewingAgent) {
 				hub.execute(test, "DROP TRIGGER refuse_certificate")
@@ -560,7 +577,7 @@ func TestRenewalSurvivesInterruptionAtEachStep(test *testing.T) {
 					CREATE TRIGGER refuse_issued BEFORE INSERT ON audit_entries WHEN NEW.action = 'agent_certificate.issued'
 					BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`)
 			},
-			interrupted:  func(test *testing.T, hub *testHub, _ string) bool { return len(hub.renewalFailures(test)) == 1 },
+			interrupted:  isRetryAwaited,
 			wantFailures: []string{"issuingFailed"},
 			heal: func(test *testing.T, hub *testHub, _ *renewingAgent) {
 				hub.executeOnAudit(test, "DROP TRIGGER refuse_issued")
@@ -570,9 +587,7 @@ func TestRenewalSurvivesInterruptionAtEachStep(test *testing.T) {
 			interrupt: func(_ *testing.T, _ *testHub, renewer *renewingAgent) {
 				renewer.change(func(renewer *renewingAgent) { renewer.completion = completionNeverArrives })
 			},
-			interrupted: func(test *testing.T, hub *testHub, machineID string) bool {
-				return len(hub.renewalFailures(test)) == 1 && hub.dialer.Connections()[machineID].Status == machines.ConnectionUp
-			},
+			interrupted:  isRetryAwaited,
 			wantFailures: []string{"deliveryFailed"}, wantPending: true, wantCompleteCalls: 1,
 			heal: func(_ *testing.T, _ *testHub, renewer *renewingAgent) {
 				renewer.change(func(renewer *renewingAgent) { renewer.completion = completionStores })
@@ -586,38 +601,53 @@ func TestRenewalSurvivesInterruptionAtEachStep(test *testing.T) {
 					renewer.onComplete = func() { renewer.fake.refusing.Store(true) }
 				})
 			},
-			interrupted: func(test *testing.T, hub *testHub, machineID string) bool {
+			interrupted: func(test *testing.T, hub *testHub, machineID string, _ int) bool {
 				return len(hub.renewalFailures(test)) == 1 && hub.loggedFor(machineID, "the agent wasn't reached")
 			},
 			wantFailures: []string{"deliveryFailed"}, wantPending: true, wantCompleteCalls: 1,
 			heal: func(_ *testing.T, _ *testHub, renewer *renewingAgent) { renewer.fake.refusing.Store(false) },
 		},
 		// Settled in review: a delivery the hub gave up on. This agent stores
-		// it all the same; the hub's pending certificate covers that.
+		// it all the same, as the real agent must not; the hub's pending
+		// certificate covers that. It doesn't go by its call's context: the
+		// deadline reaches the agent too, which could then answer before the hub
+		// has given up.
 		"the agent stores the certificate after the hub gave up": {
 			// It covers BeginRenewal too: long enough that only the held
 			// CompleteRenewal runs into it.
 			renewalCallTimeout: time.Second,
-			interrupt: func(_ *testing.T, _ *testHub, renewer *renewingAgent) {
+			interrupt: func(test *testing.T, _ *testHub, renewer *renewingAgent) {
 				renewer.change(func(renewer *renewingAgent) {
-					renewer.completion = completionStoresAfterHubGaveUp
+					renewer.completion = completionLosesReply
 					// The agent is gone until the test has looked.
-					renewer.beforeComplete = func() { renewer.fake.refusing.Store(true) }
+					renewer.beforeComplete = func() {
+						renewer.fake.refusing.Store(true)
+						select {
+						case <-hubGaveUp:
+						case <-test.Context().Done():
+						}
+					}
+					// Once: a second delivery fails the test rather than
+					// panicking in the fake's handler.
+					renewer.onComplete = sync.OnceFunc(func() { close(certificateStored) })
 				})
 			},
-			interrupted: func(test *testing.T, hub *testHub, machineID string) bool {
-				return len(hub.renewalFailures(test)) == 1 && hub.loggedWith(machineID, renewalFailedMessage, `"reason":"deliveryFailed","code":"DeadlineExceeded"`)
+			interrupted: func(test *testing.T, hub *testHub, machineID string, _ int) bool {
+				return len(hub.renewalFailures(test)) == 1 && hub.loggedFor(machineID, "the agent wasn't reached") &&
+					hub.loggedWith(machineID, renewalFailedMessage, `"reason":"deliveryFailed","code":"DeadlineExceeded"`)
 			},
 			wantFailures: []string{"deliveryFailed"}, wantPending: true, wantCompleteCalls: 1,
-			heal: func(_ *testing.T, _ *testHub, renewer *renewingAgent) { renewer.fake.refusing.Store(false) },
+			heal: func(_ *testing.T, _ *testHub, renewer *renewingAgent) {
+				close(hubGaveUp)
+				<-certificateStored
+				renewer.fake.refusing.Store(false)
+			},
 		},
 		"the agent restarts between begin and complete": {
 			interrupt: func(_ *testing.T, _ *testHub, renewer *renewingAgent) {
 				renewer.change(func(renewer *renewingAgent) { renewer.completion = completionAfterRestart })
 			},
-			interrupted: func(test *testing.T, hub *testHub, machineID string) bool {
-				return len(hub.renewalFailures(test)) == 1 && hub.dialer.Connections()[machineID].Status == machines.ConnectionUp
-			},
+			interrupted:  isRetryAwaited,
 			wantFailures: []string{"deliveryFailed"}, wantPending: true, wantCompleteCalls: 1,
 			heal: func(_ *testing.T, _ *testHub, renewer *renewingAgent) {
 				renewer.change(func(renewer *renewingAgent) { renewer.completion = completionStores })
@@ -630,7 +660,7 @@ func TestRenewalSurvivesInterruptionAtEachStep(test *testing.T) {
 					renewer.onComplete = func() { renewer.fake.refusing.Store(true) }
 				})
 			},
-			interrupted: func(_ *testing.T, hub *testHub, machineID string) bool {
+			interrupted: func(_ *testing.T, hub *testHub, machineID string, _ int) bool {
 				return hub.loggedFor(machineID, "the agent took its renewed certificate") && hub.loggedFor(machineID, "the agent wasn't reached")
 			},
 			wantPending: true, wantCompleteCalls: 1,
@@ -646,7 +676,7 @@ func TestRenewalSurvivesInterruptionAtEachStep(test *testing.T) {
 					BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`)
 			},
 			// Failed, and failed again at a redial.
-			interrupted: func(_ *testing.T, hub *testHub, machineID string) bool {
+			interrupted: func(_ *testing.T, hub *testHub, machineID string, _ int) bool {
 				return hub.loggedTimes(machineID, promotionFailedMessage) >= 2
 			},
 			wantPending: true, wantCompleteCalls: 1,
@@ -668,8 +698,11 @@ func TestRenewalSurvivesInterruptionAtEachStep(test *testing.T) {
 			usedAtBefore, _ := hub.tokenTimes(test, enrolled.machineID)
 
 			step.interrupt(test, hub, renewer)
+			waitsBefore := hub.certificateWaits.startedCount()
 			hub.makeRenewalDue(test, enrolled.machineID)
-			hub.eventually(test, "the renewal is interrupted", func() bool { return step.interrupted(test, hub, enrolled.machineID) })
+			hub.eventually(test, "the renewal is interrupted", func() bool {
+				return step.interrupted(test, hub, enrolled.machineID, waitsBefore)
+			})
 
 			// Which certificates the hub accepts now.
 			rows := hub.certificateRows(test, enrolled.machineID)
@@ -1017,9 +1050,9 @@ func TestNeverPresentedCurrentCertificateReachedAfterExpiryIsRenewalOnly(test *t
 	enrolled := hub.enrollRealAgent(test)
 	// Its BeginRenewal answers Unimplemented: it can't renew.
 	fake := hub.takeOver(test, enrolled)
-	hub.eventually(test, "the connection has ended", func() bool {
-		return hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionNone
-	})
+	// Stopped, so that no dial that read the record before the change reaches
+	// the agent. In real use only the dialing itself changes it.
+	hub.stopDialer()
 	hub.execute(test, "UPDATE agent_certificates SET first_presented_at = NULL WHERE machine_id = ?", enrolled.machineID)
 	if state := hub.state(test, enrolled.machineID); state != machines.StateAwaitingEnrollment {
 		test.Fatalf("state = %s with a certificate never seen presented, want awaitingEnrollment", state)
@@ -1028,6 +1061,7 @@ func TestNeverPresentedCurrentCertificateReachedAfterExpiryIsRenewalOnly(test *t
 	hub.clock.advance(31 * 24 * time.Hour)
 	listener, _ := listenOn(test, enrolled.port)
 	serveFakeAgent(test, fake, listener)
+	hub.restart(test)
 	hub.eventually(test, "the hub asked the agent to renew", func() bool {
 		return fake.callCount(agentprotocol.Agent_BeginRenewal_FullMethodName) >= 1
 	})
@@ -1064,8 +1098,11 @@ func TestReenrollmentDeletesAPendingCertificate(test *testing.T) {
 		test.Fatal("the hub holds no pending certificate after an undelivered renewal")
 	}
 
-	reissued := hub.issueToken(test, enrolled.machineID)
+	// The old agent goes first, and the token is issued while the hub dials it
+	// in vain: the old connection's status isn't taken for the new agent's, and
+	// no dial that read the old record reaches the new agent.
 	renewer.stop()
+	reissued := hub.issueTokenWhileDialing(test, enrolled.machineID)
 	reenrolledAgent := hub.serveNewAgent(test, enrolled.machineID, enrolled.port, reissued.Token)
 
 	rows := hub.certificateRows(test, enrolled.machineID)

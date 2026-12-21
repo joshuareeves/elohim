@@ -124,14 +124,21 @@ func (hub *testHub) requestUpdate(test *testing.T, machineID string, offer *mach
 	return requested[len(requested)-1].Details["updateId"].(string)
 }
 
+// awaitAnswerTaken waits until the hub has taken the agent's answer to the
+// update: the next heartbeat judges the update.
+func (hub *testHub) awaitAnswerTaken(test *testing.T, machineID, updateID string) {
+	test.Helper()
+	hub.eventually(test, "the hub took the agent's answer", func() bool {
+		return hub.loggedWith(machineID, "took the agent's answer to the update", updateID)
+	})
+}
+
 // requestAccepted requests an update that the agent accepts, and waits until
-// the hub has its answer. The agent then reports the update as running.
+// the hub has taken its answer. The agent then reports the update as running.
 func (agent *updatableAgent) requestAccepted(test *testing.T) (updateID string) {
 	test.Helper()
 	updateID = agent.hub.requestUpdate(test, agent.id, testUpdateOffer())
-	agent.hub.eventually(test, "the agent accepted the update", func() bool {
-		return agent.hub.loggedWith(agent.id, "the agent accepted the update", updateID)
-	})
+	agent.hub.awaitAnswerTaken(test, agent.id, updateID)
 	agent.reportUpdate(agentprotocol.UpdateState_UPDATE_STATE_RUNNING, updateID, 0)
 	return updateID
 }
@@ -155,11 +162,20 @@ func (hub *testHub) wantUpdating(test *testing.T, machineID, when string) {
 	}
 }
 
+// isFailureRecorded reports whether an update's failure is audited and the
+// machine lists with it. The audit entry comes first, except that an update
+// lists as failed from the end of its 10 minutes.
+func (hub *testHub) isFailureRecorded(test *testing.T, machineID string) bool {
+	test.Helper()
+	update := hub.listed(test, machineID).Update
+	return len(hub.outcomes(test)) > 0 && update != nil && update.State == machines.UpdateFailed
+}
+
 // awaitFailure waits until the update's failure is recorded, and checks its
 // one audit entry and what the list says.
 func (hub *testHub) awaitFailure(test *testing.T, machineID, updateID string, want machines.UpdateFailure) {
 	test.Helper()
-	hub.eventually(test, "the update's outcome is recorded", func() bool { return len(hub.outcomes(test)) > 0 })
+	hub.eventually(test, "the update's failure is recorded", func() bool { return hub.isFailureRecorded(test, machineID) })
 	outcomes := hub.outcomes(test)
 	wantDetails := map[string]any{"updateId": updateID, "targetVersion": testRelease, "reason": string(want)}
 	if len(outcomes) != 1 || outcomes[0].Action != "machine.update_failed" || outcomes[0].TargetID != machineID ||
@@ -334,10 +350,7 @@ func TestAnUpdateIsNotJudgedBeforeTheAgentAnswered(test *testing.T) {
 	hub.wantUpdating(test, agent.id, "while the request is in flight")
 
 	close(releaseAnswer)
-	hub.eventually(test, "the agent accepted the update", func() bool {
-		return hub.loggedWith(agent.id, "the agent accepted the update", updateID)
-	})
-	hub.heartbeats.tick(test)
+	hub.awaitAnswerTaken(test, agent.id, updateID)
 	hub.heartbeats.tick(test)
 	hub.awaitFailure(test, agent.id, updateID, machines.UpdateInterrupted)
 }
@@ -351,15 +364,15 @@ func TestTheUpdateSucceedsWhenTheAgentReportsTheTargetVersion(test *testing.T) {
 	agent.reportUpdate(agentprotocol.UpdateState_UPDATE_STATE_NONE, "", 0)
 	agent.setVersion("v0.3.0")
 	agent.serveAgain(test)
-	hub.eventually(test, "the update's outcome is recorded", func() bool { return len(hub.outcomes(test)) > 0 })
+	// The audit entry alone comes before the list shows it.
+	hub.eventually(test, "the update's outcome is recorded and the machine has nothing to update", func() bool {
+		return len(hub.outcomes(test)) > 0 && hub.listed(test, agent.id).Update == nil
+	})
 	outcomes := hub.outcomes(test)
 	wantDetails := map[string]any{"updateId": updateID, "targetVersion": testRelease}
 	if len(outcomes) != 1 || outcomes[0].Action != "machine.update_succeeded" || outcomes[0].Result != audit.ResultSuccess ||
 		!reflect.DeepEqual(outcomes[0].Details, wantDetails) {
 		test.Errorf("audited the outcomes %+v, want one success with %v", outcomes, wantDetails)
-	}
-	if update := hub.listed(test, agent.id).Update; update != nil {
-		test.Errorf("the update is %+v, want none for an agent on the release", update)
 	}
 }
 

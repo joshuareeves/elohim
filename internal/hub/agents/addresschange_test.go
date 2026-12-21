@@ -48,7 +48,9 @@ func (hub *testHub) move(test *testing.T, machineID, address string, port int) {
 func (hub *testHub) resolveMovedHostname() {
 	hub.resolver.mutex.Lock()
 	defer hub.resolver.mutex.Unlock()
-	hub.resolver.resolve = func(string, int) ([]netip.Addr, error) { return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil }
+	hub.resolver.resolve = func(string, int) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr(loopbackAddress)}, nil
+	}
 }
 
 // moveDuringCall returns what a fake agent runs inside a call: the first time,
@@ -132,7 +134,7 @@ func TestHubFollowsANewAddressAtOnce(test *testing.T) {
 			hub.waits.isHeld.Store(true)
 			waitsBefore, handshakesBefore := len(hub.waits.all()), machine.fake.handshakeCount()
 
-			newAddress := "127.0.0.1"
+			newAddress := loopbackAddress
 			if !isOtherPort {
 				hub.resolveMovedHostname()
 				newAddress = movedHostname
@@ -203,7 +205,7 @@ func TestUnansweredCallDoesNotDelayTheNewAddress(test *testing.T) {
 			awaitSignal(test, hub, "the agent holds the call", heldSignal)
 			_, _, newPort := serveCopy(test, machine, (&heartbeatAnswers{}).answer)
 			movedAt := time.Now()
-			hub.move(test, machine.id, "127.0.0.1", newPort)
+			hub.move(test, machine.id, loopbackAddress, newPort)
 			hub.eventually(test, "the machine is up at the new address", func() bool { return hub.state(test, machine.id) == machines.StateUp })
 			if elapsed := time.Since(movedAt); elapsed >= heartbeatTimeout {
 				test.Errorf("the machine was up at the new address after %v, want the call given up at once", elapsed)
@@ -228,7 +230,7 @@ func TestMetricStreamEndsWithTheOldAddress(test *testing.T) {
 		return machine.fake.callCount(agentprotocol.Agent_StreamMetrics_FullMethodName) == 1
 	})
 	_, _, newPort := serveCopy(test, machine, (&heartbeatAnswers{}).answer)
-	hub.move(test, machine.id, "127.0.0.1", newPort)
+	hub.move(test, machine.id, loopbackAddress, newPort)
 	awaitSignal(test, hub, "the old address's metric stream has ended", streamEndSignal)
 	hub.eventually(test, "the machine is up at the new address", func() bool { return hub.state(test, machine.id) == machines.StateUp })
 }
@@ -271,7 +273,7 @@ func TestDialInProgressIsGivenUp(test *testing.T) {
 	}
 
 	movedAt := time.Now()
-	hub.move(test, issued.MachineID, "127.0.0.1", closedPort(test))
+	hub.move(test, issued.MachineID, loopbackAddress, closedPort(test))
 	awaitSignal(test, hub, "the dial in progress has ended", lookupEndSignal)
 	if elapsed := time.Since(movedAt); elapsed >= connectTimeout {
 		test.Errorf("the dial in progress ended after %v, want it given up at once", elapsed)
@@ -510,7 +512,7 @@ func TestNothingFromTheOldAddressIsKept(test *testing.T) {
 				hub.resolver.mutex.Lock()
 				hub.resolver.resolve = func(string, int) ([]netip.Addr, error) {
 					runMove()
-					return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+					return []netip.Addr{netip.MustParseAddr(loopbackAddress)}, nil
 				}
 				hub.resolver.mutex.Unlock()
 			}
@@ -558,7 +560,7 @@ func TestEnrollmentIsFinishedBeforeTheMove(test *testing.T) {
 		test.Run(name, func(test *testing.T) {
 			hub := startTestHub(test)
 			listener, port := listenLoopback(test)
-			issued := hub.register(test, "127.0.0.1", port)
+			issued := hub.register(test, loopbackAddress, port)
 			fake, key := pendingFake(test, tokenBytes(test, issued.Token))
 			fake.heartbeat = (&heartbeatAnswers{}).answer
 			moveNow := hub.moveDuringCall(test, issued.MachineID)
@@ -683,7 +685,7 @@ func TestNoEnrollmentBeginsOnceTheChangeIsNoticed(test *testing.T) {
 func TestRefusalAtTheOldAddressLeavesTheToken(test *testing.T) {
 	hub := startTestHub(test)
 	listener, port := listenLoopback(test)
-	issued := hub.register(test, "127.0.0.1", port)
+	issued := hub.register(test, loopbackAddress, port)
 	newListener, newPort := listenLoopback(test)
 	stateDirectory := test.TempDir()
 	enrollAgent(test, stateDirectory, hub.identity.Pin, issued.Token)
@@ -844,10 +846,10 @@ func TestReturnToAnAddressStartsAnew(test *testing.T) {
 		release()
 		accepting.Wait()
 	})
-	hub.move(test, machine.id, "127.0.0.1", silentPort)
+	hub.move(test, machine.id, loopbackAddress, silentPort)
 	awaitSignal(test, hub, "the second address is dialed", silentDialSignal)
 	isHolding.Store(true)
-	hub.move(test, machine.id, "127.0.0.1", machine.port)
+	hub.move(test, machine.id, loopbackAddress, machine.port)
 	if state := hub.state(test, machine.id); state != machines.StateDown {
 		test.Errorf("state = %s back at the first address before it has answered, want down", state)
 	}
@@ -911,18 +913,22 @@ func TestNoRenewalBeginsAtTheOldAddress(test *testing.T) {
 func TestUpdateGoesOnAtTheNewAddress(test *testing.T) {
 	hub := startTestHub(test)
 	var moveNow func()
-	agent := hub.serveUpdatable(test, func(context.Context) (*agentprotocol.StartUpdateResponse, error) {
+	var agent *updatableAgent
+	agent = hub.serveUpdatable(test, func(context.Context) (*agentprotocol.StartUpdateResponse, error) {
 		moveNow()
+		// Before it answers, as the real agent does: once the hub has the answer
+		// it goes on at the new address, and judges the update by what the
+		// agent says there.
+		request := <-agent.requests
+		agent.reportUpdate(agentprotocol.UpdateState_UPDATE_STATE_RUNNING, request.GetUpdateId(), 0)
+		agent.setVersion("v" + testRelease)
 		return &agentprotocol.StartUpdateResponse{}, nil
 	})
 	moveNow = hub.moveDuringCall(test, agent.id)
 	updateID := hub.requestUpdate(test, agent.id, testUpdateOffer())
-	// Until its answer is in, the agent has no update to report.
 	hub.eventually(test, "the agent accepted the update", func() bool {
 		return hub.loggedWith(agent.id, "the agent accepted the update", updateID)
 	})
-	agent.reportUpdate(agentprotocol.UpdateState_UPDATE_STATE_RUNNING, updateID, 0)
-	agent.setVersion("v" + testRelease)
 	hub.eventually(test, "the update has succeeded", func() bool { return len(hub.outcomes(test)) > 0 })
 	if outcomes := hub.outcomes(test); outcomes[0].Action != "machine.update_succeeded" || hub.resolver.lookupCount(movedHostname) == 0 {
 		test.Errorf("the update's outcome is %+v, want it succeeded at the new address", outcomes[0])
@@ -954,7 +960,7 @@ func TestRejectionAtTheNewAddressIsAudited(test *testing.T) {
 	}
 
 	second := rejectingAt()
-	hub.move(test, machine.id, "127.0.0.1", second.port)
+	hub.move(test, machine.id, loopbackAddress, second.port)
 	hub.wantRejections(test, second, "at the second address", 2)
 	checkPort(second.port)
 	second.fake.present(hub.issueFromCA(test, strings.Repeat("b", 26), newKey(test), nil))
@@ -965,7 +971,7 @@ func TestRejectionAtTheNewAddressIsAudited(test *testing.T) {
 	hub.eventually(test, "the hub stops dialing", func() bool { return hub.loggedFor(machine.id, stoppedMessage) })
 	third := rejectingAt()
 	stopsBefore := hub.loggedTimes(machine.id, stoppedMessage)
-	hub.move(test, machine.id, "127.0.0.1", third.port)
+	hub.move(test, machine.id, loopbackAddress, third.port)
 	hub.eventually(test, "the hub has looked at the machine", func() bool { return hub.loggedTimes(machine.id, stoppedMessage) > stopsBefore })
 	if handshakes := third.fake.handshakeCount(); handshakes != 0 {
 		test.Errorf("a machine with no usable token was dialed %d times", handshakes)
@@ -1058,7 +1064,7 @@ func TestChangesInQuickSuccessionEndAtTheLastAddress(test *testing.T) {
 	})
 	test.Cleanup(endReading)
 	for changeIndex := range changeCount {
-		hub.move(test, machine.id, "127.0.0.1", ports[changeIndex%agentCount])
+		hub.move(test, machine.id, loopbackAddress, ports[changeIndex%agentCount])
 		if changeIndex%4 == 0 {
 			hub.dialer.Wake(machine.id)
 		}
@@ -1066,11 +1072,11 @@ func TestChangesInQuickSuccessionEndAtTheLastAddress(test *testing.T) {
 			hub.eventually(test, "the machine is up", func() bool { return hub.state(test, machine.id) == machines.StateUp })
 		}
 		if changeIndex%3 == 0 {
-			hub.move(test, machine.id, "127.0.0.1", silentPort)
+			hub.move(test, machine.id, loopbackAddress, silentPort)
 		}
 	}
 	const lastAgent = 1
-	hub.move(test, machine.id, "127.0.0.1", ports[lastAgent])
+	hub.move(test, machine.id, loopbackAddress, ports[lastAgent])
 	hub.eventually(test, "only the last address is connected, and the machine is up", func() bool {
 		for listenerIndex, listener := range listeners {
 			wantOpen := int32(0)

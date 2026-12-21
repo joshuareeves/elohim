@@ -243,7 +243,7 @@ func TestOnlyNewSamplesArePublished(test *testing.T) {
 func TestClockOffsetOfAHeartbeatCountsForSamples(test *testing.T) {
 	hub := startTestHub(test)
 	listener, port := listenLoopback(test)
-	issued := hub.register(test, "127.0.0.1", port)
+	issued := hub.register(test, loopbackAddress, port)
 	stateDirectory := test.TempDir()
 	enrollAgent(test, stateDirectory, hub.identity.Pin, issued.Token)
 	agentNow := func() time.Time { return hub.clock.now().Add(-time.Hour) }

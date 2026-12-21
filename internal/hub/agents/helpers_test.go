@@ -20,7 +20,10 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -56,6 +59,27 @@ const testTimeout = 20 * time.Second
 const testRedialDelay = 2 * time.Millisecond
 
 const testSourceIP = "192.0.2.7"
+
+// loopbackAddress is where the agents of these tests listen: on Linux this test
+// process's own address in 127.0.0.0/8, by its process ID. The tests free
+// ports and take them again, and have hubs dial ports nothing listens on. On
+// an address all test processes share, another process's agent could be given
+// such a port meanwhile, and another process's hub could dial an agent here.
+// Elsewhere it is 127.0.0.1: macOS answers on no other loopback address
+// unless it is configured to.
+var loopbackAddress = func() string {
+	if runtime.GOOS != "linux" {
+		return "127.0.0.1"
+	}
+	return processLoopbackAddress(os.Getpid())
+}()
+
+// processLoopbackAddress returns the loopback address of the process with
+// this ID. It never is 127.0.0.0/16, where other programs listen, nor the
+// block's broadcast address: Linux's process IDs have at most 22 bits.
+func processLoopbackAddress(processID int) string {
+	return fmt.Sprintf("127.%d.%d.%d", processID>>16&0x3f+1, processID>>8&0xff, processID&0xff)
+}
 
 // testRelease is the version of the hub's verified release in these tests.
 const testRelease = "0.3.0"
@@ -653,7 +677,7 @@ func listenLoopback(test *testing.T) (net.Listener, int) {
 // an earlier agent of this test has stopped serving.
 func listenOn(test *testing.T, port int) (net.Listener, int) {
 	test.Helper()
-	listener, listenError := (&net.ListenConfig{}).Listen(context.Background(), "tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	listener, listenError := (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(loopbackAddress, strconv.Itoa(port)))
 	if listenError != nil {
 		test.Fatal(listenError)
 	}
@@ -797,7 +821,7 @@ type enrolledAgent struct {
 func (hub *testHub) enrollRealAgent(test *testing.T) enrolledAgent {
 	test.Helper()
 	listener, port := listenLoopback(test)
-	issued := hub.register(test, "127.0.0.1", port)
+	issued := hub.register(test, loopbackAddress, port)
 	stateDirectory := test.TempDir()
 	enrollAgent(test, stateDirectory, hub.identity.Pin, issued.Token)
 	running := serveAgent(test, stateDirectory, listener)

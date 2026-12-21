@@ -107,7 +107,7 @@ func TestHubRejectsACertificateThatIsNotTheMachinesCurrentOne(test *testing.T) {
 			}
 			wantDetails := map[string]any{
 				"reason": rejected.wantReason, "fingerprint": fingerprint(fake.presented.Certificate[0]),
-				"address": "127.0.0.1", "port": float64(enrolled.port),
+				"address": loopbackAddress, "port": float64(enrolled.port),
 			}
 			if len(entry.Details) != len(wantDetails) {
 				test.Errorf("audit details %v, want exactly %v", entry.Details, wantDetails)
@@ -454,7 +454,7 @@ func TestRejectionIsAuditedOnceTheAuditLogWorks(test *testing.T) {
 func TestAgentCACertificateOnAMachineAwaitingEnrollmentIsRejected(test *testing.T) {
 	hub := startTestHub(test)
 	listener, port := listenLoopback(test)
-	issued := hub.register(test, "127.0.0.1", port)
+	issued := hub.register(test, loopbackAddress, port)
 	fake, _ := pendingFake(test, tokenBytes(test, issued.Token))
 	fake.presented = hub.issueFromCA(test, issued.MachineID, newKey(test), nil)
 	serveFakeAgent(test, fake, listener)
@@ -487,7 +487,7 @@ func TestAgentCACertificateOnAMachineAwaitingEnrollmentIsRejected(test *testing.
 func TestHubRedialsWithBackoffAndResolvesEachTime(test *testing.T) {
 	hub := newTestHub(test)
 	hub.resolver.resolve = func(string, int) ([]netip.Addr, error) {
-		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+		return []netip.Addr{netip.MustParseAddr(loopbackAddress)}, nil
 	}
 	issued := hub.register(test, "agent.example", closedPort(test))
 	hub.start(test)
@@ -540,7 +540,7 @@ func TestHubFindsAnAgentWhoseAddressChanged(test *testing.T) {
 		if lookup <= 3 {
 			return []netip.Addr{netip.MustParseAddr("127.0.0.2")}, nil
 		}
-		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+		return []netip.Addr{netip.MustParseAddr(loopbackAddress)}, nil
 	}
 	issued := hub.register(test, "agent.example", port)
 	stateDirectory := test.TempDir()
@@ -580,7 +580,7 @@ func TestDialerStopsCleanly(test *testing.T) {
 	stop := hub.start(test)
 	plainListener, port := listenLoopback(test)
 	agentListener := &countingListener{Listener: plainListener}
-	connected := hub.register(test, "127.0.0.1", port)
+	connected := hub.register(test, loopbackAddress, port)
 	stateDirectory := test.TempDir()
 	enrollAgent(test, stateDirectory, hub.identity.Pin, connected.Token)
 	serveAgent(test, stateDirectory, agentListener)
@@ -594,9 +594,9 @@ func TestDialerStopsCleanly(test *testing.T) {
 			test.Error(closeError)
 		}
 	}()
-	hub.register(test, "127.0.0.1", silentPort)
+	hub.register(test, loopbackAddress, silentPort)
 	// Taken last: a listener opened after it could be given its port.
-	unreachable := hub.register(test, "127.0.0.1", closedPort(test))
+	unreachable := hub.register(test, loopbackAddress, closedPort(test))
 	hub.eventually(test, "the unreachable machine's first attempt has failed", func() bool {
 		return hub.loggedFor(unreachable.MachineID, "the agent wasn't reached")
 	})
@@ -622,8 +622,8 @@ func TestDialerStopsCleanly(test *testing.T) {
 func TestWakeAllDialsTheMachinesRegisteredBefore(test *testing.T) {
 	hub := newTestHub(test)
 	listener, port := listenLoopback(test)
-	issued := hub.register(test, "127.0.0.1", port)
-	expired := hub.register(test, "127.0.0.1", closedPort(test))
+	issued := hub.register(test, loopbackAddress, port)
+	expired := hub.register(test, loopbackAddress, closedPort(test))
 	hub.execute(test, "UPDATE machines SET token_expires_at = 0 WHERE id = ?", expired.MachineID)
 	stateDirectory := test.TempDir()
 	enrollAgent(test, stateDirectory, hub.identity.Pin, issued.Token)
@@ -663,7 +663,7 @@ func TestWakeAllDialsTheMachinesRegisteredBefore(test *testing.T) {
 func TestDialerRefusesAnOversizedMessage(test *testing.T) {
 	hub := startTestHub(test)
 	listener, port := listenLoopback(test)
-	issued := hub.register(test, "127.0.0.1", port)
+	issued := hub.register(test, loopbackAddress, port)
 	fake, _ := pendingFake(test, tokenBytes(test, issued.Token))
 	oversized := &agentprotocol.BeginEnrollmentResponse{
 		Token: tokenBytes(test, issued.Token), CertificateSigningRequest: make([]byte, agentprotocol.MaximumMessageBytes+1),
@@ -721,8 +721,6 @@ func (hub *testHub) connectTo(test *testing.T, machineID string) (agentprotocol.
 // that presented the machine's current certificate after its expiry, only
 // the renewal pair.
 func TestDialerConnectionsAllowOnlyTheirKindsCalls(test *testing.T) {
-	// The dialer isn't running: the test makes its connections itself.
-	hub := newTestHub(test)
 	callAll := func(connection *grpc.ClientConn) map[string]error {
 		client := agentprotocol.NewAgentClient(connection)
 		timeoutContext, cancel := context.WithTimeout(context.Background(), testTimeout)
@@ -791,9 +789,13 @@ func TestDialerConnectionsAllowOnlyTheirKindsCalls(test *testing.T) {
 		}
 	}
 
+	// The dialers aren't running: the test makes their connections itself. Each
+	// kind has a hub of its own: an agent can get the port of one before it,
+	// whose machine a hub would still have.
 	test.Run("enrollment", func(test *testing.T) {
+		hub := newTestHub(test)
 		listener, port := listenLoopback(test)
-		issued := hub.register(test, "127.0.0.1", port)
+		issued := hub.register(test, loopbackAddress, port)
 		fake, _ := pendingFake(test, tokenBytes(test, issued.Token))
 		serveFakeAgent(test, fake, listener)
 		_, connection := hub.connectTo(test, issued.MachineID)
@@ -801,8 +803,9 @@ func TestDialerConnectionsAllowOnlyTheirKindsCalls(test *testing.T) {
 	})
 
 	test.Run("normal", func(test *testing.T) {
+		hub := newTestHub(test)
 		listener, port := listenLoopback(test)
-		issued := hub.register(test, "127.0.0.1", port)
+		issued := hub.register(test, loopbackAddress, port)
 		key := newKey(test)
 		current := hub.issueFromCA(test, issued.MachineID, key, nil)
 		hub.execute(test, `
@@ -815,8 +818,9 @@ func TestDialerConnectionsAllowOnlyTheirKindsCalls(test *testing.T) {
 	})
 
 	test.Run("renewal only", func(test *testing.T) {
+		hub := newTestHub(test)
 		listener, port := listenLoopback(test)
-		issued := hub.register(test, "127.0.0.1", port)
+		issued := hub.register(test, loopbackAddress, port)
 		expiredCertificate := hub.issueFromCA(test, issued.MachineID, newKey(test), nil)
 		hub.execute(test, `
 			INSERT INTO agent_certificates (machine_id, role, certificate, fingerprint, serial, not_before, not_after, agent_ca_id)
@@ -831,8 +835,9 @@ func TestDialerConnectionsAllowOnlyTheirKindsCalls(test *testing.T) {
 	// A method name that only resembles an allowed one is refused too, and a
 	// streaming call is held to the same list.
 	test.Run("other names and streams", func(test *testing.T) {
+		hub := newTestHub(test)
 		listener, port := listenLoopback(test)
-		issued := hub.register(test, "127.0.0.1", port)
+		issued := hub.register(test, loopbackAddress, port)
 		fake, _ := pendingFake(test, tokenBytes(test, issued.Token))
 		serveFakeAgent(test, fake, listener)
 		_, connection := hub.connectTo(test, issued.MachineID)
@@ -879,7 +884,7 @@ func lookalikeMethods(method string) []string {
 func TestAttemptNeverConnectsASecondTime(test *testing.T) {
 	hub := newTestHub(test)
 	listener, port := listenLoopback(test)
-	issued := hub.register(test, "127.0.0.1", port)
+	issued := hub.register(test, loopbackAddress, port)
 	first, _ := pendingFake(test, tokenBytes(test, issued.Token))
 	stopFirst := serveFakeAgent(test, first, listener)
 	client, _ := hub.connectTo(test, issued.MachineID)

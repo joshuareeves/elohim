@@ -90,7 +90,7 @@ type reachableMachine struct {
 var connectionsOfEveryKind = map[string]func(test *testing.T, hub *testHub) reachableMachine{
 	"enrollment pending": func(test *testing.T, hub *testHub) reachableMachine {
 		listener, port := listenLoopback(test)
-		issued := hub.register(test, "127.0.0.1", port)
+		issued := hub.register(test, loopbackAddress, port)
 		fake, _ := pendingFake(test, tokenBytes(test, issued.Token))
 		return reachableMachine{id: issued.MachineID, port: port, fake: fake, listener: listener}
 	},
@@ -224,7 +224,7 @@ func TestAgentOfAnotherProtocolMajorIsIncompatible(test *testing.T) {
 				}
 				wantDetails := maps.Clone(incompatible.wantDetails)
 				wantDetails["fingerprint"] = fingerprint(machine.fake.presented.Certificate[0])
-				wantDetails["address"], wantDetails["port"] = "127.0.0.1", float64(machine.port)
+				wantDetails["address"], wantDetails["port"] = loopbackAddress, float64(machine.port)
 				if !maps.Equal(entry.Details, wantDetails) {
 					test.Errorf("audit details %v, want %v", entry.Details, wantDetails)
 				}
@@ -272,7 +272,7 @@ func TestIncompatibleAgentIsRedialedWithBackoff(test *testing.T) {
 		return &agenthandshake.GetProtocolVersionResponse{ProtocolMajor: 2}, nil
 	}
 	serveFakeAgent(test, fake, listener)
-	hub.register(test, "127.0.0.1", port)
+	hub.register(test, loopbackAddress, port)
 
 	const attempts = 8
 	hub.eventually(test, "the hub has redialed often enough", func() bool { return len(hub.waits.all()) >= attempts })
@@ -655,7 +655,11 @@ func TestIncompatibleAgentsCertificateIsStillRecorded(test *testing.T) {
 	test.Run("first presentation", func(test *testing.T) {
 		hub := startTestHub(test)
 		machine := hub.leaveEnrolled(test)
+		// Stopped, so that no dial that read the record before the change
+		// reaches the agent. In real use only the dialing itself changes it.
+		hub.stopDialer()
 		hub.execute(test, "UPDATE agent_certificates SET first_presented_at = NULL WHERE machine_id = ?", machine.id)
+		hub.restart(test)
 		machine.fake.withoutVersionHandshake = true
 		serveFakeAgent(test, machine.fake, machine.listener)
 		hub.eventually(test, "the agent is incompatible", func() bool { return hub.state(test, machine.id) == machines.StateIncompatible })
@@ -667,9 +671,12 @@ func TestIncompatibleAgentsCertificateIsStillRecorded(test *testing.T) {
 		hub := startTestHub(test)
 		machine := hub.leaveEnrolled(test)
 		renewed := hub.issueFromCA(test, machine.id, newKey(test), nil)
+		// Stopped for the change, as above.
+		hub.stopDialer()
 		hub.execute(test, `
 			INSERT INTO agent_certificates (machine_id, role, certificate, fingerprint, serial, not_before, not_after, agent_ca_id)
 			VALUES (?, 'pending', ?, '', '', 0, 0, ?)`, machine.id, renewed.Certificate[0], hub.agentCA.ID)
+		hub.restart(test)
 		machine.fake.present(renewed)
 		machine.fake.withoutVersionHandshake = true
 		serveFakeAgent(test, machine.fake, machine.listener)
@@ -688,7 +695,7 @@ func TestNewMachineIsNotDownDuringItsFirstVersionHandshake(test *testing.T) {
 	hub.dialer.versionCallTimeout = 10 * testTimeout
 	hub.start(test)
 	listener, port := listenLoopback(test)
-	issued := hub.register(test, "127.0.0.1", port)
+	issued := hub.register(test, loopbackAddress, port)
 	fake, key := pendingFake(test, tokenBytes(test, issued.Token))
 	// Enrolled, the agent presents its certificate on the hub's next
 	// connection, which follows at once.

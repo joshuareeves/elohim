@@ -66,7 +66,7 @@ func (hub *testHub) lastSeen(test *testing.T, machineID string) *time.Time {
 func TestMachineIsUpWhileHeartbeatsAreAnswered(test *testing.T) {
 	hub := startTestHub(test)
 	listener, port := listenLoopback(test)
-	issued := hub.register(test, "127.0.0.1", port)
+	issued := hub.register(test, loopbackAddress, port)
 	if lastSeen := hub.lastSeen(test, issued.MachineID); lastSeen != nil {
 		test.Errorf("last seen before any connection is %v, want none", lastSeen)
 	}
@@ -552,14 +552,17 @@ func TestAgentThatAnswersOnceAndDropsDoesNotResetTheBackoff(test *testing.T) {
 	serveFakeAgent(test, fake, listener)
 
 	// answerAndDrop waits for the next connection's first heartbeat to be
-	// answered, lets upDuration pass on the hub's clock, drops the connection
-	// and returns how long the hub then chose to wait.
+	// answered and the machine to have come up once for it, lets upDuration pass
+	// on the hub's clock, drops the connection and returns how long the hub then
+	// chose to wait. Once it's dropped the hub goes on to the next.
 	connectionNumber := 0
 	answerAndDrop := func(upDuration time.Duration) time.Duration {
 		test.Helper()
 		connectionNumber++
 		hub.eventually(test, "the connection's heartbeat is answered and the machine is up", func() bool {
-			return int(answers.count.Load()) == connectionNumber && hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionUp
+			// The first time was on the real agent's connection.
+			return int(answers.count.Load()) == connectionNumber && hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionUp &&
+				hub.loggedTimes(enrolled.machineID, "the machine is up: its agent answered a heartbeat") == connectionNumber+1
 		})
 		hub.clock.advance(upDuration)
 		waitsBefore := len(hub.waits.all())
@@ -581,9 +584,6 @@ func TestAgentThatAnswersOnceAndDropsDoesNotResetTheBackoff(test *testing.T) {
 		if waitIndex > 0 && redialWait < redialWaits[waitIndex-1] && redialWaits[waitIndex-1] < 48*time.Second {
 			test.Errorf("redial waits %v: wait %d is shorter than the one before", redialWaits, waitIndex+1)
 		}
-	}
-	if upLogCount := hub.loggedTimes(enrolled.machineID, "the machine is up: its agent answered a heartbeat"); upLogCount != drops+1 {
-		test.Errorf("the machine came up %d times, want once on each connection", upLogCount)
 	}
 
 	// Just under one interval is still a failed attempt; one interval isn't.

@@ -376,7 +376,7 @@ func TestEverySampleIsStoredOnceAcrossACutAndARenewal(test *testing.T) {
 
 	plainListener, port := listenLoopback(test)
 	listener := &droppingListener{Listener: plainListener}
-	issued := hub.register(test, "127.0.0.1", port)
+	issued := hub.register(test, loopbackAddress, port)
 	stateDirectory := test.TempDir()
 	enrollAgent(test, stateDirectory, hub.identity.Pin, issued.Token)
 	agent := serveAgentWith(test, stateDirectory, listener, testMachineDetails, hub.clock.now)
@@ -514,7 +514,9 @@ func TestFloodingMachineHoldsUpNoOther(test *testing.T) {
 			return untilHubEnds(stream)
 		}}}
 
-		runContext, cancelRun := context.WithTimeout(context.Background(), floodSeconds*time.Second)
+		// Not a deadline: the agents would see it too, and could end their
+		// streams before the hub has.
+		runContext, cancelRun := context.WithCancel(context.Background())
 		defer cancelRun()
 		var connections sync.WaitGroup
 		for _, machine := range []heldMachine{floodingMachine, liveMachine} {
@@ -534,6 +536,8 @@ func TestFloodingMachineHoldsUpNoOther(test *testing.T) {
 		if statuses := dialer.Connections(); statuses["flooding"].Status != machines.ConnectionUp || statuses["live"].Status != machines.ConnectionUp {
 			test.Errorf("the machines are %v, want both up", statuses)
 		}
+		time.Sleep(time.Second)
+		cancelRun()
 		connections.Wait()
 		select {
 		case liveError := <-liveErrors:

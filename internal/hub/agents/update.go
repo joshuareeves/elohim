@@ -245,12 +245,14 @@ func (dialer *Dialer) startUpdate(
 }
 
 // takeAnswer makes the delivered update the active one, or records that it
-// failed.
+// failed. The next heartbeat's answer judges an active one. The answer comes in
+// beside the heartbeats, so the debug line says from which heartbeat on.
 func (dialer *Dialer) takeAnswer(ctx context.Context, machineID string, answer updateAnswer, memory *updateMemory, logger *slog.Logger) {
 	memory.active = &answer.update
 	if answer.failure != machines.UpdateFailureNone {
 		dialer.endUpdate(ctx, machineID, memory, answer.failure, logger)
 	}
+	logger.Debug("took the agent's answer to the update", "update", answer.update.id)
 }
 
 // judgeUpdate ends the active update if what the hub now knows decides it.

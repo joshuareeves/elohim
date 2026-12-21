@@ -193,7 +193,10 @@ func storeMachine(test *testing.T, mainDatabase *sql.DB, machineID string) machi
 func connectInBubble(test *testing.T, fake *fakeAgent) *grpc.ClientConn {
 	test.Helper()
 	listener := bufconn.Listen(1024 * 1024)
-	server := grpc.NewServer(append(agentprotocol.AgentServerOptions(), grpc.MaxSendMsgSize(2*agentprotocol.MaximumMetricBatchBytes))...)
+	// Stopping waits for the calls that still run: a bubble must not end
+	// before its goroutines.
+	server := grpc.NewServer(append(agentprotocol.AgentServerOptions(),
+		grpc.MaxSendMsgSize(2*agentprotocol.MaximumMetricBatchBytes), grpc.WaitForHandlers(true))...)
 	agentprotocol.RegisterAgentServer(server, fake)
 	agenthandshake.RegisterVersionHandshakeServer(server, fake)
 	serveOutcome := make(chan error, 1)

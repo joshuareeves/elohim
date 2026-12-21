@@ -40,10 +40,6 @@ const (
 	// completionAcknowledgesOnly: it answers without storing anything, and
 	// keeps presenting its old certificate.
 	completionAcknowledgesOnly
-	// completionStoresAfterHubGaveUp: it waits until the hub has given up on
-	// the call, and then stores and presents the certificate all the same,
-	// as the real agent must not.
-	completionStoresAfterHubGaveUp
 )
 
 // renewingAgent is a fake agent that holds an enrolled machine's key and
@@ -138,7 +134,7 @@ func (agent *renewingAgent) begin() (*agentprotocol.BeginRenewalResponse, error)
 	return &agentprotocol.BeginRenewalResponse{CertificateSigningRequest: encodedRequest}, nil
 }
 
-func (agent *renewingAgent) complete(ctx context.Context, encodedCertificate []byte) error {
+func (agent *renewingAgent) complete(_ context.Context, encodedCertificate []byte) error {
 	// Nothing below calls out, to the test, the fake or the network, while
 	// the agent's fields are locked: what is needed is copied out first.
 	callsSoFar := agent.fake.totalCalls()
@@ -150,11 +146,8 @@ func (agent *renewingAgent) complete(ctx context.Context, encodedCertificate []b
 	if beforeComplete != nil {
 		beforeComplete()
 	}
-	if mode == completionStoresAfterHubGaveUp {
-		<-ctx.Done()
-	}
 
-	storing := mode == completionStores || mode == completionLosesReply || mode == completionStoresAfterHubGaveUp
+	storing := mode == completionStores || mode == completionLosesReply
 	var newlyHeld *tls.Certificate
 	agent.mutex.Lock()
 	if storing && agent.renewalKey != nil {

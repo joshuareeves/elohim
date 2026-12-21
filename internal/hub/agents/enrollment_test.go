@@ -254,7 +254,7 @@ func TestRefusedEnrollmentStopsTheDialingUntilANewToken(test *testing.T) {
 		test.Run(name, func(test *testing.T) {
 			hub := startTestHub(test)
 			listener, port := listenLoopback(test)
-			issued := hub.register(test, "127.0.0.1", port)
+			issued := hub.register(test, loopbackAddress, port)
 			fake, _ := pendingFake(test, tokenBytes(test, issued.Token))
 			response, _ := fake.begin()
 			during := refused.arrange(test, hub, fake, issued, response)
@@ -295,7 +295,7 @@ func TestRefusedEnrollmentStopsTheDialingUntilANewToken(test *testing.T) {
 				test.Errorf("audit entry %+v, want a system failure on the machine", failure.Entry)
 			}
 			wantDetails := map[string]any{
-				"reason": refused.wantReason, "fingerprint": presentedFingerprint, "address": "127.0.0.1", "port": float64(port),
+				"reason": refused.wantReason, "fingerprint": presentedFingerprint, "address": loopbackAddress, "port": float64(port),
 			}
 			if len(failure.Details) != len(wantDetails) {
 				test.Errorf("audit details %v, want exactly %v", failure.Details, wantDetails)
@@ -336,7 +336,7 @@ func TestRefusedEnrollmentStopsTheDialingUntilANewToken(test *testing.T) {
 func TestHubStopsDialingWhenTheTokenExpiresUnpresented(test *testing.T) {
 	hub := startTestHub(test)
 	port := closedPort(test)
-	issued := hub.register(test, "127.0.0.1", port)
+	issued := hub.register(test, loopbackAddress, port)
 	hub.eventually(test, "the hub has dialed the machine", func() bool { return len(hub.waits.all()) >= 2 })
 	if state := hub.state(test, issued.MachineID); state != machines.StateAwaitingEnrollment {
 		test.Errorf("state before expiry = %s, want awaitingEnrollment", state)
@@ -555,7 +555,7 @@ func TestInterruptedEnrollmentShowsTokenRejectedAndStopsTheDialing(test *testing
 	cases := map[string]func(test *testing.T, hub *testHub) (machineID string, port int, tokenText string){
 		"a first enrollment": func(test *testing.T, hub *testHub) (string, int, string) {
 			port := closedPort(test)
-			issued := hub.register(test, "127.0.0.1", port)
+			issued := hub.register(test, loopbackAddress, port)
 			return issued.MachineID, port, issued.Token
 		},
 		"an enrollment with a reissued token": func(test *testing.T, hub *testHub) (string, int, string) {
@@ -662,7 +662,7 @@ func TestInterruptedEnrollmentShowsTokenRejectedAndStopsTheDialing(test *testing
 func TestUnconfirmedCertificateIsConfirmedWhenTheAgentPresentsIt(test *testing.T) {
 	hub := startTestHub(test)
 	listener, port := listenLoopback(test)
-	issued := hub.register(test, "127.0.0.1", port)
+	issued := hub.register(test, loopbackAddress, port)
 	key := newKey(test)
 	fake, _ := pendingFake(test, tokenBytes(test, issued.Token))
 	fake.presented = selfSigned(test, key)
@@ -715,7 +715,7 @@ func TestUnconfirmedCertificateIsConfirmedWhenTheAgentPresentsIt(test *testing.T
 func TestRefusalOnAnUnconfirmedMachineIsFinalEvenForAnExpiredToken(test *testing.T) {
 	hub := startTestHub(test)
 	listener, port := listenLoopback(test)
-	issued := hub.register(test, "127.0.0.1", port)
+	issued := hub.register(test, loopbackAddress, port)
 	interrupted, _ := pendingFake(test, tokenBytes(test, issued.Token))
 	interrupted.completeError = status.Error(codes.Unavailable, "interrupted")
 	interrupted.onComplete = func() { interrupted.refusing.Store(true) }
@@ -761,7 +761,7 @@ func TestRefusalOnAnUnconfirmedMachineIsFinalEvenForAnExpiredToken(test *testing
 func TestSupersededTokenDoesNotBurnTheNewOne(test *testing.T) {
 	hub := startTestHub(test)
 	listener, port := listenLoopback(test)
-	first := hub.register(test, "127.0.0.1", port)
+	first := hub.register(test, loopbackAddress, port)
 	// The first token runs out before the agent is started with it.
 	hub.clock.advance(15 * time.Minute)
 	stateDirectory := test.TempDir()
@@ -844,7 +844,7 @@ func TestConnectionIsNotKeptUnlessTheFirstPresentationIsRecorded(test *testing.T
 		CREATE TRIGGER refuse_presentation BEFORE UPDATE OF first_presented_at ON agent_certificates
 		BEGIN SELECT RAISE(FAIL, 'refused by the test'); END`)
 	listener, port := listenLoopback(test)
-	issued := hub.register(test, "127.0.0.1", port)
+	issued := hub.register(test, loopbackAddress, port)
 	stateDirectory := test.TempDir()
 	enrollAgent(test, stateDirectory, hub.identity.Pin, issued.Token)
 	serveAgent(test, stateDirectory, listener)
@@ -853,8 +853,12 @@ func TestConnectionIsNotKeptUnlessTheFirstPresentationIsRecorded(test *testing.T
 	hub.eventually(test, "recording the first presentation has failed at three attempts", func() bool {
 		return hub.loggedTimes(issued.MachineID, failed) >= 3
 	})
-	if hub.loggedFor(issued.MachineID, "connected to the agent") || hub.dialer.Connections()[issued.MachineID].Status != machines.ConnectionNone {
-		test.Error("the hub kept a connection whose certificate it couldn't record as presented")
+	// Each attempt has a connection until its write has failed.
+	hub.eventually(test, "the hub has let go of a connection whose certificate it couldn't record as presented", func() bool {
+		return hub.dialer.Connections()[issued.MachineID].Status == machines.ConnectionNone
+	})
+	if hub.loggedFor(issued.MachineID, "connected to the agent") {
+		test.Error("the hub used a connection whose certificate it couldn't record as presented")
 	}
 	if state := hub.state(test, issued.MachineID); state != machines.StateAwaitingEnrollment {
 		test.Errorf("state = %s, want awaitingEnrollment", state)
@@ -878,7 +882,7 @@ func TestConnectionIsNotKeptUnlessTheFirstPresentationIsRecorded(test *testing.T
 func TestSupersededAnswerIsRefusedOnceTheNewTokenHasExpired(test *testing.T) {
 	hub := startTestHub(test)
 	listener, port := listenLoopback(test)
-	issued := hub.register(test, "127.0.0.1", port)
+	issued := hub.register(test, loopbackAddress, port)
 	notDialing := "not dialing: the machine has no certificate and no usable token, or isn't registered"
 	oldAgent, _ := pendingFake(test, tokenBytes(test, issued.Token))
 	oldAgent.completeError = status.Error(codes.Unavailable, "interrupted")
