@@ -768,3 +768,11 @@ Review entries:
 - **Impact:** two fix rounds.
 - **Triage:** review later
 - **Action:** none yet.
+
+### 2026-12-21: m1/settings-screens task h merged
+- **Spec:** m1/settings-screens, task h (AC 11), and the flaky `TestRunUpdatesAnAgentOnRequest`
+- **What happened:** the flow and the second test never failed in 80 runs per browser, half of them on a loaded machine; they add about 30 s to the browser tests. No bug found in the app. Full review: security 0, spec 0, quality 0 blocking / 2 warnings (names in tests). **Deviation:** the orchestrator made those renames itself; a new reviewer checked them.
+- **The flaky test:** the hub lists an available update a moment before it counts the machine as up, and rightly refuses until then; the test now waits for both. 5 of 180 runs failed before, 0 of 180 after. That closes the note under task f.
+- **Impact:** one round, for names only.
+- **Triage:** review later
+- **Action:** none yet.
