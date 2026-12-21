@@ -1,6 +1,6 @@
 # Spec m1/settings-screens
 
-**Status:** In build · **Milestone:** M1 · **Depends on:** [m1/host-screens](host-screens.md), [m1/release-manifest](release-manifest.md), [m1/install-bundles](install-bundles.md), [m1/module-sdk](module-sdk.md) · [M1 index](README.md)
+**Status:** Done · **Milestone:** M1 · **Depends on:** [m1/host-screens](host-screens.md), [m1/release-manifest](release-manifest.md), [m1/install-bundles](install-bundles.md), [m1/module-sdk](module-sdk.md) · [M1 index](README.md)
 
 The M1 settings and the modules UI: Settings → Fleet and Advanced, and the Modules section of a host's Settings, where modules are enabled and configured and capabilities run, including `diagnostics` in developer mode.
 
