@@ -597,3 +597,10 @@ Review entries:
 - **Didn't:** Settings (g2) and Add host (h) took seven fix rounds between them, nearly all on answers that arrive after the situation changed (typing during a save, an answer after the page was left, an answer while a leave question is open), each round finding a narrower case of the same kind. The Overview counts went back and forth three times; the owner sees that as a legitimate design discussion, not friction.
 - **Improvement for next spec:** none. Candidate kept open: for a page that saves or shows something once, list its in-flight cases as rulings before building. The owner wants to see the pattern in more than one spec before changing the process, and not make a change only because the review asks for one.
 - **CLAUDE.md:** no change.
+
+### 2026-12-20: m1/module-sdk question passes, and task a's full review
+- **Spec:** m1/module-sdk
+- **What happened:** five question passes before any build (16, 14, 24, 17 and 27 questions) settled the contract, the adapter, the host, diagnostics and the hub's API; three rulings changed agreed Decisions (no schema references at all, diagnostics in `extensions/agent/`, the self-test proves nothing about `noexec`). The developer of task a measured two costs the rulings had missed (numeric enums: 74 s for one payload; long patterns: 4.3 s), fixed before the review. Full review: security 2 blocking (a number like `1e-1000001` panics the schema library, and a 1 KiB pattern can compile to a million instructions) / 2 warnings / 1 pre-existing warning (the same panic in the hub's screen validator, fixed here since the fix is in the shared parse this task moved); spec 0 blocking / 3 warnings / 1 question; quality 2 blocking (a comment contradicting the "never logged" ruling, `URI`) / 3 warnings.
+- **Impact:** one fix round so far. Each limit on hostile schemas found the next way round it: a byte limit doesn't bound what the bytes cost.
+- **Triage:** review later
+- **Action:** none yet.
