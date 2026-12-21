@@ -691,3 +691,11 @@ Review entries:
 - **Improvement for next spec:** when a finding is one case of a wider kind, the developer lists the other cases and handles them in the same round. Now in `orchestration.md`. This is the candidate kept open at the review of m1/host-screens, seen in a second spec. The changes for the Fable limit were agreed earlier, during the build.
 - **CLAUDE.md:** no change.
 - **Left open:** the two flaky hub tests, and a lint rule that keeps the hub's production code from importing `extensions/`.
+
+### 2026-12-21: the flaky hub tests, merged
+- **Spec:** process (code from m1/ui-shell and m1/host-screens)
+- **What happened:** the shutdown flake was a real fault in the hub: ending a connection cancelled the write under way, and the WebSocket library then drops the connection without a close message, even when the bytes were already sent. Two more flaky tests had the same cause. The other flake was the test's own: the stopped dialer's last connection, still waiting in the listener, set off the change too early. A third, `TestConnectionEndsAreLoggedOnce/a dropped connection`, was found on the way and fixed. Before: 54, 31 and 40 failures in 600 runs under load, and 11 in 1,200; after: none, but for one port taken by another process. Full review: security 0; spec 0 blocking / 3 warnings / 1 question; quality 1 blocking (test code) / 3 warnings. Verification: security and quality clean, spec 1 blocking (a missing test for the slow client's close code). The orchestrator read that last test itself instead of a third round.
+- **The new rule's first use:** the reviewer found one call that could hold a slow client's connection up; asked for the others of its kind, the developer found two more, fixed in the same round.
+- **Impact:** two fix rounds.
+- **Triage:** tooling
+- **Action:** done. Still open: tests that free a port and take it again (`TestHubExitsCleanlyOnSignals`, `leaveEnrolled`, `listenOn`), which another process can grab in between; rare, and only under load.

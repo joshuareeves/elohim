@@ -211,7 +211,7 @@ The reviewer still checks these rules; tooling catches the mechanical cases.
 | `perfsprint` (`concat-loop` only) | A `string` variable built in a loop with `+=` or `text = text + ...`, directly in the loop's body or in an `if`/`else` in it. Left to review: other sums (`text = item + text`, `text = text + item + ","`), struct fields, map and slice elements, named string types, and concatenation in an `else if`, a `switch`, a `select`, a bare block or a closure |
 | `revive` (`defer`, `loop` only), `gocritic` (`deferInLoop`) | `defer` in a loop, also when the loop is in a closure (a `test.Run` body). Left to review: a loop in a closure passed as an argument or started with `go`, inside a function literal held by a package-level variable |
 | `revive` (`exported`) | Missing doc comments |
-| `depguard` | Banned packages (e.g. `samber/lo`); `extensions/` must not import `internal/` |
+| `depguard` | Banned packages (e.g. `samber/lo`); `extensions/` must not import `internal/`; `internal/` must not import `extensions/`, except in tests |
 | `gocritic`, `staticcheck`, `gosec` | General correctness and security |
 | `golangci-lint` on the Windows build | The same linters with `GOOS=windows`, so `*_windows.go` files are linted (the Linux run can't see them) |
 | `go vet` | Includes `lostcancel` |
