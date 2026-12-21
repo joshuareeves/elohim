@@ -675,3 +675,12 @@ Review entries:
 - **Impact:** one fix round, plus the race fix.
 - **Triage:** review later
 - **Action:** Windows trials use the sandbox unless they need the PC itself, and the request says which.
+
+### 2026-12-21: m1/module-sdk task f merged
+- **Spec:** m1/module-sdk, task f (ACs 8, 9, 10, 11, 13 on the hub)
+- **What happened:** full review without blocking findings (three quality warnings, four questions, all answered by clarifying the spec), one verification round by new reviewers, clean but for two warnings in tests. The orchestrator read the last commit, which only touches tests, itself instead of a second round.
+- **Spec gap:** the spec had two rules for saving a module without a change, one written for task c and one for tasks e and f. The developer noticed, chose one and flagged it.
+- **Noticed:** no rule keeps the hub's production code from importing `extensions/`; it doesn't today.
+- **Impact:** one fix round.
+- **Triage:** review later
+- **Action:** the spec has one rule now; the import rule goes to the spec review.
