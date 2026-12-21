@@ -625,3 +625,10 @@ Review entries:
 - **Impact:** two fix rounds each so far. The orchestrator wrote behavior added in b's review into the spec only after the spec reviewer asked, though the hub-skeleton log already said to do it in the same round. A fix suggested by one reviewer (refuse both streams; drop all cancellation) caused the next round's finding twice.
 - **Triage:** review later
 - **Action:** none yet.
+
+### 2026-12-20: m1/module-sdk task b merged
+- **Spec:** m1/module-sdk, task b (ACs 2, 3)
+- **What happened:** full review plus three verification rounds (the cap, nothing open). Verification 2: security and spec clean, quality 1 warning (a one-entry set left by the stdio fix). Verification 3: clean. The rebase onto main with task a had no conflicts.
+- **Impact:** three fix rounds.
+- **Triage:** review later
+- **Action:** none yet.
