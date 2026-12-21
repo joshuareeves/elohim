@@ -713,3 +713,11 @@ Review entries:
 - **Impact:** both fixed in task b, before its review.
 - **Triage:** review later
 - **Action:** ruled in the spec. Asking the developer for the measured worst case is what found it; the review of m1/module-sdk had asked only for limits.
+
+### 2026-12-21: m1/settings-screens task b merged
+- **Spec:** m1/settings-screens, task b (what ACs 2, 7 and 8 need from the hub)
+- **What happened:** full review: security 0, spec 0 blocking / 3 warnings / 2 questions (all settled in the spec), quality 2 blocking (a log line under a lock, names in tests) / 2 warnings. First verification: security and spec clean, quality 2 blocking (test code) / 1 warning. Second: clean.
+- **The limits grew three times during the task,** each time because the developer measured or tried to get round what was ruled: the orchestrator's first ruling on repeated descriptions (a growing pause) could be got round by a hostile agent whose answers succeed; the budget that replaced it bounds time but not memory (1.2 GB with eight machines at once); and the turn that bounds the memory would have let hostile machines use up an ordinary one's time limit. No reviewer found these; the security reviewer named the memory as not measured.
+- **Impact:** two review fix rounds, and four rounds of added limits before or between them.
+- **Triage:** review later
+- **Action:** none yet. A ruling on a limit came without asking how it could be got round, and what it doesn't bound.
