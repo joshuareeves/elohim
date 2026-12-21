@@ -1,6 +1,6 @@
 # Spec m1/module-sdk
 
-**Status:** In build · **Milestone:** M1 · **Depends on:** [m1/agent-enrollment](agent-enrollment.md) · [M1 index](README.md)
+**Status:** Done · **Milestone:** M1 · **Depends on:** [m1/agent-enrollment](agent-enrollment.md) · [M1 index](README.md)
 
 The module contract every agent module implements, first- or third-party: the `Module` interface in the public `sdk/`, the agent enforcing the set of modules the hub enables, the go-plugin gRPC adapter that runs a module out of process, protocol version negotiation, and the conformance suite that runs every module both ways.
 
