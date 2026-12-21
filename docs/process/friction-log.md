@@ -736,3 +736,11 @@ Review entries:
 - **Impact:** one fix round.
 - **Triage:** tooling
 - **Action:** none yet. The script could become a task in the Taskfile if it keeps working.
+
+### 2026-12-21: m1/settings-screens task e merged
+- **Spec:** m1/settings-screens, task e (ACs 5 and 6)
+- **What happened:** full review: security 0, spec 0 blocking / 4 warnings / 1 question (a delete answered after a read found the zone gone; ruled), quality 2 blocking / 3 warnings. The owner moved the Zone column to right after State from the pictures. Writing the long-name test found a real bug: a tile's link covered the zone chip, so its tooltip never opened. Verification round 1: spec 1 new warning (route objects compared by identity), round 2: quality 1 warning (a test parameter's name). **Deviation:** the orchestrator made that rename itself, as in task c.
+- **Check failures not caused by the change:** four runs (two of the orchestrator's, two of the task f developer's) lost a container's systemd to "Too many open files": root's 128 inotify instances, shared by every worktree's container tests. The owner raised the limit to 1024 in WSL.
+- **Impact:** two fix rounds; about 15 min of reruns.
+- **Triage:** review later
+- **Action:** none yet. The developer suspects the meter labels' tooltips on tiles have the same covering-link problem (existing code, unchecked).
