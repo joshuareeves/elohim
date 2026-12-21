@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -42,7 +43,11 @@ func TestMain(testMain *testing.M) {
 // empty answers; "version2" a stub that speaks only protocol version 2;
 // "hostile" a module of its own making, past what Serve allows (hostilePlugin);
 // "silent" a process that never answers with a handshake; "notaplugin"
-// something that writes a line that isn't a handshake.
+// something that writes a line that isn't a handshake; "deaf" a stub that
+// never answers go-plugin's request to stop; "parent" a stub that starts a
+// child which inherits its output and outlives it, and writes the child's
+// process ID; "child" that child; "agent" an agent that starts a stub, writes
+// its process ID and waits to be killed.
 func serveTestModule(kind string) {
 	// Kept before Serve, which points os.Stderr elsewhere.
 	standardError := os.Stderr
@@ -76,7 +81,76 @@ func serveTestModule(kind string) {
 		})
 	case "notaplugin":
 		fmt.Println("hello")
+	case "deaf":
+		goplugin.Serve(&goplugin.ServeConfig{
+			HandshakeConfig:  handshake,
+			VersionedPlugins: map[int]goplugin.PluginSet{ProtocolVersion: {pluginName: &modulePlugin{constructor: func() sdk.Module { return &stubModule{standardError: standardError} }}}},
+			GRPCServer: func(options []grpc.ServerOption) *grpc.Server {
+				return grpc.NewServer(append(options, grpc.UnaryInterceptor(ignoreShutdown))...)
+			},
+		})
+	case "parent":
+		startTestChild(standardError)
+		Serve(func() sdk.Module { return &stubModule{standardError: standardError} })
+	case "child":
+		// The test ends it; it ends by itself if the test couldn't.
+		time.Sleep(time.Minute)
+	case "agent":
+		runTestAgent(standardError)
 	}
+}
+
+// shutdownMethod is the RPC through which go-plugin's Kill asks a module to
+// stop.
+const shutdownMethod = "/plugin.GRPCController/Shutdown"
+
+// ignoreShutdown never answers shutdownMethod, and passes on every other
+// call.
+func ignoreShutdown(ctx context.Context, request any, information *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	if information.FullMethod == shutdownMethod {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return handler(ctx, request)
+}
+
+// startTestChild starts this program as "child", with this process's own
+// standard output and standard error, and writes its process ID to the latter.
+func startTestChild(standardError *os.File) {
+	executable, executableError := os.Executable()
+	if executableError != nil {
+		panic(executableError)
+	}
+	//nolint:gosec // G204: the program is this test binary (see TestMain).
+	child := exec.CommandContext(context.Background(), executable, serveArgument, "child")
+	child.Stdout, child.Stderr = os.Stdout, standardError
+	if startError := child.Start(); startError != nil {
+		panic(startError)
+	}
+	if _, writeError := fmt.Fprintf(standardError, "process %d\n", child.Process.Pid); writeError != nil {
+		panic(writeError)
+	}
+}
+
+// runTestAgent starts a stub module as the agent does, writes the module's
+// process ID to standard output and waits until it's killed: the test kills
+// it without letting it call Kill.
+func runTestAgent(standardError io.Writer) {
+	executable, executableError := os.Executable()
+	if executableError != nil {
+		panic(executableError)
+	}
+	client, startError := Start(context.Background(), Options{
+		ModuleID: "stub", Program: executable, Arguments: []string{serveArgument, "stub"},
+		SocketFolder: os.TempDir(), Logger: slog.New(slog.NewJSONHandler(standardError, nil)),
+	})
+	if startError != nil {
+		panic(startError)
+	}
+	if _, writeError := fmt.Println(client.Command().Process.Pid); writeError != nil {
+		panic(writeError)
+	}
+	time.Sleep(time.Hour)
 }
 
 // stubModule is the test module: it answers each method with fixed values,

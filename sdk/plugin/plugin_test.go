@@ -559,3 +559,161 @@ func TestClientKeepsEmptyAnswersNil(test *testing.T) {
 		test.Errorf("Collect = %#v, %v; want nil", samples, collectError)
 	}
 }
+
+// AC-5 (settled: kill and restart): a process that couldn't be started is
+// told apart from a failed handshake, so the self-test can name the stage:
+// no such program, or no socket folder or one Start can't use, wraps
+// ErrProcessNotStarted; a program that started but didn't answer with a
+// handshake doesn't.
+func TestStartTellsAProcessNotStartedFromAFailedHandshake(test *testing.T) {
+	executable, executableError := os.Executable()
+	if executableError != nil {
+		test.Fatal(executableError)
+	}
+	start := func(program, folder string, arguments ...string) error {
+		client, startError := Start(test.Context(), Options{
+			ModuleID: "stub", Program: program, Arguments: arguments, SocketFolder: folder,
+			Logger: slog.New(slog.DiscardHandler),
+		})
+		if startError == nil {
+			client.Kill()
+		}
+		return startError
+	}
+	missingProgram := filepath.Join(test.TempDir(), "no-such-program")
+	if startError := start(missingProgram, socketFolder(test)); !errors.Is(startError, ErrProcessNotStarted) {
+		test.Errorf("a missing program: Start = %v, want ErrProcessNotStarted", startError)
+	}
+	missingFolder := filepath.Join(socketFolder(test), "missing")
+	if startError := start(executable, missingFolder, serveArgument, "stub"); !errors.Is(startError, ErrProcessNotStarted) {
+		test.Errorf("a missing socket folder: Start = %v, want ErrProcessNotStarted", startError)
+	}
+	if startError := start(executable, "", serveArgument, "stub"); !errors.Is(startError, ErrProcessNotStarted) {
+		test.Errorf("no socket folder: Start = %v, want ErrProcessNotStarted", startError)
+	}
+	if startError := start(executable, socketFolder(test), serveArgument, "notaplugin"); startError == nil || errors.Is(startError, ErrProcessNotStarted) {
+		test.Errorf("no handshake: Start = %v, want an error that isn't ErrProcessNotStarted", startError)
+	}
+}
+
+// AC-5 (settled: kill and restart, exited): Exited is closed once the
+// module's process has ended by itself, and not before.
+func TestExitedIsClosedWhenTheProcessEnds(test *testing.T) {
+	client, _, startError := startTestModule(test, "stub")
+	if startError != nil {
+		test.Fatal(startError)
+	}
+	select {
+	case <-client.Exited():
+		test.Fatal("Exited is closed while the module runs")
+	default:
+	}
+	if _, exitError := client.Execute(test.Context(), "exit", json.RawMessage(`{}`)); exitError == nil {
+		test.Error("the call that ended the process succeeded")
+	}
+	select {
+	case <-client.Exited():
+	case <-time.After(10 * time.Second):
+		test.Fatal("Exited isn't closed 10s after the process exited")
+	}
+}
+
+// AC-5 (settled: kill is go-plugin's Kill): a module that never answers
+// go-plugin's request to stop doesn't hold Kill: its process is ended after
+// killTimeout.
+func TestKillEndsAModuleThatDoesNotAnswer(test *testing.T) {
+	client, _, startError := startTestModule(test, "deaf")
+	if startError != nil {
+		test.Fatal(startError)
+	}
+	killed := make(chan struct{})
+	go func() {
+		defer close(killed)
+		client.Kill()
+	}()
+	select {
+	case <-killed:
+	case <-time.After(killTimeout + 10*time.Second):
+		test.Fatalf("Kill hasn't returned %s after its timeout", 10*time.Second)
+	}
+	if client.Command().ProcessState == nil {
+		test.Error("after Kill the process hasn't exited")
+	}
+}
+
+// AC-5 (review: a bounded Kill): a child the module started, which holds the
+// module's standard output and standard error open, holds up neither Exited,
+// when the module exits by itself, nor Kill.
+func TestAChildOfTheModuleHoldsUpNothing(test *testing.T) {
+	beforeKill := map[string]func(test *testing.T, client *Client){
+		"the module exits": func(test *testing.T, client *Client) {
+			// The process ends in the call, which fails.
+			_, _ = client.Execute(test.Context(), "exit", json.RawMessage(`{}`))
+			select {
+			case <-client.Exited():
+			case <-time.After(10 * time.Second):
+				test.Error("Exited isn't closed 10s after the module exited")
+			}
+		},
+		"the module is killed": func(*testing.T, *Client) {},
+	}
+	for name, prepare := range beforeKill {
+		test.Run(name, func(test *testing.T) {
+			// Start directly: startTestModule's cleanup would call Kill, and
+			// hang with it.
+			executable, executableError := os.Executable()
+			if executableError != nil {
+				test.Fatal(executableError)
+			}
+			moduleLog := &lockedBuffer{}
+			client, startError := Start(test.Context(), Options{
+				ModuleID: "stub", Program: executable, Arguments: []string{serveArgument, "parent"},
+				SocketFolder: socketFolder(test), Logger: slog.New(slog.NewJSONHandler(moduleLog, nil)),
+			})
+			if startError != nil {
+				test.Fatal(startError)
+			}
+			endTestChild(test, moduleLog)
+			prepare(test, client)
+			killed := make(chan struct{})
+			go func() {
+				defer close(killed)
+				client.Kill()
+			}()
+			select {
+			case <-killed:
+			case <-time.After(killTimeout + outputGrace + 5*time.Second):
+				test.Fatal("Kill hasn't returned while the module's child runs")
+			}
+			select {
+			case <-client.Exited():
+			default:
+				test.Error("after Kill, Exited isn't closed")
+			}
+		})
+	}
+}
+
+// endTestChild ends the child of a "parent" module as the test ends, by the
+// process ID the module wrote to moduleLog.
+func endTestChild(test *testing.T, moduleLog *lockedBuffer) {
+	test.Helper()
+	for deadline := time.Now().Add(10 * time.Second); moduleLog.String() == ""; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			test.Fatal("the module wrote no process ID in 10s")
+		}
+	}
+	var processID int
+	if _, scanError := fmt.Sscanf(logLines(test, moduleLog)[0], "process %d", &processID); scanError != nil {
+		test.Fatalf("the child's process ID: %v; log %s", scanError, moduleLog)
+	}
+	child, findError := os.FindProcess(processID)
+	if findError != nil {
+		test.Fatal(findError)
+	}
+	test.Cleanup(func() {
+		if killError := child.Kill(); killError != nil {
+			test.Errorf("ending the module's child, process %d: %v", processID, killError)
+		}
+	})
+}

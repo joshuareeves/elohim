@@ -48,7 +48,10 @@ var (
 // commands are run, and only declared capabilities with input that matches
 // their schema (at most sdk.MaximumInputSize bytes); the result is checked
 // the same way, and is the module's: re-encode it before sending it on. The
-// errors are those above; a module that panics or hangs is failed.
+// errors are those above, the same in process and out; a module that panics
+// or hangs is failed, and out of process one whose call passes its deadline
+// is killed and restarted. While it's down, its commands are refused at
+// once.
 func (host *Host) Execute(ctx context.Context, moduleID, capabilityName string, input json.RawMessage) (json.RawMessage, error) {
 	module, isRegistered := host.modules[moduleID]
 	if !isRegistered {
@@ -89,7 +92,7 @@ func (host *Host) Execute(ctx context.Context, moduleID, capabilityName string, 
 		func(callContext context.Context) (json.RawMessage, error) {
 			return running.implementation.Execute(callContext, capabilityName, input)
 		})
-	if failure := ended.failure(); failure != "" {
+	if failure := running.failureOf(ended); failure != "" {
 		host.fail(module, running.generation, failure)
 	}
 	switch {
@@ -97,11 +100,13 @@ func (host *Host) Execute(ctx context.Context, moduleID, capabilityName string, 
 		return nil, ErrModuleFailed
 	case ended == callLate || ended == callAbandoned:
 		return nil, ErrTimedOut
-	case moduleError != nil:
+	case moduleError != nil && !running.isOversizedOutput(moduleError):
 		return nil, ErrModuleError
 	}
 	var rejection error
-	if len(output) > sdk.MaximumOutputSize {
+	// Out of process, an output over its limit arrives as the error left
+	// above (isOversizedOutput).
+	if moduleError != nil || len(output) > sdk.MaximumOutputSize {
 		rejection = ErrOutputTooLarge
 	} else if outputError := capability.Output.Validate(output, sdk.MaximumOutputSize); outputError != nil {
 		// The reason quotes the module's output, so it goes nowhere.
@@ -146,12 +151,17 @@ const (
 // Detect asks every offered module whether it can run on this host, in
 // parallel, within ten seconds each (eleven with the grace), and returns
 // their answers by ID. A running module answers on its instance, any other
-// on a fresh one that is never configured; a failed one isn't asked, and its
-// last answer is returned. A module whose Detect fails is unavailable; one
-// that panics or hangs is also failed, so one that hangs while disabled stays
-// unavailable until the agent restarts. The caller's context reaches no
-// module: Detect keeps its own deadline, and only the host's shutdown ends it
-// sooner.
+// on a fresh one that is never configured, out of process in a process
+// started for that call alone (which adds the wait for its old process's end
+// and its start, up to ten seconds each); a failed one isn't asked, nor, out
+// of process, one being configured, whose process is the only one it may
+// have, and its last answer is returned. A module whose
+// Detect fails is unavailable. In process, one that panics or hangs is also
+// failed, so one that hangs while disabled stays unavailable until the agent
+// restarts; out of process, a running one whose Detect passes its deadline
+// is killed and restarted, and a fresh one's process ends with the call. The
+// caller's context reaches no module: Detect keeps its own deadline, and
+// only the host's shutdown ends it sooner.
 func (host *Host) Detect(_ context.Context) []Detection {
 	type detectTarget struct {
 		module *module
@@ -163,7 +173,7 @@ func (host *Host) Detect(_ context.Context) []Detection {
 	host.mutex.Lock()
 	for _, id := range host.order {
 		module := host.modules[id]
-		if !module.isOffered || module.state == StateFailed {
+		if !module.isOffered || module.state == StateFailed || (module.program != nil && module.state == StateConfiguring) {
 			continue
 		}
 		target := detectTarget{module: module, generation: module.generation}
@@ -194,14 +204,37 @@ func (host *Host) Detect(_ context.Context) []Detection {
 // detect asks one module, on running or on a fresh instance when it's nil,
 // and records its answer if its generation is still generation.
 func (host *Host) detect(module *module, running *instance, generation uint64) {
+	// The instance to ask; in process a fresh one is made in the call, so a
+	// constructor that panics is contained too.
+	var implementation sdk.Module
+	switch {
+	case running != nil:
+		implementation = running.implementation
+	case module.program != nil:
+		process, endProcess, failedReason := host.startDetectProcess(host.lifetime, module, generation)
+		if failedReason != "" {
+			host.recordAvailability(module, generation, sdk.Availability{Reason: failedReason}, "")
+			return
+		}
+		// Its own process, which ends with the call.
+		defer endProcess()
+		implementation = process
+	}
 	availability, ended, moduleError := callModule(host.lifetime, host.logger, module.id, "Detect", detectTimeout,
 		func(callContext context.Context) (sdk.Availability, error) {
-			if running != nil {
-				return running.implementation.Detect(callContext)
+			if implementation == nil {
+				return module.constructor().Detect(callContext)
 			}
-			return module.constructor().Detect(callContext)
+			return implementation.Detect(callContext)
 		})
-	failure := ended.failure()
+	// A fresh process out of process has nothing left to fail.
+	var failure Reason
+	switch {
+	case running != nil:
+		failure = running.failureOf(ended)
+	case module.program == nil:
+		failure = ended.failure()
+	}
 	switch {
 	case ended == callPanicked:
 		availability = sdk.Availability{Reason: detectPanickedReason}
@@ -213,18 +246,24 @@ func (host *Host) detect(module *module, running *instance, generation uint64) {
 	case !isShowableReason(availability.Reason):
 		availability.Reason = detectReasonInvalid
 	}
+	host.recordAvailability(module, generation, availability, failure)
+}
+
+// recordAvailability records a module's Detect answer, and fails it for
+// failure unless that's "", if its generation is still generation.
+func (host *Host) recordAvailability(module *module, generation uint64, availability sdk.Availability, failure Reason) {
 	host.mutex.Lock()
 	if module.generation != generation {
 		host.mutex.Unlock()
 		return
 	}
 	module.availability = availability
-	stop := func() {}
+	afterUnlock := func() {}
 	if failure != "" {
-		stop = module.failLocked(failure)
+		afterUnlock = host.failLocked(module, failure, true)
 	}
 	host.mutex.Unlock()
-	stop()
+	afterUnlock()
 }
 
 // isShowableReason reports whether a module's reason may reach the hub as it

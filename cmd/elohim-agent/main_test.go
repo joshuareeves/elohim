@@ -43,8 +43,13 @@ func TestMain(testMain *testing.M) {
 	os.Exit(testMain.Run())
 }
 
-// testModules are the built-in modules of the agent under test.
-var testModules = map[string]sdk.Constructor{"stub": func() sdk.Module { return stubModule{} }}
+// testModules returns the built-in modules of the agent under test: the real
+// ones, and a stub.
+func testModules(stateDirectory string) map[string]sdk.Constructor {
+	modules := builtInModules(stateDirectory)
+	modules["stub"] = func() sdk.Module { return stubModule{} }
+	return modules
+}
 
 // stubModule is a built-in module for the tests, which only describes itself.
 type stubModule struct{}

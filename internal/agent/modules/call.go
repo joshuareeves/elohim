@@ -82,7 +82,9 @@ func startCall[TResult any](ctx context.Context, function func(context.Context) 
 func awaitCall[TResult any](ctx context.Context, outcomes <-chan outcome[TResult]) (ended outcome[TResult], isLate, isAbandoned bool) {
 	select {
 	case ended = <-outcomes:
-		return ended, false, false
+		// One that came as ctx ended is late too: out of process, a call
+		// returns as its context ends, whether or not the module would have.
+		return ended, hasEnded(ctx), false
 	case <-ctx.Done():
 	}
 	grace := time.NewTimer(gracePeriod)
@@ -93,6 +95,14 @@ func awaitCall[TResult any](ctx context.Context, outcomes <-chan outcome[TResult
 	case <-grace.C:
 		return ended, true, true
 	}
+}
+
+// hasEnded reports whether ctx has ended, or its deadline has passed: its Err
+// says so only once its timer has run, and out of process gRPC in the module's
+// process, which has the same deadline, can end a hung call just before that.
+func hasEnded(ctx context.Context) bool {
+	deadline, hasDeadline := ctx.Deadline()
+	return ctx.Err() != nil || (hasDeadline && !time.Now().Before(deadline))
 }
 
 // callModule calls function, a call to the module moduleID's method, with a

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/hashicorp/go-plugin/runner"
 )
@@ -18,18 +19,26 @@ import (
 // output: the handshake, which says the protocol version the module chose.
 // That is how Start tells a version mismatch apart, since go-plugin's error
 // for one is only text. It can also be ended while go-plugin waits for the
-// handshake (abort), which go-plugin's own Kill can't do.
+// handshake (abort), which go-plugin's own Kill can't do. And it stops
+// reading a process's output once the process has ended (watch), which a
+// child of its own may otherwise hold open, and go-plugin with it.
 type moduleProcess struct {
 	command *exec.Cmd
-	// standardOutput and standardError are set by connectPipes, and
-	// processID by Start, which go-plugin calls before anything that reads
-	// them.
+	// standardOutput and standardError, the agent's ends of the pipes, and
+	// moduleEnds, the module's, are set by connectPipes, and processID by
+	// Start, which go-plugin calls before anything that reads them.
 	standardOutput io.ReadCloser
 	standardError  io.ReadCloser
+	moduleEnds     []*os.File
 	processID      int
 	// handshake is what the module's process wrote before its first line
 	// break, or its first maximumHandshakeSize bytes.
 	handshake *firstLineRecorder
+	// exited is closed once the process has ended, with waitError set.
+	exited    chan struct{}
+	waitError error
+	// outputRead is closed once go-plugin has read all of the output.
+	outputRead chan struct{}
 	// lock guards startedProcess and aborted: Start sets the one, and
 	// abort, from the goroutine that watches Start's context, the other.
 	lock           sync.Mutex
@@ -41,22 +50,32 @@ type moduleProcess struct {
 // the module's certificate in it.
 const maximumHandshakeSize = 16 << 10
 
+// outputGrace is how long the agent still reads the output of a process that
+// has ended: enough for the last lines it wrote, while a child it left
+// behind may hold the output open for good.
+const outputGrace = time.Second
+
 // newModuleProcess returns the runner of command, which isn't started yet.
 func newModuleProcess(command *exec.Cmd) *moduleProcess {
-	return &moduleProcess{command: command, handshake: &firstLineRecorder{}}
+	return &moduleProcess{command: command, handshake: &firstLineRecorder{}, exited: make(chan struct{}), outputRead: make(chan struct{})}
 }
 
 // connectPipes connects the process's standard output and standard error,
-// once go-plugin has given command the handshake's environment.
+// once go-plugin has given command the handshake's environment. The pipes
+// are its own, not command's StdoutPipe and StderrPipe, which command.Wait
+// would close with output still unread.
 func (process *moduleProcess) connectPipes() error {
-	standardOutput, outputPipeError := process.command.StdoutPipe()
+	standardOutput, moduleOutput, outputPipeError := os.Pipe()
 	if outputPipeError != nil {
 		return outputPipeError
 	}
-	standardError, errorPipeError := process.command.StderrPipe()
+	standardError, moduleError, errorPipeError := os.Pipe()
 	if errorPipeError != nil {
-		return errorPipeError
+		return errors.Join(errorPipeError, standardOutput.Close(), moduleOutput.Close())
 	}
+	process.command.Stdout = moduleOutput
+	process.command.Stderr = moduleError
+	process.moduleEnds = []*os.File{moduleOutput, moduleError}
 	process.standardOutput = readCloser{Reader: io.TeeReader(standardOutput, process.handshake), Closer: standardOutput}
 	process.standardError = standardError
 	return nil
@@ -65,9 +84,18 @@ func (process *moduleProcess) connectPipes() error {
 // Start starts the process, and ends it at once if abort came first.
 // go-plugin waits for the handshake itself.
 func (process *moduleProcess) Start(context.Context) error {
-	if startError := process.command.Start(); startError != nil {
+	startError := process.command.Start()
+	// The process has its own copies; with the agent's closed, the output
+	// ends when the last of those is.
+	for _, moduleEnd := range process.moduleEnds {
+		// Nothing was written to it, so a failed close loses nothing.
+		_ = moduleEnd.Close()
+	}
+	if startError != nil {
+		process.closeOutput()
 		return startError
 	}
+	go process.watch()
 	process.processID = process.command.Process.Pid
 	process.lock.Lock()
 	process.startedProcess = process.command.Process
@@ -92,9 +120,43 @@ func (process *moduleProcess) abort() {
 	}
 }
 
-// Wait waits for the process to end.
+// watch waits for the process to end, closes exited, and closes the output
+// once go-plugin has read it, or outputGrace later: go-plugin's Kill waits
+// for the end of the output, which a child the process left behind may hold
+// open. Start runs it in a goroutine, which ends with the process.
+func (process *moduleProcess) watch() {
+	process.waitError = process.command.Wait()
+	close(process.exited)
+	grace := time.NewTimer(outputGrace)
+	defer grace.Stop()
+	select {
+	case <-process.outputRead:
+	case <-grace.C:
+	}
+	process.closeOutput()
+}
+
+// closeOutput closes the agent's ends of the pipes, which ends any read.
+func (process *moduleProcess) closeOutput() {
+	// Only read from, so a failed close loses nothing.
+	_ = process.standardOutput.Close()
+	_ = process.standardError.Close()
+}
+
+// Wait waits for the process to end. go-plugin calls it once, when it has
+// read all of the output.
 func (process *moduleProcess) Wait(context.Context) error {
-	return process.command.Wait()
+	close(process.outputRead)
+	<-process.exited
+	return process.waitError
+}
+
+// hasStarted reports whether the process was started, even if it has ended
+// since.
+func (process *moduleProcess) hasStarted() bool {
+	process.lock.Lock()
+	defer process.lock.Unlock()
+	return process.startedProcess != nil
 }
 
 // Kill ends the process at once; it may be called again after that.

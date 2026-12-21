@@ -27,9 +27,21 @@ import (
 // text names both sides' versions and the module.
 var ErrVersionMismatch = errors.New("the module speaks no module protocol version this agent supports")
 
+// ErrProcessNotStarted is Start's error when the module's process couldn't
+// be started at all: no such program, one the system refuses to run, or no
+// socket folder, or one in which Start can't make its own. Any other failure of
+// Start came after the process had started, in the handshake.
+var ErrProcessNotStarted = errors.New("the module's process couldn't be started")
+
 // defaultStartTimeout is the longest Start waits for a module's handshake:
 // go-plugin's own default.
 const defaultStartTimeout = time.Minute
+
+// killTimeout is how long Kill lets go-plugin end a module before it ends
+// the process itself. go-plugin first asks the module to stop, with no
+// deadline, so a module that never answers would hold Kill for good; its own
+// wait for the process to exit after that is 2 seconds.
+const killTimeout = 5 * time.Second
 
 // Options says which module program Start runs, and where.
 type Options struct {
@@ -62,7 +74,7 @@ type Options struct {
 // one arrives as nil.
 type Client struct {
 	pluginClient *goplugin.Client
-	command      *exec.Cmd
+	process      *moduleProcess
 	module       moduleprotocol.ModuleClient
 }
 
@@ -74,15 +86,17 @@ var _ sdk.Module = (*Client)(nil)
 // go-plugin's variables, since the agent's may hold its secrets. It waits
 // for the handshake for at most a minute, and until ctx ends: then it ends
 // the process and returns ctx's error. It makes no call to the module. Call
-// Kill when done with the module, also after a call fails.
+// Kill when done with the module, also after a call fails. On Linux the
+// process is also ended if the agent's ends without Kill.
 //
 // A module that speaks no protocol version this SDK does gets an error that
-// wraps ErrVersionMismatch. Any other failure (no such program, a process
-// that exits or writes something other than a handshake) is an error whose
-// text may quote the module, cut to 1 KiB.
+// wraps ErrVersionMismatch, and one whose process couldn't be started an
+// error that wraps ErrProcessNotStarted. Any other failure (a process that
+// exits or writes something other than a handshake) is an error whose text
+// may quote the module, cut to 1 KiB.
 func Start(ctx context.Context, options Options) (*Client, error) {
 	if options.SocketFolder == "" {
-		return nil, fmt.Errorf("starting module %q: no socket folder given", options.ModuleID)
+		return nil, fmt.Errorf("starting module %q: %w: no socket folder given", options.ModuleID, ErrProcessNotStarted)
 	}
 	if ctxError := ctx.Err(); ctxError != nil {
 		return nil, fmt.Errorf("starting module %q: %w", options.ModuleID, ctxError)
@@ -90,6 +104,7 @@ func Start(ctx context.Context, options Options) (*Client, error) {
 	// The process outlives ctx, which bounds only the start: Kill ends it.
 	//nolint:gosec // G204: the program and its arguments are the agent's own choice, run without a shell.
 	command := exec.CommandContext(context.WithoutCancel(ctx), options.Program, options.Arguments...)
+	endWithTheAgent(command)
 	process := newModuleProcess(command)
 	pluginClient := goplugin.NewClient(&goplugin.ClientConfig{
 		HandshakeConfig:  handshake,
@@ -129,6 +144,9 @@ func Start(ctx context.Context, options Options) (*Client, error) {
 		if version, named := process.protocolVersion(); named && version != ProtocolVersion {
 			return nil, fmt.Errorf("module %q: %w: %s", options.ModuleID, ErrVersionMismatch, boundedText(connectError.Error()))
 		}
+		if !process.hasStarted() {
+			return nil, fmt.Errorf("starting module %q: %w: %w", options.ModuleID, ErrProcessNotStarted, boundedError(connectError))
+		}
 		return nil, fmt.Errorf("starting module %q: %w", options.ModuleID, boundedError(connectError))
 	}
 	dispensed, dispenseError := protocol.Dispense(pluginName)
@@ -136,7 +154,7 @@ func Start(ctx context.Context, options Options) (*Client, error) {
 		pluginClient.Kill()
 		return nil, fmt.Errorf("starting module %q: %w", options.ModuleID, dispenseError)
 	}
-	return &Client{pluginClient: pluginClient, command: command, module: dispensed.(moduleprotocol.ModuleClient)}, nil // modulePlugin.GRPCClient's type
+	return &Client{pluginClient: pluginClient, process: process, module: dispensed.(moduleprotocol.ModuleClient)}, nil // modulePlugin.GRPCClient's type
 }
 
 // brokerStreamMethod is the stream of go-plugin's broker, which go-plugin's
@@ -162,16 +180,31 @@ func refuseBrokerStream(
 }
 
 // Kill ends the module's process: it asks the module to stop, ends the
-// process after 2 seconds if it hasn't, and returns once it has exited, its
-// socket folder removed. Calls in flight fail. Safe to call more than once.
+// process after 2 seconds if it hasn't, or after 5 if the module doesn't
+// answer the request, and returns once it has exited, its socket folder
+// removed. Calls in flight fail. Safe to call more than once.
+//
+// A process the module started itself isn't ended: a known limit. If it
+// holds the module's output open, Kill stops reading that a second after the
+// module's process has ended, and returns.
 func (client *Client) Kill() {
+	forcedKill := time.AfterFunc(killTimeout, client.process.abort)
+	defer forcedKill.Stop()
 	client.pluginClient.Kill()
 }
 
 // Command is the module's process, started. Read it only: go-plugin waits for
 // it, and Kill ends it.
 func (client *Client) Command() *exec.Cmd {
-	return client.command
+	return client.process.command
+}
+
+// Exited is closed once the module's process has ended, whether it exited by
+// itself or Kill ended it, and whatever processes it left behind. A caller
+// whose call or event stream failed can wait on it, for a while, to tell a
+// process that ended from a module that failed.
+func (client *Client) Exited() <-chan struct{} {
+	return client.process.exited
 }
 
 // Describe calls the module's Describe. The answer is unchecked apart from

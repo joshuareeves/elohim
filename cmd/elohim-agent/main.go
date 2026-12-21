@@ -19,6 +19,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"elohim/extensions/agent/diagnostics"
 	"elohim/internal/agent"
 	"elohim/sdk"
 	"elohim/sdk/plugin"
@@ -45,9 +46,21 @@ const replacedExitCode = 10
 // text: only the agent starts it, through sdk/plugin.
 const moduleCommand = "module"
 
-// builtInModules are the modules compiled into the agent, by ID, which
-// moduleCommand can run. None yet.
-var builtInModules = map[string]sdk.Constructor{}
+// builtInModules returns the modules compiled into the agent, by ID.
+// stateDirectory is the state folder of the agent that runs them, where
+// diagnostics' self-test puts its module's socket, as the agent would a real
+// out-of-process module's: it exists in every packaging, and only the agent
+// writes to it. It's "" in a module process, which knows no state folder: a
+// self-test there fails at its start.
+func builtInModules(stateDirectory string) map[string]sdk.Constructor {
+	return map[string]sdk.Constructor{
+		diagnostics.ModuleID: diagnostics.New(diagnostics.Options{
+			Executable:   os.Executable,
+			Arguments:    []string{moduleCommand, diagnostics.ModuleID},
+			SocketFolder: stateDirectory,
+		}),
+	}
+}
 
 func main() {
 	os.Exit(runProcess(os.Args[1:]))
@@ -75,10 +88,12 @@ func runProcess(arguments []string) int {
 }
 
 // run is main without the process: it runs the command in arguments until
-// it ends or ctx is cancelled, and returns the exit code. modules are the
-// built-in modules, by ID.
+// it ends or ctx is cancelled, and returns the exit code. modulesFor returns
+// the built-in modules of an agent with the state folder given:
+// builtInModules, outside tests.
 func run(
-	ctx context.Context, arguments []string, lookupEnvironment func(string) string, standardOutput, standardError io.Writer, modules map[string]sdk.Constructor,
+	ctx context.Context, arguments []string, lookupEnvironment func(string) string, standardOutput, standardError io.Writer,
+	modulesFor func(stateDirectory string) map[string]sdk.Constructor,
 ) int {
 	if len(arguments) == 0 {
 		writeUsage(standardError)
@@ -102,11 +117,11 @@ func run(
 		return 0
 	case "run":
 		// Nothing waits for the listener: the process stands on its own.
-		return runAgent(ctx, arguments[1:], lookupEnvironment, logger, standardError, modules, func() {})
+		return runAgent(ctx, arguments[1:], lookupEnvironment, logger, standardError, modulesFor, func() {})
 	case agent.ReplaceContainerCommand:
 		return agent.ReplaceContainer(ctx, agent.DockerSocketPath, arguments[1:], logger)
 	case moduleCommand:
-		return runModule(arguments[1:], modules, standardError)
+		return runModule(arguments[1:], modulesFor(""), standardError)
 	default:
 		writeUsage(standardError)
 		return 2
@@ -137,11 +152,12 @@ func runModule(arguments []string, modules map[string]sdk.Constructor, standardE
 // process of its own and for a Windows service. It runs until ctx is
 // cancelled or the agent fails, calls notifyListening once the agent listens
 // for the hub, and returns the exit code: 0 for a requested stop (or -help),
-// 1 for an error, and replacedExitCode after an update. modules are the
-// built-in modules, by ID, which the agent runs as the hub enables them.
+// 1 for an error, and replacedExitCode after an update. modulesFor returns the
+// built-in modules, as run takes it, which the agent runs as the hub enables
+// them.
 func runAgent(
 	ctx context.Context, arguments []string, lookupEnvironment func(string) string, logger *slog.Logger, usageOutput io.Writer,
-	modules map[string]sdk.Constructor, notifyListening func(),
+	modulesFor func(stateDirectory string) map[string]sdk.Constructor, notifyListening func(),
 ) int {
 	config, configError := agent.LoadRunConfig(arguments, lookupEnvironment, usageOutput)
 	if errors.Is(configError, flag.ErrHelp) {
@@ -151,7 +167,7 @@ func runAgent(
 		logger.Error("invalid configuration", "error", configError)
 		return 1
 	}
-	return exitCodeOf(ctx, agent.Run(ctx, config, modules, logger, notifyListening), logger)
+	return exitCodeOf(ctx, agent.Run(ctx, config, modulesFor(config.StateDirectory), logger, notifyListening), logger)
 }
 
 // exitCodeOf returns the exit code of an agent that agent.Run ended with

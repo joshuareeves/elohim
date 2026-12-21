@@ -129,6 +129,7 @@ type Availability struct {
 // Sample is one metric value from Collect. It has no namespace and no time:
 // the agent stamps both, so a module can neither write core series or another
 // module's nor backdate a value.
+// The agent drops one that fails CheckSample.
 type Sample struct {
 	// Name is the series' name within the module's namespace.
 	Name string

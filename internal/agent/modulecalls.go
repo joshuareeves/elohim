@@ -29,6 +29,9 @@ var (
 		modules.ReasonCrashed:         agentprotocol.ModuleFailure_MODULE_FAILURE_CRASHED,
 		modules.ReasonConfigRefused:   agentprotocol.ModuleFailure_MODULE_FAILURE_CONFIG_REFUSED,
 		modules.ReasonDescribeInvalid: agentprotocol.ModuleFailure_MODULE_FAILURE_DESCRIBE_INVALID,
+		modules.ReasonExited:          agentprotocol.ModuleFailure_MODULE_FAILURE_EXITED,
+		modules.ReasonHandshakeFailed: agentprotocol.ModuleFailure_MODULE_FAILURE_HANDSHAKE_FAILED,
+		modules.ReasonVersionMismatch: agentprotocol.ModuleFailure_MODULE_FAILURE_VERSION_MISMATCH,
 	}
 )
 

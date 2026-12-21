@@ -3,23 +3,27 @@ package agentprotocol
 import (
 	"math"
 	"regexp"
+
+	"elohim/sdk"
 )
 
 // Limits on metric samples, kept by the agent before it sends and enforced
 // by the hub on every batch. Within this major version of the protocol they
-// may only be loosened: older agents keep to the older ones.
+// may only be loosened: older agents keep to the older ones. Those on a
+// sample's name and labels are the module contract's (sdk), so a module
+// that keeps to the SDK's limits keeps to these.
 const (
 	// MaximumNamespaceBytes is the longest MetricSample.namespace may be.
 	MaximumNamespaceBytes = 32
 	// MaximumMetricNameBytes is the longest MetricSample.name may be.
-	MaximumMetricNameBytes = 128
+	MaximumMetricNameBytes = sdk.MaximumSampleNameSize
 	// MaximumLabelsPerSeries is how many labels a MetricSample may have.
-	MaximumLabelsPerSeries = 8
+	MaximumLabelsPerSeries = sdk.MaximumSampleLabels
 	// MaximumLabelNameBytes is the longest name of a label.
-	MaximumLabelNameBytes = 64
+	MaximumLabelNameBytes = sdk.MaximumLabelNameSize
 	// MaximumLabelValueBytes is the longest value of a label, in bytes of
 	// UTF-8. The shortest is one byte.
-	MaximumLabelValueBytes = 256
+	MaximumLabelValueBytes = sdk.MaximumLabelValueSize
 	// MaximumSamplesPerBatch is how many samples a MetricBatch may hold. It
 	// must hold at least one. A batch must also fit
 	// MaximumMetricBatchBytes.
@@ -35,7 +39,7 @@ const (
 var (
 	namespacePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 	// namePattern is the form of metric names and label names.
-	namePattern = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
+	namePattern = regexp.MustCompile(sdk.SampleNamePattern)
 )
 
 // SampleRejectionReason is the fixed code of why CheckMetricSample refuses a

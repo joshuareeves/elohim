@@ -15,8 +15,9 @@ import (
 // its module's namespace, without timestamps, at most one per series (the
 // first of a repeated one) and by module ID. A module's output is all or
 // nothing: a module that panics, times out, returns an error or over 2,000
-// samples, or is disabled or reconfigured during the call, adds nothing. A
-// sample with more labels or a longer name than the protocol allows is
+// samples, or is disabled or reconfigured during the call, adds nothing, and
+// one that is down, waiting to be started again out of process, is skipped.
+// A sample with more labels or a longer name than the protocol allows is
 // refused before its labels are copied; the rest aren't checked further:
 // the collector's limits stage does that.
 // A module enabled meanwhile joins at the next call. The collector calls it
@@ -63,7 +64,7 @@ func (host *Host) Collect(_ context.Context) []*agentprotocol.MetricSample {
 // namespace, and whether its answer is to be kept.
 func (host *Host) collect(module *module, running *instance) ([]*agentprotocol.MetricSample, bool) {
 	samples, ended, moduleError := callModule(host.lifetime, host.logger, module.id, "Collect", collectTimeout, running.implementation.Collect)
-	if failure := ended.failure(); failure != "" {
+	if failure := running.failureOf(ended); failure != "" {
 		host.fail(module, running.generation, failure)
 		return nil, false
 	}

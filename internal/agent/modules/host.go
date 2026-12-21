@@ -1,12 +1,17 @@
 // Package modules is the agent's module host (spec m1/module-sdk): it runs
-// the modules built into the agent in process, the set the hub enables with
-// their config, and contains what a module does wrong. Every call has a
-// deadline; a module that panics, hangs or whose event stream breaks is
-// failed and called for nothing more until the hub sends a new revision of
-// its settings; output over its limits or not matching its schema is
-// refused; events are rate-limited per module. A disabled module runs
-// nothing of its own: only Describe, once as the host starts, and Detect,
-// when asked, are called on it.
+// the modules built into the agent in process, and others in processes of
+// their own (Programs), the set the hub enables with their config, and
+// contains what a module does wrong. Every call has a deadline. In process,
+// a module that panics, hangs or whose event stream breaks is failed and
+// called for nothing more until the hub sends a new revision of its
+// settings. Out of process, one whose call passes its deadline, whose
+// process exits or whose start fails is killed and started again, with
+// backoff, until it's disabled or reconfigured; one that speaks no protocol
+// version the agent does is failed instead. In both, output over its limits
+// or not matching its schema is refused, and the module goes on; events are
+// rate-limited per module. A disabled module runs nothing of its own: only
+// Describe, once as the host starts, and Detect, when asked, are called on
+// it, out of process in a process started for that call alone.
 //
 // The enabled set and its config live in memory only: after a restart only
 // the core runs until the hub sends them again.
@@ -24,6 +29,7 @@ import (
 
 	"elohim/internal/shared/repeatedevent"
 	"elohim/sdk"
+	"elohim/sdk/plugin"
 	"elohim/sdk/schema"
 )
 
@@ -46,7 +52,7 @@ const (
 	// maximumSamplesPerCollect caps one Collect answer; over it the whole
 	// answer is refused. It's four times the series an agent may have, so
 	// the limits stage still gets to choose which series to keep.
-	maximumSamplesPerCollect = 2000
+	maximumSamplesPerCollect = sdk.MaximumSamplesPerCollect
 	// eventBurst is how many events a module may send at once; after it,
 	// one a second (eventInterval).
 	eventBurst    = 10
@@ -80,7 +86,8 @@ const (
 	StateRunning State = "running"
 	// StateFailed is a module that did something the host contains (its
 	// Reason says what). It's called for nothing, Detect included, until the
-	// hub sends a new revision of its settings or the agent restarts.
+	// hub sends a new revision of its settings or the agent restarts, or,
+	// out of process, until it's started again.
 	StateFailed State = "failed"
 )
 
@@ -92,10 +99,21 @@ const (
 	// ReasonPanicked is a panic in a call or in the event stream.
 	ReasonPanicked Reason = "panicked"
 	// ReasonTimedOut is a call that didn't return within a second of its
-	// deadline, or a Configure that returned after it.
+	// deadline, or a Configure that returned after it; out of process, any
+	// call that passed its deadline.
 	ReasonTimedOut Reason = "timedOut"
 	// ReasonCrashed is an event stream that ended before it was stopped.
 	ReasonCrashed Reason = "crashed"
+	// ReasonExited is an out-of-process module whose process ended before
+	// it was stopped: it exited, crashed or panicked.
+	ReasonExited Reason = "exited"
+	// ReasonHandshakeFailed is an out-of-process module whose process
+	// couldn't be started or didn't complete go-plugin's handshake in time.
+	ReasonHandshakeFailed Reason = "handshakeFailed"
+	// ReasonVersionMismatch is an out-of-process module that speaks no
+	// module protocol version the agent does. It isn't started again until
+	// its settings change.
+	ReasonVersionMismatch Reason = "versionMismatch"
 	// ReasonConfigRefused is a config that doesn't match the module's
 	// schema, or that Configure refused.
 	ReasonConfigRefused Reason = "configRefused"
@@ -180,6 +198,14 @@ type Host struct {
 	// streams counts the goroutines that watch event streams, which Close
 	// waits for.
 	streams sync.WaitGroup
+	// background counts the goroutines that kill and restart module
+	// processes, which Close waits for.
+	background sync.WaitGroup
+	// socketFolder is Programs.SocketFolder.
+	socketFolder string
+	// startRestartWait starts the wait before a module's restart:
+	// time.NewTimer, which tests replace.
+	startRestartWait func(delay time.Duration) *time.Timer
 
 	// mutex guards the fields each module's comment says it guards, and
 	// those of its instance.
@@ -188,8 +214,11 @@ type Host struct {
 
 // module is one registered module.
 type module struct {
-	id          string
+	id string
+	// constructor makes its instances in process, and program starts them
+	// out of process: one of the two is set.
 	constructor sdk.Constructor
+	program     *Program
 	// description is the Describe answer from New, kept. Only an offered
 	// module has one that passed the check.
 	description sdk.Description
@@ -217,6 +246,19 @@ type module struct {
 	// eventTokens and lastRefill are the module's token bucket for events.
 	eventTokens float64
 	lastRefill  time.Time
+	// Out of process: runningSince is when the module last became running,
+	// zero since it failed; restartDelay is the wait before its next start
+	// after a failure; stopRestart, closed, ends a wait in progress, and is
+	// nil otherwise.
+	runningSince time.Time
+	restartDelay time.Duration
+	stopRestart  chan struct{}
+	// processSlot, of capacity 1, is full while a process of the module
+	// may live: whoever starts one fills it first, and empties it once the
+	// process has ended, so a new one never starts beside the old one, whose
+	// port or lock file it may need. New's Describe runs alone, without it.
+	// Not guarded by the mutex.
+	processSlot chan struct{}
 	// droppedEventLog, rejectedOutputLog and failedCollectionLog decide
 	// what is logged of each.
 	droppedEventLog, rejectedOutputLog, failedCollectionLog repeatedevent.Event
@@ -232,53 +274,61 @@ type instance struct {
 	generation uint64
 	// stopEvents cancels the event stream's context.
 	stopEvents context.CancelFunc
+	// process is the instance's process out of process, and nil in
+	// process.
+	process *plugin.Client
 	// isSeriesLimitReported says SeriesLimitEvent was raised for it. Guarded
 	// by the host's mutex.
 	isSeriesLimitReported bool
 }
 
 // New returns a host for the modules in registry, by the ID each is
-// registered under, all disabled. It calls each one's Describe once, in
-// parallel, and keeps the answer: a module whose answer fails
-// sdk/schema.CheckDescription or names another ID isn't offered, and is
+// registered under, all disabled and run in process. It calls each one's
+// Describe once, in parallel, and keeps the answer: a module whose answer
+// fails sdk/schema.CheckDescription or names another ID isn't offered, and is
 // failed for good. So New takes as long as the slowest Describe, at most
 // six seconds.
 //
-// now is the agent's clock, which stamps events and paces their rate limit.
-// The modules' calls and streams end with ctx, or with Close.
+// now is the agent's clock, which stamps events and paces their rate limit,
+// and times restarts. The modules' calls and streams end with ctx, or with
+// Close.
 func New(ctx context.Context, registry map[string]sdk.Constructor, now func() time.Time, logger *slog.Logger) *Host {
+	return NewWithPrograms(ctx, registry, Programs{}, now, logger)
+}
+
+// NewWithPrograms is New, with the modules of programs run out of process
+// as well. Their Describe comes from a process started for it alone, which
+// adds up to ten seconds of start to New; one whose process can't be
+// started isn't offered either. An ID must not be in both registry and
+// programs: that's a programming error, which panics.
+func NewWithPrograms(
+	ctx context.Context, registry map[string]sdk.Constructor, programs Programs, now func() time.Time, logger *slog.Logger,
+) *Host {
 	lifetime, endLifetime := context.WithCancel(ctx)
+	moduleCount := len(registry) + len(programs.ByID)
 	host := &Host{
-		lifetime:       lifetime,
-		endLifetime:    endLifetime,
-		now:            now,
-		logger:         logger,
-		modules:        make(map[string]*module, len(registry)),
-		order:          make([]string, 0, len(registry)),
-		events:         make(chan Event, eventQueueSize),
-		applySlot:      make(chan struct{}, 1),
-		waitingApplies: map[uint64]struct{}{},
+		lifetime:         lifetime,
+		endLifetime:      endLifetime,
+		now:              now,
+		logger:           logger,
+		modules:          make(map[string]*module, moduleCount),
+		order:            make([]string, 0, moduleCount),
+		events:           make(chan Event, eventQueueSize),
+		applySlot:        make(chan struct{}, 1),
+		waitingApplies:   map[uint64]struct{}{},
+		socketFolder:     programs.SocketFolder,
+		startRestartWait: time.NewTimer,
 	}
 	for id, constructor := range registry {
-		host.modules[id] = &module{
-			id: id, constructor: constructor, state: StateDisabled,
-			droppedEventLog: repeatedevent.Event{
-				StartMessage:    "dropping a module's events: undeclared, too long, over its rate limit or past a full queue",
-				ContinueMessage: "still dropping a module's events",
-				EndMessage:      "no longer dropping a module's events",
-			},
-			rejectedOutputLog: repeatedevent.Event{
-				StartMessage:    "refusing a module's output: over its size limit or not matching its schema",
-				ContinueMessage: "still refusing a module's output",
-				EndMessage:      "no longer refusing a module's output",
-			},
-			failedCollectionLog: repeatedevent.Event{
-				StartMessage:    "a module's Collect failed or timed out",
-				ContinueMessage: "a module's Collect still fails or times out",
-				EndMessage:      "a module's Collect works again",
-			},
+		host.register(&module{id: id, constructor: constructor})
+	}
+	for id, program := range programs.ByID {
+		if _, isRegistered := host.modules[id]; isRegistered {
+			panic(fmt.Sprintf("the module %q is registered both in process and out of process", id))
 		}
-		host.order = append(host.order, id)
+		// The host's own copy, which the caller can't change.
+		program.Arguments = slices.Clone(program.Arguments)
+		host.register(&module{id: id, program: &program})
 	}
 	slices.Sort(host.order)
 	var describing sync.WaitGroup
@@ -289,12 +339,54 @@ func New(ctx context.Context, registry map[string]sdk.Constructor, now func() ti
 	return host
 }
 
-// describe calls a module's Describe on a fresh instance and keeps the
-// answer if it passes, or fails the module for good.
+// register adds a module, disabled, with its logs of repeated events.
+func (host *Host) register(module *module) {
+	module.state = StateDisabled
+	module.processSlot = make(chan struct{}, 1)
+	module.droppedEventLog = repeatedevent.Event{
+		StartMessage:    "dropping a module's events: undeclared, too long, over its rate limit or past a full queue",
+		ContinueMessage: "still dropping a module's events",
+		EndMessage:      "no longer dropping a module's events",
+	}
+	module.rejectedOutputLog = repeatedevent.Event{
+		StartMessage:    "refusing a module's output: over its size limit or not matching its schema",
+		ContinueMessage: "still refusing a module's output",
+		EndMessage:      "no longer refusing a module's output",
+	}
+	module.failedCollectionLog = repeatedevent.Event{
+		StartMessage:    "a module's Collect failed or timed out",
+		ContinueMessage: "a module's Collect still fails or times out",
+		EndMessage:      "a module's Collect works again",
+	}
+	host.modules[module.id] = module
+	host.order = append(host.order, module.id)
+}
+
+// describe calls a module's Describe on a fresh instance, out of process in
+// a process started for it, and keeps the answer if it passes, or fails the
+// module for good.
 func (host *Host) describe(module *module) {
+	// The instance to ask out of process; in process one is made in the
+	// call, so a constructor that panics is contained too.
+	var implementation sdk.Module
+	if module.program != nil {
+		process, startFailure := host.startProcess(host.lifetime, module)
+		if startFailure != "" {
+			// Without the mutex: nothing else reads the module before New
+			// returns.
+			module.state = StateFailed
+			module.reason = startFailure
+			return
+		}
+		defer process.Kill()
+		implementation = process
+	}
 	description, ended, moduleError := callModule(host.lifetime, host.logger, module.id, "Describe", describeTimeout,
 		func(callContext context.Context) (sdk.Description, error) {
-			return module.constructor().Describe(callContext)
+			if implementation == nil {
+				return module.constructor().Describe(callContext)
+			}
+			return implementation.Describe(callContext)
 		})
 	failure := ended.failure()
 	switch {
@@ -354,22 +446,25 @@ func (host *Host) Events() <-chan Event {
 	return host.events
 }
 
-// Close ends the host's lifetime, which cancels every call in progress and
-// stops every event stream, and waits for each stream to end, or to be
-// abandoned a second after it was stopped. Calls in progress are cancelled,
-// not waited for. No Apply may be running or start after it.
+// Close ends the host's lifetime, which cancels every call in progress,
+// stops every event stream and every wait for a restart, and kills every
+// module process; it waits for each stream to end, or to be abandoned a
+// second after it was stopped, and for each process to have exited. Calls in
+// progress are cancelled, not waited for. No Apply may be running or start
+// after it.
 func (host *Host) Close() {
 	host.endLifetime()
 	host.mutex.Lock()
 	stops := make([]context.CancelFunc, 0, len(host.order))
 	for _, id := range host.order {
-		stops = append(stops, host.modules[id].stopLocked())
+		stops = append(stops, host.stopLocked(host.modules[id]))
 	}
 	host.mutex.Unlock()
 	for _, stop := range stops {
 		stop()
 	}
 	host.streams.Wait()
+	host.background.Wait()
 }
 
 // statusLocked returns the module's status. The host's mutex must be held.
@@ -380,40 +475,78 @@ func (module *module) statusLocked() Status {
 	}
 }
 
-// stopLocked drops the module's running instance and returns the function
-// that stops its event stream, to call once the mutex is released. The
-// host's mutex must be held.
-func (module *module) stopLocked() context.CancelFunc {
+// stopLocked drops the module's running instance, cancels a wait for its
+// restart, and returns the function that stops its event stream, to call
+// once the mutex is released. An instance's process is killed in the
+// background, after its stream is stopped. The host's mutex must be held.
+func (host *Host) stopLocked(module *module) context.CancelFunc {
+	if module.stopRestart != nil {
+		close(module.stopRestart)
+		module.stopRestart = nil
+	}
 	running := module.running
 	module.running = nil
 	if running == nil {
 		return func() {}
+	}
+	if running.process != nil {
+		// The stream first, so its end doesn't read as the module's failure.
+		host.background.Go(func() {
+			running.stopEvents()
+			running.process.Kill()
+			<-module.processSlot
+		})
 	}
 	return running.stopEvents
 }
 
 // fail marks the module failed for reason, if its generation is still
 // generation: a call that outlived a reconfigure doesn't fail the new
-// instance.
+// instance. Out of process, the module is then restarted after a wait,
+// unless reason is a version mismatch.
 func (host *Host) fail(module *module, generation uint64, reason Reason) {
+	host.failIfCurrent(module, generation, reason, true)
+}
+
+// failForGood is fail without a restart, for what starting the module again
+// can't change: an invalid Describe answer, or a config its schema refuses.
+func (host *Host) failForGood(module *module, generation uint64, reason Reason) {
+	host.failIfCurrent(module, generation, reason, false)
+}
+
+// failIfCurrent marks the module failed for reason, if its generation is
+// still generation, and restarts it only if canRestart.
+func (host *Host) failIfCurrent(module *module, generation uint64, reason Reason, canRestart bool) {
 	host.mutex.Lock()
 	if module.generation != generation {
 		host.mutex.Unlock()
 		return
 	}
-	stop := module.failLocked(reason)
+	afterUnlock := host.failLocked(module, reason, canRestart)
 	host.mutex.Unlock()
-	stop()
+	afterUnlock()
 }
 
-// failLocked marks the module failed for reason and returns the function
-// that stops its event stream, as stopLocked does. The host's mutex must be
-// held.
-func (module *module) failLocked(reason Reason) context.CancelFunc {
+// failLocked marks the module failed for reason and, if canRestart, starts
+// the wait for its restart (scheduleRestartLocked). It returns what to do
+// once the mutex is released: stop its event stream, as stopLocked says, and
+// log the restart. The host's mutex must be held.
+func (host *Host) failLocked(module *module, reason Reason, canRestart bool) func() {
 	module.state = StateFailed
 	module.reason = reason
 	module.generation++
-	return module.stopLocked()
+	stop := host.stopLocked(module)
+	if !canRestart {
+		return stop
+	}
+	delay, isRestarting := host.scheduleRestartLocked(module)
+	return func() {
+		stop()
+		if isRestarting {
+			host.logger.Warn("starting a failed module's process again after a wait",
+				"module", module.id, "reason", string(reason), "wait", delay.String())
+		}
+	}
 }
 
 // writeLines logs what a repeatedevent.Event decided, naming the module.

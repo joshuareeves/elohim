@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"elohim/internal/shared/agentprotocol"
+	"elohim/sdk"
 )
 
 // Tests for spec m1/metrics-collection; AC numbers refer to it.
@@ -207,6 +208,15 @@ func TestCheckMetricSample(test *testing.T) {
 		sampleCase.change(sample)
 		if got := agentprotocol.CheckMetricSample(sample); got != sampleCase.want {
 			test.Errorf("%s: got %q, want %q", name, got, sampleCase.want)
+		}
+		// AC-4 of m1/module-sdk: the SDK's check of a module's sample, which
+		// the conformance suite applies, agrees with this one on all but the
+		// namespace and the time, which the agent stamps.
+		if sample.GetNamespace() == valid().GetNamespace() {
+			sdkError := sdk.CheckSample(sdk.Sample{Name: sample.GetName(), Labels: sample.GetLabels(), Value: sample.GetValue()})
+			if (sdkError == nil) != (sampleCase.want == "") {
+				test.Errorf("%s: sdk.CheckSample = %v, but CheckMetricSample = %q", name, sdkError, sampleCase.want)
+			}
 		}
 	}
 	// What a hostile batch can hold without any of its fields set.

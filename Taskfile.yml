@@ -40,6 +40,8 @@ tasks:
       - task: go-test
       - task: go-test-integration
       - task: go-build
+      - task: release-check
+      - task: release-check-test
       - task: web-install
       - task: web-check
       - task: e2e
@@ -331,6 +333,44 @@ tasks:
         cmd: GOOS={{dir .ITEM}} GOARCH={{base .ITEM}} CGO_ENABLED=0 go build -o /dev/null ./cmd/elohim-agent
       - for: { var: CLI_TARGETS, split: " " }
         cmd: GOOS={{dir .ITEM}} GOARCH={{base .ITEM}} CGO_ENABLED=0 go build -o /dev/null ./cmd/elohim
+
+  release-check:
+    desc: Fail if a release build of the agent, for any of its targets, contains the test-only fault-injection module.
+    # Spec m1/module-sdk AC 14. As the release builds the agent
+    # (docs/process/release.md): no build tags, so the module's tag, which
+    # leaves it no files, would also fail that build; -e lists it all the
+    # same, for a clear message. release-check-test gives a fixture as PACKAGE.
+    vars:
+      PACKAGE: '{{.PACKAGE | default "./cmd/elohim-agent"}}'
+      FAULT_INJECTION: elohim/sdk/conformance/faultinjection
+    cmds:
+      - for: { var: AGENT_TARGETS, split: " " }
+        cmd: |
+          set -eu
+          packages=$(GOOS={{dir .ITEM}} GOARCH={{base .ITEM}} CGO_ENABLED=0 go list -e -trimpath -deps {{.PACKAGE}})
+          if echo "$packages" | grep --quiet --line-regexp --fixed-strings "{{.FAULT_INJECTION}}"; then
+            echo "The release build of {{.PACKAGE}} for {{.ITEM}} contains {{.FAULT_INJECTION}}, which is for tests only."
+            exit 1
+          fi
+          # A listing that failed would hold nothing to find. Every Go
+          # program depends on runtime, so one without it failed.
+          echo "$packages" | grep --quiet --line-regexp runtime || {
+            echo "go list didn't list what {{.PACKAGE}} depends on for {{.ITEM}}:"
+            echo "$packages"
+            exit 1
+          }
+
+  release-check-test:
+    desc: Verify that release-check fails on a main that imports the fault-injection module.
+    cmds:
+      - |
+        result=0
+        output=$(task --silent release-check PACKAGE=./.release-check 2>&1) || result=1
+        if [ "$result" -ne 1 ] || ! echo "$output" | grep --quiet --fixed-strings "for linux/amd64 contains elohim/sdk/conformance/faultinjection"; then
+          echo "release-check didn't refuse a main that imports the fault-injection module (exit $result). It said:"
+          echo "$output"
+          exit 1
+        fi
 
   web-install:
     dir: web

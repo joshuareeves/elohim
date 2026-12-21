@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"elohim/sdk"
+	"elohim/sdk/plugin"
 	"elohim/sdk/schema"
 )
 
@@ -32,7 +34,10 @@ type configuration struct {
 // A config that doesn't match the module's schema fails the module
 // (ReasonConfigRefused) without it being called. The modules are configured
 // in parallel, and Apply returns within the Configure deadline and its
-// grace. Applies run one at a time; one that arrives while another waits
+// grace, plus, out of process, the end of the module's old process, with the
+// call it's in, and the start of the new one (startTimeout); one that fails
+// then is restarted in the background. Disabling a module waits for neither.
+// Applies run one at a time; one that arrives while another waits
 // replaces it, unless its caller gives up waiting, and the replaced one
 // returns ErrSuperseded. A waiter that gives up in the moment it's replacing
 // an older one may still supersede it; that's accepted, since the hub sends
@@ -81,13 +86,13 @@ func (host *Host) Apply(ctx context.Context, settings []Setting) ([]Status, erro
 				module.state = StateDisabled
 				module.reason = ""
 				module.generation++
-				stops = append(stops, module.stopLocked())
+				stops = append(stops, host.stopLocked(module))
 			}
 		case !module.isOffered:
 			// Failed for good: it can't be configured.
 		case module.isEnabled && module.revision == setting.Revision:
 		default:
-			stops = append(stops, module.stopLocked())
+			stops = append(stops, host.stopLocked(module))
 			module.isEnabled = true
 			module.revision = setting.Revision
 			// The host's own copy, which the caller can't change.
@@ -95,6 +100,9 @@ func (host *Host) Apply(ctx context.Context, settings []Setting) ([]Status, erro
 			module.state = StateConfiguring
 			module.reason = ""
 			module.generation++
+			// Out of process, restarts start over from the shortest wait.
+			module.restartDelay = initialRestartDelay
+			module.runningSince = time.Time{}
 			configurations = append(configurations, configuration{module: module, generation: module.generation, config: module.config})
 		}
 	}
@@ -158,46 +166,70 @@ func (host *Host) isSuperseded(arrival uint64) bool {
 }
 
 // configure checks a module's config against its schema, configures a fresh
-// instance with it and starts its event stream, or fails the module. No
-// caller's context bounds it: Configure has its own deadline, and the
-// stream lasts until the module is stopped or the host's lifetime ends.
+// instance with it and starts its event stream, or fails the module. Out of
+// process, the instance is a process started for it, once the module's old
+// one has ended, and any failure from its start on is a failed start: the
+// process is killed and the module restarted after a wait. No caller's
+// context bounds it: Configure has its own deadline, and the stream lasts
+// until the module is stopped or the host's lifetime ends.
 func (host *Host) configure(pending configuration) {
 	module := pending.module
 	// Compiled again here, not kept from New: a disabled module holds no
 	// compiled schemas. It passed in New, and the check is deterministic.
 	contract, checkError := schema.CheckDescription(module.description)
 	if checkError != nil {
-		host.fail(module, pending.generation, ReasonDescribeInvalid)
+		host.failForGood(module, pending.generation, ReasonDescribeInvalid)
 		return
 	}
 	// The reason may quote the config, so neither goes in the log.
 	if configError := contract.Config.Validate(pending.config, sdk.MaximumConfigSize); configError != nil {
 		host.logger.Warn("a module's config doesn't match its schema: the module failed", "module", module.id)
-		host.fail(module, pending.generation, ReasonConfigRefused)
+		host.failForGood(module, pending.generation, ReasonConfigRefused)
 		return
 	}
-	// Made inside the call, so a constructor that panics is contained too.
-	// Read only once the call has returned in time, which orders the write
-	// before the read.
+	// In process, made inside the call, so a constructor that panics is
+	// contained too. Read only once the call has returned in time, which
+	// orders the write before the read.
 	var implementation sdk.Module
+	var process *plugin.Client
+	if module.program != nil {
+		if !host.claimProcessSlot(host.lifetime, module, pending.generation) {
+			return // The module changed, or the host is closing.
+		}
+		started, startFailure := host.startProcess(host.lifetime, module)
+		if startFailure != "" {
+			<-module.processSlot
+			host.fail(module, pending.generation, startFailure)
+			return
+		}
+		process = started
+		implementation = started
+	}
 	_, ended, moduleError := callModule(host.lifetime, host.logger, module.id, "Configure", configureTimeout,
 		func(callContext context.Context) (struct{}, error) {
-			implementation = module.constructor()
+			if implementation == nil {
+				implementation = module.constructor()
+			}
 			return struct{}{}, implementation.Configure(callContext, bytes.Clone(pending.config))
 		})
+	var failure Reason
 	switch {
 	case ended.failure() != "":
-		host.fail(module, pending.generation, ended.failure())
-		return
+		failure = ended.failure()
 	case ended == callLate:
 		// Not configured, so it can't run, though it did return.
 		host.logger.Warn("a module's Configure returned after its deadline: the module failed", "module", module.id)
-		host.fail(module, pending.generation, ReasonTimedOut)
-		return
+		failure = ReasonTimedOut
 	case moduleError != nil:
 		// The module's error may quote its config.
 		host.logger.Warn("a module refused its config: the module failed", "module", module.id)
-		host.fail(module, pending.generation, ReasonConfigRefused)
+		failure = ReasonConfigRefused
+	}
+	if failure != "" {
+		if process != nil {
+			host.killInBackground(module, process)
+		}
+		host.fail(module, pending.generation, failure)
 		return
 	}
 
@@ -205,17 +237,23 @@ func (host *Host) configure(pending configuration) {
 	// is stopped or the host's lifetime does (spec m1/module-sdk, "the
 	// agent's shutdown reaches module calls"), never with a caller's ctx.
 	streamContext, stopEvents := context.WithCancel(host.lifetime)
-	running := &instance{implementation: implementation, contract: contract, generation: pending.generation, stopEvents: stopEvents}
+	running := &instance{implementation: implementation, contract: contract, generation: pending.generation, stopEvents: stopEvents, process: process}
 	host.mutex.Lock()
-	if module.generation != pending.generation {
+	// A restart may come as the host closes: then the stream must not
+	// start, or Close would no longer wait for it.
+	if module.generation != pending.generation || host.lifetime.Err() != nil {
 		host.mutex.Unlock()
 		stopEvents()
+		if process != nil {
+			host.killInBackground(module, process)
+		}
 		return
 	}
 	module.running = running
 	module.state = StateRunning
-	host.mutex.Unlock()
+	module.runningSince = host.now()
 	host.streams.Add(1)
+	host.mutex.Unlock()
 	go func() {
 		defer host.streams.Done()
 		defer stopEvents()
@@ -225,7 +263,8 @@ func (host *Host) configure(pending configuration) {
 
 // runEvents runs a module's event stream until ctx is cancelled, and a
 // second more for the stream to end. A stream that ends before, or panics,
-// fails the module.
+// fails the module; out of process, one whose process ended fails it as
+// exited.
 func (host *Host) runEvents(ctx context.Context, module *module, running *instance) {
 	emit := func(event sdk.Event) { host.emit(module, running, event) }
 	ended, isLate, isAbandoned := awaitCall(ctx, startCall(ctx, func(streamContext context.Context) (struct{}, error) {
@@ -237,6 +276,9 @@ func (host *Host) runEvents(ctx context.Context, module *module, running *instan
 	case ended.hasPanicked:
 		logPanic(host.logger, module.id, "Events", ended.panicText)
 		host.fail(module, running.generation, ReasonPanicked)
+	case !isLate && ctx.Err() == nil && running.process != nil && hasExited(running.process):
+		host.logger.Error("a module's process ended before it was stopped: the module failed", "module", module.id)
+		host.fail(module, running.generation, ReasonExited)
 	case !isLate && ctx.Err() == nil:
 		host.logger.Error("a module's event stream ended before it was stopped: the module failed", "module", module.id)
 		host.fail(module, running.generation, ReasonCrashed)

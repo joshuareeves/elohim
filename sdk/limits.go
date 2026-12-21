@@ -3,6 +3,7 @@ package sdk
 import (
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 )
 
@@ -76,6 +77,29 @@ const (
 	MaximumSchemaDepth = 32
 )
 
+// The limits on Collect's answer, which the agent applies before a sample
+// joins its metrics stream: it drops a sample that breaks one (CheckSample),
+// and refuses a whole answer of more than MaximumSamplesPerCollect samples.
+// They're the agent protocol's limits on a sample
+// (internal/shared/agentprotocol takes its values from these), so within its
+// major version they may only be loosened: older agents keep to these.
+const (
+	// MaximumSamplesPerCollect caps one Collect answer.
+	MaximumSamplesPerCollect = 2000
+	// MaximumSampleNameSize caps a sample's name.
+	MaximumSampleNameSize = 128
+	// MaximumSampleLabels caps the labels of one sample.
+	MaximumSampleLabels = 8
+	// MaximumLabelNameSize caps a label's name.
+	MaximumLabelNameSize = 64
+	// MaximumLabelValueSize caps a label's value, in bytes of UTF-8. The
+	// shortest is one byte.
+	MaximumLabelValueSize = 256
+)
+
+// SampleNamePattern is the form of a sample's name and of its labels' names.
+const SampleNamePattern = `^[a-z_][a-z0-9_]*$`
+
 // ModuleIDPattern is the form of a module ID. api/screen.schema.json's
 // ModuleID repeats it, and a hub test keeps the two equal.
 const ModuleIDPattern = `^[a-z][a-z0-9_]{0,31}$`
@@ -91,8 +115,9 @@ const NamePattern = `^[a-z][a-z0-9_]{0,63}$`
 const CoreModuleID = "core"
 
 var (
-	moduleIDExpression = regexp.MustCompile(ModuleIDPattern)
-	nameExpression     = regexp.MustCompile(NamePattern)
+	moduleIDExpression   = regexp.MustCompile(ModuleIDPattern)
+	nameExpression       = regexp.MustCompile(NamePattern)
+	sampleNameExpression = regexp.MustCompile(SampleNamePattern)
 )
 
 // CheckModuleID returns why id can't be a module's ID, or nil: it must match
@@ -120,6 +145,50 @@ func checkIdentifier(kind, value string, maximumSize int, pattern *regexp.Regexp
 	}
 	if !pattern.MatchString(value) {
 		return fmt.Errorf("the %s %q doesn't match %s", kind, value, pattern.String())
+	}
+	return nil
+}
+
+// CheckSample returns why sample can't be in a Collect answer, or nil: its
+// name and each label's name must match SampleNamePattern, it has at most
+// MaximumSampleLabels labels, each value is 1 to MaximumLabelValueSize bytes
+// with no character IsForbiddenTextCharacter refuses, and its value is
+// finite. The agent drops a sample that fails; a module's author, or its
+// tests (sdk/conformance), can check one before.
+func CheckSample(sample Sample) error {
+	if checkError := checkIdentifier("sample name", sample.Name, MaximumSampleNameSize, sampleNameExpression); checkError != nil {
+		return checkError
+	}
+	if len(sample.Labels) > MaximumSampleLabels {
+		return fmt.Errorf("the sample %s has %d labels, over the limit of %d", sample.Name, len(sample.Labels), MaximumSampleLabels)
+	}
+	for labelName, labelValue := range sample.Labels {
+		if checkError := checkIdentifier("label name", labelName, MaximumLabelNameSize, sampleNameExpression); checkError != nil {
+			return fmt.Errorf("the sample %s: %w", sample.Name, checkError)
+		}
+		if checkError := checkLabelValue(labelValue); checkError != nil {
+			return fmt.Errorf("the sample %s, label %s: %w", sample.Name, labelName, checkError)
+		}
+	}
+	if math.IsNaN(sample.Value) || math.IsInf(sample.Value, 0) {
+		return fmt.Errorf("the sample %s has the value %v, which isn't finite", sample.Name, sample.Value)
+	}
+	return nil
+}
+
+// checkLabelValue returns why value can't be a label's value, or nil. It
+// doesn't quote the value.
+func checkLabelValue(value string) error {
+	if value == "" {
+		return errors.New("the value is empty")
+	}
+	if len(value) > MaximumLabelValueSize {
+		return fmt.Errorf("the value is %d bytes, over the %d-byte limit", len(value), MaximumLabelValueSize)
+	}
+	for _, character := range value {
+		if IsForbiddenTextCharacter(character) {
+			return fmt.Errorf("the value holds the character %U, which isn't allowed", character)
+		}
 	}
 	return nil
 }
