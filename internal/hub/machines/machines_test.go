@@ -739,6 +739,9 @@ func TestRegisterAndIssueTokenAreAudited(test *testing.T) {
 		}
 		if want.replacedToken != nil {
 			wantDetails["replacedUsableToken"] = want.replacedToken
+		} else {
+			// Registered in no zone (m1/settings-screens).
+			wantDetails["zone"] = nil
 		}
 		if len(record.Details) != len(wantDetails) {
 			test.Errorf("entry %d details %v, want %v", recordIndex, record.Details, wantDetails)

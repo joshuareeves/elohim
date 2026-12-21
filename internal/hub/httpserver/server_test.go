@@ -112,6 +112,26 @@ func (failingOperations) GetRelease(context.Context, GetReleaseRequestObject) (G
 	return nil, errors.New(internalErrorText)
 }
 
+func (failingOperations) ListZones(context.Context, ListZonesRequestObject) (ListZonesResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) CreateZone(context.Context, CreateZoneRequestObject) (CreateZoneResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) GetZone(context.Context, GetZoneRequestObject) (GetZoneResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) ChangeZone(context.Context, ChangeZoneRequestObject) (ChangeZoneResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) DeleteZone(context.Context, DeleteZoneRequestObject) (DeleteZoneResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
 // panickingOperations is an API implementation whose operations panic, as a
 // bug would.
 type panickingOperations struct{}
@@ -193,6 +213,26 @@ func (panickingOperations) ListModuleEvents(context.Context, ListModuleEventsReq
 }
 
 func (panickingOperations) GetRelease(context.Context, GetReleaseRequestObject) (GetReleaseResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) ListZones(context.Context, ListZonesRequestObject) (ListZonesResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) CreateZone(context.Context, CreateZoneRequestObject) (CreateZoneResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) GetZone(context.Context, GetZoneRequestObject) (GetZoneResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) ChangeZone(context.Context, ChangeZoneRequestObject) (ChangeZoneResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) DeleteZone(context.Context, DeleteZoneRequestObject) (DeleteZoneResponseObject, error) {
 	panic(internalErrorText)
 }
 
@@ -443,7 +483,7 @@ func TestUndeclaredOversizedBodiesFailWhenRead(test *testing.T) {
 
 // AC-12: the server sets read-header, read and idle timeouts.
 func TestNewSetsReadAndIdleTimeouts(test *testing.T) {
-	server := New(slog.New(slog.DiscardHandler), fixtureUI, fixtureBoundAddress, nil, nil, nil, nil, "", nil, nil, nil)
+	server := New(slog.New(slog.DiscardHandler), fixtureUI, fixtureBoundAddress, nil, nil, nil, nil, nil, "", nil, nil, nil)
 	if server.ReadHeaderTimeout <= 0 || server.ReadTimeout <= 0 || server.IdleTimeout <= 0 {
 		test.Errorf("ReadHeaderTimeout %v, ReadTimeout %v, IdleTimeout %v, want all set",
 			server.ReadHeaderTimeout, server.ReadTimeout, server.IdleTimeout)

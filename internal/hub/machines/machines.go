@@ -187,6 +187,8 @@ type Registration struct {
 	Platform    Platform
 	// ChipColor is nil for the least-used one (LeastUsedChipColor).
 	ChipColor *ChipColor
+	// ZoneID is nil for a machine in no zone.
+	ZoneID *string
 }
 
 // IssuedToken is a new enrollment token, in the only place it exists in
@@ -233,7 +235,9 @@ type Machine struct {
 	IconOverride Icon
 	// GuessedIcon is the hub's guess, also while an override is shown.
 	GuessedIcon Icon
-	State       State
+	// Zone is nil for a machine in none.
+	Zone  *Zone
+	State State
 	// Health is the severity of HealthCause, the first of Conditions; that is
 	// nil for a healthy machine, whose conditions are informational. Conditions
 	// come worst first and are never nil (healthOf).
@@ -316,11 +320,12 @@ func NewRegistry(
 // returns its first enrollment token, valid for 15 minutes. sourceIP is the
 // caller's address, for the audit entry ("" if unknown).
 //
-// It returns an *InvalidInputError for input that breaks the rules,
-// and an error wrapping ErrAddressTaken if the normalised address and port
-// are already registered. The audit entry is appended before the machine is
-// committed, so a machine is never stored unaudited. Once it is committed
-// the dialer is woken, and starts dialing the machine.
+// It returns an *InvalidInputError for input that breaks the rules, an error
+// wrapping one if no zone has the zone's ID, and one wrapping ErrAddressTaken
+// if the normalised address and port are already registered. The audit entry
+// is appended before the machine is committed, so a machine is never stored
+// unaudited. Once it is committed the dialer is woken, and starts dialing the
+// machine.
 func (registry *Registry) Register(ctx context.Context, registration Registration, sourceIP string) (IssuedToken, error) {
 	normalized, invalidError := registration.normalize()
 	if invalidError != nil {
@@ -343,14 +348,22 @@ func (registry *Registry) Register(ctx context.Context, registration Registratio
 			}
 			chipColor = &leastUsed
 		}
+		var zone namedZone
+		if normalized.ZoneID != nil {
+			chosenZone, zoneError := readChosenZone(ctx, transaction, *normalized.ZoneID)
+			if zoneError != nil {
+				return zoneError
+			}
+			zone = chosenZone
+		}
 		// The conflict clause names the address and port only, so any other
 		// constraint failure is still an error.
 		inserted, insertError := transaction.ExecContext(ctx, `
-			INSERT INTO machines (id, display_name, address, port, platform, chip_color, token_hash, token_expires_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO machines (id, display_name, address, port, platform, chip_color, zone_id, token_hash, token_expires_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (address, port) DO NOTHING`,
 			issued.MachineID, normalized.DisplayName, normalized.Address, normalized.Port, string(normalized.Platform), string(*chipColor),
-			tokenHash, issued.ExpiresAt.UnixMilli())
+			sql.NullString{String: zone.ID, Valid: zone.ID != ""}, tokenHash, issued.ExpiresAt.UnixMilli())
 		if insertError != nil {
 			return fmt.Errorf("storing the machine: %w", insertError)
 		}
@@ -371,7 +384,7 @@ func (registry *Registry) Register(ctx context.Context, registration Registratio
 			SourceIP:   sourceIP,
 			Details: map[string]any{
 				"address": normalized.Address, "port": normalized.Port, "platform": string(normalized.Platform),
-				"tokenExpiresAt": issued.ExpiresAt.UnixMilli(),
+				auditedZone: zone.orNull(), "tokenExpiresAt": issued.ExpiresAt.UnixMilli(),
 			},
 		})
 	})
@@ -504,12 +517,12 @@ func (registry *Registry) Get(ctx context.Context, machineID, releaseVersion str
 // selectMachines reads the columns that scanMachine scans, of every machine.
 const selectMachines = `
 	SELECT machines.id, display_name, address, port, platform, chip_color, icon_override,
-		token_expires_at, token_used_at, token_rejected_at, last_seen_at, clock_offset_milliseconds,
+		zones.id, zones.name, zones.exposed, token_expires_at, token_used_at, token_rejected_at, last_seen_at, clock_offset_milliseconds,
 		agent_version, agent_os, agent_os_version, agent_os_id, agent_architecture,
 		agent_hostname, agent_hardware_model, agent_cpu_model, agent_cpu_core_count,
 		agent_protocol_major, update_id, update_target_version, update_requested_at, update_ended_at, update_failure,
 		current_certificate.not_after, current_certificate.first_presented_at
-	FROM machines LEFT JOIN agent_certificates AS current_certificate
+	FROM machines LEFT JOIN zones ON zones.id = machines.zone_id LEFT JOIN agent_certificates AS current_certificate
 		ON current_certificate.machine_id = machines.id AND current_certificate.role = 'current'`
 
 // read returns the machines that query selects, which is selectMachines with
@@ -645,9 +658,10 @@ func scanMachine(rows *sql.Rows) (Machine, facts, error) {
 	var certificateExpiresAt, certificatePresentedAt sql.NullInt64
 	var chipColor string
 	lastUpdate := &stored.lastUpdate
-	var platform, iconOverride, version, operatingSystem, osVersion, osID, architecture, hostname, hardwareModel, cpuModel sql.NullString
+	var zoneExposed sql.NullBool
+	var platform, iconOverride, zoneID, zoneName, version, operatingSystem, osVersion, osID, architecture, hostname, hardwareModel, cpuModel sql.NullString
 	scanError := rows.Scan(&machine.ID, &machine.DisplayName, &machine.Address, &machine.Port, &platform, &chipColor, &iconOverride,
-		&tokenExpiresAt, &tokenUsedAt, &tokenRejectedAt, &lastSeenAt, &clockOffset,
+		&zoneID, &zoneName, &zoneExposed, &tokenExpiresAt, &tokenUsedAt, &tokenRejectedAt, &lastSeenAt, &clockOffset,
 		&version, &operatingSystem, &osVersion, &osID, &architecture, &hostname, &hardwareModel, &cpuModel, &cpuCoreCount,
 		&protocolMajor, &lastUpdate.id, &lastUpdate.targetVersion, &lastUpdate.requestedAt, &lastUpdate.endedAt, &lastUpdate.failure,
 		&certificateExpiresAt, &certificatePresentedAt)
@@ -689,6 +703,9 @@ func scanMachine(rows *sql.Rows) (Machine, facts, error) {
 	machine.Icon = machine.IconOverride
 	if machine.Icon == "" {
 		machine.Icon = machine.GuessedIcon
+	}
+	if zoneID.Valid {
+		machine.Zone = &Zone{ID: zoneID.String, Name: zoneName.String, IsExposed: zoneExposed.Bool}
 	}
 	return machine, stored, nil
 }

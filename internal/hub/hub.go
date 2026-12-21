@@ -26,6 +26,7 @@ import (
 	"elohim/internal/hub/modules"
 	"elohim/internal/hub/settings"
 	"elohim/internal/hub/vault"
+	"elohim/internal/hub/zones"
 	"elohim/internal/shared/release"
 	"elohim/internal/shared/version"
 	"elohim/web"
@@ -188,6 +189,7 @@ func run(ctx context.Context, config Config, logger *slog.Logger, source release
 	}
 	machineRegistry := machines.NewRegistry(mainDatabase, auditLog, time.Now, agentDialer, metricsStore, logger)
 	moduleRegistry := modules.NewRegistry(mainDatabase, auditLog, agentDialer, logger)
+	zoneRegistry := zones.NewRegistry(mainDatabase, auditLog, machineRegistry)
 	// The machines registered in earlier runs; later ones are woken by the
 	// registry.
 	if wakeError := agentDialer.WakeAll(ctx); wakeError != nil {
@@ -224,8 +226,8 @@ func run(ctx context.Context, config Config, logger *slog.Logger, source release
 	warnIfReachableFromNetwork(logger, listener.Addr())
 	logger.Info("hub started", "version", version.String(), "address", listener.Addr().String())
 
-	return serveUntilDone(ctx, httpserver.New(logger, web.BuiltUI(), listener.Addr(), liveChannel, demoSource, machineRegistry, moduleRegistry, identity.Pin,
-		settingsStore, metricsStore, releaseFetcher),
+	return serveUntilDone(ctx, httpserver.New(logger, web.BuiltUI(), listener.Addr(), liveChannel, demoSource, machineRegistry, moduleRegistry, zoneRegistry,
+		identity.Pin, settingsStore, metricsStore, releaseFetcher),
 		listener, drainTimeout, logger)
 }
 

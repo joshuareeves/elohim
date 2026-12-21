@@ -25,6 +25,7 @@ var registrationFields = map[string]struct{}{
 	string(machines.FieldDisplayName): {},
 	string(machines.FieldPlatform):    {},
 	string(machines.FieldChipColor):   {},
+	string(machines.FieldZoneID):      {},
 }
 
 // machineChangeFields are the names a machine change may hold.
@@ -34,6 +35,7 @@ var machineChangeFields = map[string]struct{}{
 	string(machines.FieldDisplayName):  {},
 	string(machines.FieldChipColor):    {},
 	string(machines.FieldIconOverride): {},
+	string(machines.FieldZoneID):       {},
 }
 
 // addressTakenDetail is the text of the 409 problem for an address and port
@@ -223,6 +225,9 @@ func machineEntry(machine machines.Machine) Machine {
 	if machine.IconOverride != "" {
 		iconOverride := MachineIcon(machine.IconOverride)
 		entry.IconOverride = &iconOverride
+	}
+	if machine.Zone != nil {
+		entry.ZoneId, entry.Zone = &machine.Zone.ID, &MachineZone{Name: machine.Zone.Name, Exposed: machine.Zone.IsExposed}
 	}
 	if machine.Platform != "" {
 		platform := Platform(machine.Platform)
@@ -428,8 +433,8 @@ func unlessEmpty(text string) *string {
 }
 
 // decodeRegistration reads a registration body strictly (decodeObject), with
-// each field of its type. An omitted port is the default agent port. It
-// returns a 400 problem, with an entry per wrong field, for a body that
+// each field of its type. An omitted port is the default agent port, and null
+// is no zone, as an absent one is. It returns a 400 problem, with an entry per wrong field, for a body that
 // fails; whether the values are acceptable is for machines.Register to say.
 func decodeRegistration(body json.RawMessage) (machines.Registration, *Problem) {
 	fields, problem := decodeObject(body)
@@ -447,6 +452,10 @@ func decodeRegistration(body json.RawMessage) (machines.Registration, *Problem) 
 	platform, fieldErrors := requiredText(fields, machines.FieldPlatform, fieldErrors)
 	registration.Platform = machines.Platform(platform)
 	registration.ChipColor, fieldErrors = optionalText[machines.ChipColor](fields, machines.FieldChipColor, fieldErrors)
+	zone, fieldErrors := optionalZone(fields, fieldErrors)
+	if zone != nil && !zone.ClearsZone {
+		registration.ZoneID = &zone.ID
+	}
 	fieldErrors = refuseUnknownFields(fields, registrationFields, fieldErrors)
 	if len(fieldErrors) > 0 {
 		fieldsProblem := newFieldsProblem(fieldErrors)
@@ -458,7 +467,8 @@ func decodeRegistration(body json.RawMessage) (machines.Registration, *Problem) 
 // decodeMachineChange reads a machine change as strictly as
 // decodeRegistration does a registration, except that null is the icon
 // override's way to say none. Its problem names every wrong field, also those
-// of the right type whose value machines.Registry.Change would refuse.
+// of the right type whose value machines.Registry.Change would refuse, but for
+// a zone that doesn't exist.
 func decodeMachineChange(body json.RawMessage) (machines.Change, *Problem) {
 	fields, problem := decodeObject(body)
 	if problem != nil {
@@ -478,6 +488,7 @@ func decodeMachineChange(body json.RawMessage) (machines.Change, *Problem) {
 			change.IconOverride = &machines.IconChange{ClearsOverride: value == nil, Icon: machines.Icon(icon)}
 		}
 	}
+	change.Zone, fieldErrors = optionalZone(fields, fieldErrors)
 	fieldErrors = refuseUnknownFields(fields, machineChangeFields, fieldErrors)
 	if len(fieldErrors) > 0 {
 		fieldsProblem := newFieldsProblem(appendInvalidFields(fieldErrors, change.InvalidFields()))
@@ -547,7 +558,7 @@ func refuseUnknownFields(fields map[string]any, knownFields map[string]struct{},
 
 // requiredText returns the string in fields under field, adding to
 // fieldErrors if it's missing or not a string (null included).
-func requiredText(fields map[string]any, field machines.Field, fieldErrors []FieldError) (string, []FieldError) {
+func requiredText[TField ~string](fields map[string]any, field TField, fieldErrors []FieldError) (string, []FieldError) {
 	value, present := fields[string(field)]
 	if !present {
 		return "", append(fieldErrors, FieldError{Pointer: "/" + string(field), Detail: "Required."})
@@ -578,7 +589,7 @@ func optionalPort(fields map[string]any, fieldErrors []FieldError) (*int, []Fiel
 
 // optionalText returns the string in fields under field, or nil if it's
 // absent, adding to fieldErrors if it isn't a string (null included).
-func optionalText[TText ~string](fields map[string]any, field machines.Field, fieldErrors []FieldError) (*TText, []FieldError) {
+func optionalText[TText, TField ~string](fields map[string]any, field TField, fieldErrors []FieldError) (*TText, []FieldError) {
 	value, present := fields[string(field)]
 	if !present {
 		return nil, fieldErrors
@@ -588,4 +599,19 @@ func optionalText[TText ~string](fields map[string]any, field machines.Field, fi
 		return nil, append(fieldErrors, FieldError{Pointer: "/" + string(field), Detail: "Must be a string."})
 	}
 	return new(TText(text)), fieldErrors
+}
+
+// optionalZone returns the machine's zone in fields, or nil if it's absent,
+// adding to fieldErrors if it's neither a string nor null, which is none.
+// Whether there is such a zone is for package machines to say.
+func optionalZone(fields map[string]any, fieldErrors []FieldError) (*machines.ZoneChange, []FieldError) {
+	value, isPresent := fields[string(machines.FieldZoneID)]
+	if !isPresent {
+		return nil, fieldErrors
+	}
+	zoneID, isText := value.(string)
+	if !isText && value != nil {
+		return nil, append(fieldErrors, FieldError{Pointer: "/" + string(machines.FieldZoneID), Detail: "Must be a string or null."})
+	}
+	return &machines.ZoneChange{ClearsZone: value == nil, ID: zoneID}, fieldErrors
 }

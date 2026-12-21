@@ -22,6 +22,8 @@ type comparedMachine struct {
 	port        int
 	chipColor   ChipColor
 	icon        Icon
+	// zone is the zero value for a machine in none.
+	zone Zone
 	// health is the one that the connection gives the machine: a meter past a
 	// mark can make Machine.Health worse.
 	health Health
@@ -111,6 +113,9 @@ func (registry *Registry) readCompared(ctx context.Context, releaseVersion strin
 		entry := comparedMachine{
 			displayName: machine.DisplayName, address: machine.Address, port: machine.Port, chipColor: machine.ChipColor, icon: machine.Icon,
 			health: health, conditionCodes: strings.Join(codes, " "), tokenState: machine.TokenState,
+		}
+		if machine.Zone != nil {
+			entry.zone = *machine.Zone
 		}
 		if update := updateStatusOf(stored.lastUpdate, stored.agentVersion, releaseVersion, now); update != nil {
 			entry.update = *update

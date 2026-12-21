@@ -251,6 +251,8 @@ const ReadOperationPaths: { [Operation in ReadOperation]: ReadPath<Operation> } 
   getLatestMetrics: "/api/v1/metrics/latest",
   getMeterThresholds: "/api/v1/metrics/thresholds",
   getOverview: "/api/v1/overview",
+  listZones: "/api/v1/zones",
+  getZone: "/api/v1/zones/{id}",
   getSettings: "/api/v1/settings",
   getRelease: "/api/v1/release",
   getDemo: "/api/v1/demo",
@@ -264,8 +266,9 @@ export function readOperationPath(operation: string): string | undefined {
 }
 
 // The same for the PATCH operations, which change what the hub stores. The
-// type wants every PATCH of the contract listed, so updateSettings is here
-// before anything saves with it (the settings screens will).
+// type wants every PATCH of the contract listed, so changeZone and
+// updateSettings are here before anything saves with them (the settings screens
+// will).
 type ChangePath<Operation extends keyof operations> = {
   [Path in keyof paths]: paths[Path] extends { patch: operations[Operation] } ? Path : never;
 }[keyof paths];
@@ -275,6 +278,7 @@ type ChangeOperation = {
 
 const ChangeOperationPaths: { [Operation in ChangeOperation]: ChangePath<Operation> } = {
   changeMachine: "/api/v1/machines/{id}",
+  changeZone: "/api/v1/zones/{id}",
   updateSettings: "/api/v1/settings",
 };
 

@@ -177,6 +177,39 @@ func TestChangesOfMachinesArePublished(test *testing.T) {
 	})
 }
 
+// AC-1 of m1/settings-screens: a machine is published when it gets a zone or
+// leaves it, when its zone is renamed, marked as exposed or deleted, and not when
+// another zone is.
+func TestChangesOfZonesArePublished(test *testing.T) {
+	synctest.Test(test, func(test *testing.T) {
+		registry := newTestRegistry(test)
+		nasID := registry.mustEnroll(test, "NAS")
+		registry.mustEnroll(test, "Other")
+		registry.addZone(test, "dmzid", "DMZ")
+		registry.addZone(test, "labid", "Lab")
+		// Alike but for its ID.
+		registry.execute(test, "INSERT INTO zones (id, name, name_key, exposed) VALUES ('dmzid2', 'DMZ', 'another key', 0)")
+		watched := watch(test, registry)
+		watched.publisher.take()
+
+		watched.change(func() { registry.mustChange(test, nasID, Change{Zone: &ZoneChange{ID: "dmzid"}}) })
+		watched.check(test, "it got a zone", changesOf(nasID))
+		watched.change(func() { registry.execute(test, "UPDATE zones SET name = 'Perimeter' WHERE id = 'dmzid'") })
+		watched.check(test, "its zone was renamed", changesOf(nasID))
+		watched.change(func() { registry.execute(test, "UPDATE zones SET exposed = 1 WHERE id = 'dmzid'") })
+		watched.check(test, "its zone was marked as exposed", changesOf(nasID))
+		watched.change(func() { registry.execute(test, "UPDATE zones SET name = 'Attic', exposed = 1 WHERE id = 'labid'") })
+		watched.check(test, "another zone changed", nil)
+		watched.change(func() { registry.execute(test, "UPDATE zones SET name = 'DMZ', exposed = 0 WHERE id = 'dmzid'") })
+		watched.check(test, "its zone changed back", changesOf(nasID))
+		watched.change(func() { registry.mustChange(test, nasID, Change{Zone: &ZoneChange{ID: "dmzid2"}}) })
+		watched.check(test, "it moved to a zone that looks the same", changesOf(nasID))
+		watched.change(func() { registry.clearZone(test, "dmzid2", "DMZ") })
+		watched.check(test, "its zone was deleted", changesOf(nasID))
+		watched.check(test, "no change", nil)
+	})
+}
+
 // The health counts also where no condition changes with it: a host that is
 // updated goes away, which is expected and has no condition of its own.
 func TestHealthWithTheSameConditionsIsPublished(test *testing.T) {

@@ -286,6 +286,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/zones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every zone, with how many machines are in it.
+         * @description Ordered by name (case-insensitive). Not paginated.
+         */
+        get: operations["listZones"];
+        put?: never;
+        /**
+         * Create a zone.
+         * @description Audited. 409 if there is a zone with this name already, also in another case. A body with an unknown field or a repeated name is refused.
+         */
+        post: operations["createZone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/zones/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One zone, as the zone list has it. */
+        get: operations["getZone"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a zone. The machines in it have none then.
+         * @description Goes through however many machines are in it. Audited, for the zone and for each of those machines.
+         */
+        delete: operations["deleteZone"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename a zone, or change whether it's exposed.
+         * @description A field that's absent is left as it is. If any field is invalid nothing changes, and the 400 problem points at each wrong field. A body with an unknown field or a repeated name is refused. 409, with nothing changed, if another zone has the name, also in another case. Machines refer to a zone by its ID, so they show the change. It's audited, unless every field already has the value given.
+         */
+        patch: operations["changeZone"];
+        trace?: never;
+    };
     "/api/v1/settings": {
         parameters: {
             query?: never;
@@ -367,6 +416,8 @@ export interface components {
             platform: components["schemas"]["Platform"];
             /** @description Absent for the color that the fewest machines have, the first in ChipColor's order on a tie. */
             chipColor?: components["schemas"]["ChipColor"];
+            /** @description The ID of the zone that the machine is in; absent or null for none. 400 if no zone has it. */
+            zoneId?: string | null;
         };
         /** @description What to change of a machine. An absent field is left as it is. */
         MachineChange: {
@@ -382,6 +433,8 @@ export interface components {
              * @enum {string|null}
              */
             iconOverride?: "raspberryPi" | "linuxServer" | "windows" | "nas" | null;
+            /** @description The ID of the zone that the machine is in, or null for none. 400 if no zone has it. */
+            zoneId?: string | null;
         };
         TokenRequest: {
             platform: components["schemas"]["Platform"];
@@ -442,6 +495,9 @@ export interface components {
             guessedIcon: components["schemas"]["MachineIcon"];
             /** @description The icon that was chosen in place of the hub's guess; absent if none was. */
             iconOverride?: components["schemas"]["MachineIcon"];
+            /** @description The ID of the zone that the machine is in. Absent, as zone is, if it's in none. */
+            zoneId?: string;
+            zone?: components["schemas"]["MachineZone"];
             state: components["schemas"]["MachineState"];
             health: components["schemas"]["MachineHealth"];
             /** @description The one of conditions that health comes from, whose severity it is: the first. Absent for a healthy machine. */
@@ -579,6 +635,39 @@ export interface components {
          * @enum {string}
          */
         MachineIcon: "raspberryPi" | "linuxServer" | "windows" | "nas";
+        /** @description What the chip of a machine's zone needs. */
+        MachineZone: {
+            name: string;
+            exposed: boolean;
+        };
+        ZoneList: {
+            zones: components["schemas"]["Zone"][];
+        };
+        /** @description A label for the part of the network that machines are in. It's for display only, never a trust level. */
+        Zone: {
+            id: string;
+            name: string;
+            /** @description Whether the zone faces the internet. */
+            exposed: boolean;
+            /** @description How many machines are in the zone. */
+            machineCount: number;
+        };
+        ZoneCreation: {
+            /** @description Under the rules of MachineRegistration's displayName, and unique without regard to case. Kept as it's written. */
+            name: string;
+            /**
+             * @description Whether the zone faces the internet.
+             * @default false
+             */
+            exposed: boolean;
+        };
+        /** @description What to change of a zone. An absent field is left as it is. */
+        ZoneChange: {
+            /** @description Under the rules of ZoneCreation's. */
+            name?: string;
+            /** @description Whether the zone faces the internet. */
+            exposed?: boolean;
+        };
         /**
          * @description How the machine is doing, by its worst condition: down, critical or warning. Informational conditions don't count while the machine is up, so one without a worse condition is healthy then. informational: it isn't up, and nothing is wrong, since the hub waits for its agent or the agent is being updated. The conditions of meters count like any other: a machine with a disk past its critical mark is critical.
          * @enum {string}
@@ -1088,6 +1177,8 @@ export interface components {
         MetricName: string;
         /** @description The module's ID, which is never core. */
         ModuleId: string;
+        /** @description The zone's ID. */
+        ZoneId: string;
     };
     requestBodies: never;
     headers: never;
@@ -1513,6 +1604,133 @@ export interface operations {
                     "application/json": components["schemas"]["Overview"];
                 };
             };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listZones: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The zones. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZoneList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createZone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZoneCreation"];
+            };
+        };
+        responses: {
+            /** @description The new zone. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Zone"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getZone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The zone's ID. */
+                id: components["parameters"]["ZoneId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The zone. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Zone"];
+                };
+            };
+            404: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteZone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The zone's ID. */
+                id: components["parameters"]["ZoneId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The zone is deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    changeZone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The zone's ID. */
+                id: components["parameters"]["ZoneId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZoneChange"];
+            };
+        };
+        responses: {
+            /** @description The zone after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Zone"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
     };

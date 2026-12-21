@@ -509,6 +509,111 @@ paths:
                 $ref: "#/components/schemas/Overview"
         default:
           $ref: "#/components/responses/Problem"
+  /api/v1/zones:
+    get:
+      operationId: listZones
+      summary: Every zone, with how many machines are in it.
+      description: Ordered by name (case-insensitive). Not paginated.
+      responses:
+        "200":
+          description: The zones.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ZoneList"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      operationId: createZone
+      summary: Create a zone.
+      description: >-
+        Audited. 409 if there is a zone with this name already, also in
+        another case. A body with an unknown field or a repeated name is
+        refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ZoneCreation"
+      responses:
+        "201":
+          description: The new zone.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Zone"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/zones/{id}:
+    get:
+      operationId: getZone
+      summary: One zone, as the zone list has it.
+      parameters:
+        - $ref: "#/components/parameters/ZoneId"
+      responses:
+        "200":
+          description: The zone.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Zone"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    patch:
+      operationId: changeZone
+      summary: Rename a zone, or change whether it's exposed.
+      description: >-
+        A field that's absent is left as it is. If any field is invalid
+        nothing changes, and the 400 problem points at each wrong field. A
+        body with an unknown field or a repeated name is refused. 409, with
+        nothing changed, if another zone has the name, also in another case.
+        Machines refer to a zone by its ID, so they show the change. It's
+        audited, unless every field already has the value given.
+      parameters:
+        - $ref: "#/components/parameters/ZoneId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ZoneChange"
+      responses:
+        "200":
+          description: The zone after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Zone"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      operationId: deleteZone
+      summary: Delete a zone. The machines in it have none then.
+      description: >-
+        Goes through however many machines are in it. Audited, for the zone
+        and for each of those machines.
+      parameters:
+        - $ref: "#/components/parameters/ZoneId"
+      responses:
+        "204":
+          description: The zone is deleted.
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /api/v1/settings:
     get:
       operationId: getSettings
@@ -606,6 +711,14 @@ components:
       schema:
         type: string
         pattern: "^[a-z][a-z0-9_]{0,31}$"
+    ZoneId:
+      name: id
+      in: path
+      required: true
+      description: The zone's ID.
+      schema:
+        type: string
+        pattern: "^[a-z2-7]{26}$"
   responses:
     ModuleConflict:
       description: What was asked isn't possible as things are now; the code says why.
@@ -669,6 +782,12 @@ components:
             ChipColor's order on a tie.
           allOf:
             - $ref: "#/components/schemas/ChipColor"
+        zoneId:
+          description: >-
+            The ID of the zone that the machine is in; absent or null for
+            none. 400 if no zone has it.
+          type: string
+          nullable: true
     MachineChange:
       description: What to change of a machine. An absent field is left as it is.
       type: object
@@ -699,6 +818,12 @@ components:
           type: string
           nullable: true
           enum: [raspberryPi, linuxServer, windows, nas, null]
+        zoneId:
+          description: >-
+            The ID of the zone that the machine is in, or null for none. 400
+            if no zone has it.
+          type: string
+          nullable: true
     TokenRequest:
       type: object
       additionalProperties: false
@@ -833,6 +958,13 @@ components:
           description: The icon that was chosen in place of the hub's guess; absent if none was.
           allOf:
             - $ref: "#/components/schemas/MachineIcon"
+        zoneId:
+          description: >-
+            The ID of the zone that the machine is in. Absent, as zone is, if
+            it's in none.
+          type: string
+        zone:
+          $ref: "#/components/schemas/MachineZone"
         state:
           $ref: "#/components/schemas/MachineState"
         health:
@@ -1090,6 +1222,70 @@ components:
       description: The kind of machine that its icon shows.
       type: string
       enum: [raspberryPi, linuxServer, windows, nas]
+    MachineZone:
+      description: What the chip of a machine's zone needs.
+      type: object
+      required: [name, exposed]
+      properties:
+        name: { type: string }
+        exposed: { type: boolean }
+    ZoneList:
+      type: object
+      required: [zones]
+      properties:
+        zones:
+          type: array
+          items:
+            $ref: "#/components/schemas/Zone"
+    Zone:
+      description: >-
+        A label for the part of the network that machines are in. It's for
+        display only, never a trust level.
+      type: object
+      required: [id, name, exposed, machineCount]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        exposed:
+          description: Whether the zone faces the internet.
+          type: boolean
+        machineCount:
+          description: How many machines are in the zone.
+          type: integer
+          minimum: 0
+    ZoneCreation:
+      type: object
+      additionalProperties: false
+      required: [name]
+      # Decoded strictly by the hub, like MachineRegistration.
+      x-go-type: json.RawMessage
+      properties:
+        name:
+          description: >-
+            Under the rules of MachineRegistration's displayName, and unique
+            without regard to case. Kept as it's written.
+          type: string
+          minLength: 1
+          maxLength: 64
+        exposed:
+          description: Whether the zone faces the internet.
+          type: boolean
+          default: false
+    ZoneChange:
+      description: What to change of a zone. An absent field is left as it is.
+      type: object
+      additionalProperties: false
+      # Decoded strictly by the hub, like MachineRegistration.
+      x-go-type: json.RawMessage
+      properties:
+        name:
+          description: Under the rules of ZoneCreation's.
+          type: string
+          minLength: 1
+          maxLength: 64
+        exposed:
+          description: Whether the zone faces the internet.
+          type: boolean
     MachineHealth:
       description: >-
         How the machine is doing, by its worst condition: down, critical or

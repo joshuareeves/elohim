@@ -20,6 +20,7 @@ import (
 	"elohim/internal/hub/history"
 	"elohim/internal/hub/machines"
 	"elohim/internal/hub/settings"
+	"elohim/internal/hub/zones"
 	"elohim/internal/shared/agentprotocol"
 	"elohim/internal/shared/release/releasetest"
 )
@@ -125,6 +126,7 @@ func newMachineAPI(test *testing.T) *machineAPI {
 		hubPin:   fixturePin, settings: settingsStore, metrics: metricsStore,
 		release: loadedFetcher(test, mainDatabase, api.auditLog, "dev", releasetest.NewSigner(test), nil, nil),
 	}
+	api.operations.zones = zones.NewRegistry(mainDatabase, api.auditLog, api.operations.machines)
 	return api
 }
 

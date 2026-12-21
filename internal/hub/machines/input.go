@@ -27,6 +27,7 @@ const (
 	platformDetail            = "Must be docker, linux or windows."
 	chipColorDetail           = "Must be aqua, violet, pink, teal, orchid, mint, magenta or periwinkle."
 	iconOverrideDetail        = "Must be raspberryPi, linuxServer, windows, nas or null."
+	zoneUnknownDetail         = "No zone has this ID."
 )
 
 // Platform is what a machine's agent is installed on, which decides the form
@@ -56,6 +57,7 @@ const (
 	FieldPlatform     Field = "platform"
 	FieldChipColor    Field = "chipColor"
 	FieldIconOverride Field = "iconOverride"
+	FieldZoneID       Field = "zoneId"
 )
 
 // InvalidField is one field that broke a rule. Detail is
@@ -66,8 +68,10 @@ type InvalidField struct {
 }
 
 // InvalidInputError is returned by Register and Change for input that breaks a
-// field's rules, and by IssueToken for an unknown platform. Fields has at least
-// one entry, in the order of the Field constants.
+// field's rules or names a zone that doesn't exist, and by IssueToken for an
+// unknown platform. Fields has at least one entry, in the order of the Field
+// constants. Whether a zone exists is only looked up once every other field is
+// right, so that one always comes alone.
 type InvalidInputError struct {
 	Fields []InvalidField
 }
@@ -159,13 +163,15 @@ func endsInNumber(lastLabel string) bool {
 	return true
 }
 
-// checkDisplayName returns why displayName isn't acceptable, or "" if it is:
-// 1 to 64 code points of valid UTF-8, none of them a control or format
-// character or a line or paragraph separator (which could hide, reorder or
-// break text where the name is shown), nor U+FFFD, which is what a JSON
-// decoder leaves of an escaped lone surrogate; and no whitespace at either
-// end.
-func checkDisplayName(displayName string) (detail string) {
+// CheckDisplayName returns why displayName isn't acceptable, or "" if it is, as
+// a sentence for the API's client that never quotes it. Register and Change
+// apply it themselves; use it for the names of other things that follow the
+// same rules, as zones do. A name is acceptable if it's 1 to 64 code points of
+// valid UTF-8, none of them a control or format character or a line or
+// paragraph separator (which could hide, reorder or break text where the name
+// is shown), nor U+FFFD, which is what a JSON decoder leaves of an escaped lone
+// surrogate; and no whitespace at either end.
+func CheckDisplayName(displayName string) (detail string) {
 	if !utf8.ValidString(displayName) {
 		return displayNameContentDetail
 	}
@@ -196,7 +202,7 @@ func checkPlatform(platform Platform) (detail string) {
 
 // normalize checks registration against every rule and returns it with its
 // address in stored form, or an *InvalidInputError naming each field
-// that failed.
+// that failed. The zone isn't looked up.
 func (registration Registration) normalize() (Registration, error) {
 	var invalidFields []InvalidField
 	address, addressDetail := normalizeAddress(registration.Address)
@@ -206,7 +212,7 @@ func (registration Registration) normalize() (Registration, error) {
 	if !isPort(registration.Port) {
 		invalidFields = append(invalidFields, InvalidField{Field: FieldPort, Detail: portDetail})
 	}
-	if displayNameDetail := checkDisplayName(registration.DisplayName); displayNameDetail != "" {
+	if displayNameDetail := CheckDisplayName(registration.DisplayName); displayNameDetail != "" {
 		invalidFields = append(invalidFields, InvalidField{Field: FieldDisplayName, Detail: displayNameDetail})
 	}
 	if detail := checkPlatform(registration.Platform); detail != "" {
