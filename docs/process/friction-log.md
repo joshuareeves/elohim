@@ -618,3 +618,10 @@ Review entries:
 - **Impact:** four fix rounds, each on a narrower way round the same limits on hostile schemas.
 - **Triage:** review later
 - **Action:** none yet.
+
+### 2026-12-20: m1/module-sdk tasks b and c, full reviews and first verifications
+- **Spec:** m1/module-sdk, tasks b (go-plugin adapter) and c (in-process host), built side by side on task a's branch while a was in review.
+- **What happened:** b's full review: security 0 blocking / 3 warnings / 1 question (go-plugin's broker lets a module grow agent memory; ruled a fix, not a risk for the owner); spec 0 / 2 / 1; quality 2 / 3. b's first verification: security 1 blocking caused by a fix (refusing the stdio stream as well as the broker would block a module after 64 KiB of output), plus warnings. c's full review: security 1 blocking (`errors.Is` on a module's error runs module code outside the containment) / 4 warnings; spec 1 blocking (a hung event stream untested) / 3 / 2 questions; quality 2 blocking / 5 / 1. c's first verification: 0 blocking, 4 warnings (label lengths, shutdown no longer reaching calls after the cancellation fix, two small ones).
+- **Impact:** two fix rounds each so far. The orchestrator wrote behavior added in b's review into the spec only after the spec reviewer asked, though the hub-skeleton log already said to do it in the same round. A fix suggested by one reviewer (refuse both streams; drop all cancellation) caused the next round's finding twice.
+- **Triage:** review later
+- **Action:** none yet.
