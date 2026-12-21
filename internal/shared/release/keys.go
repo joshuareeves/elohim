@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 
-	"elohim/internal/shared/uniquenames"
+	"elohim/sdk/uniquenames"
 )
 
 // AlgorithmEd25519 is the one signature algorithm this build verifies:

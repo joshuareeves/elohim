@@ -10,7 +10,7 @@ import (
 	"unicode/utf8"
 
 	"elohim/internal/hub/settings"
-	"elohim/internal/hub/strictjson"
+	"elohim/sdk/strictjson"
 )
 
 // GetSettings returns the hub's settings, omitting those with no value.

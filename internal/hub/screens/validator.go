@@ -16,8 +16,8 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"elohim/api"
-	"elohim/internal/hub/strictjson"
 	"elohim/internal/shared/metrics"
+	"elohim/sdk/strictjson"
 )
 
 // maxDeclarationSize caps a declaration, in bytes, before it's parsed: module

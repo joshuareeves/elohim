@@ -1,9 +1,6 @@
 package agentprotocol
 
-import (
-	"unicode"
-	"unicode/utf8"
-)
+import "elohim/sdk"
 
 // IsForbiddenTextCharacter reports whether character may not appear in text
 // that is shown to a user: a ConnectionReport's strings, a MetricSample's
@@ -14,9 +11,10 @@ import (
 //
 // Ranging over a string yields U+FFFD for every byte that isn't valid
 // UTF-8, so a loop that refuses or drops what this reports also refuses or
-// drops invalid UTF-8. It is the one definition of the set: the hub's
-// validation and the agent's sanitising both call it, so they can't drift
-// apart.
+// drops invalid UTF-8. The hub's validation and the agent's sanitising both
+// call it, so they can't drift apart; it delegates to
+// sdk.IsForbiddenTextCharacter, the one definition of the set, which module
+// titles use too.
 func IsForbiddenTextCharacter(character rune) bool {
-	return character == utf8.RuneError || unicode.In(character, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp)
+	return sdk.IsForbiddenTextCharacter(character)
 }

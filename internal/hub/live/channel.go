@@ -24,7 +24,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"elohim/api"
-	"elohim/internal/hub/strictjson"
+	"elohim/sdk/strictjson"
 )
 
 const (

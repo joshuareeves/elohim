@@ -13,8 +13,8 @@ import (
 	"fmt"
 	"regexp"
 
-	"elohim/internal/shared/uniquenames"
 	"elohim/internal/shared/version"
+	"elohim/sdk/uniquenames"
 )
 
 // MaximumManifestSize caps the manifest at 1 MiB, far above a real one (under

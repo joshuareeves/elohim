@@ -18,8 +18,8 @@ import (
 	"elohim/api"
 	"elohim/internal/hub/history"
 	"elohim/internal/hub/live"
-	"elohim/internal/hub/strictjson"
 	"elohim/internal/shared/agentprotocol"
+	"elohim/sdk/strictjson"
 )
 
 // Tests for spec m1/host-screens, "Live updates (d)": what of the stored

@@ -15,7 +15,7 @@ import (
 
 	"elohim/api"
 	"elohim/internal/hub/live"
-	"elohim/internal/hub/strictjson"
+	"elohim/sdk/strictjson"
 )
 
 // stateFixturePath is the demo's state at fixtureTick, which the end-to-end

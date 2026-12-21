@@ -15,7 +15,7 @@ import (
 	"elohim/internal/hub/bundles"
 	"elohim/internal/hub/machines"
 	"elohim/internal/hub/settings"
-	"elohim/internal/hub/strictjson"
+	"elohim/sdk/strictjson"
 )
 
 // registrationFields are the names a registration body may hold.

@@ -34,6 +34,7 @@ tasks:
       - task: go-format
       - task: go-lint
       - task: go-lint-windows
+      - task: depguard-test
       - task: shellcheck
       - task: powershell-scripts
       - task: go-test
@@ -382,6 +383,39 @@ tasks:
       # Ctrl-C reaches every process of the run, as without the namespace:
       # Playwright stops its tests, which stop their hubs and agents.
       - cd web && TMPDIR="$PWD/.e2e/tmp" unshare --map-root-user --net --pid --fork --kill-child sh -c 'ip link set lo up && exec npx --no-install playwright test {{.PLAYWRIGHT_FLAGS}}'
+
+  depguard-test:
+    desc: Verify that depguard fails each import the module contract forbids (ARCHITECTURE.md §8).
+    # .depguard is a small module named elohim, ignored by the go tool here
+    # because its folder starts with ".". It's linted on its own, with the
+    # repository's .golangci.yml: each package in it imports one thing.
+    vars:
+      SCRATCH: { sh: mktemp -d -t depguard-test.XXXXXX }
+    cmds:
+      - defer: rm -rf "{{.SCRATCH}}"
+      - |
+        set -eu
+        cp -r .depguard/. .golangci.yml "{{.SCRATCH}}"
+        printf 'module elohim\n\ngo %s\n' "$(sed -n 's/^go //p' go.mod)" > "{{.SCRATCH}}/go.mod"
+        cd "{{.SCRATCH}}"
+        result=0
+        output=$(golangci-lint run --enable-only depguard ./... 2>&1) || result=$?
+        failed=0
+        # golangci-lint exits 1 when it reports issues, and otherwise on errors.
+        [ "$result" -eq 1 ] || failed=1
+        for expected in \
+          "sdk/importsinternal/importsinternal.go:4:8: import 'elohim/internal/fixture' is not allowed from list 'sdk-stands-alone'" \
+          "sdk/importsextensions/importsextensions.go:4:8: import 'elohim/extensions/fixture' is not allowed from list 'sdk-stands-alone'" \
+          "extensions/importsinternal/importsinternal.go:4:8: import 'elohim/internal/fixture' is not allowed from list 'extensions-use-sdk-only'"; do
+          echo "$output" | grep --quiet --fixed-strings "$expected" || { echo "Not reported: $expected"; failed=1; }
+        done
+        # Only those: extensions/importssdk imports the SDK, which is allowed.
+        [ "$(echo "$output" | grep --count '(depguard)$')" -eq 3 ] || failed=1
+        if [ "$failed" -ne 0 ]; then
+          echo "depguard didn't report exactly the fixture's forbidden imports (exit $result). It said:"
+          echo "$output"
+          exit 1
+        fi
 
   semgrep-test:
     desc: Verify the project's own Semgrep rules against their test cases.
