@@ -228,6 +228,7 @@ func TestRunRunsDiagnosticsInDeveloperMode(test *testing.T) {
 		test.Fatalf("enabling diagnostics is %d %s, want 200", status, body)
 	}
 	hub.waitForStates(test, "diagnostics running", "fault_injection disabled")
+	hub.checkDiagnosticsSection(test, true)
 
 	if status, body := hub.send(test, http.MethodPost, "modules/diagnostics/capabilities/echo", echoBody); status != http.StatusOK ||
 		!strings.Contains(body, `"result":{"note":"from the hub","text":"hi"}`) {
@@ -253,6 +254,7 @@ func TestRunRunsDiagnosticsInDeveloperMode(test *testing.T) {
 		test.Fatalf("turning developer mode off is %d %s", status, body)
 	}
 	hub.waitForStates(test, "fault_injection disabled")
+	hub.checkDiagnosticsSection(test, false)
 	checkRefused()
 	waitUntil(test, "the agent stopped diagnostics", func() bool {
 		return !slices.ContainsFunc(hub.moduleHost.States(), func(status modules.Status) bool { return status.State != modules.StateDisabled })
@@ -262,6 +264,16 @@ func TestRunRunsDiagnosticsInDeveloperMode(test *testing.T) {
 	want := []string{"module.configured", "module.enabled", "module.capability.run", "module.disabled"}
 	if audited := hub.moduleActions(test); !slices.Equal(audited, want) {
 		test.Errorf("audited %q, want %q", audited, want)
+	}
+}
+
+// checkDiagnosticsSection checks whether the machine's host screen has the
+// section that diagnostics declares (m1/settings-screens, AC-2 and AC-10).
+func (hub moduleHub) checkDiagnosticsSection(test *testing.T, want bool) {
+	test.Helper()
+	status, body := get(test, fmt.Sprintf("http://%s/api/v1/screens/host?machine=%s", hub.address, hub.machineID))
+	if hasSection := strings.Contains(body, `"id":"diagnostics--section"`) && strings.Contains(body, `"id":"diagnostics--echo"`); status != http.StatusOK || hasSection != want {
+		test.Errorf("the host screen is %d and has the diagnostics section: %v, want 200 and %v:\n%s", status, hasSection, want, body)
 	}
 }
 

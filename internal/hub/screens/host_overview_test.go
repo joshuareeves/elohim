@@ -117,10 +117,10 @@ func TestModulesCannotReachOutsideThroughDetails(test *testing.T) {
 	validator := newTestValidator(test)
 	for _, testCase := range cases {
 		test.Run(testCase.name, func(test *testing.T) {
-			checkRejected(test, moduleRejection(validator, declarationWithPanels(testCase.panel)), testCase.wantReason)
+			checkRejected(test, moduleRejection(validator, moduleDeclaration(testCase.panel)), testCase.wantReason)
 		})
 	}
-	accepted := declarationWithRangePicker(chartOf("heartbeat", `{}`, heartbeat, detailsMember(detailOf("more", heartbeat))))
+	accepted := moduleDeclaration(chartOf("heartbeat", `{}`, heartbeat, detailsMember(detailOf("more", heartbeat))))
 	if validateError := moduleRejection(validator, accepted); validateError != nil {
 		test.Errorf("a module's chart with details within its scope was rejected:\n%v", validateError)
 	}

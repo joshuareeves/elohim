@@ -36,6 +36,12 @@ func declarationWithPanels(panels ...string) []byte {
 		{"id": "main", "title": "Main", "panels": [%s]}]}`, strings.Join(panels, ","))
 }
 
+// moduleDeclaration returns a module's declaration whose section holds panels,
+// each a panel's JSON.
+func moduleDeclaration(panels ...string) []byte {
+	return fmt.Appendf(nil, `{"section": {"title": "Main", "group": "host", "panels": [%s]}}`, strings.Join(panels, ","))
+}
+
 // panelBoundTo returns a stat panel's JSON with the given binding JSON.
 func panelBoundTo(id, binding string) string {
 	return fmt.Sprintf(`{"id": %q, "type": "stat", "binding": %s, "layout": {"span": 4}}`, id, binding)
@@ -75,31 +81,6 @@ func checkRejected(test *testing.T, validateError error, wantReason string) {
 	}
 }
 
-// AC-7, AC-9: a module declaration that binds only to the module's own
-// capabilities, metrics and events, on the route's machine, with public
-// panel types, is accepted, and what's returned to serve is the same
-// document re-encoded.
-func TestValidModuleDeclarationIsAccepted(test *testing.T) {
-	declaration, readError := os.ReadFile("testdata/diagnostics.json")
-	if readError != nil {
-		test.Fatal(readError)
-	}
-	validated, validateError := newTestValidator(test).ValidateModule(declaration, diagnosticsModule)
-	if validateError != nil {
-		test.Fatalf("the fixture module declaration was rejected:\n%v", validateError)
-	}
-	var sent, served any
-	if decodeError := json.Unmarshal(declaration, &sent); decodeError != nil {
-		test.Fatal(decodeError)
-	}
-	if decodeError := json.Unmarshal(validated, &served); decodeError != nil {
-		test.Fatalf("the validated declaration isn't JSON: %v", decodeError)
-	}
-	if !reflect.DeepEqual(sent, served) {
-		test.Errorf("the validated declaration differs from the one sent:\n%s", validated)
-	}
-}
-
 // AC-7: the runtime validator rejects a module declaration that doesn't
 // match the schema, or is too large or malformed, with the reason.
 func TestModuleDeclarationsBreakingTheFormatAreRejected(test *testing.T) {
@@ -109,54 +90,47 @@ func TestModuleDeclarationsBreakingTheFormatAreRejected(test *testing.T) {
 		declaration []byte
 		wantReason  string
 	}{
-		{"not JSON", []byte(`{"id": "fixture_module",`), "isn't valid JSON"},
-		{"trailing data", append(declarationWithPanels(validPanel), []byte(`{}`)...), "isn't valid JSON"},
-		{"too large", append(declarationWithPanels(validPanel), make([]byte, maxDeclarationSize)...), "over the 262144-byte limit"},
-		{"no sections", []byte(`{"id": "fixture_module", "title": "Fixture", "sections": []}`), "doesn't match the screen schema"},
-		{"unknown screen field", []byte(`{"id": "fixture_module", "title": "Fixture", "script": "alert(1)", "sections": []}`), "doesn't match the screen schema"},
-		{"upper-case ID", declarationWithPanels(`{"id": "Echo", "type": "stat", "layout": {"span": 4}}`), "doesn't match the screen schema"},
-		{"unknown panel type", declarationWithPanels(`{"id": "gauge", "type": "gauge", "layout": {"span": 4}}`), "doesn't match the screen schema"},
-		{"no layout", declarationWithPanels(`{"id": "stat", "type": "stat"}`), "doesn't match the screen schema"},
-		{"span over 12", declarationWithPanels(`{"id": "stat", "type": "stat", "layout": {"span": 13}}`), "doesn't match the screen schema"},
-		{"unknown binding kind", declarationWithPanels(panelBoundTo("shell", `{"kind": "shell", "command": "reboot"}`)), "doesn't match the screen schema"},
+		{"not JSON", []byte(`{"cards":`), "isn't valid JSON"},
+		{"trailing data", append(moduleDeclaration(validPanel), []byte(`{}`)...), "isn't valid JSON"},
+		{"too large", append(moduleDeclaration(validPanel), make([]byte, maxDeclarationSize)...), "over the 262144-byte limit"},
+		{"no panels", []byte(`{}`), "minProperties"},
+		{"an unknown member", fmt.Appendf(nil, `{"script": "alert(1)", "cards": [%s]}`, panelBoundTo("own", ownCapability)), "additional properties 'script' not allowed"},
+		{"upper-case ID", moduleDeclaration(`{"id": "Echo", "type": "stat", "layout": {"span": 4}}`), "doesn't match the screen schema"},
+		{"unknown panel type", moduleDeclaration(`{"id": "gauge", "type": "gauge", "layout": {"span": 4}}`), "doesn't match the screen schema"},
+		{"no layout", moduleDeclaration(`{"id": "stat", "type": "stat"}`), "doesn't match the screen schema"},
+		{"span over 12", moduleDeclaration(`{"id": "stat", "type": "stat", "layout": {"span": 13}}`), "doesn't match the screen schema"},
+		{"unknown binding kind", moduleDeclaration(panelBoundTo("shell", `{"kind": "shell", "command": "reboot"}`)), "doesn't match the screen schema"},
 		{
 			"a live topic as the binding",
-			declarationWithPanels(panelBoundTo("live", `{"kind": "live", "topic": "moduleEvents", "machine": {"route": "machineId"}, "module": "diagnostics"}`)),
+			moduleDeclaration(panelBoundTo("live", `{"kind": "live", "topic": "moduleEvents", "machine": {"route": "machineId"}, "module": "diagnostics"}`)),
 			"doesn't match the screen schema",
 		},
 		{
 			"a live topic without a binding",
-			declarationWithPanels(`{"id": "heartbeat", "type": "stat", "live": {"topic": "metricSamples", "machine": {"route": "machineId"}, "series": ["diagnostics.heartbeat"]}, "layout": {"span": 4}}`),
+			moduleDeclaration(`{"id": "heartbeat", "type": "stat", "live": {"topic": "metricSamples", "machine": {"route": "machineId"}, "series": ["diagnostics.heartbeat"]}, "layout": {"span": 4}}`),
 			"doesn't match the screen schema",
 		},
 		{
 			"a capability without a machine",
-			declarationWithPanels(panelBoundTo("echo", `{"kind": "capability", "module": "diagnostics", "capability": "echo"}`)),
+			moduleDeclaration(panelBoundTo("echo", `{"kind": "capability", "module": "diagnostics", "capability": "echo"}`)),
 			"doesn't match the screen schema",
 		},
 		{
 			"a fixed machine ID breaking the machine ID pattern",
-			declarationWithPanels(panelBoundTo("cpu", `{"kind": "metrics", "machine": {"value": "../other"}, "series": ["diagnostics.heartbeat"]}`)),
+			moduleDeclaration(panelBoundTo("cpu", `{"kind": "metrics", "machine": {"value": "../other"}, "series": ["diagnostics.heartbeat"]}`)),
 			"doesn't match the screen schema",
 		},
 		{
 			"capability of the reserved core module",
-			declarationWithPanels(panelBoundTo("core", `{"kind": "capability", "module": "core", "capability": "echo", "machine": {"route": "machineId"}}`)),
+			moduleDeclaration(panelBoundTo("core", `{"kind": "capability", "module": "core", "capability": "echo", "machine": {"route": "machineId"}}`)),
 			"doesn't match the screen schema",
 		},
 		{
 			"series without a namespace",
-			declarationWithPanels(panelBoundTo("series", `{"kind": "metrics", "machine": {"route": "machineId"}, "series": ["round_trip_seconds"]}`)),
+			moduleDeclaration(panelBoundTo("series", `{"kind": "metrics", "machine": {"route": "machineId"}, "series": ["round_trip_seconds"]}`)),
 			"doesn't match the screen schema",
 		},
-		{"duplicate panel IDs", declarationWithPanels(validPanel, validPanel), `panel "echo": another panel has the same ID`},
-		{
-			"duplicate section IDs",
-			fmt.Appendf(nil, `{"id": "fixture_module", "title": "Fixture", "sections": [
-				{"id": "main", "title": "One", "panels": [%s]},
-				{"id": "main", "title": "Two", "panels": [{"id": "other", "type": "stat", "layout": {"span": 4}}]}]}`, validPanel),
-			`section "main": another section has the same ID`,
-		},
+		{"duplicate panel IDs", moduleDeclaration(validPanel, validPanel), `panel "echo": another panel has the same ID`},
 	}
 	validator := newTestValidator(test)
 	for _, testCase := range cases {
@@ -239,7 +213,7 @@ func TestModuleBindingsOutsideTheModulesScopeAreRejected(test *testing.T) {
 		{
 			"a capability on a fixed machine",
 			panelBoundTo("echo", `{"kind": "capability", "module": "diagnostics", "capability": "echo", "machine": {"value": "other-machine"}}`),
-			"binds to a fixed machine: a module's screen takes the machine from the page's route",
+			"binds to a fixed machine: a module's panels take the machine from the page's route",
 		},
 		{
 			"own metrics of a fixed machine",
@@ -289,7 +263,7 @@ func TestModuleBindingsOutsideTheModulesScopeAreRejected(test *testing.T) {
 		{
 			"own events of a fixed machine",
 			panelFollowing("events", ownCapability, `{"topic": "moduleEvents", "machine": {"value": "other-machine"}, "module": "diagnostics"}`),
-			"follows a fixed machine: a module's screen takes the machine from the page's route",
+			"follows a fixed machine: a module's panels take the machine from the page's route",
 		},
 		{
 			"an internal panel type",
@@ -318,7 +292,7 @@ func TestModuleBindingsOutsideTheModulesScopeAreRejected(test *testing.T) {
 		test.Run(testCase.name, func(test *testing.T) {
 			// One out-of-scope panel among valid ones rejects the whole
 			// declaration, rather than serving the rest.
-			declaration := declarationWithPanels(ownPanel, testCase.panel)
+			declaration := moduleDeclaration(ownPanel, testCase.panel)
 			checkRejected(test, moduleRejection(validator, declaration), testCase.wantReason)
 		})
 	}
@@ -327,7 +301,7 @@ func TestModuleBindingsOutsideTheModulesScopeAreRejected(test *testing.T) {
 // AC-7: several problems are reported, not just the first, so an author can fix
 // them in one pass.
 func TestSeveralProblemsInADeclarationAreReported(test *testing.T) {
-	declaration := declarationWithPanels(
+	declaration := moduleDeclaration(
 		panelBoundTo("version", `{"kind": "api", "operation": "getVersion"}`),
 		panelFollowing("state", ownCapability, `{"topic": "machineState", "machine": {"route": "machineId"}}`),
 	)
@@ -358,9 +332,9 @@ func TestARejectionDescribesTheFirstEightFaults(test *testing.T) {
 		// fault begins each fault's line.
 		fault string
 	}{
-		"of the schema":        {[]byte(`{"id": "a", "title": "a", "sections": [` + strings.Repeat("0,", 999) + `0]}`), "\n- at "},
-		"of one panel's rules": {declarationWithPanels(panelBoundTo("panel", manySeriesBinding)), `panel "panel": binds to`},
-		"of many panels":       {declarationWithPanels(manyPanels...), `panel "panel-`},
+		"of the schema":        {[]byte(`{"cards": [` + strings.Repeat("0,", 999) + `0]}`), "\n- at "},
+		"of one panel's rules": {moduleDeclaration(panelBoundTo("panel", manySeriesBinding)), `panel "panel": binds to`},
+		"of many panels":       {moduleDeclaration(manyPanels...), `panel "panel-`},
 	} {
 		rejection := moduleRejection(validator, testCase.declaration)
 		checkRejected(test, rejection, testCase.fault)
@@ -526,12 +500,12 @@ func TestPanelOptionsAreCheckedPerType(test *testing.T) {
 func TestChartLabelValuesKeepTheirOrder(test *testing.T) {
 	const labelValues = `[{"name":"15 min","value":"15m"},{"name":"1 min","value":"1m"},{"value":"5m"}]`
 	chart := fmt.Sprintf(`{"id": "load", "type": "chart", "options": {"seriesKind": "categories", "labelKey": "window", "labelValues": %s, "omittedLabelValues": ["60m"], "other": "highest"}, "binding": {"kind": "metrics", "machine": {"route": "machineId"}, "series": ["diagnostics.heartbeat"]}, "layout": {"span": 6}}`, labelValues)
-	validated, validateError := newTestValidator(test).ValidateModule(declarationWithPanels(chart), diagnosticsModule)
+	validated, validateError := newTestValidator(test).ValidateModule(moduleDeclaration(chart), diagnosticsModule)
 	if validateError != nil {
 		test.Fatalf("the declaration was rejected:\n%v", validateError)
 	}
-	if !strings.Contains(string(validated), labelValues) {
-		test.Errorf("the served declaration lacks the label values in their order, %s:\n%s", labelValues, validated)
+	if !strings.Contains(string(validated.section), labelValues) {
+		test.Errorf("the served declaration lacks the label values in their order, %s:\n%s", labelValues, validated.section)
 	}
 }
 

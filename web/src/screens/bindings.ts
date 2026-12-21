@@ -132,5 +132,16 @@ export function resolveBinding(
         },
       };
     }
+    case "moduleEvents": {
+      const machine = resolveSource(binding.machine, route);
+      if ("missing" in machine) return unresolvedFor(machine.missing);
+      const parameters: Record<string, string> = { id: machine.value, module: binding.module };
+      if (binding.event !== undefined) parameters.event = binding.event;
+      return {
+        kind: "api",
+        request: { operation: "listModuleEvents", parameters },
+        pointer: "/events",
+      };
+    }
   }
 }

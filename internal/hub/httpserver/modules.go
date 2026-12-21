@@ -272,14 +272,12 @@ func decodeModuleChange(body json.RawMessage) (modules.Change, *Problem) {
 	}
 	var change modules.Change
 	var fieldErrors []FieldError
-	enabled, isPresent := fields[moduleEnabledField]
-	var isBoolean bool
-	change.IsEnabled, isBoolean = enabled.(bool)
-	switch {
-	case !isPresent:
-		fieldErrors = append(fieldErrors, FieldError{Pointer: "/" + moduleEnabledField, Detail: "Required."})
-	case !isBoolean:
-		fieldErrors = append(fieldErrors, FieldError{Pointer: "/" + moduleEnabledField, Detail: "Must be true or false."})
+	if value, hasEnabled := fields[moduleEnabledField]; hasEnabled {
+		isEnabled, isBoolean := value.(bool)
+		if !isBoolean {
+			fieldErrors = append(fieldErrors, FieldError{Pointer: "/" + moduleEnabledField, Detail: "Must be true or false."})
+		}
+		change.IsEnabled = &isEnabled
 	}
 	if value, hasConfig := fields[moduleConfigField]; hasConfig {
 		config, isObject := value.(map[string]any)

@@ -17,7 +17,9 @@ import (
 
 // Change is what a user saves for a module on a machine.
 type Change struct {
-	IsEnabled bool
+	// IsEnabled is nil to leave the module enabled or disabled as it's stored
+	// when the change is saved.
+	IsEnabled *bool
 	// Config is the whole config, encoded from one parse (encoding/json's order
 	// of names and no spaces), so that the same config is the same text. nil
 	// keeps the stored one.
@@ -39,15 +41,17 @@ func (configError *InvalidConfigError) Error() string {
 
 // Save stores change for the module moduleID, which must have passed
 // sdk.CheckModuleID, on the machine, and has the dialer send the machine's agent
-// the new set. It returns the module as List has it then. sourceIP is the
-// caller's address, for the audit entries ("" if unknown).
+// the new set and publish on the machine's topic that its modules changed. It
+// returns the module as List has it then. sourceIP is the caller's address, for
+// the audit entries ("" if unknown).
 //
 // Every save raises the module's revision, also that of an enabled module with
-// nothing changed, which is how a user has the agent retry a failed one. Only a
-// save that leaves a disabled module as it is writes and audits nothing.
-// Disabling with the config kept always works. Any other change needs the
-// machine up and its agent reporting the module; enabling needs it available
-// too, and the config that is stored then must match the module's schema.
+// nothing changed, or with an empty change, which is how a user has the agent
+// retry a failed one. Only a save that leaves a disabled module as it is writes
+// and audits nothing, and neither sends nor publishes. Disabling with the config
+// kept always works. Any other change needs the machine up and its agent
+// reporting the module; enabling needs it available too, and the config that is
+// stored then must match the module's schema.
 //
 // It returns an error wrapping machines.ErrNotFound if no machine has this ID, a
 // *RefusedError if the change isn't possible now, and an *InvalidConfigError.
@@ -73,7 +77,9 @@ func (registry *Registry) Save(ctx context.Context, machineID, moduleID string, 
 			return readError
 		}
 		saved = current
-		saved.isEnabled = change.IsEnabled
+		if change.IsEnabled != nil {
+			saved.isEnabled = *change.IsEnabled
+		}
 		if change.Config != nil {
 			saved.config = change.Config
 		}
@@ -241,7 +247,8 @@ func disableOnEveryMachine(ctx context.Context, transaction *sql.Tx) (_ []namedM
 }
 
 // SendModules has the dialer send the machine's agent its set of enabled modules
-// again. Call it after a change made outside Save is committed.
+// again, and publish on the machine's topic that its modules changed, whether
+// it's connected or not. Call it after a change made outside Save is committed.
 func (registry *Registry) SendModules(machineID string) {
 	registry.dialer.SendModules(machineID)
 }

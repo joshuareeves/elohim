@@ -1,6 +1,7 @@
 // Package screens holds screen declarations: the core screens embedded in the
-// hub, and the checks every declaration passes before the hub serves it, core
-// or module (docs/specs/m1/ui-shell.md). A declaration must match
+// hub, the panels that modules declare, which join the host screen
+// (HostScreen), and the checks every declaration passes before the hub serves
+// it, core or module (docs/specs/m1/ui-shell.md). A declaration must match
 // api/screen.schema.json, and its bindings and live topics must name things
 // that exist and that its author may use.
 package screens
@@ -17,6 +18,7 @@ import (
 
 	"elohim/api"
 	"elohim/internal/shared/metrics"
+	"elohim/sdk"
 	"elohim/sdk/schema"
 	"elohim/sdk/strictjson"
 )
@@ -24,7 +26,8 @@ import (
 // maxDeclarationSize caps a declaration, in bytes, before it's parsed: module
 // declarations come from agents and are hostile until checked. The schema
 // bounds counts and lengths; this bounds the whole, options included. The
-// largest M1 screen is a few KiB.
+// largest M1 screen is a few KiB. Of a module's it's a second bound: the SDK
+// refuses panels over sdk.MaximumPanelsSize before they get here.
 const maxDeclarationSize = 256 << 10
 
 // maxReasonSize caps the text of a rejection, in bytes. Reasons quote what
@@ -43,16 +46,28 @@ const screenSchemaURL = "urn:elohim:api:screen.schema.json"
 
 // Binding kinds and live topics, as screen.schema.json spells them.
 const (
-	kindAPI        = "api"
-	kindCapability = "capability"
+	kindAPI          = "api"
+	kindCapability   = "capability"
+	kindModuleEvents = "moduleEvents"
 
 	topicFleet        = "fleet"
 	topicMachineState = "machineState"
 	topicModuleEvents = "moduleEvents"
 )
 
-// headerActionPanelType is the button in the header of a page.
-const headerActionPanelType = "headerAction"
+// The panel types with rules or a place of their own.
+const (
+	// headerActionPanelType is the button in the header of a page.
+	headerActionPanelType = "headerAction"
+	bannerPanelType       = "banner"
+	// moduleOriginPanelType is the panel that the hub puts first in a module's
+	// section (originPanel).
+	moduleOriginPanelType = "moduleOrigin"
+)
+
+// machineRouteParameter is the parameter of a host page's route that has the
+// machine's ID.
+const machineRouteParameter = "machineId"
 
 // actionPanelTypes are the panel types that run a capability only when
 // clicked: every other type runs its binding as the page loads.
@@ -61,9 +76,9 @@ var actionPanelTypes = map[string]struct{}{
 	headerActionPanelType: {},
 }
 
-// internalPanelTypes are the catalog types only core screens may use
-// (ARCHITECTURE.md §8): they can change freely, so no module may depend on
-// them.
+// internalPanelTypes are the catalog types only the core may use (ARCHITECTURE.md
+// §8), on its screens and, for moduleOriginPanelType, in a module's section: they
+// can change freely, so no module may depend on them.
 var internalPanelTypes = map[string]struct{}{
 	"hostList":            {},
 	"hostHeader":          {},
@@ -73,13 +88,14 @@ var internalPanelTypes = map[string]struct{}{
 	"overview":            {},
 	"groupedTemperatures": {},
 	"diskUsage":           {},
+	moduleOriginPanelType: {},
 }
 
 // detailPanelType is the panel type of every chart in a panel's details.
 const detailPanelType = "chart"
 
 // Module is what a module says about itself in Describe, which bounds what
-// its screens may bind to: its own capabilities, the metrics in its namespace
+// its panels may bind to: its own capabilities, the metrics in its namespace
 // (its ID) and its own events. It comes from an agent, so its ID is checked
 // too.
 type Module struct {
@@ -103,8 +119,9 @@ type Capability struct {
 // their bindings. It's safe for concurrent use. Create one with NewValidator
 // and keep it: compiling the schema is the expensive part.
 type Validator struct {
-	screenSchema   *jsonschema.Schema
-	moduleIDSchema *jsonschema.Schema
+	screenSchema       *jsonschema.Schema
+	modulePanelsSchema *jsonschema.Schema
+	moduleIDSchema     *jsonschema.Schema
 }
 
 // NewValidator compiles the embedded screen schema. An error means the
@@ -122,48 +139,59 @@ func NewValidator() (*Validator, error) {
 	if compileError != nil {
 		return nil, fmt.Errorf("compiling the screen schema: %w", compileError)
 	}
+	modulePanelsSchema, compilePanelsError := compiler.Compile(screenSchemaURL + "#/$defs/ModulePanels")
+	if compilePanelsError != nil {
+		return nil, fmt.Errorf("compiling the screen schema's module panels: %w", compilePanelsError)
+	}
 	moduleIDSchema, compileModuleIDError := compiler.Compile(screenSchemaURL + "#/$defs/ModuleID")
 	if compileModuleIDError != nil {
 		return nil, fmt.Errorf("compiling the screen schema's module ID: %w", compileModuleIDError)
 	}
-	return &Validator{screenSchema: screenSchema, moduleIDSchema: moduleIDSchema}, nil
+	return &Validator{screenSchema: screenSchema, modulePanelsSchema: modulePanelsSchema, moduleIDSchema: moduleIDSchema}, nil
 }
 
-// ValidateModule checks a screen declaration a module returned from Describe,
-// before the hub serves any of it. The declaration must be JSON with no name
-// twice in an object, match the schema, and use only public panel types. Its
-// bindings and live topics must stay within the module's scope: its own
-// capabilities, series in its own namespace and its own events, on the
-// machine the page's route names (never a fixed one). Only a form or header
-// action may bind to a capability that isn't read-only. API operations, also
-// those that a form stores its values with, machine state, the fleet, links to
-// other pages, the page of an object and groups of sections are the core's.
+// ValidateModule checks the panels that a module declares in Describe, before
+// the hub serves any of them. The declaration must be JSON with no name twice in
+// an object, match the schema's ModulePanels, hold no text with a character that
+// sdk.IsForbiddenTextCharacter refuses, and use only public panel types, each
+// where it may stand. Its bindings and live topics must stay within the module's
+// scope: its own capabilities, series in its own namespace and its own events,
+// on the machine of the page. Only a form or header action may bind to a
+// capability that isn't read-only. API operations, also those that a form stores
+// its values with, machine state, the fleet and links to other pages are the
+// core's.
 //
-// It returns the declaration to serve: the checked one, re-encoded, so the
-// UI never gets bytes another parser might read differently. Otherwise the
-// error says why, in words fit for the module's state in the API: the first
-// maxReportedProblems problems, cut to at most maxReasonSize bytes. The caller
+// It returns the panels to serve: the checked ones, re-encoded, so the UI never
+// gets bytes another parser might read differently, and with the module's ID in
+// front of their own. Otherwise the error says why, in words fit for the
+// module's state in the API: the first maxReportedProblems problems, cut to at
+// most maxReasonSize bytes, without characters that can't be shown. The caller
 // rejects the declaration whole rather than serve the valid part of it.
-func (validator *Validator) ValidateModule(declaration []byte, module Module) ([]byte, error) {
-	validated, validateError := validator.validateModule(declaration, module)
+func (validator *Validator) ValidateModule(declaration []byte, module Module) (ModulePanels, error) {
+	panels, validateError := validator.validateModule(declaration, module)
 	if validateError != nil {
-		return nil, boundedReason(validateError)
+		return ModulePanels{}, shownReason(validateError)
 	}
-	return validated, nil
+	return panels, nil
 }
 
-func (validator *Validator) validateModule(declaration []byte, module Module) ([]byte, error) {
+func (validator *Validator) validateModule(declaration []byte, module Module) (ModulePanels, error) {
 	if moduleIDError := validator.moduleIDSchema.Validate(module.ID); moduleIDError != nil {
-		return nil, fmt.Errorf("the module ID isn't valid: %w", moduleIDError)
+		return ModulePanels{}, fmt.Errorf("the module ID isn't valid: %w", moduleIDError)
 	}
-	parsed, canonical, parseError := validator.parse(declaration)
+	instance, parseError := parse(declaration, validator.modulePanelsSchema)
 	if parseError != nil {
-		return nil, parseError
+		return ModulePanels{}, parseError
 	}
-	if checkError := checkPanels(parsed, moduleRules{module: module}); checkError != nil {
-		return nil, checkError
+	var parsed modulePanels
+	if decodeError := decodeChecked(instance, &parsed); decodeError != nil {
+		return ModulePanels{}, decodeError
 	}
-	return canonical, nil
+	problems := append(checkModulePanels(parsed, moduleRules{module: module}), hiddenTextProblems(instance, "")...)
+	if len(problems) > 0 {
+		return ModulePanels{}, firstProblems(problems)
+	}
+	return newModulePanels(instance, module.ID)
 }
 
 // validateCore checks a core screen declaration: the schema, and bindings
@@ -173,19 +201,30 @@ func (validator *Validator) validateModule(declaration []byte, module Module) ([
 // declarations are embedded in the hub, so task check runs this over each
 // of them (core_test.go).
 func (validator *Validator) validateCore(declaration []byte, operations map[string]string) error {
-	parsed, _, parseError := validator.parse(declaration)
+	instance, parseError := parse(declaration, validator.screenSchema)
 	if parseError != nil {
 		return parseError
+	}
+	var parsed screen
+	if decodeError := decodeChecked(instance, &parsed); decodeError != nil {
+		return decodeError
 	}
 	return checkPanels(parsed, coreRules{operations: operations})
 }
 
-// boundedReason cuts a rejection's text to maxReasonSize bytes, on a
-// character boundary.
-func boundedReason(rejection error) error {
-	reason := rejection.Error()
+// shownReason makes a rejection's text one that can be shown: a space in the
+// place of each character that sdk.IsForbiddenTextCharacter refuses, but for the
+// line breaks between its problems, and cut to maxReasonSize bytes on a character
+// boundary.
+func shownReason(rejection error) error {
+	reason := strings.Map(func(character rune) rune {
+		if character != '\n' && sdk.IsForbiddenTextCharacter(character) {
+			return ' '
+		}
+		return character
+	}, rejection.Error())
 	if len(reason) <= maxReasonSize {
-		return rejection
+		return errors.New(reason)
 	}
 	const marker = " … (cut)"
 	cut := maxReasonSize - len(marker)
@@ -204,13 +243,13 @@ type screen struct {
 
 // screenObject is what makes a screen the page of one object.
 type screenObject struct {
-	Header  panel   `json:"header"`
-	Banners []panel `json:"banners"`
+	Header        panel   `json:"header"`
+	Banners       []panel `json:"banners"`
+	HeaderActions []panel `json:"headerActions"`
 }
 
 type section struct {
 	ID             string  `json:"id"`
-	Group          string  `json:"group"`
 	HasRangePicker bool    `json:"hasRangePicker"`
 	Panels         []panel `json:"panels"`
 }
@@ -273,6 +312,7 @@ type binding struct {
 	Operation  string         `json:"operation"`
 	Module     string         `json:"module"`
 	Capability string         `json:"capability"`
+	Event      string         `json:"event"`
 	Series     []string       `json:"series"`
 	Range      string         `json:"range"`
 	Machine    *machineSource `json:"machine"`
@@ -288,53 +328,48 @@ type liveUpdates struct {
 	Machine *machineSource `json:"machine"`
 }
 
-// machineSource says where a machine comes from. Only a fixed machine
-// matters to the checks: the schema allows a route parameter or a value.
+// machineSource says where a machine comes from: the schema allows either a
+// parameter of the page's route or a fixed value.
 type machineSource struct {
+	Route string  `json:"route"`
 	Value *string `json:"value"`
 }
 
-// isFixed reports whether source names a fixed machine rather than the
-// route's. A binding without a machine has none to fix.
-func (source *machineSource) isFixed() bool {
-	return source != nil && source.Value != nil
-}
-
-// parse checks a declaration's size, its names, and its match with the
-// schema. It returns what the binding checks need, and the declaration
-// re-encoded from the checked document.
-func (validator *Validator) parse(declaration []byte) (screen, []byte, error) {
+// parse checks a declaration's size, its names, and its match with
+// declarationSchema, and returns it as the one parse of it that counts.
+func parse(declaration []byte, declarationSchema *jsonschema.Schema) (any, error) {
 	if len(declaration) > maxDeclarationSize {
-		return screen{}, nil, fmt.Errorf("the declaration is %d bytes, over the %d-byte limit", len(declaration), maxDeclarationSize)
+		return nil, fmt.Errorf("the declaration is %d bytes, over the %d-byte limit", len(declaration), maxDeclarationSize)
 	}
 	instance, parseError := strictjson.Parse(declaration)
 	if parseError != nil {
-		return screen{}, nil, fmt.Errorf("the declaration isn't valid JSON: %w", parseError)
+		return nil, fmt.Errorf("the declaration isn't valid JSON: %w", parseError)
 	}
-	if schemaError := validator.screenSchema.Validate(instance); schemaError != nil {
-		return screen{}, nil, fmt.Errorf("the declaration doesn't match the screen schema: %w", schema.FirstFaults(schemaError))
+	if schemaError := declarationSchema.Validate(instance); schemaError != nil {
+		return nil, fmt.Errorf("the declaration doesn't match the screen schema: %w", schema.FirstFaults(schemaError))
 	}
+	return instance, nil
+}
+
+// decodeChecked reads what the checks after the schema's need of a parsed
+// declaration into target. It fails only on a bug: the schema has checked what
+// target has.
+func decodeChecked(instance, target any) error {
 	canonical, marshalError := json.Marshal(instance)
 	if marshalError != nil {
-		// instance holds only what JSON decoding produces, which encodes.
-		return screen{}, nil, fmt.Errorf("re-encoding a checked declaration: %w", marshalError)
+		return fmt.Errorf("re-encoding a checked declaration: %w", marshalError)
 	}
-	var parsed screen
-	if unmarshalError := json.Unmarshal(canonical, &parsed); unmarshalError != nil {
-		// canonical was just encoded from a document that matched the
-		// schema, so this is a bug.
-		return screen{}, nil, fmt.Errorf("decoding a checked declaration: %w", unmarshalError)
+	if unmarshalError := json.Unmarshal(canonical, target); unmarshalError != nil {
+		return fmt.Errorf("decoding a checked declaration: %w", unmarshalError)
 	}
-	return parsed, canonical, nil
+	return nil
 }
 
 // bindingRules decide which panel types, bindings and live topics a
 // declaration's author may use: the core, or one module.
 type bindingRules interface {
-	// checkObject returns why a screen can't be the page of an object, or nil.
-	checkObject() error
-	// checkGroup returns why a section can't stand under a group, or nil.
-	checkGroup() error
+	// checkID returns why a section or panel can't have the ID, or nil.
+	checkID(id string) error
 	// checkPanelType returns why panelType isn't allowed, or nil.
 	checkPanelType(panelType string) error
 	// checkBinding returns why the binding isn't allowed on a panel of
@@ -348,14 +383,13 @@ type bindingRules interface {
 	checkOptions(options panelOptions) error
 }
 
-// checkPanels checks section and panel IDs for uniqueness, and the object that
-// the screen is the page of, every section's group and every panel against
-// rules. On an object's page it rejects header actions too: the object's header
-// has no place for them, so they'd never show. On any other it rejects forms for
-// stored values, which need the Save bar of an object's page; on an object's
-// page it rejects a second one, since the page has one Save bar. It reports the
-// first maxReportedProblems problems, not just one, so a module author can fix
-// them together.
+// checkPanels checks a screen's section and panel IDs for uniqueness, and every
+// panel against rules. On an object's page it rejects header actions outside the
+// object's headerActions too: nothing else there shows them. On any other it
+// rejects forms for stored values, which need the Save bar of an object's page;
+// on an object's page it rejects a second one, since the page has one Save bar.
+// It reports the first maxReportedProblems problems, not just one, so they can be
+// fixed together.
 func checkPanels(parsed screen, rules bindingRules) error {
 	var problems []error
 	sectionIDs := make(map[string]struct{}, len(parsed.Sections))
@@ -363,9 +397,9 @@ func checkPanels(parsed screen, rules bindingRules) error {
 	storedFormID := ""
 	checkAll := func(panels []panel, hasRangePicker bool) {
 		for _, checked := range panels {
-			problems = append(problems, checkPanel(checked, hasRangePicker, panelIDs, rules)...)
+			problems = append(problems, checkPanelAndDetails(checked, hasRangePicker, panelIDs, rules)...)
 			if parsed.Object != nil && checked.Type == headerActionPanelType {
-				problems = append(problems, fmt.Errorf("panel %q: is a header action, which an object's page doesn't show", checked.ID))
+				problems = append(problems, fmt.Errorf("panel %q: is a header action, which an object's page shows only from headerActions", checked.ID))
 			}
 			if checked.Options != nil && checked.Options.Stored != nil {
 				switch {
@@ -377,38 +411,60 @@ func checkPanels(parsed screen, rules bindingRules) error {
 					storedFormID = checked.ID
 				}
 			}
-			for _, detail := range checked.Details {
-				detail.Type = detailPanelType
-				problems = append(problems, checkPanel(detail, hasRangePicker, panelIDs, rules)...)
-			}
 		}
 	}
 	if parsed.Object != nil {
-		if objectError := rules.checkObject(); objectError != nil {
-			problems = append(problems, objectError)
-		}
 		checkAll([]panel{parsed.Object.Header}, false)
 		checkAll(parsed.Object.Banners, false)
+		for _, action := range parsed.Object.HeaderActions {
+			problems = append(problems, checkPanel(action, false, panelIDs, rules)...)
+			if placeError := checkHeaderActionPlace(action.Type); placeError != nil {
+				problems = append(problems, fmt.Errorf("panel %q: %w", action.ID, placeError))
+			}
+		}
 	}
 	for _, screenSection := range parsed.Sections {
 		if _, duplicate := sectionIDs[screenSection.ID]; duplicate {
 			problems = append(problems, fmt.Errorf("section %q: another section has the same ID", screenSection.ID))
 		}
 		sectionIDs[screenSection.ID] = struct{}{}
-		if screenSection.Group != "" {
-			if groupError := rules.checkGroup(); groupError != nil {
-				problems = append(problems, fmt.Errorf("section %q: %w", screenSection.ID, groupError))
-			}
+		if idError := rules.checkID(screenSection.ID); idError != nil {
+			problems = append(problems, fmt.Errorf("section %q: %w", screenSection.ID, idError))
 		}
 		checkAll(screenSection.Panels, screenSection.HasRangePicker)
 	}
+	return firstProblems(problems)
+}
+
+// firstProblems joins the first maxReportedProblems of problems, and returns nil
+// for none.
+func firstProblems(problems []error) error {
 	return errors.Join(problems[:min(len(problems), maxReportedProblems)]...)
+}
+
+// checkHeaderActionPlace returns why a panel of panelType can't be in a list of
+// header actions, or nil.
+func checkHeaderActionPlace(panelType string) error {
+	if panelType != headerActionPanelType {
+		return fmt.Errorf("is of type %q, and headerActions holds header actions only", panelType)
+	}
+	return nil
 }
 
 // joinedError is what errors.Join returns.
 type joinedError interface {
 	error
 	Unwrap() []error
+}
+
+// checkPanelAndDetails is checkPanel for a panel and the charts in its details.
+func checkPanelAndDetails(checked panel, hasRangePicker bool, panelIDs map[string]struct{}, rules bindingRules) []error {
+	problems := checkPanel(checked, hasRangePicker, panelIDs, rules)
+	for _, detail := range checked.Details {
+		detail.Type = detailPanelType
+		problems = append(problems, checkPanel(detail, hasRangePicker, panelIDs, rules)...)
+	}
+	return problems
 }
 
 // checkPanel returns every problem of one panel, but not those of its
@@ -433,6 +489,7 @@ func checkPanel(checked panel, hasRangePicker bool, panelIDs map[string]struct{}
 		report(errors.New("another panel has the same ID"))
 	}
 	panelIDs[checked.ID] = struct{}{}
+	report(rules.checkID(checked.ID))
 	report(rules.checkPanelType(checked.Type))
 	if checked.Binding != nil {
 		report(rules.checkBinding(checked.Type, *checked.Binding))
@@ -471,11 +528,11 @@ type coreRules struct {
 	operations map[string]string
 }
 
-func (coreRules) checkObject() error {
-	return nil
-}
-
-func (coreRules) checkGroup() error {
+// checkID keeps the IDs that the hub gives a module's panels (servedID) for them.
+func (coreRules) checkID(id string) error {
+	if strings.Contains(id, servedIDSeparator) {
+		return fmt.Errorf("has %q in its ID, which only the panels of modules do", servedIDSeparator)
+	}
 	return nil
 }
 
@@ -492,6 +549,8 @@ func (rules coreRules) checkBinding(_ string, panelBinding binding) error {
 		}
 	case kindCapability:
 		problems = append(problems, errors.New("binds to a module capability: core screens bind to API operations instead"))
+	case kindModuleEvents:
+		problems = append(problems, errors.New("binds to a module's events: core screens bind to API operations instead"))
 	}
 	problems = append(problems, checkCoreSeries("binds to", panelBinding.Series)...)
 	return errors.Join(problems...)
@@ -544,23 +603,19 @@ func checkCoreSeries(verb string, series []string) []error {
 	return problems
 }
 
-// moduleRules confine a module's screens to public panel types, and to the
-// module's own capabilities, metrics namespace and events on the route's
-// machine.
+// moduleRules confine a module's panels to public panel types, and to the
+// module's own capabilities, metrics namespace and events on the machine of the
+// page.
 type moduleRules struct {
 	module Module
 }
 
-// checkObject rejects the page of an object: its header and the object it's
-// about are the core's, and it links to a list, which is another page.
-func (moduleRules) checkObject() error {
-	return errors.New("the screen is the page of an object, which only core screens may be")
-}
-
-// checkGroup rejects a group: allowing modules one later is compatible, taking
-// it away again isn't.
-func (moduleRules) checkGroup() error {
-	return errors.New("stands under a group, which only core screens may use")
+// checkID leaves room for the module's ID in front of its own.
+func (moduleRules) checkID(id string) error {
+	if len(id) > maxOwnIDLength {
+		return fmt.Errorf("has an ID of %d characters, over the limit of %d: the hub puts the module's ID in front of it", len(id), maxOwnIDLength)
+	}
+	return nil
 }
 
 func (moduleRules) checkPanelType(panelType string) error {
@@ -579,10 +634,12 @@ func (rules moduleRules) checkBinding(panelType string, panelBinding binding) er
 		if capabilityError := rules.checkCapability(panelType, panelBinding); capabilityError != nil {
 			problems = append(problems, capabilityError)
 		}
+	case kindModuleEvents:
+		problems = append(problems, rules.checkOwnEvents("binds to", panelBinding.Module, panelBinding.Event)...)
 	}
 	problems = append(problems, rules.checkOwnSeries("binds to", panelBinding.Series)...)
-	if panelBinding.Machine.isFixed() {
-		problems = append(problems, errors.New("binds to a fixed machine: a module's screen takes the machine from the page's route"))
+	if machineError := checkPageMachine("binds to", panelBinding.Machine); machineError != nil {
+		problems = append(problems, machineError)
 	}
 	return errors.Join(problems...)
 }
@@ -595,12 +652,28 @@ func (rules moduleRules) checkLive(updates liveUpdates) error {
 	case topicMachineState:
 		problems = append(problems, errors.New("follows machine state, which only core screens may"))
 	case topicModuleEvents:
-		problems = append(problems, rules.checkOwnEvents(updates)...)
+		problems = append(problems, rules.checkOwnEvents("follows", updates.Module, updates.Event)...)
 	}
-	if updates.Machine.isFixed() {
-		problems = append(problems, errors.New("follows a fixed machine: a module's screen takes the machine from the page's route"))
+	if machineError := checkPageMachine("follows", updates.Machine); machineError != nil {
+		problems = append(problems, machineError)
 	}
 	return errors.Join(problems...)
+}
+
+// checkPageMachine returns why a module's panel can't take its machine from
+// source, or nil: it may be about the machine of the page only. verb says what
+// the panel does with it. A source that isn't there names no machine.
+func checkPageMachine(verb string, source *machineSource) error {
+	switch {
+	case source == nil:
+		return nil
+	case source.Value != nil:
+		return fmt.Errorf("%s a fixed machine: a module's panels take the machine from the page's route", verb)
+	case source.Route != machineRouteParameter:
+		return fmt.Errorf("%s the machine of the route parameter %q: a module's panels are about the machine of the page, which is %q",
+			verb, source.Route, machineRouteParameter)
+	}
+	return nil
 }
 
 // checkCapability allows a binding to one of the module's own declared
@@ -651,20 +724,21 @@ func (rules moduleRules) checkOwnSeries(verb string, series []string) []error {
 	return problems
 }
 
-// checkOwnEvents confines a module-events topic to the module's own events,
-// and to events it declares.
-func (rules moduleRules) checkOwnEvents(updates liveUpdates) []error {
-	if updates.Module == "" {
-		return []error{errors.New("follows the events of every module: a module follows only its own, so it names itself as the module")}
+// checkOwnEvents returns why a panel can't have the events of module, or only
+// those named event if it isn't "": they must be the module's own, and one that
+// it declares. verb says what the panel does with them.
+func (rules moduleRules) checkOwnEvents(verb, module, event string) []error {
+	if module == "" {
+		return []error{fmt.Errorf("%s the events of every module: a module has only its own, so it names itself as the module", verb)}
 	}
-	if updates.Module != rules.module.ID {
-		return []error{fmt.Errorf("follows the events of module %q, not its own", updates.Module)}
+	if module != rules.module.ID {
+		return []error{fmt.Errorf("%s the events of module %q, not its own", verb, module)}
 	}
-	if updates.Event == "" {
+	if event == "" {
 		return nil
 	}
-	if _, declared := rules.module.Events[updates.Event]; !declared {
-		return []error{fmt.Errorf("follows event %q, which the module doesn't declare", updates.Event)}
+	if _, declared := rules.module.Events[event]; !declared {
+		return []error{fmt.Errorf("%s event %q, which the module doesn't declare", verb, event)}
 	}
 	return nil
 }

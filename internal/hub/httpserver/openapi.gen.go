@@ -1611,6 +1611,12 @@ type GetLatestMetricsParams struct {
 	Name MetricName `form:"name" json:"name"`
 }
 
+// GetScreenParams defines parameters for GetScreen.
+type GetScreenParams struct {
+	// Machine The ID of the machine that the screen host is for. Without one, or with one that no machine has, it's the core's screen alone. Any other screen refuses it with 400.
+	Machine *string `form:"machine,omitempty" json:"machine,omitempty"`
+}
+
 // RegisterMachineJSONRequestBody defines body for RegisterMachine for application/json ContentType.
 type RegisterMachineJSONRequestBody = MachineRegistration
 
@@ -1690,7 +1696,7 @@ type ServerInterface interface {
 	GetRelease(w http.ResponseWriter, r *http.Request)
 	// GetScreen A screen's declaration, for the UI to render.
 	// (GET /api/v1/screens/{id})
-	GetScreen(w http.ResponseWriter, r *http.Request, id string)
+	GetScreen(w http.ResponseWriter, r *http.Request, id string, params GetScreenParams)
 	// GetSettings The hub's settings.
 	// (GET /api/v1/settings)
 	GetSettings(w http.ResponseWriter, r *http.Request)
@@ -2242,8 +2248,24 @@ func (siw *ServerInterfaceWrapper) GetScreen(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetScreenParams
+
+	// ------------- Optional query parameter "machine" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "machine", r.URL.Query(), &params.Machine, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "machine"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetScreen(w, r, id)
+		siw.Handler.GetScreen(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3680,7 +3702,8 @@ func (response GetReleasedefaultApplicationProblemPlusJSONResponse) VisitGetRele
 }
 
 type GetScreenRequestObject struct {
-	Id string `json:"id"`
+	Id     string `json:"id"`
+	Params GetScreenParams
 }
 
 type GetScreenResponseObject interface {
@@ -3703,14 +3726,28 @@ func (response GetScreen200JSONResponse) VisitGetScreenResponse(w http.ResponseW
 	return err
 }
 
-type GetScreen404ApplicationProblemPlusJSONResponse struct {
+type GetScreen400ApplicationProblemPlusJSONResponse struct {
 	ProblemApplicationProblemPlusJSONResponse
 }
+
+func (response GetScreen400ApplicationProblemPlusJSONResponse) VisitGetScreenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetScreen404ApplicationProblemPlusJSONResponse Problem
 
 func (response GetScreen404ApplicationProblemPlusJSONResponse) VisitGetScreenResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
@@ -4757,10 +4794,11 @@ func (sh *strictHandler) GetRelease(w http.ResponseWriter, r *http.Request) {
 }
 
 // GetScreen operation middleware
-func (sh *strictHandler) GetScreen(w http.ResponseWriter, r *http.Request, id string) {
+func (sh *strictHandler) GetScreen(w http.ResponseWriter, r *http.Request, id string, params GetScreenParams) {
 	var request GetScreenRequestObject
 
 	request.Id = id
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.GetScreen(ctx, request.(GetScreenRequestObject))

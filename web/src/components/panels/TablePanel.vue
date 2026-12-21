@@ -43,12 +43,14 @@ const rows = computed(() => {
           ? formatValue(numericValue, column.unit)
           : asText(value)) ?? "";
     }
-    const reasonPointer = options.value.reasonPointer;
+    const { namePointer, reasonPointer } = options.value;
     const statePointer = options.value.statePointer;
     listRows.push({
       // Rows need a unique key: an item without an ID is keyed by its place.
       id: asText(resolvePointer(item, options.value.idPointer)) ?? `item-${String(itemIndex)}`,
-      name: asText(resolvePointer(item, options.value.namePointer)) ?? "Unnamed",
+      name:
+        (namePointer === undefined ? undefined : asText(resolvePointer(item, namePointer))) ??
+        "Unnamed",
       state:
         (statePointer === undefined
           ? undefined

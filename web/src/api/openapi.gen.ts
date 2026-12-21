@@ -30,7 +30,7 @@ export interface paths {
         };
         /**
          * A screen's declaration, for the UI to render.
-         * @description Core screens are served from defaults embedded in the hub. The declaration's format is api/screen.schema.json.
+         * @description Core screens are served from defaults embedded in the hub. The declaration's format is api/screen.schema.json. With a machine the screen host also has the panels of the modules that are enabled on it, as its agent last declared them: cards at the end of the Overview, header actions, and a section of each module's own. After a restart of the hub they come once the agent has reported again. The machine's machineState topic says when to read the screen again.
          */
         get: operations["getScreen"];
         put?: never;
@@ -176,7 +176,7 @@ export interface paths {
         get?: never;
         /**
          * Enable, disable or configure a module on a machine.
-         * @description Audited, and sent to the agent at once if it's connected, or else when it connects. Saving an enabled module again, also with nothing changed, has the agent start it afresh, which is how a failed one is retried. Disabling works in any state of the machine and the module. Enabling a module, saving an enabled one again and changing a config need the machine up and its agent reporting the module, and enabling needs it available too; they are refused with 409 otherwise. A config that doesn't match the module's schema is refused with 400, as is enabling a module whose stored config doesn't, and the problem points at the first 8 wrong fields under /config. If the save is refused nothing changes. A body with an unknown field or a repeated name is refused.
+         * @description Audited, and sent to the agent at once if it's connected, or else when it connects. What the body leaves out stays as it is stored. Saving an enabled module again, also with nothing changed, has the agent start it afresh, which is how a failed one is retried: with an empty object, which does nothing to a disabled one. Disabling works in any state of the machine and the module. Enabling a module, saving an enabled one again and changing a config need the machine up and its agent reporting the module, and enabling needs it available too; they are refused with 409 otherwise. A config that doesn't match the module's schema is refused with 400, as is enabling a module whose stored config doesn't, and the problem points at the first 8 wrong fields under /config. If the save is refused nothing changes. A body with an unknown field or a repeated name is refused.
          */
         put: operations["saveMachineModule"];
         post?: never;
@@ -821,7 +821,8 @@ export interface components {
             enabledMachineCount: number;
         };
         MachineModuleChange: {
-            enabled: boolean;
+            /** @description Absent to keep the module enabled or disabled as it is stored. */
+            enabled?: boolean;
             /** @description The whole config, at most 32 KiB, which must match the module's configSchema. Absent to keep the stored one. Not for secrets: it's returned as it was stored. */
             config?: {
                 [key: string]: unknown;
@@ -1239,7 +1240,10 @@ export interface operations {
     };
     getScreen: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The ID of the machine that the screen host is for. Without one, or with one that no machine has, it's the core's screen alone. Any other screen refuses it with 400. */
+                machine?: string;
+            };
             header?: never;
             path: {
                 id: string;
@@ -1257,6 +1261,7 @@ export interface operations {
                     "application/json": components["schemas"]["Screen"];
                 };
             };
+            400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };

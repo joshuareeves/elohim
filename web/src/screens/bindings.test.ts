@@ -57,6 +57,25 @@ describe("resolveBinding", () => {
     });
   });
 
+  // m1/settings-screens AC-2: a module's events are read from the API's list of them.
+  it("fetches a module's events of the route's machine", () => {
+    const binding: Panel["binding"] = {
+      kind: "moduleEvents",
+      module: "diagnostics",
+      machine: { route: "machineId" },
+    };
+    const route = { machineId: "nas" };
+    expect(resolveBinding(panelBoundTo(binding), route)).toEqual({
+      kind: "api",
+      request: { operation: "listModuleEvents", parameters: { id: "nas", module: "diagnostics" } },
+      pointer: "/events",
+    });
+    expect(resolveBinding(panelBoundTo({ ...binding, event: "test" }), route)).toMatchObject({
+      request: { parameters: { id: "nas", module: "diagnostics", event: "test" } },
+    });
+    expect(resolveBinding(panelBoundTo(binding), {})).toMatchObject({ kind: "unresolved" });
+  });
+
   it("says which route parameter is missing instead of fetching", () => {
     const binding: Panel["binding"] = {
       kind: "capability",

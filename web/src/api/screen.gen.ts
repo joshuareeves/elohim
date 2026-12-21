@@ -1,7 +1,7 @@
 /** Generated from api/screen.schema.json by json-schema-to-typescript (task generate). Do not edit. */
 
 /**
- * A screen, section or panel ID: lower-case words joined by hyphens or underscores (so a module ID fits). Section and panel IDs are unique within their screen.
+ * A screen, section or panel ID: lower-case words joined by hyphens or underscores (so a module ID fits). Section and panel IDs are unique within their screen. Those of a module's section and panels on a served screen begin with the module's ID and --, which no core ID has in it, so what comes before the first -- is the module that a panel is from.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "Identifier".
@@ -55,7 +55,7 @@ export type Panel = PanelTypeRules & {
  */
 export type PanelTypeRules = unknown;
 /**
- * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, hostEnrollment, hostToken, overview, groupedTemperatures and diskUsage are internal, for core screens only.
+ * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, hostEnrollment, hostToken, overview, groupedTemperatures, diskUsage and moduleOrigin are internal, for the core only.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "PanelType".
@@ -76,14 +76,15 @@ export type PanelType =
   | "hostToken"
   | "overview"
   | "groupedTemperatures"
-  | "diskUsage";
+  | "diskUsage"
+  | "moduleOrigin";
 /**
  * Where the panel's data comes from, not how to fetch it: the panel's first value, and what's refetched after the live channel reconnects.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "Binding".
  */
-export type Binding = APIBinding | CapabilityBinding | MetricsBinding;
+export type Binding = APIBinding | CapabilityBinding | MetricsBinding | ModuleEventsBinding;
 /**
  * Where a parameter's value comes from: a parameter of the page's route (such as the machine ID), or a fixed value.
  *
@@ -249,7 +250,7 @@ export type SeriesList =
  */
 export type SeriesName = string;
 /**
- * A live topic that updates the panel in place, beside its binding: a panel with a live topic has a binding too, since a live topic isn't a data source on its own. Scoped like bindings: a module screen may follow only series in its own namespace and its own events, never machine state or the fleet.
+ * A live topic that updates the panel in place, beside its binding: a panel with a live topic has a binding too, since a live topic isn't a data source on its own. Scoped like bindings: a module's panels may follow only series in its own namespace and its own events, never machine state or the fleet.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "LiveUpdates".
@@ -312,7 +313,7 @@ export type InternalPath = string;
 export type Pointer = string;
 
 /**
- * A screen declared from the panel catalog (docs/specs/m1/ui-shell.md): sections, and in each a list of panels with their catalog type, options, data binding, live topic and layout. Core screens and module screens use this one format. The hub checks every declaration against this schema and its bindings (internal/hub/screens); the UI's types are generated from it (task generate).
+ * A screen declared from the panel catalog (docs/specs/m1/ui-shell.md): sections, and in each a list of panels with their catalog type, options, data binding, live topic and layout. What a module declares is ModulePanels instead, whose panels have the same format: the hub puts them in their places on the host screen that it serves. The hub checks every declaration against this schema and its bindings (internal/hub/screens); the UI's types are generated from it (task generate).
  */
 export interface Screen {
   id: Identifier;
@@ -327,7 +328,7 @@ export interface Screen {
   sections: [Section, ...Section[]];
 }
 /**
- * Makes the screen the page of one object, such as a host (docs/design/ui-style-guide.md §5): a header, and panels above every section. The object is what the header, a hostHeader panel, is bound to. The page reads it first, and shows no panel before it's there. list is the list that has the object, which the breadcrumbs begin with. Header action panels have no place on such a page. Core screens only.
+ * Makes the screen the page of one object, such as a host (docs/design/ui-style-guide.md §5): a header, and panels above every section. The object is what the header, a hostHeader panel, is bound to. The page reads it first, and shows no panel before it's there. list is the list that has the object, which the breadcrumbs begin with. Header action panels have their place in headerActions only, on such a page. Core screens only.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "ScreenObject".
@@ -340,6 +341,13 @@ export interface ScreenObject {
    * @maxItems 64
    */
   banners?: Panel[];
+  /**
+   * Header actions beside the header's own. On the host screen that the hub serves, those of the machine's modules.
+   *
+   * @minItems 1
+   * @maxItems 32
+   */
+  headerActions?: [Panel, ...Panel[]];
   /**
    * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
    */
@@ -392,7 +400,7 @@ export interface FixedParameter {
   value: string;
 }
 /**
- * A capability of a module on one machine, run with the panel's input. Module screens only, and only the module's own capabilities.
+ * A capability of a module on one machine, run with the panel's input. A module's panels only, and only the module's own capabilities.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "CapabilityBinding".
@@ -407,7 +415,7 @@ export interface FixedMachine {
   value: MachineID;
 }
 /**
- * A metrics history query for one machine. Core screens bind to core series; a module screen to series in its own namespace.
+ * A metrics history query for one machine. Core screens bind to core series; a module's panels to series in its own namespace.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "MetricsBinding".
@@ -426,6 +434,18 @@ export interface MetricsBinding {
    * The time range, 1h by default. In a section with a range picker it's the one picked there instead.
    */
   range?: "1h" | "6h" | "24h" | "7d" | "30d";
+}
+/**
+ * The latest events of a module on one machine that the hub has kept, newest first, or only those with one name. The data is a list of the API's module events (listModuleEvents), each with id, module, event, time and summary. A module's panels only: its own events, and as event only one that it declares. It doesn't follow new ones by itself: the panel's live topic does.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "ModuleEventsBinding".
+ */
+export interface ModuleEventsBinding {
+  kind: "moduleEvents";
+  module: ModuleID;
+  event?: Name;
+  machine: MachineSource;
 }
 /**
  * The fleet topic: any machine was added, removed or changed. For a panel about all machines. Core screens only.
@@ -458,7 +478,7 @@ export interface MetricSamplesUpdates {
   series: SeriesList;
 }
 /**
- * The module-events topic for one machine, optionally narrowed to one module and one of its events. A module screen must name itself as the module, and only events it declares.
+ * The module-events topic for one machine, optionally narrowed to one module and one of its events. A module's panels must name it as the module, and only events it declares.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "ModuleEventsUpdates".
@@ -570,7 +590,7 @@ export interface Section {
   id: Identifier;
   title: Label;
   /**
-   * The small heading that the section stands under in the section list. Sections with the same one stand together. Core screens only.
+   * The small heading that the section stands under in the section list. Sections with the same one stand together.
    */
   group?: string;
   /**
@@ -582,6 +602,53 @@ export interface Section {
    *
    * @minItems 1
    * @maxItems 64
+   */
+  panels: [Panel, ...Panel[]];
+}
+/**
+ * The panels that a module declares in Describe, by where they go on the page of a host that it's enabled on. IDs are unique within the document and have at most 30 characters, since the hub puts the module's ID and -- in front of each. Panel types are the public ones; bindings and live topics are the module's own, of the machine that the route parameter machineId names. No text holds a control or format character.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "ModulePanels".
+ */
+export interface ModulePanels {
+  /**
+   * Cards on the host Overview, after the core's, whose range picker counts for them too: any panel but a banner or a header action.
+   *
+   * @minItems 1
+   * @maxItems 3
+   */
+  cards?: [Panel] | [Panel, Panel] | [Panel, Panel, Panel];
+  /**
+   * Header actions, beside the host's own.
+   *
+   * @minItems 1
+   * @maxItems 2
+   */
+  headerActions?: [Panel] | [Panel, Panel];
+  section?: ModuleSection;
+}
+/**
+ * A section of the module's own on the host page.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "ModuleSection".
+ */
+export interface ModuleSection {
+  title: Label;
+  /**
+   * The core's group in the section list that the section stands in, after the core's sections there: System, Workloads or Host.
+   */
+  group: "system" | "workloads" | "host";
+  /**
+   * As a screen's section has it.
+   */
+  hasRangePicker?: boolean;
+  /**
+   * In display order, without header actions. The hub puts one before them that says which module they're from, so there is one fewer than in a screen's section.
+   *
+   * @minItems 1
+   * @maxItems 63
    */
   panels: [Panel, ...Panel[]];
 }
@@ -1262,7 +1329,14 @@ export interface TableOptions {
    */
   tilesAllowed?: boolean;
   idPointer: Pointer;
-  namePointer: Pointer;
+  /**
+   * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+   */
+  namePointer?: string;
+  /**
+   * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+   */
+  timePointer?: string;
   /**
    * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
    */
@@ -1329,7 +1403,7 @@ export interface FormField {
   maximum?: number;
 }
 /**
- * The form's fields, as a JSON Schema object in the subset the form renders: no references, nesting or arrays.
+ * The form's fields, as a JSON Schema object in the subset the form renders: no references, nesting or arrays. Without any field the form is only its button.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "FormSchema".
@@ -1358,7 +1432,270 @@ export interface FormOptions {
    */
   valuePointer?: string;
   submitLabel?: Label;
+  /**
+   * What a form bound to a capability shows of its result, beside how long the run took and the size of the answer: these fields, each left out while its value is empty. Without it the whole result, as JSON; an empty list shows nothing of it.
+   *
+   * @minItems 0
+   * @maxItems 16
+   */
+  result?:
+    | []
+    | [ResultField]
+    | [ResultField, ResultField]
+    | [ResultField, ResultField, ResultField]
+    | [ResultField, ResultField, ResultField, ResultField]
+    | [ResultField, ResultField, ResultField, ResultField, ResultField]
+    | [ResultField, ResultField, ResultField, ResultField, ResultField, ResultField]
+    | [ResultField, ResultField, ResultField, ResultField, ResultField, ResultField, ResultField]
+    | [ResultField, ResultField, ResultField, ResultField, ResultField, ResultField, ResultField, ResultField]
+    | [
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField
+      ]
+    | [
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField
+      ]
+    | [
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField
+      ]
+    | [
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField
+      ]
+    | [
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField
+      ]
+    | [
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField
+      ]
+    | [
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField
+      ]
+    | [
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField,
+        ResultField
+      ];
   stored?: StoredForm;
+}
+/**
+ * A value of a capability's result and its label.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "ResultField".
+ */
+export interface ResultField {
+  label: Label;
+  pointer: Pointer;
+  unit?: Unit;
+  /**
+   * The words for some of its values, such as Succeeded for true. A value that isn't listed is shown as it is.
+   *
+   * @minItems 1
+   * @maxItems 16
+   */
+  valueNames?:
+    | [ValueName]
+    | [ValueName, ValueName]
+    | [ValueName, ValueName, ValueName]
+    | [ValueName, ValueName, ValueName, ValueName]
+    | [ValueName, ValueName, ValueName, ValueName, ValueName]
+    | [ValueName, ValueName, ValueName, ValueName, ValueName, ValueName]
+    | [ValueName, ValueName, ValueName, ValueName, ValueName, ValueName, ValueName]
+    | [ValueName, ValueName, ValueName, ValueName, ValueName, ValueName, ValueName, ValueName]
+    | [ValueName, ValueName, ValueName, ValueName, ValueName, ValueName, ValueName, ValueName, ValueName]
+    | [ValueName, ValueName, ValueName, ValueName, ValueName, ValueName, ValueName, ValueName, ValueName, ValueName]
+    | [
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName
+      ]
+    | [
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName
+      ]
+    | [
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName
+      ]
+    | [
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName
+      ]
+    | [
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName
+      ]
+    | [
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName,
+        ValueName
+      ];
+}
+/**
+ * The words for one value.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "ValueName".
+ */
+export interface ValueName {
+  value: string | number | boolean;
+  name: Label;
 }
 /**
  * Makes a form one for values that the hub stores, on the page of an object, which has at most one. A field follows the bound data until it's changed. The page's Save bar sends the changed fields only, text without the spaces around it and an optional field that was emptied as null. Core screens only.
@@ -1525,3 +1862,12 @@ export interface GroupedTemperaturesOptions {
  * via the `definition` "DiskUsageOptions".
  */
 export interface DiskUsageOptions {}
+/**
+ * Internal. Says which module of the host a section's panels are from, always, and while that module is failed also why. The hub puts it first in every module's section. The data is the API's list of the host's modules (listMachineModules).
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "ModuleOriginOptions".
+ */
+export interface ModuleOriginOptions {
+  module: ModuleID;
+}

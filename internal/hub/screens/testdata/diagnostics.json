@@ -1,141 +1,123 @@
 {
-  "id": "diagnostics",
-  "title": "Diagnostics",
-  "sections": [
+  "cards": [
     {
-      "id": "checks",
-      "title": "Checks",
-      "panels": [
-        {
-          "id": "echo",
-          "type": "form",
-          "title": "Echo",
-          "options": {
-            "schema": {
-              "type": "object",
-              "properties": {
-                "message": {
-                  "type": "string",
-                  "title": "Message",
-                  "minLength": 1,
-                  "maxLength": 200
-                }
-              },
-              "required": ["message"]
-            },
-            "submitLabel": "Send echo"
-          },
-          "binding": {
-            "kind": "capability",
-            "module": "diagnostics",
-            "capability": "echo",
-            "machine": {
-              "route": "machineId"
-            }
-          },
-          "layout": {
-            "span": 6
-          }
-        },
-        {
-          "id": "self-test",
-          "type": "headerAction",
-          "title": "Run out-of-process self-test",
-          "binding": {
-            "kind": "capability",
-            "module": "diagnostics",
-            "capability": "self_test",
-            "machine": {
-              "route": "machineId"
-            }
-          },
-          "layout": {
-            "span": 6
-          }
-        }
-      ]
-    },
-    {
-      "id": "heartbeat_checks",
-      "title": "Heartbeat",
-      "panels": [
+      "id": "latest-heartbeat",
+      "type": "chart",
+      "title": "Heartbeat <1>",
+      "binding": {
+        "kind": "metrics",
+        "machine": { "route": "machineId" },
+        "series": ["diagnostics.heartbeat"]
+      },
+      "live": {
+        "topic": "metricSamples",
+        "machine": { "route": "machineId" },
+        "series": ["diagnostics.heartbeat"]
+      },
+      "details": [
         {
           "id": "round-trip",
-          "type": "chart",
           "title": "Round trip",
+          "options": { "thresholds": [{ "value": 0.50, "severity": "warning" }] },
           "binding": {
             "kind": "metrics",
-            "machine": {
-              "route": "machineId"
-            },
+            "machine": { "route": "machineId" },
             "series": ["diagnostics.round_trip_seconds"],
-            "labels": {
-              "direction": "both"
-            },
-            "range": "1h"
-          },
-          "layout": {
-            "span": 8
-          }
-        },
-        {
-          "id": "latest-heartbeat",
-          "type": "stat",
-          "title": "Latest heartbeat",
-          "binding": {
-            "kind": "metrics",
-            "machine": {
-              "route": "machineId"
-            },
-            "series": ["diagnostics.heartbeat"]
-          },
-          "live": {
-            "topic": "metricSamples",
-            "machine": {
-              "route": "machineId"
-            },
-            "series": ["diagnostics.heartbeat"]
-          },
-          "layout": {
-            "span": 4
-          }
-        },
-        {
-          "id": "test-events",
-          "type": "table",
-          "title": "Test events",
-          "options": {
-            "itemName": "test events",
-            "idPointer": "/id",
-            "namePointer": "/name",
-            "columns": [
-              {
-                "label": "Received",
-                "pointer": "/time"
-              }
-            ]
-          },
-          "binding": {
-            "kind": "capability",
-            "module": "diagnostics",
-            "capability": "echo",
-            "machine": {
-              "route": "machineId"
-            }
-          },
-          "live": {
-            "topic": "moduleEvents",
-            "machine": {
-              "route": "machineId"
-            },
-            "module": "diagnostics",
-            "event": "test_event"
-          },
-          "layout": {
-            "span": 12
+            "labels": { "direction": "both" }
           }
         }
-      ]
+      ],
+      "layout": { "span": 6 }
     }
-  ]
+  ],
+  "headerActions": [
+    {
+      "id": "self-test",
+      "type": "headerAction",
+      "title": "Run self-test",
+      "binding": {
+        "kind": "capability",
+        "module": "diagnostics",
+        "capability": "self_test",
+        "machine": { "route": "machineId" }
+      },
+      "layout": { "span": 2 }
+    }
+  ],
+  "section": {
+    "title": "Diagnostics",
+    "group": "workloads",
+    "hasRangePicker": true,
+    "panels": [
+      {
+        "id": "echo",
+        "type": "form",
+        "title": "Echo",
+        "options": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "text": { "type": "string", "title": "Text", "minLength": 1, "maxLength": 200 }
+            },
+            "required": ["text"]
+          },
+          "submitLabel": "Send echo",
+          "result": [
+            { "label": "Text", "pointer": "/text" },
+            { "label": "Size", "pointer": "/size", "unit": "bytes" }
+          ]
+        },
+        "binding": {
+          "kind": "capability",
+          "module": "diagnostics",
+          "capability": "echo",
+          "machine": { "route": "machineId" }
+        },
+        "layout": { "span": 6 }
+      },
+      {
+        "id": "run",
+        "type": "form",
+        "title": "Out-of-process self-test",
+        "options": {
+          "schema": { "type": "object", "properties": {} },
+          "submitLabel": "Run",
+          "result": [
+            { "label": "Result", "pointer": "/succeeded", "valueNames": [{ "value": true, "name": "Succeeded" }] }
+          ]
+        },
+        "binding": {
+          "kind": "capability",
+          "module": "diagnostics",
+          "capability": "self_test",
+          "machine": { "route": "machineId" }
+        },
+        "layout": { "span": 6 }
+      },
+      {
+        "id": "test-events",
+        "type": "table",
+        "title": "Test events",
+        "options": {
+          "itemName": "test events",
+          "idPointer": "/id",
+          "timePointer": "/time",
+          "columns": [{ "label": "Message", "pointer": "/summary" }]
+        },
+        "binding": {
+          "kind": "moduleEvents",
+          "module": "diagnostics",
+          "event": "test_event",
+          "machine": { "route": "machineId" }
+        },
+        "live": {
+          "topic": "moduleEvents",
+          "machine": { "route": "machineId" },
+          "module": "diagnostics",
+          "event": "test_event"
+        },
+        "layout": { "span": 12 }
+      }
+    ]
+  }
 }

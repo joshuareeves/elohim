@@ -130,8 +130,9 @@ type DeveloperModules interface {
 	// DisableDeveloperModules disables them on every machine in transaction,
 	// audits that, and returns the machines on which one was enabled.
 	DisableDeveloperModules(ctx context.Context, transaction *sql.Tx, sourceIP string) (machineIDs []string, disableError error)
-	// SendModules has the machine's agent sent its set of modules again. It
-	// never blocks.
+	// SendModules has the machine's agent sent its set of modules again, and
+	// publishes on the machine's topic that its modules changed. It never
+	// blocks.
 	SendModules(machineID string)
 }
 
@@ -231,9 +232,10 @@ func scanValues(row *sql.Row) (Values, error) {
 // as Get would.
 // sourceIP is the caller's address, for the audit entries ("" if unknown).
 // Turning developer mode off disables developerModules on every machine in the
-// same transaction, and then has their agents told. developerModules is used for
-// nothing else and may be nil: an update that would turn developer mode off then
-// returns an error and changes and audits nothing.
+// same transaction, and then has their agents told and the change published on
+// the machines' topics. developerModules is used for nothing else and may be nil:
+// an update that would turn developer mode off then returns an error and changes
+// and audits nothing.
 //
 // Each setting whose value changes gets a setting.changed audit entry with
 // its old and new values, appended before the update commits; a change to

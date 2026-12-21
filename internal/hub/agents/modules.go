@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -163,17 +164,19 @@ type ReportedModule struct {
 	ID      string
 	Title   string
 	Version string
-	// ConfigSchema, the capabilities' schemas and Panels are re-encoded from
-	// one parse of what the agent sent, so they hold nothing a parse would
-	// drop or read another way.
+	// ConfigSchema and the capabilities' schemas are re-encoded from one
+	// parse of what the agent sent, so they hold nothing a parse would drop or
+	// read another way.
 	ConfigSchema json.RawMessage
 	Capabilities []ReportedCapability
 	Events       []string
-	// Panels is nil when the module declares none.
-	Panels json.RawMessage
-	// DeclarationProblem is why the hub's screen validator refuses Panels, in at
-	// most 4 KiB, or "" if it accepts them or there are none. The module runs all
-	// the same. It quotes the module, so it's to be shown as text only.
+	// Panels are those that the module declares, as the hub serves them. It has
+	// none if it declares none or DeclarationProblem isn't "".
+	Panels screens.ModulePanels
+	// DeclarationProblem is why the hub's screen validator refuses the panels
+	// that the module declares, in at most 4 KiB, or "" if it accepts them or
+	// there are none. The module runs all the same. It quotes the module, so
+	// it's to be shown as text only.
 	DeclarationProblem string
 	// Available is what the module's Detect found, with Reason saying why it
 	// can't run or what it found.
@@ -303,8 +306,11 @@ func (dialer *Dialer) forgetModules(machineID string) {
 // modules again, as ModuleSettingsSource has it when the connection gets to
 // it. Signals that come before then are one: the newest set is sent once. A
 // machine that isn't connected gets the set when it connects. Call it after
-// a change of the machine's set is committed. It never blocks.
+// a change of the machine's set is committed. It also publishes, on the
+// machine's own topic, that its modules changed, whether it's connected or not:
+// what they are to a page doesn't wait for the agent. It never blocks.
 func (dialer *Dialer) SendModules(machineID string) {
+	dialer.publishModuleChange(machineID, dialer.logger)
 	known := dialer.findMachineModules(machineID)
 	if known == nil {
 		// It sends the set when it first connects.
@@ -321,7 +327,7 @@ func (dialer *Dialer) SendModules(machineID string) {
 // ModuleReport returns what the hub knows of the modules on the machine's
 // agent; found is false when the agent hasn't answered DescribeModules since
 // the hub started. The report and what it holds are the caller's, except each
-// module's Contract, which is shared.
+// module's Contract and Panels, which are shared.
 func (dialer *Dialer) ModuleReport(machineID string) (report ModuleReport, found bool) {
 	known := dialer.findMachineModules(machineID)
 	if known == nil {
@@ -397,7 +403,7 @@ func (dialer *Dialer) keepModules(
 			}
 		}
 		if needsDescribe && known.checking.admit(dialer.now(), logger) {
-			describeError := dialer.describeModules(ctx, client, known, logger)
+			describeError := dialer.describeModules(ctx, client, machine.id, known, logger)
 			switch {
 			case ctx.Err() != nil:
 				return
@@ -414,7 +420,9 @@ func (dialer *Dialer) keepModules(
 			case !isDescribed && status.Code(describeError) == codes.Unimplemented:
 				logger.Info("the agent has no modules: it's from before them; not asking again on this connection")
 				// Its report, of no modules, is fresh while the connection lasts.
-				known.keepDescription(dialer.now(), nil, nil)
+				if known.keepDescription(dialer.now(), nil, nil) {
+					dialer.publishModuleChange(machine.id, logger)
+				}
 				<-ctx.Done()
 				return
 			default:
@@ -456,10 +464,11 @@ func (modules *machineModules) disconnect() {
 
 // describeModules asks the agent for its modules and keeps what passes the
 // hub's check of the answer as the machine's report, whatever it refused of
-// it. It returns an error, whose text may be the agent's, when the call failed:
-// nothing of its answer is kept then.
+// it. It publishes that the machine's modules changed if they aren't as the last
+// answer had them. It returns an error, whose text may be the agent's, when the
+// call failed: nothing of its answer is kept then.
 func (dialer *Dialer) describeModules(
-	ctx context.Context, client agentprotocol.AgentClient, known *machineModules, logger *slog.Logger,
+	ctx context.Context, client agentprotocol.AgentClient, machineID string, known *machineModules, logger *slog.Logger,
 ) error {
 	answer, callError := dialer.receiveModuleDescriptions(ctx, client, &known.checking)
 	if callError != nil {
@@ -472,7 +481,9 @@ func (dialer *Dialer) describeModules(
 		logger.Warn("some of the agent's modules were refused",
 			"refusedCount", answer.moduleCount-len(answer.reported), "keptCount", len(answer.reported))
 	}
-	known.keepDescription(dialer.now(), answer.reported, answer.refused)
+	if known.keepDescription(dialer.now(), answer.reported, answer.refused) {
+		dialer.publishModuleChange(machineID, logger)
+	}
 	return nil
 }
 
@@ -569,10 +580,16 @@ func runInTurn(ctx context.Context, turn chan struct{}, check func()) error {
 }
 
 // keepDescription makes an answer to DescribeModules, as checked, the
-// machine's report, which is fresh from now on.
-func (modules *machineModules) keepDescription(describedAt time.Time, reported []ReportedModule, refused []RefusedModule) {
+// machine's report, which is fresh from now on. It reports whether the agent
+// describes its modules otherwise than in its last answer, on whichever
+// connection; before the first one it had none.
+func (modules *machineModules) keepDescription(describedAt time.Time, reported []ReportedModule, refused []RefusedModule) (hasChanged bool) {
 	modules.mutex.Lock()
 	defer modules.mutex.Unlock()
+	hasChanged = len(reported) != len(modules.reported) || !slices.Equal(refused, modules.refused)
+	for _, module := range reported {
+		hasChanged = hasChanged || !isSameDescription(module, modules.reported[module.ID])
+	}
 	modules.isDescribed = true
 	modules.isStale = false
 	modules.describedAt = describedAt
@@ -581,6 +598,14 @@ func (modules *machineModules) keepDescription(describedAt time.Time, reported [
 		modules.reported[module.ID] = module
 	}
 	modules.refused = refused
+	return hasChanged
+}
+
+// isSameDescription says whether an agent described first and second in the same
+// words. Their contracts are compiled from those, so they aren't compared.
+func isSameDescription(first, second ReportedModule) bool {
+	first.Contract, second.Contract = nil, nil
+	return reflect.DeepEqual(first, second)
 }
 
 // The fixed codes, in the log, of why the hub refused an agent's
@@ -693,29 +718,24 @@ func checkModuleDescription(module *agentprotocol.ModuleDescription, screenValid
 		})
 	}
 	if len(description.Panels) > 0 {
-		// Parsed as the SDK's check parses them: their depth isn't the SDK's
-		// to limit, and the parser's own bounds it.
-		if checked.Panels, encodeError = reencode(description.Panels, strictjson.Parse); encodeError != nil {
-			return ReportedModule{}, false
+		var panelsError error
+		if checked.Panels, panelsError = screenValidator.ValidateModule(description.Panels, panelScope(checked)); panelsError != nil {
+			checked.DeclarationProblem = panelsError.Error()
 		}
-		checked.DeclarationProblem = declarationProblem(checked, screenValidator)
 	}
 	return checked, true
 }
 
-// declarationProblem returns why screenValidator refuses the module's panels, or
-// "".
-func declarationProblem(module ReportedModule, screenValidator *screens.Validator) string {
+// panelScope returns what the module's panels may bind to: what it declares
+// beside them.
+func panelScope(module ReportedModule) screens.Module {
 	scope := screens.Module{
 		ID: module.ID, Capabilities: make(map[string]screens.Capability, len(module.Capabilities)), Events: module.Contract.Events,
 	}
 	for _, capability := range module.Capabilities {
 		scope.Capabilities[capability.Name] = screens.Capability{ReadOnly: capability.ReadOnly}
 	}
-	if _, validateError := screenValidator.ValidateModule(module.Panels, scope); validateError != nil {
-		return validateError.Error()
-	}
-	return ""
+	return scope
 }
 
 // parseNested parses a schema, or a payload checked against one, the strict
@@ -870,14 +890,15 @@ func (modules *machineModules) replaceStatuses(statuses []ModuleStatus) (hasChan
 	return hasChanged
 }
 
-// publishModuleChange publishes that a module's status on the machine changed,
-// on the machine's own topic only: the fleet's is for what a list of machines
-// shows. It's published here and not by machines.Registry.PublishChanges,
-// which compares only what a machine is shown as.
+// publishModuleChange publishes that a module on the machine changed, in its
+// settings, its description or its status, on the machine's own topic only: the
+// fleet's is for what a list of machines shows. It's published here and not by
+// machines.Registry.PublishChanges, which compares only what a machine is shown
+// as.
 func (dialer *Dialer) publishModuleChange(machineID string, logger *slog.Logger) {
 	topic := live.Topic{Kind: live.MachineState, MachineID: machineID}
 	if publishError := dialer.livePublisher.Publish(topic, live.ChangeData{}); publishError != nil {
-		logger.Error("publishing a changed module status failed; open pages show it when they refetch", "error", publishError)
+		logger.Error("publishing a changed module failed; open pages show it when they refetch", "error", publishError)
 	}
 }
 

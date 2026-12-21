@@ -1,6 +1,7 @@
 // Package modules is the hub's record of which modules are enabled on each
 // machine, with their configs (spec m1/module-sdk): saving them, listing them
-// with what the machine's agent reports, and running their capabilities. It
+// with what the machine's agent reports, giving their panels for the machine's
+// host screen (m1/settings-screens), and running their capabilities. It
 // owns developer mode's rule of which module is offered only then, and audits
 // what it changes and runs. The dialer (package agents) carries it all to the
 // agents, and reads there what to send them (SettingsSource).
@@ -38,7 +39,8 @@ type Dialer interface {
 	// agent; found is false when that is nothing.
 	ModuleReport(machineID string) (report agents.ModuleReport, found bool)
 	// SendModules has the machine's connection, if there is one, send its
-	// agent the set of enabled modules again. It never blocks.
+	// agent the set of enabled modules again, and publishes on the machine's
+	// topic that its modules changed, connected or not. It never blocks.
 	SendModules(machineID string)
 	// RunCapability runs a capability on the machine's agent. Its errors are
 	// those of package agents.

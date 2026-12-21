@@ -3,11 +3,14 @@ package modules
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	"elohim/internal/hub/agents"
+	"elohim/internal/hub/machines"
+	"elohim/internal/hub/screens"
 )
 
 // State is what a module does on a machine, as the hub knows it, with the values
@@ -147,6 +150,36 @@ func (registry *Registry) List(ctx context.Context, machineID string) ([]Module,
 	}
 	slices.SortFunc(listed, func(first, second Module) int { return strings.Compare(first.ID, second.ID) })
 	return listed, nil
+}
+
+// Panels returns the panels to add to the host screen of the machine (package
+// screens' HostScreen): those of each module that is enabled on it, ordered by
+// module ID, as its agent last declared them, whether the machine is up or not. A
+// module whose panels the hub refused has none, and neither has one that isn't
+// offered or that the agent hasn't reported since the hub started. It returns
+// none for a machine that isn't registered.
+func (registry *Registry) Panels(ctx context.Context, machineID string) ([]screens.ModulePanels, error) {
+	facts, machineError := readMachine(ctx, registry.mainDatabase, machineID)
+	if errors.Is(machineError, machines.ErrNotFound) {
+		return nil, nil
+	}
+	if machineError != nil {
+		return nil, fmt.Errorf("reading a machine's panels: %w", machineError)
+	}
+	storedModules, readError := readStoredModules(ctx, registry.mainDatabase, machineID, facts)
+	if readError != nil {
+		return nil, readError
+	}
+	// Read after the settings, so a change of either that comes in between is
+	// published after this, and the page reads the screen again.
+	report, _ := registry.dialer.ModuleReport(machineID)
+	panels := make([]screens.ModulePanels, 0, len(report.Modules))
+	for _, reported := range report.Modules { // ordered by ID
+		if storedModules[reported.ID].isEnabled {
+			panels = append(panels, reported.Panels)
+		}
+	}
+	return panels, nil
 }
 
 // EnabledMachineCount returns on how many machines the module moduleID is

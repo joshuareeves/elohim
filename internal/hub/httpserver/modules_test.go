@@ -18,6 +18,7 @@ import (
 	"elohim/internal/hub/database"
 	"elohim/internal/hub/machines"
 	"elohim/internal/hub/modules"
+	"elohim/internal/hub/screens"
 	"elohim/sdk"
 	"elohim/sdk/schema"
 )
@@ -162,7 +163,6 @@ func TestInvalidModuleSavesAreRefused(test *testing.T) {
 		module, body string
 		wantPointers []string
 	}{
-		"no enabled":           {"docker", `{}`, []string{"/enabled"}},
 		"enabled as null":      {"docker", `{"enabled": null}`, []string{"/enabled"}},
 		"enabled as text":      {"docker", `{"enabled": "true"}`, []string{"/enabled"}},
 		"config as null":       {"docker", `{"enabled": true, "config": null}`, []string{"/config"}},
@@ -200,6 +200,80 @@ func TestInvalidModuleSavesAreRefused(test *testing.T) {
 				test.Errorf("after the refusal %s, want the module unchanged", body)
 			}
 		})
+	}
+}
+
+// m1/settings-screens AC-9, settled: a PUT without enabled keeps what is stored:
+// an empty object is taken, and a config alone changes only that.
+func TestAModuleSaveMayLeaveEnabledOut(test *testing.T) {
+	api := newModuleAPI(test)
+	checkSaved := func(body, want string) {
+		test.Helper()
+		response := api.send(http.MethodPut, api.path("modules/docker"), body)
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), want) {
+			test.Errorf("PUT %s is %d %s, want 200 with %s", body, response.Code, response.Body.String(), want)
+		}
+	}
+	checkSaved(`{}`, `"enabled":false`)
+	api.enable(test)
+	checkSaved(`{}`, `"enabled":true`)
+	checkSaved(`{"config":{"note":"hi"}}`, `"config":{"note":"hi"}`)
+	checkSaved(`{"config":{"note":"ho"}}`, `"enabled":true`)
+}
+
+// m1/settings-screens AC-2, settled: only the host screen is for a machine. A
+// machine that isn't registered, or no ID at all, has the core's screen; another
+// screen, an unknown parameter or a repeated one is a 400; a module has no
+// screen of its own ID.
+func TestTheHostScreenIsForAMachine(test *testing.T) {
+	api := newModuleAPI(test)
+	validator, compileError := screens.NewValidator()
+	if compileError != nil {
+		test.Fatal(compileError)
+	}
+	var validateError error
+	api.dialer.report.Modules[0].Panels, validateError = validator.ValidateModule([]byte(`{"section": {"title": "Containers <&>", "group": "workloads", "panels": [
+		{"id": "run", "type": "form", "options": {"schema": {"type": "object", "properties": {}}}, "layout": {"span": 6},
+		 "binding": {"kind": "capability", "module": "docker", "capability": "restart", "machine": {"route": "machineId"}}}]}}`),
+		screens.Module{ID: "docker", Capabilities: map[string]screens.Capability{"restart": {}}})
+	if validateError != nil {
+		test.Fatal(validateError)
+	}
+	core := api.send(http.MethodGet, "/api/v1/screens/host", "")
+	checkCore := func(when, query string) {
+		test.Helper()
+		if response := api.send(http.MethodGet, "/api/v1/screens/host"+query, ""); response.Code != http.StatusOK || response.Body.String() != core.Body.String() {
+			test.Errorf("%s: %d %s, want the core's screen", when, response.Code, response.Body.String())
+		}
+	}
+	checkCore("a disabled module", "?machine="+api.machineID)
+	api.enable(test)
+	served := api.send(http.MethodGet, "/api/v1/screens/host?machine="+api.machineID, "")
+	var screen struct {
+		Sections []struct{ ID, Title string } `json:"sections"`
+	}
+	if decodeError := json.Unmarshal(served.Body.Bytes(), &screen); decodeError != nil || served.Code != http.StatusOK {
+		test.Fatalf("%d %s: %v", served.Code, served.Body.String(), decodeError)
+	}
+	var titles []string
+	for _, section := range screen.Sections {
+		if section.ID == "docker--section" {
+			titles = append(titles, section.Title)
+		}
+	}
+	if !slices.Equal(titles, []string{"Containers <&>"}) {
+		test.Errorf("the module's sections are %q in %s", titles, served.Body.String())
+	}
+	checkCore("without a machine", "")
+	checkCore("an empty ID", "?machine=")
+	checkCore("an unknown machine", "?machine=cccccccccccccccccccccccccc")
+	checkCore("no ID of a machine", "?machine=..%2Fhosts")
+
+	for _, query := range []string{"host?machines=x", "host?machine=a&machine=b", "fixture?machine=" + api.machineID, "fixture?other=1"} {
+		checkProblem(test, api.send(http.MethodGet, "/api/v1/screens/"+query, ""), http.StatusBadRequest)
+	}
+	for _, path := range []string{"docker", "docker?machine=" + api.machineID} {
+		checkProblem(test, api.send(http.MethodGet, "/api/v1/screens/"+path, ""), http.StatusNotFound)
 	}
 }
 

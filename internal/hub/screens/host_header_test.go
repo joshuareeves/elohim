@@ -45,6 +45,12 @@ func objectScreen(header, banners, sectionPanel string) []byte {
 		"sections": [{"id": "main", "title": "Main", "group": "System", "panels": [%s]}]}`, header, banners, sectionPanel)
 }
 
+// withHeaderActions returns a page of objectScreen's with these header actions of
+// its own, as JSON.
+func withHeaderActions(actions string) []byte {
+	return []byte(strings.Replace(string(objectScreen(headerPanel, bannersPanel, settingsPanel)), `"namePointer"`, `"headerActions": [`+actions+`], "namePointer"`, 1))
+}
+
 func TestAnObjectsPageIsAccepted(test *testing.T) {
 	validator := newTestValidator(test)
 	if validateError := validator.validateCore(objectScreen(headerPanel, bannersPanel, settingsPanel), openAPIOperations(test)); validateError != nil {
@@ -54,6 +60,10 @@ func TestAnObjectsPageIsAccepted(test *testing.T) {
 	declaration := objectScreen(headerPanel, bannersPanel+","+enrollmentPanel, settingsPanel+","+issuePanel)
 	if validateError := validator.validateCore(declaration, openAPIOperations(test)); validateError != nil {
 		test.Errorf("a host's page with its enrollment banner and Issue new token was rejected:\n%v", validateError)
+	}
+	// m1/settings-screens AC-2: where a page's header actions go.
+	if validateError := validator.validateCore(withHeaderActions(actionPanel), openAPIOperations(test)); validateError != nil {
+		test.Errorf("a page with a header action was rejected:\n%v", validateError)
 	}
 }
 
@@ -69,8 +79,10 @@ func TestAnObjectsPageIsChecked(test *testing.T) {
 		{"banners without a binding", objectScreen(headerPanel, `{"id": "problems", "type": "hostBanners", "layout": {"span": 12}}`, settingsPanel), "missing property 'binding'"},
 		{"an enrollment banner without a binding", objectScreen(headerPanel, `{"id": "enrollment", "type": "hostEnrollment", "layout": {"span": 12}}`, settingsPanel), "missing property 'binding'"},
 		{"Issue new token with options", objectScreen(headerPanel, "", settingsPanel+","+strings.Replace(issuePanel, `"layout"`, `"options": {"platform": "linux"}, "layout"`, 1)), "additional properties 'platform' not allowed"},
-		{"a header action in a section", objectScreen(headerPanel, "", actionPanel), `panel "action": is a header action, which an object's page doesn't show`},
-		{"a header action among the banners", objectScreen(headerPanel, actionPanel, settingsPanel), `panel "action": is a header action, which an object's page doesn't show`},
+		{"a header action in a section", objectScreen(headerPanel, "", actionPanel), `panel "action": is a header action, which an object's page shows only from headerActions`},
+		{"a header action among the banners", objectScreen(headerPanel, actionPanel, settingsPanel), `panel "action": is a header action, which an object's page shows only from headerActions`},
+		{"another panel among the header actions", withHeaderActions(issuePanel), `and headerActions holds header actions only`},
+		{"a header action with the ID of a section's panel", withHeaderActions(strings.Replace(actionPanel, `"id": "action"`, `"id": "settings"`, 1)), `panel "settings": another panel has the same ID`},
 		{"a banner with the ID of a section's panel", objectScreen(headerPanel, settingsPanel, settingsPanel), `panel "settings": another panel has the same ID`},
 		{"a banner with the header's ID", objectScreen(headerPanel, headerPanel, settingsPanel), `panel "header": another panel has the same ID`},
 	}
@@ -88,7 +100,7 @@ func TestAnObjectsPageIsChecked(test *testing.T) {
 func TestModulesCannotDeclareAnObjectsPage(test *testing.T) {
 	validator := newTestValidator(test)
 	ownHeader := panelBoundTo("header", ownCapability)
-	checkRejected(test, moduleRejection(validator, objectScreen(ownHeader, "", panelBoundTo("own", ownCapability))), "the screen is the page of an object, which only core screens may be")
+	checkRejected(test, moduleRejection(validator, objectScreen(ownHeader, "", panelBoundTo("own", ownCapability))), "'object'")
 
 	internalPanels := []struct {
 		panelType   string
@@ -101,15 +113,8 @@ func TestModulesCannotDeclareAnObjectsPage(test *testing.T) {
 	}
 	for _, internalPanel := range internalPanels {
 		wantReason := fmt.Sprintf("uses panel type %q, which only core screens may use", internalPanel.panelType)
-		checkRejected(test, moduleRejection(validator, declarationWithPanels(internalPanel.declaration)), wantReason)
+		checkRejected(test, moduleRejection(validator, moduleDeclaration(internalPanel.declaration)), wantReason)
 	}
-}
-
-// Only the core groups the sections of a page ("The page" in the spec).
-func TestModulesCannotGroupSections(test *testing.T) {
-	declaration := fmt.Appendf(nil, `{"id": "fixture_module", "title": "Fixture", "sections": [
-		{"id": "main", "title": "Main", "group": "System", "panels": [%s]}]}`, panelBoundTo("own", ownCapability))
-	checkRejected(test, moduleRejection(newTestValidator(test), declaration), `section "main": stands under a group, which only core screens may use`)
 }
 
 // AC-11: where a form stores its values, and what it offers, has to exist.
@@ -145,9 +150,9 @@ func TestModulesCannotStoreValuesInTheHub(test *testing.T) {
 	validator := newTestValidator(test)
 	const formOf = `{"id": "settings", "type": "form", "options": {"schema": {"type": "object", "properties": {"displayName": {"type": "string", "title": "Name"}}}%s}, "binding": %s, "layout": {"span": 12}}`
 	ownForm := fmt.Sprintf(formOf, "", ownCapability)
-	if validateError := moduleRejection(validator, declarationWithPanels(ownForm)); validateError != nil {
+	if validateError := moduleRejection(validator, moduleDeclaration(ownForm)); validateError != nil {
 		test.Fatalf("a module's form for its own capability was rejected:\n%v", validateError)
 	}
 	storingForm := fmt.Sprintf(formOf, `, "stored": {"operation": "changeMachine", "parameters": {"id": {"route": "machineId"}}}`, ownCapability)
-	checkRejected(test, moduleRejection(validator, declarationWithPanels(storingForm)), `panel "settings": stores its values with API operation "changeMachine", which only core screens may`)
+	checkRejected(test, moduleRejection(validator, moduleDeclaration(storingForm)), `panel "settings": stores its values with API operation "changeMachine", which only core screens may`)
 }

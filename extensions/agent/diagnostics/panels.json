@@ -1,0 +1,180 @@
+{
+  "section": {
+    "title": "Diagnostics",
+    "group": "host",
+    "panels": [
+      {
+        "id": "echo",
+        "type": "form",
+        "title": "Echo",
+        "options": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string",
+                "title": "Text",
+                "description": "The module sends it back with the note from its settings.",
+                "maxLength": 1024
+              }
+            },
+            "required": ["text"]
+          },
+          "submitLabel": "Send",
+          "result": [
+            { "label": "Text", "pointer": "/text" },
+            { "label": "Note", "pointer": "/note" }
+          ]
+        },
+        "binding": {
+          "kind": "capability",
+          "module": "diagnostics",
+          "capability": "echo",
+          "machine": { "route": "machineId" }
+        },
+        "layout": { "span": 6 }
+      },
+      {
+        "id": "round-trip",
+        "type": "form",
+        "title": "Round trip",
+        "options": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "payloadBytes": {
+                "type": "integer",
+                "title": "Payload size in bytes",
+                "description": "How much the module sends back, up to 16,384 bytes.",
+                "default": 1024,
+                "minimum": 0,
+                "maximum": 16384
+              }
+            },
+            "required": ["payloadBytes"]
+          },
+          "submitLabel": "Measure",
+          "result": []
+        },
+        "binding": {
+          "kind": "capability",
+          "module": "diagnostics",
+          "capability": "round_trip",
+          "machine": { "route": "machineId" }
+        },
+        "layout": { "span": 6 }
+      },
+      {
+        "id": "self-test",
+        "type": "form",
+        "title": "Out-of-process self-test",
+        "options": {
+          "schema": { "type": "object", "properties": {} },
+          "submitLabel": "Run self-test",
+          "result": [
+            {
+              "label": "Result",
+              "pointer": "/succeeded",
+              "valueNames": [
+                { "value": true, "name": "Succeeded" },
+                { "value": false, "name": "Failed" }
+              ]
+            },
+            {
+              "label": "Last stage",
+              "pointer": "/stage",
+              "valueNames": [
+                { "value": "locateExecutable", "name": "Finding the agent's program" },
+                { "value": "start", "name": "Starting it" },
+                { "value": "handshake", "name": "Connecting to it" },
+                { "value": "describe", "name": "Asking what it is" },
+                { "value": "echo", "name": "Running an echo" }
+              ]
+            },
+            { "label": "Reason", "pointer": "/reason" }
+          ]
+        },
+        "binding": {
+          "kind": "capability",
+          "module": "diagnostics",
+          "capability": "self_test",
+          "machine": { "route": "machineId" }
+        },
+        "layout": { "span": 6 }
+      },
+      {
+        "id": "send-test-event",
+        "type": "form",
+        "title": "Send a test event",
+        "options": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string",
+                "title": "Message",
+                "description": "One line, which appears in the list of test events.",
+                "maxLength": 200
+              }
+            },
+            "required": ["message"]
+          },
+          "submitLabel": "Send event",
+          "result": []
+        },
+        "binding": {
+          "kind": "capability",
+          "module": "diagnostics",
+          "capability": "emit_test_event",
+          "machine": { "route": "machineId" }
+        },
+        "layout": { "span": 6 }
+      },
+      {
+        "id": "heartbeat",
+        "type": "chart",
+        "title": "Heartbeat",
+        "options": {
+          "names": { "diagnostics.heartbeat_count": "Collections since the module started" }
+        },
+        "binding": {
+          "kind": "metrics",
+          "machine": { "route": "machineId" },
+          "series": ["diagnostics.heartbeat_count"],
+          "range": "1h"
+        },
+        "live": {
+          "topic": "metricSamples",
+          "machine": { "route": "machineId" },
+          "series": ["diagnostics.heartbeat_count"]
+        },
+        "layout": { "span": 12 }
+      },
+      {
+        "id": "test-events",
+        "type": "table",
+        "title": "Test events",
+        "options": {
+          "itemName": "test events",
+          "emptyMessage": "No test events yet.",
+          "idPointer": "/id",
+          "timePointer": "/time",
+          "columns": [{ "label": "Message", "pointer": "/summary" }]
+        },
+        "binding": {
+          "kind": "moduleEvents",
+          "module": "diagnostics",
+          "event": "test",
+          "machine": { "route": "machineId" }
+        },
+        "live": {
+          "topic": "moduleEvents",
+          "machine": { "route": "machineId" },
+          "module": "diagnostics",
+          "event": "test"
+        },
+        "layout": { "span": 12 }
+      }
+    ]
+  }
+}

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/grpc"
@@ -23,6 +24,7 @@ import (
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/live"
 	"elohim/internal/hub/machines"
+	"elohim/internal/hub/screens"
 	"elohim/internal/shared/agentprotocol"
 	"elohim/sdk"
 )
@@ -569,8 +571,8 @@ func TestHubRefusesAHostileModuleAndKeepsTheOthers(test *testing.T) {
 }
 
 // Settled before tasks e and f (a hostile DescribeModules answer): repeated
-// IDs, core or more than 16 modules refuse the whole answer; kept schemas and
-// panels are re-encoded from one parse.
+// IDs, core or more than 16 modules refuse the whole answer; kept schemas are
+// re-encoded from one parse. Panels are too: package screens tests that.
 func TestCheckModuleDescriptions(test *testing.T) {
 	tooMany := make([]*agentprotocol.ModuleDescription, 0, agentprotocol.MaximumReportedModules+1)
 	for index := range agentprotocol.MaximumReportedModules + 1 {
@@ -593,7 +595,6 @@ func TestCheckModuleDescriptions(test *testing.T) {
 
 	spaced := fakeModule("spaced")
 	spaced.ConfigSchema = []byte(" {\n \"type\" : \"object\", \"description\": \"<&>\" } ")
-	spaced.Panels = []byte(` [ { "b" : 1, "a" : 2.50 } ] `)
 	answer := checkDescriptions(test, spaced)
 	reported := answer.reported
 	if answer.rejection != "" || len(answer.refused) != 0 || len(reported) != 1 {
@@ -601,9 +602,6 @@ func TestCheckModuleDescriptions(test *testing.T) {
 	}
 	if schema := string(reported[0].ConfigSchema); schema != `{"description":"<&>","type":"object"}` {
 		test.Errorf("config schema kept as %s", schema)
-	}
-	if panels := string(reported[0].Panels); panels != `[{"a":2.50,"b":1}]` {
-		test.Errorf("panels kept as %s", panels)
 	}
 	if input := string(reported[0].Capabilities[0].InputSchema); input != `{"properties":{"text":{"type":"string"}},"type":"object"}` {
 		test.Errorf("input schema kept as %s", input)
@@ -618,11 +616,11 @@ func TestCheckModuleDescriptions(test *testing.T) {
 
 // boundPanels is a declaration within fakeModule's scope: its own capability,
 // if that is read-only, and its own event.
-const boundPanels = `{"id":"fake","title":"Fake","sections":[{"id":"main","title":"Main","panels":[{
+const boundPanels = `{"section":{"title":"Fake","group":"host","panels":[{
 	"id":"echo","type":"stat","layout":{"span":4},
 	"binding":{"kind":"capability","module":"fake","capability":"echo","machine":{"route":"machineId"}},
 	"live":{"topic":"moduleEvents","machine":{"route":"machineId"},"module":"fake","event":"happened"}
-}]}]}`
+}]}}`
 
 // Spec m1/settings-screens, AC-2, settled: the hub checks each module's panels
 // against the screen format and what the module declares. It keeps what is
@@ -656,6 +654,10 @@ func TestModulePanelsAreCheckedByTheScreenValidator(test *testing.T) {
 		problem := answer.reported[0].DeclarationProblem
 		if !strings.Contains(problem, testCase.wantProblem) || (problem == "") != (testCase.wantProblem == "") || len(problem) > 4096 {
 			test.Errorf("%s: the problem is %.300q, want one with %q within 4 KiB", name, problem, testCase.wantProblem)
+		}
+		isServed := strings.Contains(string(screens.HostScreen([]screens.ModulePanels{answer.reported[0].Panels})), `"fake--echo"`)
+		if wantServed := string(testCase.module.GetPanels()) == boundPanels && problem == ""; isServed != wantServed {
+			test.Errorf("%s: its panels are served: %v, want %v", name, isServed, wantServed)
 		}
 	}
 	for _, panels := range []string{`{"bogus"`, `{"bogus":1,"bogus":2}`, `"` + strings.Repeat("x", sdk.MaximumPanelsSize) + `"`} {
@@ -1045,10 +1047,119 @@ func TestRunCapabilityAllowsFourCallsInFlight(test *testing.T) {
 	}
 }
 
+// Spec m1/settings-screens, AC-2, settled: an open page hears on the machine's
+// topic when the agent describes its modules otherwise than in its last answer,
+// also when it no longer has any, and only then.
+func TestAChangedDescriptionIsPublished(test *testing.T) {
+	changed := func(change func(module *agentprotocol.ModuleDescription)) []*agentprotocol.ModuleDescription {
+		module := fakeModule("fake")
+		module.Panels = []byte(boundPanels)
+		module.Capabilities[0].ReadOnly = true
+		change(module)
+		return []*agentprotocol.ModuleDescription{module}
+	}
+	asItWas := func(*agentprotocol.ModuleDescription) {}
+	known := newMachineModules()
+	for _, step := range []struct {
+		name         string
+		descriptions []*agentprotocol.ModuleDescription
+		wantChanged  bool
+	}{
+		{"no modules at first", nil, false},
+		{"a first module", changed(asItWas), true},
+		{"the same", changed(asItWas), false},
+		{"none, and none refused", nil, true},
+		{"the module again", changed(asItWas), true},
+		{"another title of its section", changed(func(module *agentprotocol.ModuleDescription) {
+			module.Panels = []byte(strings.Replace(boundPanels, `"title":"Fake"`, `"title":"Other"`, 1))
+		}), true},
+		{"invalid panels", changed(func(module *agentprotocol.ModuleDescription) { module.Panels = []byte(`{}`) }), true},
+		{"no panels", changed(func(module *agentprotocol.ModuleDescription) { module.Panels = nil }), true},
+		{"no longer available", changed(func(module *agentprotocol.ModuleDescription) { module.Panels, module.Available = nil, false }), true},
+		{"a refused description", []*agentprotocol.ModuleDescription{{Id: "fake"}}, true},
+		{"none any more", nil, true},
+	} {
+		answer := checkDescriptions(test, step.descriptions...)
+		if hasChanged := known.keepDescription(time.Now(), answer.reported, answer.refused); hasChanged != step.wantChanged {
+			test.Errorf("%s: changed %v, want %v", step.name, hasChanged, step.wantChanged)
+		}
+	}
+}
+
+// Spec m1/settings-screens, AC-2, settled: from a connected agent, the first
+// description of its modules and a new one are published, and the same one again
+// isn't.
+func TestHubPublishesANewDescription(test *testing.T) {
+	hub := startTestHub(test)
+	var title atomic.Value
+	title.Store("First")
+	machine := hub.serveModuleFake(test, func(fake *fakeAgent) {
+		fake.describeModules = func(stream descriptionStream) error {
+			module := fakeModule("fake")
+			module.Title, _ = title.Load().(string)
+			return describing(module)(stream)
+		}
+	})
+	describeAgain := func() {
+		test.Helper()
+		hub.clock.advance(describeModulesInterval)
+		hub.describeTicks.tick(test)
+		hub.eventually(test, "the hub has the next answer", func() bool {
+			report, _ := hub.dialer.ModuleReport(machine.machineID)
+			return report.DescribedAt.Equal(hub.clock.now())
+		})
+	}
+	hub.eventually(test, "the first answer is published", func() bool { return machineStateEvents(hub.livePublisher, machine.machineID) > 0 })
+	before := machineStateEvents(hub.livePublisher, machine.machineID)
+	describeAgain()
+	describeAgain()
+	if published := machineStateEvents(hub.livePublisher, machine.machineID); published != before {
+		test.Errorf("the same description was published %d times", published-before)
+	}
+	title.Store("Second")
+	describeAgain()
+	hub.eventually(test, "the new description is published", func() bool {
+		return machineStateEvents(hub.livePublisher, machine.machineID) == before+1
+	})
+}
+
+// Spec m1/settings-screens, AC-2, settled: an agent from before modules that
+// takes the place of one that had some has none, which is published as well.
+func TestAnAgentThatNoLongerKnowsModulesIsPublished(test *testing.T) {
+	synctest.Test(test, func(test *testing.T) {
+		publisher := &recordingPublisher{}
+		dialer := newCheckingDialer(test, time.Now)
+		dialer.livePublisher, dialer.startDescribeTicks = publisher, startTicker
+		dialer.machineModulesOf("machine").keepDescription(time.Now(), checkDescriptions(test, fakeModule("fake")).reported, nil)
+		agent := &scriptedAgent{describe: func() (*agentprotocol.ModuleDescription, error) {
+			return nil, status.Error(codes.Unimplemented, "")
+		}}
+		connectionContext, endConnection := context.WithCancel(test.Context())
+		go dialer.keepModules(connectionContext, agent, machineFacts{id: "machine"}, nil, slog.New(slog.DiscardHandler))
+		synctest.Wait()
+		if report, _ := dialer.ModuleReport("machine"); len(report.Modules) != 0 || machineStateEvents(publisher, "machine") != 1 {
+			test.Errorf("reports %d modules after %d events, want none after 1", len(report.Modules), machineStateEvents(publisher, "machine"))
+		}
+		endConnection()
+		synctest.Wait()
+	})
+}
+
+// Spec m1/settings-screens, AC-2, settled: a stored change of a machine's modules
+// is published on its topic, also for one that the hub isn't connected to.
+func TestAChangeOfTheSetIsPublished(test *testing.T) {
+	publisher := &recordingPublisher{}
+	dialer := &Dialer{now: time.Now, livePublisher: publisher, machineModules: map[string]*machineModules{}}
+	dialer.SendModules("down")
+	if published := machineStateEvents(publisher, "down"); published != 1 {
+		test.Errorf("published %d events, want 1", published)
+	}
+}
+
 // Security (resource limits): a machine ID from outside, for a machine the
 // hub never connected to, is answered as nothing known and adds nothing.
 func TestModuleReadersOfAnUnknownMachineAddNothing(test *testing.T) {
-	dialer := &Dialer{now: time.Now, machineModules: map[string]*machineModules{}}
+	dialer := &Dialer{now: time.Now, livePublisher: &recordingPublisher{}, machineModules: map[string]*machineModules{}}
 	if _, found := dialer.ModuleReport("unknown"); found {
 		test.Error("a report of an unknown machine was found")
 	}

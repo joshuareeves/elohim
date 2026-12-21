@@ -98,9 +98,12 @@ type Description struct {
 	// MaximumEvents, each once.
 	Events []string
 	// Panels are the module's UI panel declarations, from the core's panel
-	// catalog. The SDK only checks that they are one JSON value with no name
-	// twice in an object and at most MaximumPanelsSize bytes; the hub checks
-	// their format. Empty for a module with no panels.
+	// catalog: cards, header actions and a section on the page of each host
+	// that it's enabled on, in the form of ModulePanels in the hub's
+	// api/screen.schema.json. The SDK only checks that they are one JSON value
+	// with no name twice in an object and at most MaximumPanelsSize bytes; the
+	// hub checks their format, and shows none of them if anything is wrong.
+	// Empty for a module with no panels.
 	Panels json.RawMessage
 }
 

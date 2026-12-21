@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Screen",
-  "description": "A screen declared from the panel catalog (docs/specs/m1/ui-shell.md): sections, and in each a list of panels with their catalog type, options, data binding, live topic and layout. Core screens and module screens use this one format. The hub checks every declaration against this schema and its bindings (internal/hub/screens); the UI's types are generated from it (task generate).",
+  "description": "A screen declared from the panel catalog (docs/specs/m1/ui-shell.md): sections, and in each a list of panels with their catalog type, options, data binding, live topic and layout. What a module declares is ModulePanels instead, whose panels have the same format: the hub puts them in their places on the host screen that it serves. The hub checks every declaration against this schema and its bindings (internal/hub/screens); the UI's types are generated from it (task generate).",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "title", "sections"],
@@ -27,7 +27,7 @@
   },
   "$defs": {
     "Identifier": {
-      "description": "A screen, section or panel ID: lower-case words joined by hyphens or underscores (so a module ID fits). Section and panel IDs are unique within their screen.",
+      "description": "A screen, section or panel ID: lower-case words joined by hyphens or underscores (so a module ID fits). Section and panel IDs are unique within their screen. Those of a module's section and panels on a served screen begin with the module's ID and --, which no core ID has in it, so what comes before the first -- is the module that a panel is from.",
       "type": "string",
       "pattern": "^[a-z][a-z0-9_-]{0,63}$"
     },
@@ -49,7 +49,7 @@
           "$ref": "#/$defs/Label"
         },
         "group": {
-          "description": "The small heading that the section stands under in the section list. Sections with the same one stand together. Core screens only.",
+          "description": "The small heading that the section stands under in the section list. Sections with the same one stand together.",
           "type": "string",
           "minLength": 1,
           "maxLength": 200
@@ -70,7 +70,7 @@
       }
     },
     "ScreenObject": {
-      "description": "Makes the screen the page of one object, such as a host (docs/design/ui-style-guide.md §5): a header, and panels above every section. The object is what the header, a hostHeader panel, is bound to. The page reads it first, and shows no panel before it's there. list is the list that has the object, which the breadcrumbs begin with. Header action panels have no place on such a page. Core screens only.",
+      "description": "Makes the screen the page of one object, such as a host (docs/design/ui-style-guide.md §5): a header, and panels above every section. The object is what the header, a hostHeader panel, is bound to. The page reads it first, and shows no panel before it's there. list is the list that has the object, which the breadcrumbs begin with. Header action panels have their place in headerActions only, on such a page. Core screens only.",
       "type": "object",
       "additionalProperties": false,
       "required": ["header", "namePointer", "list", "notFoundMessage"],
@@ -86,6 +86,15 @@
             "$ref": "#/$defs/Panel"
           }
         },
+        "headerActions": {
+          "description": "Header actions beside the header's own. On the host screen that the hub serves, those of the machine's modules.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/Panel"
+          }
+        },
         "namePointer": {
           "description": "The object's name in the header's data, which is the page's title.",
           "$ref": "#/$defs/Pointer"
@@ -96,6 +105,64 @@
         "notFoundMessage": {
           "description": "What the page says, with a link to the list, if the object doesn't exist.",
           "$ref": "#/$defs/Label"
+        }
+      }
+    },
+    "ModulePanels": {
+      "description": "The panels that a module declares in Describe, by where they go on the page of a host that it's enabled on. IDs are unique within the document and have at most 30 characters, since the hub puts the module's ID and -- in front of each. Panel types are the public ones; bindings and live topics are the module's own, of the machine that the route parameter machineId names. No text holds a control or format character.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "cards": {
+          "description": "Cards on the host Overview, after the core's, whose range picker counts for them too: any panel but a banner or a header action.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": {
+            "$ref": "#/$defs/Panel"
+          }
+        },
+        "headerActions": {
+          "description": "Header actions, beside the host's own.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "items": {
+            "$ref": "#/$defs/Panel"
+          }
+        },
+        "section": {
+          "$ref": "#/$defs/ModuleSection"
+        }
+      }
+    },
+    "ModuleSection": {
+      "description": "A section of the module's own on the host page.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "group", "panels"],
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/Label"
+        },
+        "group": {
+          "description": "The core's group in the section list that the section stands in, after the core's sections there: System, Workloads or Host.",
+          "type": "string",
+          "enum": ["system", "workloads", "host"]
+        },
+        "hasRangePicker": {
+          "description": "As a screen's section has it.",
+          "type": "boolean"
+        },
+        "panels": {
+          "description": "In display order, without header actions. The hub puts one before them that says which module they're from, so there is one fewer than in a screen's section.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 63,
+          "items": {
+            "$ref": "#/$defs/Panel"
+          }
         }
       }
     },
@@ -259,7 +326,22 @@
             "required": ["options"],
             "properties": {
               "options": {
-                "$ref": "#/$defs/TableOptions"
+                "$ref": "#/$defs/TableOptions",
+                "if": {
+                  "required": ["timePointer"]
+                },
+                "then": {
+                  "description": "Records have a time in the place of a name, and neither health nor tiles.",
+                  "properties": {
+                    "namePointer": false,
+                    "statePointer": false,
+                    "reasonPointer": false,
+                    "tilesAllowed": false
+                  }
+                },
+                "else": {
+                  "required": ["namePointer"]
+                }
               }
             }
           }
@@ -578,11 +660,31 @@
             },
             "required": ["binding"]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "moduleOrigin"
+              }
+            }
+          },
+          "then": {
+            "required": ["options", "binding"],
+            "properties": {
+              "options": {
+                "$ref": "#/$defs/ModuleOriginOptions"
+              },
+              "binding": {
+                "$ref": "#/$defs/APIBinding"
+              }
+            }
+          }
         }
       ]
     },
     "PanelType": {
-      "description": "A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, hostEnrollment, hostToken, overview, groupedTemperatures and diskUsage are internal, for core screens only.",
+      "description": "A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, hostEnrollment, hostToken, overview, groupedTemperatures, diskUsage and moduleOrigin are internal, for the core only.",
       "type": "string",
       "enum": [
         "summaryStrip",
@@ -600,7 +702,8 @@
         "hostToken",
         "overview",
         "groupedTemperatures",
-        "diskUsage"
+        "diskUsage",
+        "moduleOrigin"
       ]
     },
     "Layout": {
@@ -735,7 +838,7 @@
       "description": "A list in the list pattern (docs/design/ui-style-guide.md §4). The data, after the binding's pointer, is an array of items; the pointers pick each item's fields.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["itemName", "idPointer", "namePointer"],
+      "required": ["itemName", "idPointer"],
       "properties": {
         "itemName": {
           "description": "What the items are, plural (\"hosts\"), for search and messages.",
@@ -752,6 +855,11 @@
           "$ref": "#/$defs/Pointer"
         },
         "namePointer": {
+          "description": "The item's name, which heads its row or tile. Required without timePointer.",
+          "$ref": "#/$defs/Pointer"
+        },
+        "timePointer": {
+          "description": "Makes the list one of records over time, such as events: when each happened, in Unix milliseconds. The time heads the row, to the second, and the columns follow. The records stay in the order of the data, and have no namePointer, statePointer, reasonPointer or tilesAllowed.",
           "$ref": "#/$defs/Pointer"
         },
         "statePointer": {
@@ -951,7 +1059,7 @@
       }
     },
     "FormSchema": {
-      "description": "The form's fields, as a JSON Schema object in the subset the form renders: no references, nesting or arrays.",
+      "description": "The form's fields, as a JSON Schema object in the subset the form renders: no references, nesting or arrays. Without any field the form is only its button.",
       "type": "object",
       "additionalProperties": false,
       "required": ["type", "properties"],
@@ -961,7 +1069,6 @@
         },
         "properties": {
           "type": "object",
-          "minProperties": 1,
           "maxProperties": 32,
           "propertyNames": {
             "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
@@ -997,8 +1104,58 @@
         "submitLabel": {
           "$ref": "#/$defs/Label"
         },
+        "result": {
+          "description": "What a form bound to a capability shows of its result, beside how long the run took and the size of the answer: these fields, each left out while its value is empty. Without it the whole result, as JSON; an empty list shows nothing of it.",
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/ResultField"
+          }
+        },
         "stored": {
           "$ref": "#/$defs/StoredForm"
+        }
+      }
+    },
+    "ResultField": {
+      "description": "A value of a capability's result and its label.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "pointer"],
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/Label"
+        },
+        "pointer": {
+          "$ref": "#/$defs/Pointer"
+        },
+        "unit": {
+          "$ref": "#/$defs/Unit"
+        },
+        "valueNames": {
+          "description": "The words for some of its values, such as Succeeded for true. A value that isn't listed is shown as it is.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/ValueName"
+          }
+        }
+      }
+    },
+    "ValueName": {
+      "description": "The words for one value.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "name"],
+      "properties": {
+        "value": {
+          "type": ["string", "number", "boolean"],
+          "maxLength": 200
+        },
+        "name": {
+          "$ref": "#/$defs/Label"
         }
       }
     },
@@ -1202,6 +1359,17 @@
       "type": "object",
       "additionalProperties": false
     },
+    "ModuleOriginOptions": {
+      "description": "Internal. Says which module of the host a section's panels are from, always, and while that module is failed also why. The hub puts it first in every module's section. The data is the API's list of the host's modules (listMachineModules).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["module"],
+      "properties": {
+        "module": {
+          "$ref": "#/$defs/ModuleID"
+        }
+      }
+    },
     "Binding": {
       "description": "Where the panel's data comes from, not how to fetch it: the panel's first value, and what's refetched after the live channel reconnects.",
       "oneOf": [
@@ -1213,6 +1381,9 @@
         },
         {
           "$ref": "#/$defs/MetricsBinding"
+        },
+        {
+          "$ref": "#/$defs/ModuleEventsBinding"
         }
       ]
     },
@@ -1259,7 +1430,7 @@
       }
     },
     "CapabilityBinding": {
-      "description": "A capability of a module on one machine, run with the panel's input. Module screens only, and only the module's own capabilities.",
+      "description": "A capability of a module on one machine, run with the panel's input. A module's panels only, and only the module's own capabilities.",
       "type": "object",
       "additionalProperties": false,
       "required": ["kind", "module", "capability", "machine"],
@@ -1279,7 +1450,7 @@
       }
     },
     "MetricsBinding": {
-      "description": "A metrics history query for one machine. Core screens bind to core series; a module screen to series in its own namespace.",
+      "description": "A metrics history query for one machine. Core screens bind to core series; a module's panels to series in its own namespace.",
       "type": "object",
       "additionalProperties": false,
       "required": ["kind", "machine", "series"],
@@ -1312,8 +1483,28 @@
         }
       }
     },
+    "ModuleEventsBinding": {
+      "description": "The latest events of a module on one machine that the hub has kept, newest first, or only those with one name. The data is a list of the API's module events (listModuleEvents), each with id, module, event, time and summary. A module's panels only: its own events, and as event only one that it declares. It doesn't follow new ones by itself: the panel's live topic does.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "module", "machine"],
+      "properties": {
+        "kind": {
+          "const": "moduleEvents"
+        },
+        "module": {
+          "$ref": "#/$defs/ModuleID"
+        },
+        "event": {
+          "$ref": "#/$defs/Name"
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineSource"
+        }
+      }
+    },
     "LiveUpdates": {
-      "description": "A live topic that updates the panel in place, beside its binding: a panel with a live topic has a binding too, since a live topic isn't a data source on its own. Scoped like bindings: a module screen may follow only series in its own namespace and its own events, never machine state or the fleet.",
+      "description": "A live topic that updates the panel in place, beside its binding: a panel with a live topic has a binding too, since a live topic isn't a data source on its own. Scoped like bindings: a module's panels may follow only series in its own namespace and its own events, never machine state or the fleet.",
       "oneOf": [
         {
           "$ref": "#/$defs/FleetUpdates"
@@ -1372,7 +1563,7 @@
       }
     },
     "ModuleEventsUpdates": {
-      "description": "The module-events topic for one machine, optionally narrowed to one module and one of its events. A module screen must name itself as the module, and only events it declares.",
+      "description": "The module-events topic for one machine, optionally narrowed to one module and one of its events. A module's panels must name it as the module, and only events it declares.",
       "type": "object",
       "additionalProperties": false,
       "required": ["topic", "machine"],

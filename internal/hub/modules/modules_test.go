@@ -18,6 +18,7 @@ import (
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
 	"elohim/internal/hub/machines"
+	"elohim/internal/hub/screens"
 	"elohim/internal/hub/settings"
 	"elohim/sdk"
 	"elohim/sdk/schema"
@@ -165,7 +166,7 @@ func (registry testRegistry) setDeveloperMode(test *testing.T, isDeveloperMode b
 }
 
 func (registry testRegistry) save(machineID, moduleID string, isEnabled bool, config string) (Module, error) {
-	change := Change{IsEnabled: isEnabled}
+	change := Change{IsEnabled: &isEnabled}
 	if config != "" {
 		change.Config = json.RawMessage(config)
 	}
@@ -455,6 +456,45 @@ func TestSavingAgainRetriesAnEnabledModuleOnly(test *testing.T) {
 	}
 }
 
+// m1/settings-screens AC-9, settled: a change that doesn't say whether the module
+// is enabled leaves that as it's stored when it's saved. An empty one has the
+// agent retry an enabled module, and does nothing to a disabled one.
+func TestASaveKeepsWhatItDoesNotSay(test *testing.T) {
+	registry := newTestRegistry(test)
+	registry.connect(firstMachineID, fakeModule(test, "docker", noteSchema))
+	save := func(config string) Module {
+		test.Helper()
+		change := Change{}
+		if config != "" {
+			change.Config = json.RawMessage(config)
+		}
+		saved, saveError := registry.Save(context.Background(), firstMachineID, "docker", change, testSourceIP)
+		if saveError != nil {
+			test.Fatal(saveError)
+		}
+		return saved
+	}
+	if saved := save(""); saved.IsEnabled || len(registry.audited(test, 0)) != 0 || len(registry.dialer.sent) != 0 {
+		test.Errorf("saved %+v, audited %v; want nothing of an empty change to a disabled module", saved, registry.audited(test, 0))
+	}
+	if saved := save(`{"note":"off"}`); saved.IsEnabled || string(saved.Config) != `{"note":"off"}` {
+		test.Errorf("saved %+v, want the config of a module that stays disabled", saved)
+	}
+	registry.mustSave(test, firstMachineID, "docker", true, "")
+	auditedBefore, sentBefore := len(registry.audited(test, 0)), len(registry.dialer.sent)
+	if saved := save(""); !saved.IsEnabled {
+		test.Errorf("saved %+v, want it still enabled", saved)
+	}
+	if saved := save(`{"note":"on"}`); !saved.IsEnabled || string(saved.Config) != `{"note":"on"}` {
+		test.Errorf("saved %+v, want the config of a module that stays enabled", saved)
+	}
+	checkEqual(test, "sent", registry.settingsToSend(test, firstMachineID), []string{`docker 4 {"note":"on"}`})
+	checkEqual(test, "audited", registry.audited(test, auditedBefore), slices.Repeat([]string{`module.configured Host a success {"module":"docker"}`}, 2))
+	if sentCount := len(registry.dialer.sent) - sentBefore; sentCount != 2 {
+		test.Errorf("signalled the agent %d times, want 2", sentCount)
+	}
+}
+
 // AC-8, settled: what is needed to enable a module, save an enabled one again
 // and change a config; what is refused changes nothing. Disabling needs none of
 // it, whatever became of the machine and the module.
@@ -592,6 +632,118 @@ func TestAnInvalidDeclarationDoesNotStopItsModule(test *testing.T) {
 	if strings.Contains(audited, declarationProblem) || strings.Contains(registry.logs.String(), declarationProblem) {
 		test.Errorf("audited %s and logged %s, want nothing of the problem", audited, registry.logs)
 	}
+}
+
+// withPanels returns the module with a section of its own titled title.
+func withPanels(test *testing.T, module agents.ReportedModule, title string) agents.ReportedModule {
+	test.Helper()
+	validator, compileError := screens.NewValidator()
+	if compileError != nil {
+		test.Fatal(compileError)
+	}
+	declaration := fmt.Appendf(nil, `{"section": {"title": %q, "group": "host", "panels": [{"id": "look", "type": "stat", "layout": {"span": 4},
+		"binding": {"kind": "capability", "module": %q, "capability": "look", "machine": {"route": "machineId"}}}]}}`, title, module.ID)
+	scope := screens.Module{ID: module.ID, Capabilities: map[string]screens.Capability{"look": {ReadOnly: true}}}
+	var validateError error
+	if module.Panels, validateError = validator.ValidateModule(declaration, scope); validateError != nil {
+		test.Fatal(validateError)
+	}
+	return module
+}
+
+// servedTitles returns the titles of the sections that modules add to the
+// machine's host screen, in order.
+func (registry testRegistry) servedTitles(test *testing.T, machineID string) []string {
+	test.Helper()
+	panels, panelsError := registry.Panels(context.Background(), machineID)
+	if panelsError != nil {
+		test.Fatal(panelsError)
+	}
+	var served struct {
+		Sections []struct {
+			ID    string `json:"id"`
+			Title string `json:"title"`
+		} `json:"sections"`
+	}
+	if decodeError := json.Unmarshal(screens.HostScreen(panels), &served); decodeError != nil {
+		test.Fatal(decodeError)
+	}
+	var titles []string
+	for _, section := range served.Sections {
+		if strings.Contains(section.ID, "--") {
+			titles = append(titles, section.Title)
+		}
+	}
+	return titles
+}
+
+// m1/settings-screens AC-2, settled: a machine's screen has the panels of the
+// modules that are enabled on it, by ID, as its agent last described them, up or
+// not and also those that can't run there now. Whatever changes, the next read is of what holds then: a module disabled
+// on one machine or by the end of developer mode, a new description, one without
+// panels, a refused or missing one, a machine that disconnects or is removed, and
+// a hub that restarted.
+func TestPanelsFollowWhatIsEnabledAndReported(test *testing.T) {
+	registry := newTestRegistry(test)
+	registry.setDeveloperMode(test, true)
+	first := []agents.ReportedModule{
+		withPanels(test, fakeModule(test, "backup", noteSchema), "Backup"),
+		withPanels(test, fakeModule(test, "diagnostics", noteSchema), "Diagnostics"),
+		withPanels(test, fakeModule(test, "docker", noteSchema), "Docker"),
+	}
+	check := func(when, machineID string, want ...string) {
+		test.Helper()
+		checkEqual(test, when, registry.servedTitles(test, machineID), want)
+	}
+	registry.connect(firstMachineID, first...)
+	registry.connect(secondMachineID, first...)
+	check("while none is enabled", firstMachineID)
+	registry.mustSave(test, firstMachineID, "docker", true, "")
+	registry.mustSave(test, firstMachineID, "diagnostics", true, "")
+	registry.mustSave(test, secondMachineID, "backup", true, "")
+	check("enabled on the first machine", firstMachineID, "Diagnostics", "Docker")
+	check("enabled on the second machine", secondMachineID, "Backup")
+
+	delete(registry.dialer.connections, firstMachineID)
+	registry.changeReport(firstMachineID, func(report *agents.ModuleReport) { report.Stale = true })
+	check("of a machine that disconnected", firstMachineID, "Diagnostics", "Docker")
+	registry.connect(firstMachineID, first...)
+	registry.changeReport(firstMachineID, func(report *agents.ModuleReport) { // a copy, so that first stays as it is
+		report.Modules = slices.Clone(report.Modules)
+		report.Modules[2].Available = false
+	})
+	check("of one that can't run there now", firstMachineID, "Diagnostics", "Docker")
+
+	registry.setDeveloperMode(test, false)
+	check("once developer mode is off", firstMachineID, "Docker")
+	registry.mustSave(test, secondMachineID, "backup", false, "")
+	check("once it's disabled", secondMachineID)
+
+	registry.connect(firstMachineID, withPanels(test, fakeModule(test, "docker", noteSchema), "Containers"))
+	check("of a new description", firstMachineID, "Containers")
+	registry.connect(firstMachineID, fakeModule(test, "docker", noteSchema))
+	check("of one without valid panels", firstMachineID)
+	registry.connect(firstMachineID)
+	check("of a module that isn't reported any more", firstMachineID)
+	delete(registry.dialer.reports, firstMachineID)
+	check("before the first report", firstMachineID)
+	for _, unknownID := range []string{"", "../host", "cccccccccccccccccccccccccc"} {
+		registry.connect(unknownID, first...)
+		check("of an unknown machine", unknownID)
+	}
+}
+
+// Only a defect leaves diagnostics enabled while developer mode is off; its
+// panels aren't served even then.
+func TestPanelsOfAModuleThatIsNotOfferedAreNotServed(test *testing.T) {
+	registry := newTestRegistry(test)
+	registry.setDeveloperMode(test, true)
+	registry.connect(firstMachineID, withPanels(test, fakeModule(test, "diagnostics", noteSchema), "Diagnostics"))
+	registry.mustSave(test, firstMachineID, "diagnostics", true, "")
+	if _, writeError := registry.mainDatabase.ExecContext(context.Background(), "UPDATE settings SET developer_mode = 0"); writeError != nil {
+		test.Fatal(writeError)
+	}
+	checkEqual(test, "served", registry.servedTitles(test, firstMachineID), nil)
 }
 
 // m1/settings-screens AC-7, settled: the count is of the stored setting, whatever

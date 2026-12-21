@@ -9,10 +9,15 @@
 //
 // It ships in release agents, so it uses only the SDK, like any module, and
 // is a worked example of one. The hub offers it only in developer mode.
+//
+// Its panels (panels.json) are a section of the host page, Diagnostics (spec
+// m1/settings-screens, AC 10): a form for each capability, the heartbeat as a
+// chart and the test events as a list.
 package diagnostics
 
 import (
 	"context"
+	_ "embed" // for panels
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -113,6 +118,14 @@ const (
 		`"properties":{"message":{"type":"string","maxLength":200,"pattern":"` + messagePattern + `"}}}`
 )
 
+// panels are the module's panels, in the form of ModulePanels in the hub's
+// api/screen.schema.json. The fields of its forms repeat what the capabilities'
+// input schemas ask for, but for messagePattern, which only the hub could check;
+// a test of the hub's keeps them equal, and checks the whole as the hub does.
+//
+//go:embed panels.json
+var panels string
+
 // Options are what the self-test needs from the agent: how to start the
 // agent itself in plugin mode, and where its socket goes.
 type Options struct {
@@ -168,6 +181,7 @@ func (*module) Describe(context.Context) (sdk.Description, error) {
 			capability(CapabilityEmitTestEvent, emitTestEventInputSchema, emptySchema, false),
 		},
 		Events: []string{TestEvent},
+		Panels: json.RawMessage(panels),
 	}, nil
 }
 

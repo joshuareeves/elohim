@@ -56,16 +56,29 @@ func (operations) GetVersion(context.Context, GetVersionRequestObject) (GetVersi
 	return GetVersion200JSONResponse{Version: version.String()}, nil
 }
 
-// GetScreen serves a core screen's embedded default declaration. Module
-// screens join in m1/settings-screens.
-func (operations) GetScreen(_ context.Context, request GetScreenRequestObject) (GetScreenResponseObject, error) {
+// GetScreen serves a core screen's embedded default declaration. The host
+// screen for a machine also has the panels of the modules enabled on it, if there
+// is such a machine: the screen itself says when there isn't. Another screen for
+// a machine is a 400 problem.
+func (operations operations) GetScreen(ctx context.Context, request GetScreenRequestObject) (GetScreenResponseObject, error) {
 	declaration, found := screens.CoreScreen(request.Id)
 	if !found {
-		return GetScreen404ApplicationProblemPlusJSONResponse{
-			ProblemApplicationProblemPlusJSONResponse(newProblem(http.StatusNotFound, "No screen has this ID.")),
-		}, nil
+		return GetScreen404ApplicationProblemPlusJSONResponse(newProblem(http.StatusNotFound, "No screen has this ID.")), nil
 	}
-	// Served as stored: the embedded declarations pass the schema in task check.
+	if request.Params.Machine != nil {
+		if request.Id != screens.HostScreenID {
+			return GetScreen400ApplicationProblemPlusJSONResponse{
+				ProblemApplicationProblemPlusJSONResponse(newProblem(http.StatusBadRequest, "Only the screen host is for a machine.")),
+			}, nil
+		}
+		machineModules, panelsError := operations.modules.Panels(ctx, *request.Params.Machine)
+		if panelsError != nil {
+			return nil, panelsError
+		}
+		declaration = screens.HostScreen(machineModules)
+	}
+	// Served as stored: the embedded declarations pass the schema in task check,
+	// and modules' panels when their agent declares them.
 	return GetScreen200JSONResponse{Body: json.RawMessage(declaration)}, nil
 }
 

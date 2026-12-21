@@ -11,6 +11,7 @@ import type {
   HostHeaderOptions,
   HostListOptions,
   HostTokenOptions,
+  ModuleOriginOptions,
   OverviewOptions,
   Panel,
   PanelType,
@@ -37,6 +38,7 @@ export interface PanelOptionsByType {
   overview: OverviewOptions;
   groupedTemperatures: GroupedTemperaturesOptions;
   diskUsage: DiskUsageOptions;
+  moduleOrigin: ModuleOriginOptions;
 }
 
 /**

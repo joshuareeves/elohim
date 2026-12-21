@@ -126,16 +126,17 @@ func TestHubSendsTheEnabledSetOnConnectingAndOnChange(test *testing.T) {
 		moduleStatus, _ := hub.statusOf(machine.machineID)
 		return moduleStatus.State == ModuleStateFailed && moduleStatus.Failure == ModuleFailureCrashed
 	})
-	if published := machineStateEvents(hub.livePublisher, machine.machineID); published == 0 {
-		test.Error("no change of the module was published on the machine's topic")
-	}
-
+	publishedBefore := machineStateEvents(hub.livePublisher, machine.machineID)
 	hub.moduleSettings.set()
 	hub.dialer.SendModules(machine.machineID)
 	hub.eventually(test, "the module is disabled", func() bool {
 		hub.heartbeats.tick(test)
 		moduleStatus, _ := hub.statusOf(machine.machineID)
 		return moduleStatus.State == ModuleStateDisabled
+	})
+	// One for the change of its settings, and one for that of its status.
+	hub.eventually(test, "both changes are published on the machine's topic", func() bool {
+		return machineStateEvents(hub.livePublisher, machine.machineID) == publishedBefore+2
 	})
 }
 
