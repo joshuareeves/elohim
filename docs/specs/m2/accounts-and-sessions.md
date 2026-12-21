@@ -11,7 +11,7 @@ The hub gets users. The first admin is created with a token from the hub's log, 
 - **Scope:** accounts, passwords, sessions, roles and permissions. The second factor is the next spec, [m2/second-factor](README.md). Managing other users comes with `m2/access-screens`; until then the first admin is the only account a person can create, and tests cover the other roles.
 - **The first admin needs a setup token** ([ARCHITECTURE §9.7](../../ARCHITECTURE.md#97-the-hubs-own-tls)). While the hub has no users, it logs a new token at each start, valid for one hour. This includes a hub from M1, which keeps its data. `m2/first-run-setup` later builds the full flow around this step.
 - **Passwords:** argon2id from `x/crypto`, with its parameters stored beside each hash so they can be raised later. At least 15 characters, at most 128, and no rules about kinds of characters.
-- **Sessions live in SQLite,** which holds only a hash of the token. A session ends 24 hours after its last request, and 14 days after sign-in at the latest.
+- **Sessions live in SQLite,** which holds only a hash of the token. A session ends 24 hours after its last request, and 14 days after sign-in at the latest (decided by the owner, 2026-12-21). A page left open doesn't count as use, so a forgotten tab signs out.
 - **Permissions, not roles, guard operations.** Each operation names one permission, and each role is a fixed set of them. An operation without one is refused, so forgetting it can't open anything.
 
 | Permission | Operations | Viewer | Operator | Admin |
@@ -60,14 +60,14 @@ The hub gets users. The first admin is created with a token from the hub's log, 
 
 ## Open questions
 
-1. How long does a session last, and should a dashboard left open on a wall stay signed in?
-2. Is a login limit without a full lockout right?
-3. Is the `Secure` exception for plain HTTP accepted?
-4. What do the setup and sign-in pages look like? The style guide has no page outside the app shell yet, so these need pictures first.
+1. Is a login limit without a full lockout right?
+2. Is the `Secure` exception for plain HTTP accepted?
+3. What do the setup and sign-in pages look like? The style guide has no page outside the app shell yet, so these need pictures first.
 
 ## Out of scope
 
 - TOTP, recovery codes and resetting a forgotten password (`m2/second-factor`).
 - TLS, passkeys and step-up, and with them the actions that need step-up.
 - Creating, changing and removing other users, listing sessions, login policy, and viewing the audit log (`m2/access-screens`).
+- A long-lived, read-only session for a wall display ([ARCHITECTURE §16](../../ARCHITECTURE.md#16-roadmap), Later).
 - API tokens for the CLI and integrations, custom roles, and permissions per group of machines.
