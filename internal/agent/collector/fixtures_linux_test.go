@@ -53,6 +53,7 @@ func emptyMachine(test *testing.T, root string) *testMachine {
 	machine.reader = newCoreReaderWith(root, machine.measureFileSystem, logger)
 	machine.collections = &schedule{
 		readCore: machine.reader.read,
+		modules:  noModules{},
 		limits:   newSampleLimits(logger),
 		now:      func() time.Time { return machine.now },
 		deliver:  func(samples []*agentprotocol.MetricSample) { machine.delivered = samples },

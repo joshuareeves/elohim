@@ -17,6 +17,13 @@ import (
 	"elohim/internal/shared/metrics"
 )
 
+// noModules is an agent without modules.
+type noModules struct{}
+
+func (noModules) Collect(context.Context) []*agentprotocol.MetricSample { return nil }
+
+func (noModules) SeriesOverLimit(map[string]int) {}
+
 // testSchedule returns a schedule that reads one sample per collection and
 // records when each delivered collection was made.
 func testSchedule(now func() time.Time, duringRead func()) (collections *schedule, delivered *[]int64) {
@@ -26,8 +33,9 @@ func testSchedule(now func() time.Time, duringRead func()) (collections *schedul
 			duringRead()
 			return []*agentprotocol.MetricSample{{Namespace: metrics.CoreNamespace, Name: metrics.UptimeSeconds}}
 		},
-		limits: newSampleLimits(slog.New(slog.NewJSONHandler(io.Discard, nil))),
-		now:    now,
+		modules: noModules{},
+		limits:  newSampleLimits(slog.New(slog.NewJSONHandler(io.Discard, nil))),
+		now:     now,
 		deliver: func(samples []*agentprotocol.MetricSample) {
 			*delivered = append(*delivered, samples[0].GetTimestampUnixMilliseconds())
 		},

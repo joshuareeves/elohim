@@ -24,6 +24,9 @@ const (
 	MaximumOutputSize = 256 << 10
 	// MaximumEventSummarySize caps an event's summary.
 	MaximumEventSummarySize = 256
+	// MaximumReasonSize caps Availability.Reason; the agent replaces a
+	// longer one with its own.
+	MaximumReasonSize = 256
 	// MaximumDescriptionSize caps a whole Describe answer: every string and
 	// JSON document in it, added up.
 	MaximumDescriptionSize = 256 << 10

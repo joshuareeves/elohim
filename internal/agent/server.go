@@ -21,10 +21,12 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	"elohim/internal/agent/collector"
+	"elohim/internal/agent/modules"
 	"elohim/internal/shared/agenthandshake"
 	"elohim/internal/shared/agentprotocol"
 	"elohim/internal/shared/release"
 	"elohim/internal/shared/version"
+	"elohim/sdk"
 )
 
 // handshakeTimeout is how long an admitted connection has to complete its
@@ -307,7 +309,8 @@ func Run(ctx context.Context, config RunConfig, logger *slog.Logger, notifyListe
 // collectionStarter starts collecting the machine's metrics and returns the
 // function that stops it, as collector.Start does.
 type collectionStarter func(
-	ctx context.Context, hostRoot string, now func() time.Time, deliver func([]*agentprotocol.MetricSample), logger *slog.Logger,
+	ctx context.Context, hostRoot string, now func() time.Time, modules collector.Modules,
+	deliver func([]*agentprotocol.MetricSample), logger *slog.Logger,
 ) (stop func())
 
 // run is Run with what collects the metrics as a parameter. Run uses the
@@ -350,7 +353,11 @@ func run(ctx context.Context, config RunConfig, logger *slog.Logger, notifyListe
 	logger.Info("agent listening for the hub",
 		"address", listener.Addr().String(), "version", version.String(), "enrolled", state.Enrolled(), "hubPin", state.HubPin)
 	notifyListening()
-	stopCollecting := startCollecting(runContext, config.HostRoot, now, metricBuffer.Add, logger)
+	// No built-in modules yet, so the host runs none; the hub can't reach it
+	// yet either. Closed after the collector, the last to call it.
+	moduleHost := modules.New(runContext, map[string]sdk.Constructor{}, now, logger)
+	defer moduleHost.Close()
+	stopCollecting := startCollecting(runContext, config.HostRoot, now, moduleHost, metricBuffer.Add, logger)
 	// Also when the server fails. A collection that ends after the server has
 	// stopped only goes to memory: the buffer has no stream left to wake.
 	defer stopCollecting()

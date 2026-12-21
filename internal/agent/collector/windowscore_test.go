@@ -292,6 +292,7 @@ func newWindowsMachine(calls *fakeWindows) *windowsMachine {
 	logger := slog.New(slog.NewJSONHandler(machine.logs, nil))
 	machine.collections = &schedule{
 		readCore: newWindowsReader(calls, logger).read,
+		modules:  noModules{},
 		limits:   newSampleLimits(logger),
 		now:      func() time.Time { return machine.now },
 		deliver:  func(samples []*agentprotocol.MetricSample) { machine.delivered = samples },

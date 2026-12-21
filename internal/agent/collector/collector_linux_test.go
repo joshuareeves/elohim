@@ -21,7 +21,7 @@ func TestStartCollectsEveryFifteenSeconds(test *testing.T) {
 	synctest.Test(test, func(test *testing.T) {
 		started := time.Now()
 		var collectedAfter []time.Duration
-		stop := Start(context.Background(), machine.root, time.Now, func(samples []*agentprotocol.MetricSample) {
+		stop := Start(context.Background(), machine.root, time.Now, noModules{}, func(samples []*agentprotocol.MetricSample) {
 			if len(samples) != 1 || samples[0].GetValue() != 1234.5 {
 				test.Errorf("collected %v, want only the uptime of the machine under the host root", samples)
 			}

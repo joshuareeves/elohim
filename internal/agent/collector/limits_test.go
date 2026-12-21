@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -53,7 +54,7 @@ func TestSeriesOverALimitIsDroppedAndLoggedOnce(test *testing.T) {
 	}
 	for range 3 {
 		samples := append(slices.Clone(dropped), testSample("core", "series", longest), testSample("core", "series", "short"))
-		kept := limits.apply(samples)
+		kept, _ := limits.apply(samples)
 		want := []string{fmt.Sprintf(`core.series{label=%q}`, longest), `core.series{label="short"}`}
 		if got := seriesTexts(kept); !slices.Equal(got, want) {
 			test.Fatalf("kept %q, want %q", got, want)
@@ -74,15 +75,20 @@ func TestSeriesOverALimitIsDroppedAndLoggedOnce(test *testing.T) {
 
 // AC-9: past 500 series the extra ones are dropped in a stable order: core's
 // count first, and the modules share the rest in the order of their IDs. They
-// are logged once, also when more join them.
+// are logged once, also when more join them. module-sdk AC-12: every
+// collection says how many each namespace lost, for the module host's event.
 func TestSeriesOverTheNumberPerAgentAreDropped(test *testing.T) {
 	limits, logs := testLimits()
 	for range 3 {
 		// Modules in no particular order, and core last.
 		samples := slices.Concat(numberedSamples("services", 200), numberedSamples("docker", 200), numberedSamples("core", 250))
 		want := seriesTexts(slices.Concat(numberedSamples("core", 250), numberedSamples("docker", 200), numberedSamples("services", 50)))
-		if got := seriesTexts(limits.apply(samples)); !slices.Equal(got, want) {
+		kept, overLimit := limits.apply(samples)
+		if got := seriesTexts(kept); !slices.Equal(got, want) {
 			test.Fatalf("kept %d series that aren't core's 250, docker's 200 and the first 50 of services: %q", len(got), got)
+		}
+		if want := map[string]int{"services": 150}; !maps.Equal(overLimit, want) {
+			test.Fatalf("reported %v over the limit, want %v", overLimit, want)
 		}
 	}
 	if lines := strings.Count(logs.String(), "\n"); lines != 1 || !strings.Contains(logs.String(), `"newlyDropped":150`) {
@@ -99,12 +105,30 @@ func TestSeriesOverTheNumberPerAgentAreDropped(test *testing.T) {
 	}
 }
 
+// module-sdk AC-12: core's series count first also against a module whose
+// ID sorts before core.
+func TestCoreSeriesCountFirstWhateverTheModuleIDs(test *testing.T) {
+	limits, _ := testLimits()
+	kept, overLimit := limits.apply(slices.Concat(numberedSamples("backup", 300), numberedSamples("core", 300)))
+	want := seriesTexts(slices.Concat(numberedSamples("core", 300), numberedSamples("backup", 200)))
+	if got := seriesTexts(kept); !slices.Equal(got, want) {
+		test.Errorf("kept %d series that aren't core's 300 and the first 200 of backup", len(got))
+	}
+	if want := map[string]int{"backup": 100}; !maps.Equal(overLimit, want) {
+		test.Errorf("reported %v over the limit, want %v", overLimit, want)
+	}
+}
+
 // AC-9: exactly 500 series fit, and those that break a limit don't count.
 func TestExactlyTheNumberPerAgentFits(test *testing.T) {
 	limits, logs := testLimits()
 	samples := append([]*agentprotocol.MetricSample{testSample("core", "series", "")}, numberedSamples("core", agentprotocol.MaximumSeriesPerAgent)...)
-	if kept := limits.apply(samples); len(kept) != agentprotocol.MaximumSeriesPerAgent {
+	kept, overLimit := limits.apply(samples)
+	if len(kept) != agentprotocol.MaximumSeriesPerAgent {
 		test.Errorf("kept %d series, want %d", len(kept), agentprotocol.MaximumSeriesPerAgent)
+	}
+	if len(overLimit) != 0 {
+		test.Errorf("reported %v over the limit, want none", overLimit)
 	}
 	if strings.Contains(logs.String(), "newlyDropped") {
 		test.Errorf("logged a drop:\n%s", logs)

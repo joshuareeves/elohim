@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"elohim/internal/agent/collector"
 	"elohim/internal/shared/agentprotocol"
 	"elohim/internal/shared/metrics"
 )
@@ -44,7 +45,7 @@ func TestAgentForBrowserTests(test *testing.T) {
 // startMadeUpCollection is a collectionStarter whose collections are made up
 // by madeUpSamples, at once and then at the real collector's interval.
 func startMadeUpCollection(
-	ctx context.Context, _ string, now func() time.Time, deliver func([]*agentprotocol.MetricSample), _ *slog.Logger,
+	ctx context.Context, _ string, now func() time.Time, _ collector.Modules, deliver func([]*agentprotocol.MetricSample), _ *slog.Logger,
 ) func() {
 	collectContext, cancelCollecting := context.WithCancel(ctx)
 	finished := make(chan struct{})

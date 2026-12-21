@@ -49,14 +49,18 @@ func newSampleLimits(logger *slog.Logger) *sampleLimits {
 // namespaces' follow in alphabetical order. Within a namespace the order
 // given decides, so put first what matters most, in the same order each time.
 // Each dropped series is logged once. It reorders samples.
-func (limits *sampleLimits) apply(samples []*agentprotocol.MetricSample) []*agentprotocol.MetricSample {
+//
+// overLimit counts, by namespace, the series this collection lost to the
+// limit on their number, so the module host can report a module's.
+func (limits *sampleLimits) apply(samples []*agentprotocol.MetricSample) (kept []*agentprotocol.MetricSample, overLimit map[string]int) {
 	slices.SortStableFunc(samples, func(first, second *agentprotocol.MetricSample) int {
 		return cmp.Or(
 			cmp.Compare(namespaceRank(first.GetNamespace()), namespaceRank(second.GetNamespace())),
 			cmp.Compare(first.GetNamespace(), second.GetNamespace()),
 		)
 	})
-	kept := make([]*agentprotocol.MetricSample, 0, min(len(samples), agentprotocol.MaximumSeriesPerAgent))
+	kept = make([]*agentprotocol.MetricSample, 0, min(len(samples), agentprotocol.MaximumSeriesPerAgent))
+	overLimit = map[string]int{}
 	newlyDroppedCount := 0
 	var listedSeries []string
 	for _, sample := range samples {
@@ -71,6 +75,7 @@ func (limits *sampleLimits) apply(samples []*agentprotocol.MetricSample) []*agen
 			kept = append(kept, sample)
 			continue
 		}
+		overLimit[sample.GetNamespace()]++
 		series := seriesText(sample)
 		if !limits.isFirstDrop(series) {
 			continue
@@ -84,7 +89,7 @@ func (limits *sampleLimits) apply(samples []*agentprotocol.MetricSample) []*agen
 		limits.logger.Warn("dropping metric series over the number an agent may have",
 			"limit", agentprotocol.MaximumSeriesPerAgent, "newlyDropped", newlyDroppedCount, "firstOfThem", listedSeries)
 	}
-	return kept
+	return kept, overLimit
 }
 
 // isFirstDrop reports whether the drop of series is to be logged: it wasn't

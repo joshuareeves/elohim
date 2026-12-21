@@ -292,10 +292,12 @@ tasks:
         '
 
   go-test:
-    desc: Unit tests with the race detector.
+    desc: Unit tests with the race detector, the fault-injection module's included.
     deps: [web-build]
     cmds:
-      - go test -race ./...
+      # The tag builds the test-only fault-injection module (spec m1/module-sdk),
+      # so its tests and those of the module host that use it run.
+      - go test -race -tags faultinjection ./...
 
   go-test-integration:
     desc: Integration tests in containers (package containertest). Needs Docker, for the user that runs this.

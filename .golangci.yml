@@ -5,6 +5,7 @@ version: "2"
 run:
   build-tags:
     - integration # the container tests (task go-test-integration)
+    - faultinjection # the test-only fault-injection module (task go-test)
 
 linters:
   default: standard # errcheck, govet, ineffassign, staticcheck, unused
