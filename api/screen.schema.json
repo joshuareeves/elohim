@@ -625,6 +625,46 @@
           "if": {
             "properties": {
               "type": {
+                "const": "releaseStatus"
+              }
+            }
+          },
+          "then": {
+            "required": ["binding"],
+            "properties": {
+              "options": {
+                "$ref": "#/$defs/ReleaseStatusOptions"
+              },
+              "binding": {
+                "$ref": "#/$defs/APIBinding"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "developerMode"
+              }
+            }
+          },
+          "then": {
+            "required": ["binding"],
+            "properties": {
+              "options": {
+                "$ref": "#/$defs/DeveloperModeOptions"
+              },
+              "binding": {
+                "$ref": "#/$defs/APIBinding"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
                 "const": "groupedTemperatures"
               }
             }
@@ -684,7 +724,7 @@
       ]
     },
     "PanelType": {
-      "description": "A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, hostEnrollment, hostToken, overview, groupedTemperatures, diskUsage and moduleOrigin are internal, for the core only.",
+      "description": "A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, hostEnrollment, hostToken, overview, releaseStatus, developerMode, groupedTemperatures, diskUsage and moduleOrigin are internal, for the core only.",
       "type": "string",
       "enum": [
         "summaryStrip",
@@ -701,6 +741,8 @@
         "hostEnrollment",
         "hostToken",
         "overview",
+        "releaseStatus",
+        "developerMode",
         "groupedTemperatures",
         "diskUsage",
         "moduleOrigin"
@@ -1160,7 +1202,7 @@
       }
     },
     "StoredForm": {
-      "description": "Makes a form one for values that the hub stores, on the page of an object, which has at most one. A field follows the bound data until it's changed. The page's Save bar sends the changed fields only, text without the spaces around it and an optional field that was emptied as null. Core screens only.",
+      "description": "Makes a form one for values that the hub stores. A section has at most one, also counting one among the banners of an object's page, since the page's Save bar saves one form. A field follows the bound data until it's changed. The page's Save bar sends the changed fields only, text without the spaces around it and an optional field that was emptied as null. Core screens only.",
       "type": "object",
       "additionalProperties": false,
       "required": ["operation"],
@@ -1339,6 +1381,16 @@
     },
     "OverviewOptions": {
       "description": "Internal. The fleet summed up: the hosts counted by state, what needs attention, and the hot spots. The panel knows the API's overview, so the data is one of those (getOverview), and there is nothing to choose.",
+      "type": "object",
+      "additionalProperties": false
+    },
+    "ReleaseStatusOptions": {
+      "description": "Internal. Whether the hub has the signed list of its own release's files, with its version, and a banner with the reason while it fails to get one. The data is the API's release status (getRelease). It takes no options.",
+      "type": "object",
+      "additionalProperties": false
+    },
+    "DeveloperModeOptions": {
+      "description": "Internal. The switch for developer mode, which acts at once and asks before turning it off. The data is the API's settings (getSettings). It takes no options.",
       "type": "object",
       "additionalProperties": false
     },

@@ -86,6 +86,8 @@ var internalPanelTypes = map[string]struct{}{
 	"hostEnrollment":      {},
 	"hostToken":           {},
 	"overview":            {},
+	"releaseStatus":       {},
+	"developerMode":       {},
 	"groupedTemperatures": {},
 	"diskUsage":           {},
 	moduleOriginPanelType: {},
@@ -385,16 +387,16 @@ type bindingRules interface {
 
 // checkPanels checks a screen's section and panel IDs for uniqueness, and every
 // panel against rules. On an object's page it rejects header actions outside the
-// object's headerActions too: nothing else there shows them. On any other it
-// rejects forms for stored values, which need the Save bar of an object's page;
-// on an object's page it rejects a second one, since the page has one Save bar.
-// It reports the first maxReportedProblems problems, not just one, so they can be
-// fixed together.
+// object's headerActions too: nothing else there shows them. It rejects a second
+// form for stored values beside another, since the page has one Save bar: those
+// of one section, and one among an object's banners, which show in every
+// section. It reports the first maxReportedProblems problems, not just one, so
+// they can be fixed together.
 func checkPanels(parsed screen, rules bindingRules) error {
 	var problems []error
 	sectionIDs := make(map[string]struct{}, len(parsed.Sections))
 	panelIDs := map[string]struct{}{}
-	storedFormID := ""
+	storedFormID := "" // that of the panels which show together with the next
 	checkAll := func(panels []panel, hasRangePicker bool) {
 		for _, checked := range panels {
 			problems = append(problems, checkPanelAndDetails(checked, hasRangePicker, panelIDs, rules)...)
@@ -402,13 +404,10 @@ func checkPanels(parsed screen, rules bindingRules) error {
 				problems = append(problems, fmt.Errorf("panel %q: is a header action, which an object's page shows only from headerActions", checked.ID))
 			}
 			if checked.Options != nil && checked.Options.Stored != nil {
-				switch {
-				case parsed.Object == nil:
-					problems = append(problems, fmt.Errorf("panel %q: is a form for stored values, which only an object's page can save", checked.ID))
-				case storedFormID != "":
-					problems = append(problems, fmt.Errorf("panel %q: is a second form for stored values beside %q, and an object's page saves one", checked.ID, storedFormID))
-				default:
+				if storedFormID == "" {
 					storedFormID = checked.ID
+				} else {
+					problems = append(problems, fmt.Errorf("panel %q: is a second form for stored values beside %q, and a page saves one at a time", checked.ID, storedFormID))
 				}
 			}
 		}
@@ -423,7 +422,9 @@ func checkPanels(parsed screen, rules bindingRules) error {
 			}
 		}
 	}
+	bannersFormID := storedFormID
 	for _, screenSection := range parsed.Sections {
+		storedFormID = bannersFormID
 		if _, duplicate := sectionIDs[screenSection.ID]; duplicate {
 			problems = append(problems, fmt.Errorf("section %q: another section has the same ID", screenSection.ID))
 		}

@@ -55,7 +55,7 @@ export type Panel = PanelTypeRules & {
  */
 export type PanelTypeRules = unknown;
 /**
- * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, hostEnrollment, hostToken, overview, groupedTemperatures, diskUsage and moduleOrigin are internal, for the core only.
+ * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, hostEnrollment, hostToken, overview, releaseStatus, developerMode, groupedTemperatures, diskUsage and moduleOrigin are internal, for the core only.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "PanelType".
@@ -75,6 +75,8 @@ export type PanelType =
   | "hostEnrollment"
   | "hostToken"
   | "overview"
+  | "releaseStatus"
+  | "developerMode"
   | "groupedTemperatures"
   | "diskUsage"
   | "moduleOrigin";
@@ -1698,7 +1700,7 @@ export interface ValueName {
   name: Label;
 }
 /**
- * Makes a form one for values that the hub stores, on the page of an object, which has at most one. A field follows the bound data until it's changed. The page's Save bar sends the changed fields only, text without the spaces around it and an optional field that was emptied as null. Core screens only.
+ * Makes a form one for values that the hub stores. A section has at most one, also counting one among the banners of an object's page, since the page's Save bar saves one form. A field follows the bound data until it's changed. The page's Save bar sends the changed fields only, text without the spaces around it and an optional field that was emptied as null. Core screens only.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "StoredForm".
@@ -1843,6 +1845,20 @@ export interface HostTokenOptions {}
  * via the `definition` "OverviewOptions".
  */
 export interface OverviewOptions {}
+/**
+ * Internal. Whether the hub has the signed list of its own release's files, with its version, and a banner with the reason while it fails to get one. The data is the API's release status (getRelease). It takes no options.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "ReleaseStatusOptions".
+ */
+export interface ReleaseStatusOptions {}
+/**
+ * Internal. The switch for developer mode, which acts at once and asks before turning it off. The data is the API's settings (getSettings). It takes no options.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "DeveloperModeOptions".
+ */
+export interface DeveloperModeOptions {}
 /**
  * Internal. Temperature sensors grouped by their names (CPU, storage, network, board), each group's hottest as a line; expanding shows each sensor with its high and critical lines. Bound to core.temperature_celsius, and optionally core.temperature_high_celsius and core.temperature_critical_celsius.
  *

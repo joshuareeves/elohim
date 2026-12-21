@@ -12,8 +12,9 @@ import type { LeaveQuestion, PageHold } from "./pageHold";
 
 /**
  * The one object page (style guide §5): every object, however small, is viewed
- * and edited here. Banners for problems, the header (`ObjectHeader`), then the
- * content. Edits happen in place: set `dirty` once a field changes and the
+ * and edited here. A page that isn't about one object but has forms to save,
+ * such as Settings, is one too, without `breadcrumbs`. Banners for problems, the
+ * header (`ObjectHeader`), then the content. Edits happen in place: set `dirty` once a field changes and the
  * sticky Save / Discard bar appears; leaving with unsaved changes asks first,
  * and so does going to another section or another object. Once the bar has done
  * its work, the focus goes back to what had it on the page before. A page that
@@ -26,7 +27,7 @@ import type { LeaveQuestion, PageHold } from "./pageHold";
  */
 const properties = defineProps<{
   title: string;
-  breadcrumbs: Breadcrumb[];
+  breadcrumbs?: Breadcrumb[];
   /** For objects with sub-pages (a host's Overview, Disks...): shows the section list; the default slot gets `currentSection`. */
   sections?: Section[];
   dirty: boolean;
@@ -152,15 +153,20 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener("beforeunload", warnBeforeUnload);
   stopMeasuringSaveBar();
+  // What it asked about went with the page, such as an object that's gone. What
+  // has taken the page's place is there to be read, so nobody leaves for it.
+  if (pendingLeave.value !== undefined) answer(false);
 });
 </script>
 
 <template>
   <div ref="page" class="flex min-h-full flex-col">
     <PageFrame :title="title" :sections="sections" class="flex-1" @focusin="rememberFocus">
-      <template #breadcrumbs><BreadcrumbTrail :breadcrumbs="breadcrumbs" /></template>
+      <template v-if="breadcrumbs" #breadcrumbs>
+        <BreadcrumbTrail :breadcrumbs="breadcrumbs" />
+      </template>
       <template #heading>
-        <div class="mt-2 flex flex-col gap-6">
+        <div class="flex flex-col gap-6" :class="breadcrumbs ? 'mt-2' : ''">
           <slot name="banners" />
           <slot name="header" />
         </div>

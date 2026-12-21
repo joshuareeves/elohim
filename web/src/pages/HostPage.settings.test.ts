@@ -289,11 +289,8 @@ describe("what's typed", () => {
     expect(saveOperation).not.toHaveBeenCalled();
   });
 
-  it.each<[string, () => Error]>([
-    ["the host is gone", () => new NotFoundError("The hub answered 404 Not Found.")],
-    ["the hub can't be reached", () => new PanelLoadError("Couldn't reach the hub.")],
-  ])("stays while %s", async (_, createFailure) => {
-    const failure = createFailure();
+  it("stays while the hub can't be reached", async () => {
+    const failure = new PanelLoadError("Couldn't reach the hub.");
     await open();
     await textField("Address").setValue("192.0.2.50");
     await change(failure);
@@ -360,10 +357,13 @@ describe("Save", () => {
     const before = exampleMachine();
     let reads = 0;
     let answerRead: (() => void) | undefined;
+    // Not answered at all, so that it can't cover up the earlier read.
+    const firstReadAfterSaving = 3;
     const fetchOperation: ScreenDataSources["fetchOperation"] = ({ operation }) => {
       if (operation !== "getMachine") return Promise.resolve(VerifiedRelease);
       reads += 1;
       if (reads === 1) return Promise.resolve(before);
+      if (reads >= firstReadAfterSaving) return never();
       return new Promise((resolve) => {
         answerRead = () => {
           resolve(before);
@@ -403,7 +403,8 @@ describe("Save", () => {
     await textField("Address").setValue("192.0.2.50");
     await press("Save");
     await textField("Display name").setValue("birch two");
-    await answer(exampleMachine({ displayName: "birch", address: "192.0.2.50" }));
+    stored = exampleMachine({ displayName: "birch", address: "192.0.2.50" });
+    await answer(stored);
     expect(valueOf("Display name")).toBe("birch two");
     expect(saveBar().exists()).toBe(true);
     await press("Discard");
@@ -418,7 +419,8 @@ describe("Save", () => {
     await press("Save");
     await textField("Display name").setValue("aspen");
     expect(saveBar().exists()).toBe(true);
-    await answer(exampleMachine({ displayName: "birch" }));
+    stored = exampleMachine({ displayName: "birch" });
+    await answer(stored);
     expect(valueOf("Display name")).toBe("aspen");
     expect(barButton("Save").attributes("aria-disabled")).toBeUndefined();
   });
@@ -523,6 +525,75 @@ describe("Save", () => {
     await press("Save");
     expect(message()).toBe("Not saved. Something went wrong saving it.");
     expect(logged).toHaveBeenCalledWith(failure);
+  });
+});
+
+// m1/settings-screens, Decisions: "a 404 for an object whose page is open means
+// that it's gone", for every object's page.
+describe("a host that's gone", () => {
+  const createGoneError = () => new NotFoundError("The hub answered 404 Not Found.");
+  const dialog = () => document.body.querySelector("[role=alertdialog]");
+
+  it("has the not-found message in place of the page, with what was typed", async () => {
+    await open();
+    await textField("Address").setValue("192.0.2.50");
+    textField("Address").element.focus();
+    await change(createGoneError());
+    expect(page.text()).toContain("There is no host with this ID.");
+    expect(page.find("[data-panel]").exists()).toBe(false);
+    expect(saveBar().exists()).toBe(false);
+    expect(document.title).toBe("Elohim");
+    expect(document.activeElement?.textContent).toBe("There is no host with this ID.");
+    // There's nothing left to lose, so nothing asks.
+    await page.get("main a, a[href='/hosts']").trigger("click");
+    await flushPromises();
+    expect(dialog()).toBeNull();
+    expect(page.text()).toBe("elsewhere");
+  });
+
+  it("closes an open dialog", async () => {
+    await open();
+    for (const button of page.findAll("button"))
+      if (button.text() === "Issue new token") await button.trigger("click");
+    await flushPromises();
+    expect(dialog()?.textContent).toContain("Issue a new token for aspen?");
+    await change(createGoneError());
+    expect(dialog()).toBeNull();
+    expect(page.text()).toContain("There is no host with this ID.");
+  });
+
+  it("closes the question before leaving, and stays to say it", async () => {
+    await open();
+    await textField("Address").setValue("192.0.2.50");
+    const { $router } = page.vm as unknown as { $router: Router };
+    const leaving = $router.push("/hosts");
+    await flushPromises();
+    expect(dialog()?.textContent).toContain("Leave without saving?");
+    await change(createGoneError());
+    await leaving;
+    expect(dialog()).toBeNull();
+    expect(page.text()).toContain("There is no host with this ID.");
+  });
+
+  it("is noticed by a save, which reads the host again", async () => {
+    await open(() => {
+      stored = createGoneError();
+      return Promise.reject(stored);
+    });
+    await textField("Address").setValue("192.0.2.50");
+    await press("Save");
+    // Without a refetch: no time has passed.
+    expect(page.text()).toContain("There is no host with this ID.");
+  });
+
+  it("comes back only when the hub has it again", async () => {
+    await open();
+    await change(createGoneError());
+    // What the hub can't say meanwhile doesn't bring back a page of old values.
+    await change(new PanelLoadError("Couldn't reach the hub."));
+    expect(page.text()).toContain("There is no host with this ID.");
+    await change(exampleMachine({ displayName: "birch" }));
+    expect(page.get("h1").text()).toBe("birch");
   });
 });
 

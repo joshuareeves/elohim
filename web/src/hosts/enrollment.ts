@@ -228,7 +228,8 @@ function listOf(labels: string[]): string {
   return `${labels.slice(0, -1).join(", ")} and ${labels.at(-1) ?? ""}`;
 }
 
-function releaseFailureOf(reason: string): string | undefined {
+/** Why the hub couldn't get its release, as the end of a sentence, by the API's code; undefined for one of a newer hub. */
+export function releaseFailureOf(reason: string): string | undefined {
   return Object.hasOwn(ReleaseFailures, reason)
     ? ReleaseFailures[reason as Schemas["ReleaseReason"]]
     : undefined;

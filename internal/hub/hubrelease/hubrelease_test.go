@@ -526,6 +526,61 @@ func TestRunBacksOffAndStartsOverAfterASettingsChange(test *testing.T) {
 	checkWait(nextWait(test, waits), 10*time.Second)
 }
 
+// m1/settings-screens, AC-4: once a changed release files URL is stored, the
+// status says that a fetch is under way, not what became of the old URL.
+func TestAChangedURLDropsTheOutcomeOfTheOldOne(test *testing.T) {
+	testHarness := newHarness(test, testBuildVersion)
+	testHarness.fetcher.initialBackoff = time.Hour
+	testHarness.fetcher.maximumBackoff = time.Hour
+	// Nothing is published at the first URL; the second doesn't answer.
+	asked := make(chan struct{})
+	releaseAnswer := make(chan struct{})
+	testHarness.point.handle("/slow/v0.3.0/manifest.json", func(writer http.ResponseWriter, request *http.Request) {
+		close(asked)
+		<-releaseAnswer
+		http.NotFound(writer, request)
+	})
+	testHarness.setReleaseFilesURLQuietly(test, testHarness.point.releaseFilesURL())
+	testHarness.loadStored(test)
+	stop := testHarness.startRun()
+	defer stop()
+	testHarness.waitForStatus(test, StateFailed, ReasonNotFound)
+
+	testHarness.setReleaseFilesURL(test, testHarness.point.server.URL+"/slow")
+	select {
+	case <-asked:
+	case <-time.After(10 * time.Second):
+		test.Fatal("the new URL wasn't asked within 10s")
+	}
+	if status := testHarness.fetcher.Status(); status != (Status{State: StateNone}) {
+		test.Errorf("status %+v while the new URL is being asked, want none without a reason", status)
+	}
+	close(releaseAnswer)
+	testHarness.waitForStatus(test, StateFailed, ReasonNotFound)
+}
+
+// m1/settings-screens, AC-4: the answer to the change itself can be read before
+// Run gets to it, as while it still waits for the old URL's server.
+func TestAChangeThatRunHasNotGotToYetCountsAlready(test *testing.T) {
+	testHarness := newHarness(test, testBuildVersion)
+	testHarness.fetcher.setStatus(Status{State: StateFailed, Reason: ReasonUnreachable})
+	testHarness.setReleaseFilesURL(test, testHarness.point.releaseFilesURL())
+	if status := testHarness.fetcher.Status(); status != (Status{State: StateNone}) {
+		test.Errorf("status %+v right after the change, want none without a reason", status)
+	}
+
+	// What never fetches again keeps what it says.
+	verified := Status{State: StateVerified, Verified: &Verified{}}
+	testHarness.fetcher.setStatus(verified)
+	if status := testHarness.fetcher.Status(); status != verified {
+		test.Errorf("status %+v of a verified release after the change, want it kept", status)
+	}
+	developmentHarness := newHarness(test, "dev")
+	developmentHarness.loadStored(test)
+	developmentHarness.setReleaseFilesURL(test, developmentHarness.point.releaseFilesURL())
+	developmentHarness.waitForStatus(test, StateNone, ReasonDevelopmentBuild)
+}
+
 // nextWait returns the next wait Run started, failing the test if none
 // starts within 10 seconds.
 func nextWait(test *testing.T, waits <-chan time.Duration) time.Duration {
@@ -570,7 +625,7 @@ func TestBackoffDoublesFromTenSecondsToAnHourWithJitter(test *testing.T) {
 func TestRedirectsMustBeHTTPSAndFew(test *testing.T) {
 	testHarness := newHarness(test, testBuildVersion)
 	testHarness.publishGenuine(test)
-	testHarness.setReleaseFilesURL(test, testHarness.point.releaseFilesURL())
+	testHarness.setReleaseFilesURLQuietly(test, testHarness.point.releaseFilesURL())
 	plainServer := httptest.NewServer(http.NotFoundHandler())
 	defer plainServer.Close()
 
@@ -663,7 +718,7 @@ func newRedirectHarness(test *testing.T, targets ...string) (*harness, *redirect
 	}
 	network.handlers[address] = fileHandler(manifestFile)
 	testHarness.fetcher.client = &http.Client{Transport: network}
-	testHarness.setReleaseFilesURL(test, releaseFilesURL)
+	testHarness.setReleaseFilesURLQuietly(test, releaseFilesURL)
 	return testHarness, network
 }
 
@@ -726,6 +781,8 @@ func TestRedirectToAnUnknownServerIsRefused(test *testing.T) {
 		test.Run(name, func(test *testing.T) {
 			testHarness, network := newRedirectHarness(test, testCase.targets...)
 			testHarness.setRedirectServers(test, "assets.example.com")
+			// Run takes the signal before it tries again.
+			<-testHarness.fetcher.fetchSettingsChanged
 			testHarness.fetcher.attempt(context.Background())
 			testHarness.checkFailed(test, ReasonRedirectRefused)
 			if requested := network.requests(); !slices.Equal(requested, testCase.wantRequests) {
@@ -801,7 +858,7 @@ func TestFilesOverTheirSizeCapsAreRefused(test *testing.T) {
 		testHarness := newHarness(test, testBuildVersion)
 		testHarness.publishGenuine(test)
 		testHarness.point.serveFile(oversized.path, oversized.file)
-		testHarness.setReleaseFilesURL(test, testHarness.point.releaseFilesURL())
+		testHarness.setReleaseFilesURLQuietly(test, testHarness.point.releaseFilesURL())
 		testHarness.fetcher.attempt(context.Background())
 
 		testHarness.checkFailed(test, ReasonTooLarge)
@@ -819,7 +876,7 @@ func TestASlowFileTimesOut(test *testing.T) {
 	testHarness.point.handle(manifestPath, func(_ http.ResponseWriter, request *http.Request) {
 		<-request.Context().Done()
 	})
-	testHarness.setReleaseFilesURL(test, testHarness.point.releaseFilesURL())
+	testHarness.setReleaseFilesURLQuietly(test, testHarness.point.releaseFilesURL())
 	started := time.Now()
 	testHarness.fetcher.attempt(context.Background())
 	if elapsed := time.Since(started); elapsed > 5*time.Second {
@@ -855,7 +912,7 @@ func TestRejectedManifestsAreNotStored(test *testing.T) {
 			testHarness.fetcher = testHarness.newFetcher(test, testBuildVersion, nil)
 		}
 		testHarness.point.publish(rejected.manifestFile, rejected.signatureFile(testHarness.signer))
-		testHarness.setReleaseFilesURL(test, testHarness.point.releaseFilesURL())
+		testHarness.setReleaseFilesURLQuietly(test, testHarness.point.releaseFilesURL())
 		if testHarness.fetcher.attempt(context.Background()) {
 			test.Errorf("%s: the attempt succeeded", rejected.name)
 			continue
@@ -883,7 +940,7 @@ func TestRejectedManifestsAreNotStored(test *testing.T) {
 // network errors are logged and never audited.
 func TestVerificationFailuresAreAuditedOncePerOutcome(test *testing.T) {
 	testHarness := newHarness(test, testBuildVersion)
-	testHarness.setReleaseFilesURL(test, testHarness.point.releaseFilesURL())
+	testHarness.setReleaseFilesURLQuietly(test, testHarness.point.releaseFilesURL())
 	otherSigner := releasetest.NewSigner(test)
 	genuine := releasetest.Manifest(test, testReleaseVersion)
 	unparseable := []byte(`{}`)

@@ -110,6 +110,8 @@ func TestModulesCannotDeclareAnObjectsPage(test *testing.T) {
 		{"hostBanners", bannersPanel},
 		{"hostEnrollment", enrollmentPanel},
 		{"hostToken", issuePanel},
+		{"releaseStatus", `{"id": "release", "type": "releaseStatus", "binding": {"kind": "api", "operation": "getRelease"}, "layout": {"span": 12}}`},
+		{"developerMode", `{"id": "developer-mode", "type": "developerMode", "binding": {"kind": "api", "operation": "getSettings"}, "layout": {"span": 12}}`},
 	}
 	for _, internalPanel := range internalPanels {
 		wantReason := fmt.Sprintf("uses panel type %q, which only core screens may use", internalPanel.panelType)
@@ -129,11 +131,11 @@ func TestFormsForStoredValuesAreChecked(test *testing.T) {
 		{"an operation that reads", objectScreen(headerPanel, "", formStoring(`{"operation": "getMachine"}`)), `panel "settings": stores its values with API operation "getMachine", which is a get, not a patch`},
 		{"an operation that adds", objectScreen(headerPanel, "", formStoring(`{"operation": "registerMachine"}`)), `panel "settings": stores its values with API operation "registerMachine", which is a post, not a patch`},
 		{"a conflict at another form's field", objectScreen(headerPanel, "", formStoring(`{"operation": "changeMachine", "conflict": {"field": "address", "message": "Taken."}}`)), `panel "settings": says a conflict at "address", which isn't one of its fields`},
-		{"a second form on the page", objectScreen(headerPanel, "", settingsPanel+","+strings.Replace(settingsPanel, `"id": "settings"`, `"id": "more"`, 1)), `panel "more": is a second form for stored values beside "settings", and an object's page saves one`},
-		{"a second form among the banners", objectScreen(headerPanel, strings.Replace(settingsPanel, `"id": "settings"`, `"id": "banner"`, 1), settingsPanel), `panel "settings": is a second form for stored values beside "banner", and an object's page saves one`},
+		{"a second form on the page", objectScreen(headerPanel, "", settingsPanel+","+strings.Replace(settingsPanel, `"id": "settings"`, `"id": "more"`, 1)), `panel "more": is a second form for stored values beside "settings", and a page saves one at a time`},
+		{"a second form among the banners", objectScreen(headerPanel, strings.Replace(settingsPanel, `"id": "settings"`, `"id": "banner"`, 1), settingsPanel), `panel "settings": is a second form for stored values beside "banner", and a page saves one at a time`},
 		{"choices for another form's field", objectScreen(headerPanel, "", formStoring(`{"operation": "changeMachine", "choices": {"color": {"options": [{"value": "aqua", "label": "Aqua"}]}}}`)), `panel "settings": has choices for "color", which isn't one of its fields`},
 		{"a swatch that isn't an identity color", objectScreen(headerPanel, "", formStoring(`{"operation": "changeMachine", "choices": {"chipColor": {"options": [{"value": "red", "label": "Red", "swatch": "down"}]}}}`)), "/swatch'"},
-		{"a page without a Save bar", declarationWithPanels(settingsPanel), `panel "settings": is a form for stored values, which only an object's page can save`},
+		{"a second form in the section of a page without an object", declarationWithPanels(settingsPanel, strings.Replace(settingsPanel, `"id": "settings"`, `"id": "more"`, 1)), `panel "more": is a second form for stored values beside "settings", and a page saves one at a time`},
 	}
 	validator := newTestValidator(test)
 	operations := openAPIOperations(test)
@@ -141,6 +143,24 @@ func TestFormsForStoredValuesAreChecked(test *testing.T) {
 		test.Run(testCase.name, func(test *testing.T) {
 			checkRejected(test, validator.validateCore(testCase.declaration, operations), testCase.wantReason)
 		})
+	}
+}
+
+// m1/settings-screens, AC-3 (Decisions, "How Settings is built"): a form for
+// stored values may stand on any core screen, one in each section.
+func TestEverySectionOfACoreScreenMayHaveAFormForStoredValues(test *testing.T) {
+	second := strings.Replace(settingsPanel, `"id": "settings"`, `"id": "more"`, 1)
+	sections := fmt.Sprintf(`"sections": [{"id": "main", "title": "Main", "panels": [%s]}, {"id": "other", "title": "Other", "panels": [%s]}]`, settingsPanel, second)
+	declarations := map[string]string{
+		"a page without an object": `{"id": "settings", "title": "Settings", ` + sections + `}`,
+		"the page of an object":    strings.Split(string(objectScreen(headerPanel, bannersPanel, settingsPanel)), `"sections"`)[0] + sections + `}`,
+	}
+	validator := newTestValidator(test)
+	operations := openAPIOperations(test)
+	for name, declaration := range declarations {
+		if validateError := validator.validateCore([]byte(declaration), operations); validateError != nil {
+			test.Errorf("%s with a form in each of two sections was rejected:\n%v", name, validateError)
+		}
 	}
 }
 

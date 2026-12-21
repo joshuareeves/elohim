@@ -3,6 +3,9 @@ import type { Query, QueryKey } from "@tanstack/vue-query";
 import type { OperationRequest } from "./dataSources";
 import { hasGivenUp } from "./queryClient";
 
+/** What the key of every operation's query begins with. */
+export const OperationKeyKind = "operation";
+
 /** What every query under an `operationKey` holds: the operation's whole answer. */
 export interface OperationAnswer {
   data: unknown;
@@ -17,7 +20,7 @@ export function operationKey(
   screenId: string,
   { operation, parameters }: OperationRequest,
 ): QueryKey {
-  return ["operation", screenId, operation, parameters];
+  return [OperationKeyKind, screenId, operation, parameters];
 }
 
 /** The shortest wait for a refetch that's due. */

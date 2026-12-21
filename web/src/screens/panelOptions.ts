@@ -2,6 +2,7 @@ import type {
   BannerOptions,
   ChartOptions,
   CodeOptions,
+  DeveloperModeOptions,
   DiskUsageOptions,
   FormOptions,
   GroupedTemperaturesOptions,
@@ -15,6 +16,7 @@ import type {
   OverviewOptions,
   Panel,
   PanelType,
+  ReleaseStatusOptions,
   StatOptions,
   SummaryStripOptions,
   TableOptions,
@@ -36,6 +38,8 @@ export interface PanelOptionsByType {
   hostEnrollment: HostEnrollmentOptions;
   hostToken: HostTokenOptions;
   overview: OverviewOptions;
+  releaseStatus: ReleaseStatusOptions;
+  developerMode: DeveloperModeOptions;
   groupedTemperatures: GroupedTemperaturesOptions;
   diskUsage: DiskUsageOptions;
   moduleOrigin: ModuleOriginOptions;

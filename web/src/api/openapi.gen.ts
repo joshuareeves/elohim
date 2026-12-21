@@ -1061,7 +1061,7 @@ export interface components {
         };
         ReleaseStatus: {
             /**
-             * @description none: the hub has no verified manifest and isn't failing to get one (the reason says why). verified: it has its release's manifest, verified. failed: its last attempt to get one failed (the reason says how); it keeps retrying.
+             * @description none: the hub has no verified manifest and isn't failing to get one (the reason says why). verified: it has its release's manifest, verified. failed: its last attempt to get one failed (the reason says how); it keeps retrying. A failure with an earlier releaseFilesUrl or earlier releaseRedirectServers doesn't count: that's none again, until the first attempt with the new ones ends.
              * @enum {string}
              */
             status: "none" | "verified" | "failed";
@@ -1077,7 +1077,7 @@ export interface components {
             artifacts: components["schemas"]["ReleaseArtifact"][];
         };
         /**
-         * @description Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), redirectRefused (a redirect to a server that isn't in the setting releaseRedirectServers, or not over HTTPS), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
+         * @description Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way, also the first after releaseFilesUrl or releaseRedirectServers changed. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), redirectRefused (a redirect to a server that isn't in the setting releaseRedirectServers, or not over HTTPS), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
          * @enum {string}
          */
         ReleaseReason: "developmentBuild" | "notConfigured" | "notFound" | "unreachable" | "redirectRefused" | "tooLarge" | "signature" | "versionMismatch" | "parse";

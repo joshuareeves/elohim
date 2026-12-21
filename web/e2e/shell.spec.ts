@@ -11,7 +11,7 @@ const Pages = [
   { path: "/hosts", title: "Hosts" },
   { path: "/hosts/new", title: "Add host" },
   { path: "/settings", title: "Settings" },
-  { path: "/settings?section=about", title: "Settings" },
+  { path: "/settings?section=developer-mode", title: "Settings" },
   { path: "/fixtures/list", title: "List pattern fixture" },
   { path: "/fixtures/object/example-05", title: "example-05" },
   { path: "/no/such/page", title: "Page not found" },
@@ -80,11 +80,11 @@ test.describe("shell", () => {
     await page.goto("/settings");
     await page
       .getByRole("navigation", { name: "Sections" })
-      .getByRole("link", { name: "About" })
+      .getByRole("link", { name: "Developer mode" })
       .click();
-    await expect(page.getByText(/^Hub version /)).toBeVisible();
+    await expect(page.getByRole("switch", { name: "Developer mode" })).toBeVisible();
     await page.reload();
-    await expect(page.getByText(/^Hub version /)).toBeVisible();
+    await expect(page.getByRole("switch", { name: "Developer mode" })).toBeVisible();
   });
 
   test("shows the not-found page for an unknown route, served by the hub on direct load", async ({

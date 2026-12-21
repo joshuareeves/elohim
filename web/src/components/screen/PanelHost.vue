@@ -22,6 +22,7 @@ import {
   RangeMilliseconds,
 } from "../../screens/metrics";
 import { operationKey, untilRefetch } from "../../screens/operationQueries";
+import { useOperationSave } from "../../screens/operationSaves";
 import { isPanelOf, optionsOf } from "../../screens/panelOptions";
 import { resolvePointer } from "../../screens/pointer";
 import { hasGivenUp } from "../../screens/queryClient";
@@ -32,6 +33,7 @@ import { provideShownRange, useChartSection } from "../chart/chartSection";
 import BannerPanel from "../panels/BannerPanel.vue";
 import ChartPanel from "../panels/ChartPanel.vue";
 import CodePanel from "../panels/CodePanel.vue";
+import DeveloperModePanel from "../panels/DeveloperModePanel.vue";
 import type { UsageHistory } from "../panels/diskUsage";
 import DiskUsagePanel from "../panels/DiskUsagePanel.vue";
 import FormPanel from "../panels/FormPanel.vue";
@@ -43,6 +45,7 @@ import HostHeaderPanel from "../panels/HostHeaderPanel.vue";
 import HostListPanel from "../panels/HostListPanel.vue";
 import HostTokenPanel from "../panels/HostTokenPanel.vue";
 import OverviewPanel from "../panels/OverviewPanel.vue";
+import ReleaseStatusPanel from "../panels/ReleaseStatusPanel.vue";
 import StatPanel from "../panels/StatPanel.vue";
 import StoredFormPanel from "../panels/StoredFormPanel.vue";
 import SummaryStripPanel from "../panels/SummaryStripPanel.vue";
@@ -82,7 +85,7 @@ import { useIsObjectQuery } from "./screenObject";
  * action's capability never runs that way.
  *
  * A form for stored values saves through here, so that what the hub then has
- * reaches every panel of the same query.
+ * reaches every panel (`useOperationSave`).
  *
  * The panels of a screen bound to the same operation with the same parameters
  * share one query: one request, whose answer they all show the same moment of,
@@ -441,24 +444,22 @@ const run = computed(() => {
   return (input: Record<string, unknown>) => sources.runCapability({ ...binding.request, input });
 });
 
-/**
- * Stores what a form for stored values sends. The answer then is what every
- * panel that shares the form's query shows, at once. A read that began before
- * would put the old values back, so it's given up.
- */
+const saveOperation = useOperationSave(properties.screenId);
+
+/** Stores what a form for stored values sends, with what the form shows following (`useOperationSave`). */
 async function store(changes: Record<string, unknown>) {
   const { panel } = properties;
+  const binding = resolved.value;
   const stored = isPanelOf(panel, "form") ? optionsOf(panel).stored : undefined;
-  if (stored === undefined) throw new Error(`panel ${panel.id} has nowhere to store its values`);
+  if (stored === undefined || binding.kind !== "api")
+    throw new Error(`panel ${panel.id} has nowhere to store its values`);
   const resolvedParameters = resolveParameters(stored.parameters ?? {}, route.params);
   if ("missing" in resolvedParameters)
     throw new Error(`the page's address has no ${resolvedParameters.missing} to save to`);
 
-  const filters = { queryKey: queryKey.value, exact: true };
   const { parameters } = resolvedParameters;
-  const answer = await sources.saveOperation({ operation: stored.operation, parameters }, changes);
-  await queryClient.cancelQueries(filters);
-  queryClient.setQueryData<PanelData>(filters.queryKey, { data: answer });
+  const request = { operation: stored.operation, parameters };
+  await saveOperation({ request, changes, shown: binding.request });
 }
 
 const FramedTypes = new Set<PanelType>([
@@ -469,11 +470,13 @@ const FramedTypes = new Set<PanelType>([
   "groupedTemperatures",
   "diskUsage",
   "hostToken",
+  "developerMode",
 ]);
 
 // A banner says what's wrong in its own words, the host list is what its page
-// is about, a host's header is the heading, and the overview is made of cards
-// with theirs: none has a heading of its own.
+// is about, a host's header is the heading, the overview and the release
+// status are made of cards with theirs, and developer mode's switch says what it
+// is: none has a heading of its own.
 const UntitledTypes = new Set<PanelType>([
   "banner",
   "hostList",
@@ -481,6 +484,8 @@ const UntitledTypes = new Set<PanelType>([
   "hostBanners",
   "hostEnrollment",
   "overview",
+  "releaseStatus",
+  "developerMode",
 ]);
 const shownTitle = computed(() =>
   UntitledTypes.has(properties.panel.type) && status.value !== "error"
@@ -575,6 +580,16 @@ function retry() {
     <HostEnrollmentPanel v-else-if="isPanelOf(panel, 'hostEnrollment')" :data="panelData" />
     <HostTokenPanel v-else-if="isPanelOf(panel, 'hostToken')" :data="panelData" />
     <OverviewPanel v-else-if="overview !== undefined" :overview="overview" />
+    <ReleaseStatusPanel
+      v-else-if="isPanelOf(panel, 'releaseStatus')"
+      :panel="panel"
+      :data="panelData"
+    />
+    <DeveloperModePanel
+      v-else-if="isPanelOf(panel, 'developerMode')"
+      :data="panelData"
+      :screen-id="screenId"
+    />
     <GroupedTemperaturesPanel
       v-else-if="isPanelOf(panel, 'groupedTemperatures')"
       v-model:is-expanded="areDetailsOpen"

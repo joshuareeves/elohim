@@ -30,9 +30,12 @@ import StaleNotice from "./StaleNotice.vue";
  * object that doesn't exist is one message with a link to its list, and one
  * that couldn't be read a warning with Retry; neither has any panel. Once the
  * object is there, a read that fails leaves it, and says so once for the whole
- * page. A form for stored values in one of its sections gets the page's Save
- * bar, and a panel that shows something only once can hold the page to it
- * (`registerPageHold`): a question before it's left, and Save waiting. `object` is the screen's own, which the caller has checked is there.
+ * page, unless the hub says that it's gone: then the message takes the page's
+ * place, with what was typed and any dialog. A form for stored values in one of
+ * its sections gets the page's Save bar, and a panel that shows something only
+ * once can hold the page to it (`registerPageHold`): a question before it's left,
+ * and Save waiting. `object` is the screen's own, which the caller has checked is
+ * there.
  */
 const properties = defineProps<{ screenId: string; screen: Screen; object: ScreenObject }>();
 
@@ -90,9 +93,18 @@ function reasonOf(loadFailure: Error | null | undefined): string {
     : "Something went wrong loading it.";
 }
 
+// Whether the object was there and is gone, until the hub has it again: the
+// query keeps its last answer, and its error until a read succeeds. A read that
+// fails otherwise says nothing new.
+const isGone = ref(false);
+watch(query.error, (readError) => {
+  if (readError === null) isGone.value = false;
+  else if (readError instanceof NotFoundError) isGone.value = hasObject.value;
+});
+
 // An address without an ID that could be one names no object either.
 const isUnknown = computed(
-  () => binding.value === undefined || failure.value instanceof NotFoundError,
+  () => binding.value === undefined || isGone.value || failure.value instanceof NotFoundError,
 );
 const staleReason = computed(() =>
   hasObject.value && query.isError.value ? reasonOf(query.error.value) : undefined,
@@ -103,7 +115,7 @@ const name = computed(() => {
   const object = resolvePointer(answer, binding.value?.pointer ?? "");
   return asText(resolvePointer(object, properties.object.namePointer));
 });
-useDocumentTitle(() => name.value);
+useDocumentTitle(() => (isUnknown.value ? undefined : name.value));
 
 const breadcrumbs = computed(() => [
   properties.object.list,
@@ -129,12 +141,27 @@ function focusHeading() {
 }
 useFocusHandover(() => failure.value !== undefined, isRetryFocused, focusHeading);
 useFocusHandover(() => staleReason.value !== undefined, isRetryFocused, focusHeading);
+
+// An object that's gone takes the page with it, and what had the focus there or
+// in a dialog.
+const notFoundMessage = useTemplateRef("notFoundMessage");
+useFocusHandover(
+  () => !isUnknown.value,
+  () => {
+    const focused = document.activeElement;
+    return (
+      focused !== null &&
+      (page.value?.contains(focused) === true || focused.closest("[role=alertdialog]") !== null)
+    );
+  },
+  () => notFoundMessage.value?.focus(),
+);
 </script>
 
 <template>
   <div ref="page" class="flex min-h-full flex-col">
     <PageFrame v-if="isUnknown" class="flex-1" :title="screen.title">
-      <p>{{ object.notFoundMessage }}</p>
+      <p ref="notFoundMessage" tabindex="-1">{{ object.notFoundMessage }}</p>
       <p>
         <RouterLink :to="object.list.to" class="text-link hover:text-link-hover hover:underline"
           >Go to {{ object.list.label }}</RouterLink

@@ -1,0 +1,87 @@
+{
+  "id": "settings",
+  "title": "Settings",
+  "sections": [
+    {
+      "id": "agent-distribution",
+      "title": "Agent distribution",
+      "group": "Fleet",
+      "panels": [
+        {
+          "id": "release",
+          "type": "releaseStatus",
+          "title": "Hub release",
+          "binding": {
+            "kind": "api",
+            "operation": "getRelease",
+            "refetchIntervalSeconds": 5
+          },
+          "layout": {
+            "span": 12
+          }
+        },
+        {
+          "id": "distribution",
+          "type": "form",
+          "title": "Installing and updating agents",
+          "options": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "releaseFilesUrl": {
+                  "type": "string",
+                  "title": "Release files URL",
+                  "description": "Where the files of every release are, each in a folder such as v1.2.0. The hub and the agents download from it. It has to be an https:// address.",
+                  "maxLength": 2048
+                },
+                "agentImageRepository": {
+                  "type": "string",
+                  "title": "Agent image repository",
+                  "description": "Where Docker hosts pull the agent's image from, such as registry.example.com/elohim-agent. Without a tag.",
+                  "maxLength": 255
+                },
+                "hubAddress": {
+                  "type": "string",
+                  "title": "Hub address",
+                  "description": "The hub's IP address as the hosts see it. On Windows it's the only one that may connect to the agent. Windows hosts already installed keep their firewall rule for the old address until a new install bundle is pasted there.",
+                  "maxLength": 45
+                }
+              }
+            },
+            "stored": {
+              "operation": "updateSettings"
+            }
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getSettings",
+            "refetchIntervalSeconds": 15
+          },
+          "layout": {
+            "span": 12
+          }
+        }
+      ]
+    },
+    {
+      "id": "developer-mode",
+      "title": "Developer mode",
+      "group": "Advanced",
+      "panels": [
+        {
+          "id": "developer-mode",
+          "type": "developerMode",
+          "title": "Developer mode",
+          "binding": {
+            "kind": "api",
+            "operation": "getSettings",
+            "refetchIntervalSeconds": 15
+          },
+          "layout": {
+            "span": 12
+          }
+        }
+      ]
+    }
+  ]
+}

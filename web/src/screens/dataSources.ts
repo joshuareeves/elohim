@@ -26,8 +26,9 @@ export class MetricsTimeoutError extends PanelLoadError {
 }
 
 /**
- * What an operation was asked for doesn't exist: the hub answered 404. As with
- * `MetricsTimeoutError`, nothing asks again by itself while there's nothing to show.
+ * What an operation was asked for doesn't exist, or not any more: the hub
+ * answered 404. As with `MetricsTimeoutError`, nothing asks again by itself while
+ * there's nothing to show.
  */
 export class NotFoundError extends PanelLoadError {
   override name = "NotFoundError";
@@ -125,7 +126,8 @@ export interface ScreenDataSources {
   /**
    * Stores changes through an operation that writes, and returns its answer:
    * what's stored then. Rejects with a `RefusedFieldsError` or `ConflictError`
-   * if the hub says that it's the changes it won't have.
+   * if the hub says that it's the changes it won't have. For what a screen
+   * shows, call it through `useOperationSave`.
    */
   saveOperation(request: OperationRequest, changes: Record<string, unknown>): Promise<unknown>;
   /**
@@ -267,9 +269,8 @@ export function readOperationPath(operation: string): string | undefined {
 }
 
 // The same for the PATCH operations, which change what the hub stores. The
-// type wants every PATCH of the contract listed, so changeZone and
-// updateSettings are here before anything saves with them (the settings screens
-// will).
+// type wants every PATCH of the contract listed, so changeZone is here before
+// anything saves with it (the Zones screens will).
 type ChangePath<Operation extends keyof operations> = {
   [Path in keyof paths]: paths[Path] extends { patch: operations[Operation] } ? Path : never;
 }[keyof paths];

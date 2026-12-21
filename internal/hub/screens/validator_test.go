@@ -362,7 +362,7 @@ func TestCoreBindingsMustNameRealOperationsAndCoreSeries(test *testing.T) {
 		panelBoundTo("hourly", `{"kind": "api", "operation": "getVersion", "refetchIntervalSeconds": 3600}`),
 		panelFollowing("events", `{"kind": "api", "operation": "getVersion"}`, `{"topic": "moduleEvents", "machine": {"route": "machineId"}, "module": "diagnostics"}`),
 		hostListPanel,
-		`{"id": "fix", "type": "banner", "options": {"messagePointer": "/problem", "action": {"label": "Open settings", "to": "/settings?section=about"}}, "binding": {"kind": "api", "operation": "getVersion"}, "layout": {"span": 12}}`,
+		`{"id": "fix", "type": "banner", "options": {"messagePointer": "/problem", "action": {"label": "Open settings", "to": "/settings?section=developer-mode"}}, "binding": {"kind": "api", "operation": "getVersion"}, "layout": {"span": 12}}`,
 		`{"id": "open", "type": "headerAction", "title": "Open hosts", "options": {"action": {"label": "Open hosts", "to": "/hosts"}}, "layout": {"span": 2}}`,
 		overviewPanel,
 	)

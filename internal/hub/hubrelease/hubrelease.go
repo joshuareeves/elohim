@@ -43,7 +43,8 @@ type State string
 
 const (
 	// StateNone is no verified manifest and no failure: a development
-	// build, no release files URL, or the first fetch still under way.
+	// build, no release files URL, or the first fetch still under way, which
+	// is also the first with a changed URL or changed redirect servers.
 	StateNone State = "none"
 	// StateVerified is a verified manifest of the hub's own release.
 	StateVerified State = "verified"
@@ -104,7 +105,7 @@ type Verified struct {
 }
 
 // Status is the outcome so far. Reason is empty when State is
-// StateVerified, and for StateNone while the first fetch is under way.
+// StateVerified, and for StateNone while a first fetch is under way.
 // Verified is set only when State is StateVerified.
 type Status struct {
 	State    State
@@ -131,7 +132,9 @@ type Config struct {
 	// redirect servers.
 	Settings *settings.Store
 	// FetchSettingsChanged wakes a waiting fetcher at once and resets its
-	// backoff: the channel settings.NewStore signals.
+	// backoff: the channel settings.NewStore signals. It needs a buffer
+	// of one: from a signal that waits there, Status knows of a change that Run
+	// hasn't got to yet, and without a buffer none ever waits.
 	FetchSettingsChanged <-chan struct{}
 	// BuildVersion is the hub's version (version.String()); one without a
 	// release version (version.Release) never fetches.
@@ -213,9 +216,20 @@ func (fetcher *Fetcher) BuildVersion() string {
 // code gets the release it installs and updates agents to (Verified, nil if
 // there is none): take that and the reason for having none from the same
 // Status, since the next one may already differ.
+//
+// From the moment a change of the fetch settings is stored, the outcome of the
+// earlier ones is no longer reported: a fetch with the new ones is under way
+// then, also while Run hasn't got to it. The one exception is the instant
+// between Run taking the signal and dropping that outcome, when it's still
+// reported: harmless, since the next call says otherwise.
 func (fetcher *Fetcher) Status() Status {
 	fetcher.mutex.Lock()
 	defer fetcher.mutex.Unlock()
+	// Only a fetcher that still fetches takes the signals from the channel.
+	isFetching := fetcher.releaseVersion != "" && fetcher.status.Verified == nil
+	if isFetching && len(fetcher.fetchSettingsChanged) > 0 {
+		return Status{State: StateNone}
+	}
 	return fetcher.status
 }
 
@@ -263,7 +277,8 @@ func (fetcher *Fetcher) LoadStored(ctx context.Context) error {
 //
 // Each attempt reads the settings afresh. After a failure it waits,
 // starting at 10 seconds and doubling to an hour, with jitter; a signal on
-// FetchSettingsChanged ends the wait at once and starts the backoff over.
+// FetchSettingsChanged ends the wait at once, starts the backoff over and
+// drops the outcome so far.
 // Failures are logged, never returned: the fetcher keeps trying.
 func (fetcher *Fetcher) Run(ctx context.Context) {
 	if fetcher.releaseVersion == "" {
@@ -285,6 +300,8 @@ func (fetcher *Fetcher) Run(ctx context.Context) {
 		case <-fetcher.fetchSettingsChanged:
 			wait.Stop()
 			backoff = fetcher.initialBackoff
+			// The outcome so far is that of other settings.
+			fetcher.setStatus(Status{State: StateNone})
 		case <-wait.C:
 			backoff = nextBackoff(backoff, fetcher.maximumBackoff)
 		}

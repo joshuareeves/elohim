@@ -7,6 +7,7 @@ import App from "./App.vue";
 import { createAppRouter } from "./router";
 import { screenDataSourcesKey } from "./screens/dataSources";
 import { stubResizeObserver, testSources } from "./testing/screenTesting";
+import { SettingsScreen } from "./testing/settingsScreen";
 
 const Mounted: VueWrapper[] = [];
 
@@ -21,14 +22,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function mountAt(path: string) {
+async function mountAt(path: string, sources = testSources()) {
   const router = createAppRouter(createMemoryHistory());
   await router.push(path);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = mount(App, {
     global: {
       plugins: [router, [VueQueryPlugin, { queryClient }]],
-      provide: { [screenDataSourcesKey as symbol]: testSources() },
+      provide: { [screenDataSourcesKey as symbol]: sources },
     },
     attachTo: document.body,
   });
@@ -100,17 +101,24 @@ describe("App shell", () => {
     expect(wrapper.get("main a").attributes("href")).toBe("/");
   });
 
+  const settingsSources = testSources({ fetchScreen: () => Promise.resolve(SettingsScreen) });
+
   it("shows the sections of a page that has them, and the one the URL names", async () => {
-    const { wrapper } = await mountAt("/settings?section=about");
+    const { wrapper } = await mountAt("/settings?section=developer-mode", settingsSources);
     const sections = wrapper.get("nav[aria-label=Sections]");
 
-    expect(sections.findAll("a").map((link) => link.text())).toEqual(["General", "About"]);
-    expect(sections.get("a[aria-current=page]").text()).toBe("About");
+    expect(sections.findAll("a").map((link) => link.text())).toEqual([
+      "Agent distribution",
+      "Developer mode",
+    ]);
+    expect(sections.get("a[aria-current=page]").text()).toBe("Developer mode");
   });
 
   it("opens a page's first section when the URL names none", async () => {
-    const { wrapper } = await mountAt("/settings");
+    const { wrapper } = await mountAt("/settings", settingsSources);
 
-    expect(wrapper.get("nav[aria-label=Sections] a[aria-current=page]").text()).toBe("General");
+    expect(wrapper.get("nav[aria-label=Sections] a[aria-current=page]").text()).toBe(
+      "Agent distribution",
+    );
   });
 });

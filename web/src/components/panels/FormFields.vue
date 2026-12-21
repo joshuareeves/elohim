@@ -3,6 +3,7 @@ import { useTemplateRef } from "vue";
 
 import type { FormFieldModel, FormValues } from "../../screens/formModel";
 import ChoiceField, { type Choice } from "../shared/ChoiceField.vue";
+import CheckboxField from "../shared/CheckboxField.vue";
 import SelectField from "../shared/SelectField.vue";
 import TextField from "../shared/TextField.vue";
 
@@ -35,17 +36,14 @@ defineExpose({
 <template>
   <div ref="container" class="flex flex-col gap-4">
     <template v-for="field in fields" :key="field.name">
-      <label
+      <CheckboxField
         v-if="field.schema.type === 'boolean'"
-        class="flex items-center gap-2 text-body text-text-2"
-      >
-        <input
-          type="checkbox"
-          :checked="values[field.name] === true"
-          @change="$emit('update', field, ($event.target as HTMLInputElement).checked)"
-        />
-        {{ field.schema.title }}
-      </label>
+        :model-value="values[field.name] === true"
+        :label="field.schema.title"
+        :hint="field.schema.description"
+        :error="errors.get(field.name)"
+        @update:model-value="$emit('update', field, $event)"
+      />
       <ChoiceField
         v-else-if="choicesByName?.has(field.name)"
         :model-value="String(values[field.name] ?? '')"

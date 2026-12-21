@@ -4,7 +4,8 @@ import { computed, watch } from "vue";
 
 import type { Panel } from "../../api/screen.gen";
 import { PanelLoadError, useScreenDataSources } from "../../screens/dataSources";
-import PageFrame from "../shell/PageFrame.vue";
+import { provideObjectEdit } from "../object/objectEdit";
+import ObjectPage from "../object/ObjectPage.vue";
 import ObjectScreen from "./ObjectScreen.vue";
 import PanelCard from "./PanelCard.vue";
 import PanelHost from "./PanelHost.vue";
@@ -16,9 +17,10 @@ import { listedSections, sectionShown } from "./sections";
  * declaration from the hub, and shows its panels by section (`ScreenSection`).
  * A screen with several sections gets the section list, one section
  * showing at a time; header action panels go in the page header. One that is
- * about an object is that object's page (`ObjectScreen`). Every panel loads on
- * its own. `fallbackTitle` is the page title until the
- * declaration (and its title) is in.
+ * about an object is that object's page (`ObjectScreen`). A form for stored
+ * values in the section shown gets the page's Save bar, and its question before
+ * the page or the section is left. Every panel loads on its own.
+ * `fallbackTitle` is the page title until the declaration (and its title) is in.
  */
 const properties = defineProps<{ screenId: string; fallbackTitle: string }>();
 
@@ -49,6 +51,8 @@ const headerActions = computed(() => {
   return actions;
 });
 
+const edit = provideObjectEdit();
+
 function retry() {
   void query.refetch();
 }
@@ -66,10 +70,21 @@ const errorReason = computed(() => {
     :screen="screen"
     :object="screen.object"
   />
-  <PageFrame v-else :title="screen?.title ?? fallbackTitle" :sections="sectionList">
-    <template #heading>
+  <ObjectPage
+    v-else
+    :title="screen?.title ?? fallbackTitle"
+    :sections="sectionList"
+    :dirty="edit?.isDirty() ?? false"
+    :save-blocked-reason="edit?.saveBlockedReason()"
+    :save-failure="edit?.saveFailure()"
+    @save="edit?.save()"
+    @discard="edit?.discard()"
+  >
+    <template #header>
       <div class="flex flex-wrap items-center gap-3">
-        <h1 class="text-title font-semibold text-text">{{ screen?.title ?? fallbackTitle }}</h1>
+        <h1 tabindex="-1" class="text-title font-semibold text-text">
+          {{ screen?.title ?? fallbackTitle }}
+        </h1>
         <div v-if="headerActions.length > 0" class="ml-auto flex items-center gap-2">
           <PanelHost
             v-for="panel in headerActions"
@@ -96,5 +111,5 @@ const errorReason = computed(() => {
         :section="sectionShown(screen, currentSection)"
       />
     </template>
-  </PageFrame>
+  </ObjectPage>
 </template>

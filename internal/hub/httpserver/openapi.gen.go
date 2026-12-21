@@ -790,7 +790,7 @@ type BundleProblem struct {
 	// MissingSettings Every missing setting, by its name in Settings; only with settingMissing.
 	MissingSettings *[]string `json:"missingSettings,omitempty"`
 
-	// ReleaseReason Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), redirectRefused (a redirect to a server that isn't in the setting releaseRedirectServers, or not over HTTPS), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
+	// ReleaseReason Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way, also the first after releaseFilesUrl or releaseRedirectServers changed. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), redirectRefused (a redirect to a server that isn't in the setting releaseRedirectServers, or not over HTTPS), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
 	ReleaseReason *ReleaseReason `json:"releaseReason,omitempty"`
 	Status        int            `json:"status"`
 	Title         string         `json:"title"`
@@ -1433,7 +1433,7 @@ type ReleaseArtifactComponent string
 // ReleaseArtifactKind defines model for ReleaseArtifact.Kind.
 type ReleaseArtifactKind string
 
-// ReleaseReason Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), redirectRefused (a redirect to a server that isn't in the setting releaseRedirectServers, or not over HTTPS), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
+// ReleaseReason Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way, also the first after releaseFilesUrl or releaseRedirectServers changed. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), redirectRefused (a redirect to a server that isn't in the setting releaseRedirectServers, or not over HTTPS), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
 type ReleaseReason string
 
 // ReleaseStatus defines model for ReleaseStatus.
@@ -1444,17 +1444,17 @@ type ReleaseStatus struct {
 	// FetchedAt When the verified manifest was fetched, in Unix milliseconds; only when verified.
 	FetchedAt *int64 `json:"fetchedAt,omitempty"`
 
-	// Reason Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), redirectRefused (a redirect to a server that isn't in the setting releaseRedirectServers, or not over HTTPS), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
+	// Reason Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way, also the first after releaseFilesUrl or releaseRedirectServers changed. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), redirectRefused (a redirect to a server that isn't in the setting releaseRedirectServers, or not over HTTPS), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
 	Reason *ReleaseReason `json:"reason,omitempty"`
 
-	// Status none: the hub has no verified manifest and isn't failing to get one (the reason says why). verified: it has its release's manifest, verified. failed: its last attempt to get one failed (the reason says how); it keeps retrying.
+	// Status none: the hub has no verified manifest and isn't failing to get one (the reason says why). verified: it has its release's manifest, verified. failed: its last attempt to get one failed (the reason says how); it keeps retrying. A failure with an earlier releaseFilesUrl or earlier releaseRedirectServers doesn't count: that's none again, until the first attempt with the new ones ends.
 	Status ReleaseStatusStatus `json:"status"`
 
 	// Version The hub's version, as GET /api/v1/version reports it.
 	Version string `json:"version"`
 }
 
-// ReleaseStatusStatus none: the hub has no verified manifest and isn't failing to get one (the reason says why). verified: it has its release's manifest, verified. failed: its last attempt to get one failed (the reason says how); it keeps retrying.
+// ReleaseStatusStatus none: the hub has no verified manifest and isn't failing to get one (the reason says why). verified: it has its release's manifest, verified. failed: its last attempt to get one failed (the reason says how); it keeps retrying. A failure with an earlier releaseFilesUrl or earlier releaseRedirectServers doesn't count: that's none again, until the first attempt with the new ones ends.
 type ReleaseStatusStatus string
 
 // Screen A screen declaration, in the format of api/screen.schema.json (JSON Schema 2020-12, which OpenAPI 3.0 can't express in full). The UI's type for it is generated from that schema (web/src/api/screen.gen.ts).

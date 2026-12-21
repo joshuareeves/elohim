@@ -19,13 +19,15 @@ import type { Choice } from "../shared/ChoiceField.vue";
 import FormFields from "./FormFields.vue";
 
 /**
- * The form panel for what the hub stores (`stored` in its options), on an
- * object's page, whose Save bar saves and discards it. A field shows what the
+ * The form panel for what the hub stores (`stored` in its options), whose page
+ * has the Save bar that saves and discards it. A field shows what the
  * hub has, in `data`, until it's changed, and then what was typed, whatever the
  * hub has by then. `store` sends the changed fields, and resolves once `data`
  * has what's stored. After a save that failed everything typed is still there,
  * and what the hub said is at its fields, or in the Save bar. A conflict (409)
  * shows at the field that the declaration names, until anything is changed.
+ * Discard during a save drops what was typed, and what the hub then says about
+ * it: the fields show what's stored, also if that's what was sent.
  * Save waits for a required field that is empty, as on the page of an object
  * that isn't stored yet, where nothing is: its field says so only once it's
  * been changed.
@@ -50,6 +52,8 @@ const refusals = shallowReactive(new Map<string, string>());
 const conflict = ref<{ field: string; message: string }>();
 const saveFailure = ref<string>();
 const isSaving = ref(false);
+/** Whether what is being saved was discarded meanwhile. */
+const isSaveDiscarded = ref(false);
 
 const shownValues = computed<FormValues>(() => ({
   ...storedValues.value,
@@ -100,6 +104,7 @@ function update(field: FormFieldModel, value: string | boolean) {
 }
 
 function discard() {
+  isSaveDiscarded.value = isSaving.value;
   typedValues.clear();
   refusals.clear();
   conflict.value = undefined;
@@ -126,12 +131,19 @@ async function showRefusal({ fieldDetails }: RefusedFieldsError, sent: Map<strin
   await focusFirstError();
 }
 
+/**
+ * Unless the user has gone on to something else since Save: it takes the focus
+ * only from the page's `SaveBar`, which marks itself with `data-save-bar`.
+ */
 async function focusFirstError() {
+  if (!(document.activeElement?.closest("[data-save-bar]") instanceof HTMLElement)) return;
   await nextTick();
   fieldList.value?.focusFirstError();
 }
 
+/** Says why a save failed, unless what it sent was discarded meanwhile. */
 async function showFailure(failure: unknown, sent: Map<string, unknown>) {
+  if (isSaveDiscarded.value) return;
   const declaredConflict = options.value.stored?.conflict;
   if (failure instanceof RefusedFieldsError) await showRefusal(failure, sent);
   else if (failure instanceof ConflictError && declaredConflict !== undefined) {
@@ -140,11 +152,7 @@ async function showFailure(failure: unknown, sent: Map<string, unknown>) {
     conflict.value = declaredConflict;
     await focusFirstError();
   } else if (failure instanceof PanelLoadError) saveFailure.value = failure.message;
-  else {
-    // Not the hub's answer: a bug, for the console.
-    console.error(failure);
-    saveFailure.value = "Something went wrong saving it.";
-  }
+  else saveFailure.value = "Something went wrong saving it.";
 }
 
 /** The titles of the required fields that are empty and say nothing yet. */
@@ -172,6 +180,7 @@ const saveBlockedReason = computed(() => {
 async function save() {
   if (saveBlockedReason.value !== undefined) return;
   isSaving.value = true;
+  isSaveDiscarded.value = false;
   saveFailure.value = undefined;
   refusals.clear();
   conflict.value = undefined;
@@ -181,6 +190,8 @@ async function save() {
     // What was typed while the hub was at it is the next change.
     for (const [name, value] of sent) if (typedValues.get(name) === value) typedValues.delete(name);
   } catch (failure) {
+    // Not the hub's answer: a bug, for the console.
+    if (!(failure instanceof PanelLoadError)) console.error(failure);
     await showFailure(failure, sent);
   } finally {
     isSaving.value = false;
@@ -188,7 +199,7 @@ async function save() {
 }
 
 registerObjectEdit({
-  isDirty: () => isSaving.value || changes.value.size > 0,
+  isDirty: () => (isSaving.value && !isSaveDiscarded.value) || changes.value.size > 0,
   saveBlockedReason: () => saveBlockedReason.value,
   saveFailure: () => saveFailure.value,
   save: () => void save(),

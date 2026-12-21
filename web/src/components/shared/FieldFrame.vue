@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, useId } from "vue";
 
-import IconGlyph from "./IconGlyph.vue";
+import FieldMessage from "./FieldMessage.vue";
 
 /**
  * The frame every labelled form field shares: the label above, the control
@@ -58,10 +58,6 @@ const controlClass = computed(() => [
       :invalid="error ? 'true' : undefined"
       :control-class="controlClass"
     />
-    <p v-if="error" :id="messageId" class="flex items-start gap-1.5 text-secondary text-down">
-      <IconGlyph name="alert" class="mt-0.5" />
-      <span class="min-w-0 wrap-anywhere">{{ error }}</span>
-    </p>
-    <p v-else-if="hint" :id="messageId" class="text-secondary text-text-secondary">{{ hint }}</p>
+    <FieldMessage :id="messageId" :error="error" :hint="hint" />
   </div>
 </template>
