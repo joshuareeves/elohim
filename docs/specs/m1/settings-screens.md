@@ -17,17 +17,34 @@ The M1 settings and the modules UI: Settings → Fleet and Advanced, and the Mod
 - **Zones, whole:** the zones list (name, exposed flag), the zone field on Add host and host Settings, and the zone chip on host tiles and the host page header ([m1/host-screens](host-screens.md) has none).
 - **Zones** (this spec owns their API): a name, unique, with the display-name rules, plus the exposed flag; zones by subnet are Later. A host's zone is optional, and no zone shows no chip. Hosts refer to a zone by ID, so renaming updates every chip. **Deleting a zone with hosts in it confirms first** ("3 hosts will have no zone"), then unassigns them: a zone is display-only and never a trust level (ARCHITECTURE §5), so refusing until each host is moved by hand would only be tedious.
 - **Every form is the catalog form panel** ([m1/ui-shell](ui-shell.md)), so Settings, Add host and module config share one schema-driven renderer.
+- **Settled before building, from the module SDK build** *(2026-12-21)*:
+  - **The Diagnostics section also has the self-test and a way to send a test event:** without the second, its list of test events would stay empty. Both are forms, like echo and round trip; the self-test's has no fields, only its button, and shows whether it succeeded, the stage and the reason. So a form without fields becomes declarable.
+  - **Panels bind to a module's events** through a data source of their own, beside API operations, capabilities and metrics: the module, optionally one of its events, and the machine from the route. For a module it's scoped like the others: its own ID, and only events it declares. The table panel gets the layout for records over time that [m1/ui-shell](ui-shell.md) left for later: newest first, without the health strip and the State column.
+  - **How many machines have `diagnostics` enabled** comes from the hub, in one read that also counts machines that are down: `GET /api/v1/modules/{module}` with `enabledMachineCount`. It counts the stored setting, which is what turning developer mode off changes.
+  - **An invalid declaration doesn't stop its module:** it runs, and keeps its `state`. The `stateReason` is `declarationInvalid`, only while the module is enabled and unless a failure has a reason of its own. A new field beside it, `declarationProblem`, has the validator's text, bounded as the validator does it, for the module's author. It quotes the module, so it's shown as text only and never logged or audited.
+  - **Config errors name their field:** the SDK's schema check returns each fault with the JSON pointer of the value at fault, and the hub's 400 has one entry for each, under `/config` (`/config/note`). A missing required value points at the value that is missing. The number of faults and the size of their text stay bounded as they are.
+  - **`TablePanel` shows a state it doesn't know as informational,** grey, with the word "Unknown". Healthy is only for items that have no state.
+- **Where a module's panels go** *(2026-12-21)*:
+  - **Modules are per machine, so their panels are too:** `GET /api/v1/screens/host` takes the machine, and answers with the core's host screen and the panels of that machine's enabled modules in their places. The hub puts them together, so the page still renders one declaration, whoever wrote its parts.
+  - **A module declares its three placements by name,** in one document: cards for the host Overview, header actions, and one section of its own. Its section and panel IDs are unique within the module, and the hub prefixes them with the module's ID.
+  - **Cards on the Overview come after the core's,** by module ID. Its range picker counts for them too.
+  - **The module's section says which of the core's groups it stands in;** the core defines the groups (style guide §3), so any other name is refused. Diagnostics stands in Host, beside Settings and Modules.
+  - **A header action stands beside Update agent.** Until now an object's page had no place for one.
+  - **A machine that isn't connected** keeps the panels of the hub's last report, like the modules list: a chart still has its history, and running something says that the machine isn't up. After a restart of the hub they're gone until the agent has reported again.
+- **Not in Settings:** `releaseRedirectServers` stays a setting of the API only. Its default fits GitHub, and AC 3 doesn't list it.
+- **Tasks** *(2026-12-21)*, in this order except where noted:
+  - a = zones on the hub: their API, a machine's zone, audit (AC 1);
+  - b = the modules API's additions: config errors at their field, the count of machines, `declarationInvalid` (what ACs 2, 7 and 8 need from the hub), after a;
+  - c = module panels on the hub: the declaration's placements and the events data source, the validator, the host screen put together per machine, and the declaration of `diagnostics` (AC 2, and AC 10's declaration), after b;
+  - d = Settings: its sections, Agent distribution, the release status, Developer mode (ACs 3, 4, 7), after b;
+  - e = zones in the UI: the list, a zone's page, the field, the chip, the column and the filter (ACs 5, 6), after a and d;
+  - f = module panels in the UI: running capabilities, the three placements, the events table, the Diagnostics section (ACs 9, 10), after c;
+  - g = Host → Modules (AC 8), after b and f;
+  - h = the end-to-end tests and screenshot baselines (AC 11).
 
 ## To settle before building
 
-Points from building `m1/module-sdk`, for the question passes:
-
-- **AC 10 leaves out the self-test:** `diagnostics` also has a `self_test` capability; its section needs a panel for it.
-- **Panels have no way to bind to a module's events yet;** the list of test events needs one.
-- **AC 7's count of machines with `diagnostics` enabled** isn't in the API.
-- **AC 2's reason for an invalid declaration** needs a value in the modules API (`stateReason`).
-- **Config errors point at the config as a whole;** showing them next to their field needs a path from the SDK's schema check.
-- **`TablePanel` shows an unknown host state as healthy;** fix it here.
+- **When a switch takes effect** (enabling a module, developer mode): at once, or with the Save bar like a field. Tasks d and g wait for it.
 
 ## Acceptance criteria
 
