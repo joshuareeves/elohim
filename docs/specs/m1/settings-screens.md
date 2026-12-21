@@ -18,6 +18,17 @@ The M1 settings and the modules UI: Settings → Fleet and Advanced, and the Mod
 - **Zones** (this spec owns their API): a name, unique, with the display-name rules, plus the exposed flag; zones by subnet are Later. A host's zone is optional, and no zone shows no chip. Hosts refer to a zone by ID, so renaming updates every chip. **Deleting a zone with hosts in it confirms first** ("3 hosts will have no zone"), then unassigns them: a zone is display-only and never a trust level (ARCHITECTURE §5), so refusing until each host is moved by hand would only be tedious.
 - **Every form is the catalog form panel** ([m1/ui-shell](ui-shell.md)), so Settings, Add host and module config share one schema-driven renderer.
 
+## To settle before building
+
+Points from building `m1/module-sdk`, for the question passes:
+
+- **AC 10 leaves out the self-test:** `diagnostics` also has a `self_test` capability; its section needs a panel for it.
+- **Panels have no way to bind to a module's events yet;** the list of test events needs one.
+- **AC 7's count of machines with `diagnostics` enabled** isn't in the API.
+- **AC 2's reason for an invalid declaration** needs a value in the modules API (`stateReason`).
+- **Config errors point at the config as a whole;** showing them next to their field needs a path from the SDK's schema check.
+- **`TablePanel` shows an unknown host state as healthy;** fix it here.
+
 ## Acceptance criteria
 
 ### Hub
