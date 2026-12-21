@@ -776,3 +776,10 @@ Review entries:
 - **Impact:** one round, for names only.
 - **Triage:** review later
 - **Action:** none yet.
+
+### 2026-12-21: Review: m1/settings-screens
+- **Went well:** all 11 ACs in eight tasks, none with more than two fix rounds. Listing the in-flight cases as rulings before the build (the candidate from m1/host-screens) kept late answers to small findings. Asking for the other cases of a kind found a security gap in panels that were already merged. Pictures to the owner led to two changes (the Zone column, the "Module" chip).
+- **Didn't:** the limits against a hostile agent in task b took four extra rounds: the orchestrator's first ruling could be got round, and the next bounded time but not memory. An older hole of the same kind (7.6 GB from a schema within the limits) had passed the reviews of m1/module-sdk. Most of the last verification rounds found only names in tests. Checks failed several times for reasons outside the change.
+- **Improvement for next spec:** when a task sets a limit against hostile input, the developer measures the worst case within it and tries to get round it, before the review. Seen in two specs in a row. Agreed with the user; `orchestration.md` step 3.4.
+- **CLAUDE.md:** no change.
+- **Left open:** `TestHubExitsCleanlyOnSignals` and its race for a free port; the tooltips of the meter labels on host tiles, which the tile's link may cover (unchecked); the orchestrator making renames in tests itself, a deviation in tasks c, e, f, g and h.
