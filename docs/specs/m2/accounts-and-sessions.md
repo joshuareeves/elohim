@@ -6,7 +6,7 @@ The hub gets users. The first admin is created with a token from the hub's log, 
 
 ## Decisions
 
-*Proposed in this draft, until the spec is agreed.*
+*Proposed in this draft until the spec is agreed, except where marked as decided.*
 
 - **Scope:** accounts, passwords, sessions, roles and permissions. The second factor is the next spec, [m2/second-factor](README.md). Managing other users comes with `m2/access-screens`; until then the first admin is the only account a person can create, and tests cover the other roles.
 - **The first admin needs a setup token** ([ARCHITECTURE §9.7](../../ARCHITECTURE.md#97-the-hubs-own-tls)). While the hub has no users, it logs a new token at each start, valid for one hour. This includes a hub from M1, which keeps its data. `m2/first-run-setup` later builds the full flow around this step.
@@ -21,6 +21,7 @@ The hub gets users. The first admin is created with a token from the hub's log, 
 | Manage machines | add a machine, issue its token, change it, enable and configure its modules | | | yes |
 | Manage the hub | zones, settings | | | yes |
 
+- **What each role is for** (decided by the owner, 2026-12-21): a Viewer sees everything and changes nothing. An Operator works with what is set up: the operations above now, and Docker containers, reverse proxies and their certificates when M4 and M5 bring them. An Admin decides what is set up: machines, modules and plugins, settings.
 - **Login limits slow an attacker down without locking the owner out.** Five failures for one username from one address make that pair wait one minute, doubling up to 15. An address gets at most 20 failures in 15 minutes over all usernames. An account is never locked for everyone, since anyone on the network could then lock out the only admin. This narrows the "lockout" of [ARCHITECTURE §9.1](../../ARCHITECTURE.md#91-authentication-and-authorization).
 - **The cookie is `Secure` whenever the connection is HTTPS.** Over plain HTTP it can't be, because browsers may drop it. [security.md](../../standards/security.md) asks for `Secure` always, while [ARCHITECTURE §2.1](../../ARCHITECTURE.md#21-domains-and-tls) allows a hub without TLS; the standard needs that exception written down, with the owner's OK.
 
@@ -59,11 +60,10 @@ The hub gets users. The first admin is created with a token from the hub's log, 
 
 ## Open questions
 
-1. What may an Operator do? The table above is the proposal.
-2. How long does a session last, and should a dashboard left open on a wall stay signed in?
-3. Is a login limit without a full lockout right?
-4. Is the `Secure` exception for plain HTTP accepted?
-5. What do the setup and sign-in pages look like? The style guide has no page outside the app shell yet, so these need pictures first.
+1. How long does a session last, and should a dashboard left open on a wall stay signed in?
+2. Is a login limit without a full lockout right?
+3. Is the `Secure` exception for plain HTTP accepted?
+4. What do the setup and sign-in pages look like? The style guide has no page outside the app shell yet, so these need pictures first.
 
 ## Out of scope
 
