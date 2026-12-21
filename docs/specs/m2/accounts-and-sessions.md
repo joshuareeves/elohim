@@ -23,6 +23,10 @@ The hub gets users. The first admin is created with a token from the hub's log, 
 
 - **What each role is for** (decided by the owner, 2026-12-21): a Viewer sees everything and changes nothing. An Operator works with what is set up: the operations above now, and Docker containers, reverse proxies and their certificates when M4 and M5 bring them. An Admin decides what is set up: machines, modules and plugins, settings.
 - **Login limits slow guessing down, per username and per address** (decided by the owner, 2026-12-21). Five failures for one username, from any addresses, make that username wait one minute, doubling up to 15. An address gets at most 20 failures in 15 minutes over all usernames. A username that doesn't exist waits in the same way, so the wait gives nothing away. No account is locked until someone unlocks it. Sessions that are already open aren't affected.
+- **The way past a wait is a command on the hub's host** (the route decided by the owner, 2026-12-21; its details proposed): `elohim-hub login allow <address>`. Someone who fails on purpose can keep a username waiting, and this gets its owner in.
+  - For 10 minutes, sign-ins from that address skip both waits. That ends with the first successful sign-in, or after five failures. The password is still needed.
+  - It is a command of `elohim-hub`, like `tls reset` ([ARCHITECTURE §9.7](../../ARCHITECTURE.md#97-the-hubs-own-tls)), since `elohim` is a client of the API and would have to sign in first. It works on the hub's database while the hub runs, so it needs the same access to the data folder as the hub. Whoever has that already controls the hub.
+  - The answer to a sign-in that has to wait names the caller's address as the hub sees it, which is the one to allow.
 - **The cookie is `Secure` whenever the connection is HTTPS.** Over plain HTTP it can't be, because browsers may drop it. [security.md](../../standards/security.md) asks for `Secure` always, while [ARCHITECTURE §2.1](../../ARCHITECTURE.md#21-domains-and-tls) allows a hub without TLS; the standard needs that exception written down, with the owner's OK.
 
 ## Acceptance criteria
@@ -41,28 +45,29 @@ The hub gets users. The first admin is created with a token from the hub's log, 
 7. The login limits hold as decided, with a 429 problem that says when to try again. At most two passwords are hashed at once, and only a small bounded number wait, so sign-in attempts can't use up the hub's memory.
 8. A signed-in user can change their own password by giving the current one. Wrong attempts count towards the login limits.
 
+9. `elohim-hub login allow <address>` works as decided while the hub runs: a sign-in from that address skips the waits, one from any other address doesn't, and it ends by time, by success and by failures. Something that isn't an IP address is refused with an error. The command is in the audit log, as is each sign-in that used it.
+
 ### Permissions
 
-9. Without a valid session, every API operation and the live channel answer 401, except: whether setup is needed, setup, and sign-in. The files of the UI stay public and hold no data.
-10. Every operation in `api/openapi.yaml` has a permission or is on that list of exceptions, and a test fails when a new one has neither. A role without the permission gets 403 and nothing happens. A test tries every operation with every role.
-11. The UI hides or disables what the user's role can't do. The hub's check is the one that counts.
+10. Without a valid session, every API operation and the live channel answer 401, except: whether setup is needed, setup, and sign-in. The files of the UI stay public and hold no data.
+11. Every operation in `api/openapi.yaml` has a permission or is on that list of exceptions, and a test fails when a new one has neither. A role without the permission gets 403 and nothing happens. A test tries every operation with every role.
+12. The UI hides or disables what the user's role can't do. The hub's check is the one that counts.
 
 ### UI
 
-12. Without a session, any address in the app shows the sign-in page, and signing in continues to that address, never to another site. When a session ends while a page is open, the page's data goes away and the sign-in page appears.
-13. The app shell shows who is signed in, with their role, changing the password, and signing out.
+13. Without a session, any address in the app shows the sign-in page, and signing in continues to that address, never to another site. When a session ends while a page is open, the page's data goes away and the sign-in page appears.
+14. The app shell shows who is signed in, with their role, changing the password, and signing out.
 
 ### Audit and logging
 
-14. Entries that M1 recorded as `anonymous` now name the user, their session and address. Setup, sign-in, failed sign-in, sign-out and password changes are recorded too. A failed sign-in names the user only if that username exists, because people type passwords into the wrong field.
-15. No log line, error, answer or audit entry holds a password, a session token or a hash of either. The setup token appears only in the one log line that announces it. A test searches all output for them.
-16. The warning for listening on a network address no longer says that the hub has no authentication; it says that passwords and sessions cross the network unencrypted.
+15. Entries that M1 recorded as `anonymous` now name the user, their session and address. Setup, sign-in, failed sign-in, sign-out and password changes are recorded too. A failed sign-in names the user only if that username exists, because people type passwords into the wrong field.
+16. No log line, error, answer or audit entry holds a password, a session token or a hash of either. The setup token appears only in the one log line that announces it. A test searches all output for them.
+17. The warning for listening on a network address no longer says that the hub has no authentication; it says that passwords and sessions cross the network unencrypted.
 
 ## Open questions
 
-1. Anyone who can reach the hub can keep a username waiting by failing on purpose. Should a browser that has signed in as that user before skip the username's wait, with a limit of its own?
-2. Is the `Secure` exception for plain HTTP accepted?
-3. What do the setup and sign-in pages look like? The style guide has no page outside the app shell yet, so these need pictures first.
+1. Is the `Secure` exception for plain HTTP accepted?
+2. What do the setup and sign-in pages look like? The style guide has no page outside the app shell yet, so these need pictures first.
 
 ## Out of scope
 
