@@ -272,16 +272,17 @@ func (e MachineModuleState) Valid() bool {
 
 // Defines values for MachineModuleStateReason.
 const (
-	MachineModuleStateReasonConfigInvalid   MachineModuleStateReason = "configInvalid"
-	MachineModuleStateReasonConfigRefused   MachineModuleStateReason = "configRefused"
-	MachineModuleStateReasonCrashed         MachineModuleStateReason = "crashed"
-	MachineModuleStateReasonDescribeInvalid MachineModuleStateReason = "describeInvalid"
-	MachineModuleStateReasonExited          MachineModuleStateReason = "exited"
-	MachineModuleStateReasonHandshakeFailed MachineModuleStateReason = "handshakeFailed"
-	MachineModuleStateReasonOther           MachineModuleStateReason = "other"
-	MachineModuleStateReasonPanicked        MachineModuleStateReason = "panicked"
-	MachineModuleStateReasonTimedOut        MachineModuleStateReason = "timedOut"
-	MachineModuleStateReasonVersionMismatch MachineModuleStateReason = "versionMismatch"
+	MachineModuleStateReasonConfigInvalid      MachineModuleStateReason = "configInvalid"
+	MachineModuleStateReasonConfigRefused      MachineModuleStateReason = "configRefused"
+	MachineModuleStateReasonCrashed            MachineModuleStateReason = "crashed"
+	MachineModuleStateReasonDeclarationInvalid MachineModuleStateReason = "declarationInvalid"
+	MachineModuleStateReasonDescribeInvalid    MachineModuleStateReason = "describeInvalid"
+	MachineModuleStateReasonExited             MachineModuleStateReason = "exited"
+	MachineModuleStateReasonHandshakeFailed    MachineModuleStateReason = "handshakeFailed"
+	MachineModuleStateReasonOther              MachineModuleStateReason = "other"
+	MachineModuleStateReasonPanicked           MachineModuleStateReason = "panicked"
+	MachineModuleStateReasonTimedOut           MachineModuleStateReason = "timedOut"
+	MachineModuleStateReasonVersionMismatch    MachineModuleStateReason = "versionMismatch"
 )
 
 // Valid indicates whether the value is a known member of the MachineModuleStateReason enum.
@@ -292,6 +293,8 @@ func (e MachineModuleStateReason) Valid() bool {
 	case MachineModuleStateReasonConfigRefused:
 		return true
 	case MachineModuleStateReasonCrashed:
+		return true
+	case MachineModuleStateReasonDeclarationInvalid:
 		return true
 	case MachineModuleStateReasonDescribeInvalid:
 		return true
@@ -1105,6 +1108,9 @@ type MachineModule struct {
 	// ConfigSchema The JSON Schema (draft 2020-12, the subset of docs/specs/m1/module-sdk.md) that the config must match.
 	ConfigSchema *json.RawMessage `json:"configSchema,omitempty"`
 
+	// DeclarationProblem What is wrong with the panels that the module declares, for its author, exactly when stateReason is declarationInvalid. It may have several lines, and it quotes the module: text only.
+	DeclarationProblem *string `json:"declarationProblem,omitempty"`
+
 	// Enabled Whether the hub has the module enabled on the machine.
 	Enabled bool   `json:"enabled"`
 	Id      string `json:"id"`
@@ -1116,9 +1122,12 @@ type MachineModule struct {
 	State MachineModuleState `json:"state"`
 
 	// StateReason Why a module failed. Also describeInvalid for a disabled or
-	// unavailable module that can't be enabled for it.
+	// unavailable module that can't be enabled for it, and
+	// declarationInvalid for a running or pending one, which has no panels
+	// for it.
 	//
 	// Found by the hub:
+	// - declarationInvalid: the panels that the module declares are invalid, as declarationProblem says. It works all the same.
 	// - configInvalid: its stored config doesn't match its schema (any more), so it isn't sent. Saving one that does cures it.
 	//
 	// Found by the hub or the agent:
@@ -1154,9 +1163,12 @@ type MachineModuleList struct {
 type MachineModuleState string
 
 // MachineModuleStateReason Why a module failed. Also describeInvalid for a disabled or
-// unavailable module that can't be enabled for it.
+// unavailable module that can't be enabled for it, and
+// declarationInvalid for a running or pending one, which has no panels
+// for it.
 //
 // Found by the hub:
+// - declarationInvalid: the panels that the module declares are invalid, as declarationProblem says. It works all the same.
 // - configInvalid: its stored config doesn't match its schema (any more), so it isn't sent. Saving one that does cures it.
 //
 // Found by the hub or the agent:
@@ -1311,6 +1323,12 @@ type MetricSeries struct {
 
 	// Points [time (Unix milliseconds), average, minimum, maximum], oldest first. The time is the start of the point's bucket, so the first can lie before from; the buckets at either end count whole. A sample that wasn't merged has its own time, and its value as all three.
 	Points [][]float64 `json:"points"`
+}
+
+// Module A module, whichever machines it's on.
+type Module struct {
+	// EnabledMachineCount On how many machines the hub has the module enabled, those that are down included.
+	EnabledMachineCount int `json:"enabledMachineCount"`
 }
 
 // ModuleEvent defines model for ModuleEvent.
@@ -1661,6 +1679,9 @@ type ServerInterface interface {
 	// GetMeterThresholds The marks at which a machine's meters change their state.
 	// (GET /api/v1/metrics/thresholds)
 	GetMeterThresholds(w http.ResponseWriter, r *http.Request)
+	// GetModule What the hub has of a module across the machines.
+	// (GET /api/v1/modules/{module})
+	GetModule(w http.ResponseWriter, r *http.Request, module ModuleId)
 	// GetOverview All machines summed up, for the landing page.
 	// (GET /api/v1/overview)
 	GetOverview(w http.ResponseWriter, r *http.Request)
@@ -2152,6 +2173,32 @@ func (siw *ServerInterfaceWrapper) GetMeterThresholds(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// GetModule operation middleware
+func (siw *ServerInterfaceWrapper) GetModule(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "module" -------------
+	var module ModuleId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "module", r.PathValue("module"), &module, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "module", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetModule(w, r, module)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetOverview operation middleware
 func (siw *ServerInterfaceWrapper) GetOverview(w http.ResponseWriter, r *http.Request) {
 
@@ -2487,6 +2534,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/machines/{id}/modules/{module}", wrapper.SaveMachineModule)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/machines/{id}/modules/{module}/capabilities/{name}", wrapper.RunModuleCapability)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/machines/{id}/events", wrapper.ListModuleEvents)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/modules/{module}", wrapper.GetModule)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/metrics/latest", wrapper.GetLatestMetrics)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/metrics/thresholds", wrapper.GetMeterThresholds)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/overview", wrapper.GetOverview)
@@ -3500,6 +3548,61 @@ func (response GetMeterThresholdsdefaultApplicationProblemPlusJSONResponse) Visi
 	return err
 }
 
+type GetModuleRequestObject struct {
+	Module ModuleId `json:"module"`
+}
+
+type GetModuleResponseObject interface {
+	VisitGetModuleResponse(w http.ResponseWriter) error
+}
+
+type GetModule200JSONResponse Module
+
+func (response GetModule200JSONResponse) VisitGetModuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetModule400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response GetModule400ApplicationProblemPlusJSONResponse) VisitGetModuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetModuledefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetModuledefaultApplicationProblemPlusJSONResponse) VisitGetModuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetOverviewRequestObject struct {
 }
 
@@ -4103,6 +4206,9 @@ type StrictServerInterface interface {
 	// GetMeterThresholds The marks at which a machine's meters change their state.
 	// (GET /api/v1/metrics/thresholds)
 	GetMeterThresholds(ctx context.Context, request GetMeterThresholdsRequestObject) (GetMeterThresholdsResponseObject, error)
+	// GetModule What the hub has of a module across the machines.
+	// (GET /api/v1/modules/{module})
+	GetModule(ctx context.Context, request GetModuleRequestObject) (GetModuleResponseObject, error)
 	// GetOverview All machines summed up, for the landing page.
 	// (GET /api/v1/overview)
 	GetOverview(ctx context.Context, request GetOverviewRequestObject) (GetOverviewResponseObject, error)
@@ -4569,6 +4675,32 @@ func (sh *strictHandler) GetMeterThresholds(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetMeterThresholdsResponseObject); ok {
 		if err := validResponse.VisitGetMeterThresholdsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetModule operation middleware
+func (sh *strictHandler) GetModule(w http.ResponseWriter, r *http.Request, module ModuleId) {
+	var request GetModuleRequestObject
+
+	request.Module = module
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetModule(ctx, request.(GetModuleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetModule")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetModuleResponseObject); ok {
+		if err := validResponse.VisitGetModuleResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

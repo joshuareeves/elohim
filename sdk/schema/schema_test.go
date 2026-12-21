@@ -111,6 +111,31 @@ func TestCompileLimitsEnums(test *testing.T) {
 	expectRefused(test, `{"properties": {"a": {"enum": "a"}}}`, `the enum at "#/properties/a" isn't a list`)
 }
 
+// Settled in m1/settings-screens, before its task b: required holds at most 64
+// names in each object of a schema, wherever it is, since 11,500 of them made
+// one 64 KiB payload cost 6 seconds and 7.6 GB. Each object has its own 64.
+func TestCompileLimitsRequiredNames(test *testing.T) {
+	namesAtLimit, namesOverLimit := requiredNames(sdk.MaximumRequiredNames), requiredNames(sdk.MaximumRequiredNames+1)
+	mustCompile(test, `{"required": [`+namesAtLimit+`], "additionalProperties": {"required": [`+namesAtLimit+`]}, "items": {"required": [`+namesAtLimit+`]},
+		"properties": {"a": {"required": [`+namesAtLimit+`]}, "required": {"required": [`+namesAtLimit+`]}}}`)
+	for path, document := range map[string]string{
+		"#":                       `{"required": [%s]}`,
+		"#/items":                 `{"items": {"required": [%s]}}`,
+		"#/additionalProperties":  `{"additionalProperties": {"required": [%s]}}`,
+		"#/properties/a":          `{"properties": {"a": {"required": [%s]}}}`,
+		"#/properties/required":   `{"properties": {"required": {"required": [%s]}}}`,
+		"#/items/properties/a~1b": `{"items": {"properties": {"a/b": {"type": "object", "required": [%s]}}}}`,
+		"#/properties/a/items":    `{"required": ["a"], "properties": {"a": {"items": {"required": [%s]}}}}`,
+	} {
+		expectRefused(test, fmt.Sprintf(document, namesOverLimit), fmt.Sprintf("the required at %q has 65 names, over the limit of 64", path))
+	}
+	for _, notNames := range []string{`"a"`, `[1]`, `{"a": 1}`, `["a", "a"]`} {
+		expectRefused(test, `{"required": `+notNames+`}`, "required")
+	}
+	// A value named required isn't the keyword.
+	mustCompile(test, `{"const": {"required": [`+namesOverLimit+`]}, "default": {"required": [`+namesOverLimit+`]}}`)
+}
+
 // AC-6: a pattern is at most 1 KiB, wherever it is: Go's regexp is linear in
 // the text but also in the pattern, so a 60 KB pattern took seconds on one
 // string.

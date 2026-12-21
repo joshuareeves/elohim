@@ -13,10 +13,12 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"elohim/internal/hub/live"
+	"elohim/internal/hub/screens"
 	"elohim/internal/shared/agentprotocol"
 	"elohim/internal/shared/repeatedevent"
 	"elohim/sdk"
@@ -29,8 +31,10 @@ const (
 	// again what its modules are and whether they can run, after the first
 	// time, which follows the first answered heartbeat.
 	describeModulesInterval = 5 * time.Minute
-	// describeModulesTimeout is how long the agent has to answer
-	// DescribeModules: its Detect calls take up to 11 seconds.
+	// describeModulesTimeout is how long the hub waits for the agent in all
+	// for an answer to DescribeModules: its Detect calls take up to 11
+	// seconds. The hub's checks of the answer don't count, nor do the waits for
+	// their turns (runInTurn): enough hostile machines could make any answer late.
 	describeModulesTimeout = 20 * time.Second
 	// setModulesTimeout is how long the agent has to answer SetModules. It
 	// configures the modules within 11 seconds, and may first wait as long
@@ -167,6 +171,10 @@ type ReportedModule struct {
 	Events       []string
 	// Panels is nil when the module declares none.
 	Panels json.RawMessage
+	// DeclarationProblem is why the hub's screen validator refuses Panels, in at
+	// most 4 KiB, or "" if it accepts them or there are none. The module runs all
+	// the same. It quotes the module, so it's to be shown as text only.
+	DeclarationProblem string
 	// Available is what the module's Detect found, with Reason saying why it
 	// can't run or what it found.
 	Available          bool
@@ -211,6 +219,9 @@ type machineModules struct {
 	// modules again. It holds one signal at most, so sending never blocks,
 	// and whichever set is the newest when it's taken is sent.
 	setSignal chan struct{}
+	// checking bounds the time spent on the machine's descriptions. It has a
+	// lock of its own.
+	checking checkingBudget
 
 	mutex sync.Mutex // guards the fields below
 	// isDescribed says the agent answered DescribeModules since the hub
@@ -280,6 +291,14 @@ func (dialer *Dialer) machineModulesOf(machineID string) *machineModules {
 	return known
 }
 
+// forgetModules drops what the dialer knows of a removed machine's modules.
+// Only the machine's one goroutine calls it, while it has no connection.
+func (dialer *Dialer) forgetModules(machineID string) {
+	dialer.mutex.Lock()
+	defer dialer.mutex.Unlock()
+	delete(dialer.machineModules, machineID)
+}
+
 // SendModules has the machine's connection send its agent the set of enabled
 // modules again, as ModuleSettingsSource has it when the connection gets to
 // it. Signals that come before then are one: the newest set is sent once. A
@@ -343,9 +362,11 @@ func (modules *machineModules) report() (report ModuleReport, found bool) {
 // events the agent has waiting, as from modules it hasn't enabled. A call that
 // failed is made again after the next heartbeat, which heartbeats
 // signals. A DescribeModules that fails after an earlier one was answered
-// doesn't hold back SetModules. An agent from before modules is asked nothing
-// more on this connection, and has none. Nothing of it runs any more when it
-// returns, and the machine's report is marked stale then.
+// doesn't hold back SetModules. One that is due waits, for a heartbeat at which
+// there is some, while the machine has no checking time left (checkingBudget),
+// also on the machine's next connection. An agent from before modules is asked
+// nothing more on this connection, and has none. Nothing of it runs any more
+// when it returns, and the machine's report is marked stale then.
 func (dialer *Dialer) keepModules(
 	ctx context.Context, client agentprotocol.AgentClient, machine machineFacts, heartbeats <-chan struct{}, logger *slog.Logger,
 ) {
@@ -375,11 +396,14 @@ func (dialer *Dialer) keepModules(
 				eventStreamer.Go(func() { dialer.keepStreamingModuleEvents(ctx, client, machine.id, known, logger) })
 			}
 		}
-		if needsDescribe {
+		if needsDescribe && known.checking.admit(dialer.now(), logger) {
 			describeError := dialer.describeModules(ctx, client, known, logger)
 			switch {
 			case ctx.Err() != nil:
 				return
+			case errors.Is(describeError, errCheckingBudgetSpent):
+				// Finds that it has to wait, and logs it.
+				continue
 			case describeError == nil:
 				needsDescribe = false
 				if !isDescribed {
@@ -432,12 +456,12 @@ func (modules *machineModules) disconnect() {
 
 // describeModules asks the agent for its modules and keeps what passes the
 // hub's check of the answer as the machine's report, whatever it refused of
-// it. It returns an error, whose text is the agent's, when the call failed:
+// it. It returns an error, whose text may be the agent's, when the call failed:
 // nothing of its answer is kept then.
 func (dialer *Dialer) describeModules(
 	ctx context.Context, client agentprotocol.AgentClient, known *machineModules, logger *slog.Logger,
 ) error {
-	answer, callError := receiveModuleDescriptions(ctx, client)
+	answer, callError := dialer.receiveModuleDescriptions(ctx, client, &known.checking)
 	if callError != nil {
 		return callError
 	}
@@ -453,29 +477,95 @@ func (dialer *Dialer) describeModules(
 }
 
 // receiveModuleDescriptions calls DescribeModules and checks each module as it
-// arrives, so that no more than one is held unchecked. It stops reading at one
-// that refuses the whole answer.
-func receiveModuleDescriptions(ctx context.Context, client agentprotocol.AgentClient) (describedModules, error) {
-	callContext, cancelCall := context.WithTimeout(ctx, describeModulesTimeout)
+// arrives, one at a time over all machines (runInTurn), so that no more than one
+// is held unchecked. A machine waits for at most one check of each other per
+// module, by the order that runInTurn keeps. It stops reading at one that
+// refuses the whole answer. The time each check takes comes off budget, and
+// nothing else does: the wait for the agent, or for the check's turn, isn't the
+// hub's work. When nothing is left it stops with errCheckingBudgetSpent before
+// the next module.
+func (dialer *Dialer) receiveModuleDescriptions(
+	ctx context.Context, client agentprotocol.AgentClient, budget *checkingBudget,
+) (describedModules, error) {
+	callContext, cancelCall := context.WithCancelCause(ctx)
 	// Also ends a stream that wasn't read to its end.
-	defer cancelCall()
-	stream, openError := client.DescribeModules(callContext, &agentprotocol.DescribeModulesRequest{})
+	defer cancelCall(nil)
+	timeLeft := describeModulesTimeout
+	// awaitAgent runs wait, which waits for the agent, and ends the call once
+	// the hub has waited for describeModulesTimeout in all.
+	awaitAgent := func(wait func() error) error {
+		waitStartedAt := time.Now()
+		timeout := time.AfterFunc(timeLeft, func() { cancelCall(context.DeadlineExceeded) })
+		waitError := wait()
+		timeout.Stop()
+		timeLeft -= time.Since(waitStartedAt)
+		if status.Code(waitError) == codes.Canceled && errors.Is(context.Cause(callContext), context.DeadlineExceeded) {
+			return status.FromContextError(context.DeadlineExceeded).Err()
+		}
+		return waitError
+	}
+	var stream grpc.ServerStreamingClient[agentprotocol.ModuleDescription]
+	openError := awaitAgent(func() (openError error) {
+		stream, openError = client.DescribeModules(callContext, &agentprotocol.DescribeModulesRequest{})
+		return openError
+	})
 	if openError != nil {
 		return describedModules{}, openError
 	}
 	answer := describedModules{seen: map[string]struct{}{}}
 	for {
-		module, receiveError := stream.Recv()
+		var module *agentprotocol.ModuleDescription
+		receiveError := awaitAgent(func() (receiveError error) {
+			module, receiveError = stream.Recv()
+			return receiveError
+		})
 		if errors.Is(receiveError, io.EOF) {
 			return answer, nil
 		}
 		if receiveError != nil {
 			return describedModules{}, receiveError
 		}
-		if answer.add(module); answer.rejection != "" {
+		if !budget.hasTimeLeft(dialer.now()) {
+			return describedModules{}, errCheckingBudgetSpent
+		}
+		if answer.add(module) {
+			waitError := runInTurn(ctx, dialer.moduleCheckTurn, func() {
+				checkStartedAt := dialer.now()
+				checked, isValid := dialer.checkModule(module)
+				checkEndedAt := dialer.now()
+				budget.spend(checkEndedAt, checkEndedAt.Sub(checkStartedAt))
+				answer.keep(module.GetId(), checked, isValid)
+			})
+			if waitError != nil {
+				return describedModules{}, waitError
+			}
+		}
+		if answer.rejection != "" {
 			return answer, nil
 		}
 	}
+}
+
+// runInTurn runs check once no other that shares turn runs, or returns an error
+// wrapping ctx's if that ends first. Those that wait go in the order they came:
+// Go's specification doesn't promise that, but its runtime queues the senders
+// that a channel blocks. TestMachinesTakeTurnsAtTheirChecks fails if one that has
+// just had its turn can go before one that waits, and
+// TestAnOrdinaryMachineGetsItsModulesBesideHostileOnes if several that wait go
+// in another order.
+//
+// The hub checks what agents send one at a time, over all machines, where a
+// check can take a few hundred megabytes: one module's description
+// (Dialer.moduleCheckTurn) and one capability's result (resultCheckTurn).
+func runInTurn(ctx context.Context, turn chan struct{}, check func()) error {
+	select {
+	case turn <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("waiting for the turn of a check: %w", ctx.Err())
+	}
+	defer func() { <-turn }()
+	check()
+	return nil
 }
 
 // keepDescription makes an answer to DescribeModules, as checked, the
@@ -516,13 +606,15 @@ type describedModules struct {
 	rejection string
 }
 
-// add checks the answer's next module, which is hostile like anything an
-// agent sends. More than agentprotocol.MaximumReportedModules modules, one that
-// is core, or an ID twice refuses the whole answer. Otherwise each module is
-// checked on its own (checkModuleDescription): one with an ID that isn't one is
-// dropped and only counted, since nothing of it can be shown; one whose other
-// fields fail is refused, by ID. Don't call it on a refused answer.
-func (modules *describedModules) add(module *agentprotocol.ModuleDescription) {
+// add counts the answer's next module, which is hostile like anything an agent
+// sends, and says whether it's still to be checked on its own (keep). More than
+// agentprotocol.MaximumReportedModules modules, one that is core, or an ID twice
+// refuses the whole answer. One with an ID that isn't one is dropped and only
+// counted, since nothing of it can be shown. One with more capabilities or
+// events than a module may have is refused here: a message full of empty ones
+// takes 16 MB, which it would hold while it waits for its check. Don't call it
+// on a refused answer.
+func (modules *describedModules) add(module *agentprotocol.ModuleDescription) (needsCheck bool) {
 	modules.moduleCount++
 	_, isRepeated := modules.seen[module.GetId()]
 	switch {
@@ -535,15 +627,24 @@ func (modules *describedModules) add(module *agentprotocol.ModuleDescription) {
 	}
 	if modules.rejection != "" {
 		modules.reported, modules.refused = nil, nil
-		return
+		return false
 	}
 	modules.seen[module.GetId()] = struct{}{}
 	if sdk.CheckModuleID(module.GetId()) != nil {
-		return
+		return false
 	}
-	checked, isValid := checkModuleDescription(module)
+	if len(module.GetCapabilities()) > sdk.MaximumCapabilities || len(module.GetEventNames()) > sdk.MaximumEvents {
+		modules.keep(module.GetId(), ReportedModule{}, false)
+		return false
+	}
+	return true
+}
+
+// keep adds what became of the check of the module moduleID, which is refused,
+// by ID, unless it's valid.
+func (modules *describedModules) keep(moduleID string, checked ReportedModule, isValid bool) {
 	if !isValid {
-		modules.refused = append(modules.refused, RefusedModule{ID: module.GetId(), Reason: ModuleRefusalDescriptionInvalid})
+		modules.refused = append(modules.refused, RefusedModule{ID: moduleID, Reason: ModuleRefusalDescriptionInvalid})
 		return
 	}
 	modules.reported = append(modules.reported, checked)
@@ -551,13 +652,10 @@ func (modules *describedModules) add(module *agentprotocol.ModuleDescription) {
 
 // checkModuleDescription checks one module of an answer (sdk/schema
 // CheckDescription) and returns it as the hub keeps it, or reports that it
-// failed. The check's reason quotes the module, so it goes nowhere.
-func checkModuleDescription(module *agentprotocol.ModuleDescription) (ReportedModule, bool) {
-	// CheckDescription refuses these too, but only once the capabilities are
-	// copied for it: a message full of empty ones holds over 100,000.
-	if len(module.GetCapabilities()) > sdk.MaximumCapabilities || len(module.GetEventNames()) > sdk.MaximumEvents {
-		return ReportedModule{}, false
-	}
+// failed. The check's reason quotes the module, so it goes nowhere. Panels that
+// screenValidator refuses don't fail it: the module has a DeclarationProblem
+// then. describedModules.add has bounded its capabilities, which are copied here.
+func checkModuleDescription(module *agentprotocol.ModuleDescription, screenValidator *screens.Validator) (ReportedModule, bool) {
 	description := sdk.Description{
 		ID: module.GetId(), Title: module.GetTitle(), Version: module.GetVersion(), ConfigSchema: module.GetConfigSchema(),
 		Capabilities: make([]sdk.Capability, 0, len(module.GetCapabilities())),
@@ -600,8 +698,24 @@ func checkModuleDescription(module *agentprotocol.ModuleDescription) (ReportedMo
 		if checked.Panels, encodeError = reencode(description.Panels, strictjson.Parse); encodeError != nil {
 			return ReportedModule{}, false
 		}
+		checked.DeclarationProblem = declarationProblem(checked, screenValidator)
 	}
 	return checked, true
+}
+
+// declarationProblem returns why screenValidator refuses the module's panels, or
+// "".
+func declarationProblem(module ReportedModule, screenValidator *screens.Validator) string {
+	scope := screens.Module{
+		ID: module.ID, Capabilities: make(map[string]screens.Capability, len(module.Capabilities)), Events: module.Contract.Events,
+	}
+	for _, capability := range module.Capabilities {
+		scope.Capabilities[capability.Name] = screens.Capability{ReadOnly: capability.ReadOnly}
+	}
+	if _, validateError := screenValidator.ValidateModule(module.Panels, scope); validateError != nil {
+		return validateError.Error()
+	}
+	return ""
 }
 
 // parseNested parses a schema, or a payload checked against one, the strict

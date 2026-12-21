@@ -30,9 +30,10 @@ const (
 	StateUnavailable State = "unavailable"
 )
 
-// StateReason is the fixed code of why a module is in its state, with the values
-// of the API's MachineModuleStateReason: an agents.ModuleFailure, or one of the
-// hub's own below. "" is none.
+// StateReason is the fixed code of why a module is in its state, or of what is
+// wrong with one that works, with the values of the API's
+// MachineModuleStateReason: an agents.ModuleFailure, or one of the hub's own
+// below. "" is none.
 type StateReason string
 
 const (
@@ -42,11 +43,15 @@ const (
 	// StateReasonDescribeInvalid is a module whose description the hub or its
 	// agent refused, so that nothing is known of it but its ID.
 	StateReasonDescribeInvalid = StateReason(agents.ModuleFailureDescribeInvalid)
+	// StateReasonDeclarationInvalid is an enabled module whose panels the hub
+	// refused, so that it has none. It works all the same, and keeps its state,
+	// StateRunning or StatePending.
+	StateReasonDeclarationInvalid StateReason = "declarationInvalid"
 )
 
 // Module is a module on a machine: what the agent reports of it and what the hub
-// has set for it. Title, Version, AvailabilityReason and ConfigSchema are the
-// agent's, to be shown as text only and never logged.
+// has set for it. Title, Version, AvailabilityReason, ConfigSchema and
+// DeclarationProblem are the agent's, to be shown as text only and never logged.
 type Module struct {
 	ID string
 	// Title, Version, AvailabilityReason and ConfigSchema are empty unless the
@@ -63,6 +68,9 @@ type Module struct {
 	Config      json.RawMessage
 	State       State
 	StateReason StateReason
+	// DeclarationProblem is why the hub refused the module's panels, exactly
+	// when StateReason is StateReasonDeclarationInvalid.
+	DeclarationProblem string
 }
 
 // reportIndex is a machine's module report, by module ID.
@@ -141,6 +149,19 @@ func (registry *Registry) List(ctx context.Context, machineID string) ([]Module,
 	return listed, nil
 }
 
+// EnabledMachineCount returns on how many machines the module moduleID is
+// enabled in the hub's settings, whether they are up or not and whatever their
+// agents report: 0 also for a module that doesn't exist.
+func (registry *Registry) EnabledMachineCount(ctx context.Context, moduleID string) (int, error) {
+	var count int
+	scanError := registry.mainDatabase.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM machine_modules WHERE module_id = ? AND enabled = 1", moduleID).Scan(&count)
+	if scanError != nil {
+		return 0, fmt.Errorf("counting the machines with a module enabled: %w", scanError)
+	}
+	return count, nil
+}
+
 // unsavedModule is what the hub has for a module without a row.
 func unsavedModule(moduleID string) storedModule {
 	return storedModule{id: moduleID, config: json.RawMessage(emptyConfig)}
@@ -153,6 +174,9 @@ func (index reportIndex) moduleOf(stored storedModule) Module {
 	if reported, isReported := index.modules[stored.id]; isReported {
 		module.Title, module.Version, module.ConfigSchema = reported.Title, reported.Version, reported.ConfigSchema
 		module.IsAvailable, module.AvailabilityReason = reported.Available, reported.AvailabilityReason
+		if module.StateReason == StateReasonDeclarationInvalid {
+			module.DeclarationProblem = reported.DeclarationProblem
+		}
 	}
 	return module
 }
@@ -173,18 +197,23 @@ func (index reportIndex) stateOf(stored storedModule) (State, StateReason) {
 	case !fits(stored, reported):
 		return StateFailed, StateReasonConfigInvalid
 	}
+	// A failure has a reason of its own instead.
+	var declarationReason StateReason
+	if reported.DeclarationProblem != "" {
+		declarationReason = StateReasonDeclarationInvalid
+	}
 	// A status of another revision is about settings that were replaced since.
 	status, isKnown := index.statuses[stored.id]
 	if isKnown && status.Revision == stored.revision {
 		switch status.State {
 		case agents.ModuleStateRunning:
-			return StateRunning, ""
+			return StateRunning, declarationReason
 		case agents.ModuleStateFailed:
 			return StateFailed, StateReason(status.Failure)
 		case agents.ModuleStateDisabled, agents.ModuleStateConfiguring:
 		}
 	}
-	return StatePending, ""
+	return StatePending, declarationReason
 }
 
 // Events returns the latest events of the machine's modules that the hub has

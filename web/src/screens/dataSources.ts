@@ -248,6 +248,7 @@ const ReadOperationPaths: { [Operation in ReadOperation]: ReadPath<Operation> } 
   getMachineMetrics: "/api/v1/machines/{id}/metrics",
   listMachineModules: "/api/v1/machines/{id}/modules",
   listModuleEvents: "/api/v1/machines/{id}/events",
+  getModule: "/api/v1/modules/{module}",
   getLatestMetrics: "/api/v1/metrics/latest",
   getMeterThresholds: "/api/v1/metrics/thresholds",
   getOverview: "/api/v1/overview",

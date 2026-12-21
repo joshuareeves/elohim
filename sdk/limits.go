@@ -65,6 +65,11 @@ const (
 	// of its values, and the library compares numbers slowly (about 0.5 µs
 	// each), so a long numeric enum made one payload cost over a minute.
 	MaximumEnumValues = 64
+	// MaximumRequiredNames caps the names in a schema's required. Each object
+	// checked against it is looked at once for every name, and the library
+	// lists the ones it misses, so a list as long as a schema can hold made
+	// one 64 KiB payload of empty objects cost 6 seconds and 7.6 GB of memory.
+	MaximumRequiredNames = 64
 	// MaximumPatternInstructions caps the program a schema's pattern
 	// compiles to in Go's regexp, whose matching costs the text's length
 	// times the program's: repetition makes a pattern within

@@ -587,7 +587,6 @@ func TestDialerStopsCleanly(test *testing.T) {
 	hub.eventually(test, "the hub is connected to the enrolled agent", func() bool {
 		return hub.dialer.Connections()[connected.MachineID].Status == machines.ConnectionUp
 	})
-	unreachable := hub.register(test, "127.0.0.1", closedPort(test))
 	// A listener nobody accepts from: the hub's handshake gets no answer.
 	silentListener, silentPort := listenLoopback(test)
 	defer func() {
@@ -596,6 +595,8 @@ func TestDialerStopsCleanly(test *testing.T) {
 		}
 	}()
 	hub.register(test, "127.0.0.1", silentPort)
+	// Taken last: a listener opened after it could be given its port.
+	unreachable := hub.register(test, "127.0.0.1", closedPort(test))
 	hub.eventually(test, "the unreachable machine's first attempt has failed", func() bool {
 		return hub.loggedFor(unreachable.MachineID, "the agent wasn't reached")
 	})
@@ -632,7 +633,7 @@ func TestWakeAllDialsTheMachinesRegisteredBefore(test *testing.T) {
 	// woke it for these machines.
 	restarted, dialerError := NewDialer(Config{
 		MainDatabase: hub.mainDatabase, AuditLog: hub.auditLog, AgentCA: hub.agentCA, Identity: hub.identity, Now: hub.clock.now,
-		LookupIP: hub.resolver.lookupIP, ModuleSettings: hub.moduleSettings, Logger: hub.dialer.logger,
+		LookupIP: hub.resolver.lookupIP, ModuleSettings: hub.moduleSettings, ScreenValidator: screenValidator(test), Logger: hub.dialer.logger,
 	})
 	if dialerError != nil {
 		test.Fatal(dialerError)

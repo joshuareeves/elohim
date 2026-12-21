@@ -24,6 +24,7 @@ import (
 	"elohim/internal/hub/live"
 	"elohim/internal/hub/machines"
 	"elohim/internal/hub/modules"
+	"elohim/internal/hub/screens"
 	"elohim/internal/hub/settings"
 	"elohim/internal/hub/vault"
 	"elohim/internal/hub/zones"
@@ -177,12 +178,17 @@ func run(ctx context.Context, config Config, logger *slog.Logger, source release
 		defer cancelClose()
 		liveChannel.Close(closeContext)
 	}()
+	screenValidator, validatorError := screens.NewValidator()
+	if validatorError != nil {
+		return validatorError
+	}
 	agentDialer, dialerError := agents.NewDialer(agents.Config{
 		MainDatabase: mainDatabase, AuditLog: auditLog, AgentCA: agentCA, Identity: identity, Now: time.Now, Logger: logger,
 		LookupIP: func(ctx context.Context, hostname string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", hostname)
 		},
 		MetricsStore: metricsStore, LivePublisher: liveChannel, ModuleSettings: modules.NewSettingsSource(mainDatabase),
+		ScreenValidator: screenValidator,
 	})
 	if dialerError != nil {
 		return dialerError

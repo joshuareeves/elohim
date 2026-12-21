@@ -316,7 +316,8 @@ paths:
         need the machine up and its agent reporting the module, and enabling
         needs it available too; they are refused with 409 otherwise. A config
         that doesn't match the module's schema is refused with 400, as is
-        enabling a module whose stored config doesn't. If the save is refused
+        enabling a module whose stored config doesn't, and the problem points
+        at the first 8 wrong fields under /config. If the save is refused
         nothing changes. A body with an unknown field or a repeated name is
         refused.
       parameters:
@@ -354,7 +355,8 @@ paths:
       summary: Run a capability of a module on a machine, and return its result.
       description: >-
         The body is the capability's input: a JSON object of at most 32 KiB
-        that matches the capability's input schema, or 400. The hub waits 30
+        that matches the capability's input schema, or 400 with a problem
+        that points at its first 8 wrong fields. The hub waits 30
         seconds for the result and never calls twice. 429 while 4 other calls
         wait for the machine, 504 when the time is over, and 502 when the
         call failed otherwise. A 502 and a 504 don't say that nothing
@@ -446,6 +448,27 @@ paths:
         "400":
           $ref: "#/components/responses/Problem"
         "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/modules/{module}:
+    get:
+      operationId: getModule
+      summary: What the hub has of a module across the machines.
+      description: >-
+        The hub has no list of all modules, so for one that nobody has enabled
+        or that doesn't exist the answer is 200 too, with a count of 0. 400 is
+        for an ID that no module can have.
+      parameters:
+        - $ref: "#/components/parameters/ModuleId"
+      responses:
+        "200":
+          description: The module.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Module"
+        "400":
           $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
@@ -1439,6 +1462,13 @@ components:
           $ref: "#/components/schemas/MachineModuleState"
         stateReason:
           $ref: "#/components/schemas/MachineModuleStateReason"
+        declarationProblem:
+          description: >-
+            What is wrong with the panels that the module declares, for its
+            author, exactly when stateReason is declarationInvalid. It may
+            have several lines, and it quotes the module: text only.
+          type: string
+          maxLength: 4096
     MachineModuleState:
       description: >-
         disabled: the hub has it disabled. pending: it's enabled, and the
@@ -1451,9 +1481,12 @@ components:
     MachineModuleStateReason:
       description: |
         Why a module failed. Also describeInvalid for a disabled or
-        unavailable module that can't be enabled for it.
+        unavailable module that can't be enabled for it, and
+        declarationInvalid for a running or pending one, which has no panels
+        for it.
 
         Found by the hub:
+        - declarationInvalid: the panels that the module declares are invalid, as declarationProblem says. It works all the same.
         - configInvalid: its stored config doesn't match its schema (any more), so it isn't sent. Saving one that does cures it.
 
         Found by the hub or the agent:
@@ -1470,6 +1503,7 @@ components:
         - other: a reason that this hub doesn't know.
       type: string
       enum:
+        - declarationInvalid
         - configInvalid
         - describeInvalid
         - panicked
@@ -1480,6 +1514,16 @@ components:
         - handshakeFailed
         - versionMismatch
         - other
+    Module:
+      description: A module, whichever machines it's on.
+      type: object
+      required: [enabledMachineCount]
+      properties:
+        enabledMachineCount:
+          description: >-
+            On how many machines the hub has the module enabled, those that
+            are down included.
+          type: integer
     MachineModuleChange:
       type: object
       additionalProperties: false

@@ -108,6 +108,10 @@ func (failingOperations) ListModuleEvents(context.Context, ListModuleEventsReque
 	return nil, errors.New(internalErrorText)
 }
 
+func (failingOperations) GetModule(context.Context, GetModuleRequestObject) (GetModuleResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
 func (failingOperations) GetRelease(context.Context, GetReleaseRequestObject) (GetReleaseResponseObject, error) {
 	return nil, errors.New(internalErrorText)
 }
@@ -209,6 +213,10 @@ func (panickingOperations) RunModuleCapability(context.Context, RunModuleCapabil
 }
 
 func (panickingOperations) ListModuleEvents(context.Context, ListModuleEventsRequestObject) (ListModuleEventsResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) GetModule(context.Context, GetModuleRequestObject) (GetModuleResponseObject, error) {
 	panic(internalErrorText)
 }
 

@@ -17,6 +17,7 @@ import (
 
 	"elohim/api"
 	"elohim/internal/shared/metrics"
+	"elohim/sdk/schema"
 	"elohim/sdk/strictjson"
 )
 
@@ -30,6 +31,11 @@ const maxDeclarationSize = 256 << 10
 // the module sent and end up in the API (the module's state), so they're
 // bounded however much a module sends.
 const maxReasonSize = 4 << 10
+
+// maxReportedProblems caps how many problems with a declaration's panels a
+// rejection describes. It's as many as schema.FirstFaults describes of those
+// with the schema.
+const maxReportedProblems = 8
 
 // screenSchemaURL names screen.schema.json inside the compiler; it appears in
 // schema errors, and is never fetched.
@@ -135,9 +141,9 @@ func NewValidator() (*Validator, error) {
 //
 // It returns the declaration to serve: the checked one, re-encoded, so the
 // UI never gets bytes another parser might read differently. Otherwise the
-// error says why, in words fit for the module's state in the API, cut to at
-// most maxReasonSize bytes; the caller rejects the declaration whole rather
-// than serve the valid part of it.
+// error says why, in words fit for the module's state in the API: the first
+// maxReportedProblems problems, cut to at most maxReasonSize bytes. The caller
+// rejects the declaration whole rather than serve the valid part of it.
 func (validator *Validator) ValidateModule(declaration []byte, module Module) ([]byte, error) {
 	validated, validateError := validator.validateModule(declaration, module)
 	if validateError != nil {
@@ -306,7 +312,7 @@ func (validator *Validator) parse(declaration []byte) (screen, []byte, error) {
 		return screen{}, nil, fmt.Errorf("the declaration isn't valid JSON: %w", parseError)
 	}
 	if schemaError := validator.screenSchema.Validate(instance); schemaError != nil {
-		return screen{}, nil, fmt.Errorf("the declaration doesn't match the screen schema: %w", schemaError)
+		return screen{}, nil, fmt.Errorf("the declaration doesn't match the screen schema: %w", schema.FirstFaults(schemaError))
 	}
 	canonical, marshalError := json.Marshal(instance)
 	if marshalError != nil {
@@ -347,8 +353,9 @@ type bindingRules interface {
 // rules. On an object's page it rejects header actions too: the object's header
 // has no place for them, so they'd never show. On any other it rejects forms for
 // stored values, which need the Save bar of an object's page; on an object's
-// page it rejects a second one, since the page has one Save bar. It reports every
-// problem found, not just the first, so a module author can fix them in one pass.
+// page it rejects a second one, since the page has one Save bar. It reports the
+// first maxReportedProblems problems, not just one, so a module author can fix
+// them together.
 func checkPanels(parsed screen, rules bindingRules) error {
 	var problems []error
 	sectionIDs := make(map[string]struct{}, len(parsed.Sections))
@@ -395,7 +402,13 @@ func checkPanels(parsed screen, rules bindingRules) error {
 		}
 		checkAll(screenSection.Panels, screenSection.HasRangePicker)
 	}
-	return errors.Join(problems...)
+	return errors.Join(problems[:min(len(problems), maxReportedProblems)]...)
+}
+
+// joinedError is what errors.Join returns.
+type joinedError interface {
+	error
+	Unwrap() []error
 }
 
 // checkPanel returns every problem of one panel, but not those of its
@@ -404,8 +417,16 @@ func checkPanels(parsed screen, rules bindingRules) error {
 func checkPanel(checked panel, hasRangePicker bool, panelIDs map[string]struct{}, rules bindingRules) []error {
 	var problems []error
 	report := func(problem error) {
-		if problem != nil {
-			problems = append(problems, fmt.Errorf("panel %q: %w", checked.ID, problem))
+		if problem == nil {
+			return
+		}
+		singleProblems := []error{problem}
+		// The rules join the problems of one binding, topic or set of options.
+		if joinedProblem, isJoined := errors.AsType[joinedError](problem); isJoined {
+			singleProblems = joinedProblem.Unwrap()
+		}
+		for _, singleProblem := range singleProblems {
+			problems = append(problems, fmt.Errorf("panel %q: %w", checked.ID, singleProblem))
 		}
 	}
 	if _, duplicate := panelIDs[checked.ID]; duplicate {

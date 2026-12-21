@@ -15,6 +15,7 @@ import (
 	"elohim/internal/hub/machines"
 	"elohim/sdk"
 	"elohim/sdk/conformance/faultinjection"
+	"elohim/sdk/schema"
 )
 
 // Tests for spec m1/module-sdk, task e: the module RPCs between the hub and
@@ -159,14 +160,19 @@ func TestHubRunsACapabilityOnTheAgent(test *testing.T) {
 	}
 
 	executesBefore := machine.probe.Counts().Execute
-	if _, runError := run(faultinjection.CapabilityEcho, `{"text":5}`); !errors.Is(runError, ErrInputInvalid) {
-		test.Errorf("invalid input: %v, want ErrInputInvalid", runError)
+	// Each with its faults (m1/settings-screens, settled).
+	checkInvalid := func(what, input string, want schema.Fault) {
+		test.Helper()
+		_, runError := run(faultinjection.CapabilityEcho, input)
+		rejected, isRejected := errors.AsType[*schema.PayloadError](runError)
+		if !errors.Is(runError, ErrInputInvalid) || !isRejected || !slices.Equal(rejected.Faults, []schema.Fault{want}) {
+			test.Errorf("%s: %v, want ErrInputInvalid with the fault %q", what, runError, want)
+		}
 	}
+	checkInvalid("invalid input", `{"text":5}`, schema.Fault{Pointer: "/text", Text: "Must be a string."})
 	// Valid but for its size, so that only the size limit can refuse it.
 	oversized := `{"text":"hi"}` + strings.Repeat(" ", sdk.MaximumInputSize)
-	if _, runError := run(faultinjection.CapabilityEcho, oversized); !errors.Is(runError, ErrInputInvalid) {
-		test.Errorf("input over 32 KiB: %v, want ErrInputInvalid", runError)
-	}
+	checkInvalid("input over 32 KiB", oversized, schema.Fault{Text: "Must be at most 32768 bytes of JSON."})
 	if _, runError := run("nothing", `{}`); !errors.Is(runError, ErrUnknownCapability) {
 		test.Errorf("an unknown capability: %v, want ErrUnknownCapability", runError)
 	}

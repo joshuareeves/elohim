@@ -12,6 +12,7 @@ import (
 	"elohim/internal/hub/database"
 	"elohim/internal/hub/machines"
 	"elohim/sdk"
+	"elohim/sdk/schema"
 )
 
 // Change is what a user saves for a module on a machine.
@@ -26,9 +27,10 @@ type Change struct {
 // InvalidConfigError is returned (wrapped) by Save for a config that doesn't
 // match the module's schema.
 type InvalidConfigError struct {
-	// Reason says what is wrong. It may quote the config and the module's
-	// schema, so it's for the caller only: never log it.
-	Reason string
+	// Faults say what is wrong and where in the config, as
+	// schema.PayloadError.Faults has them. They're for the caller only: never
+	// log them.
+	Faults []schema.Fault
 }
 
 func (configError *InvalidConfigError) Error() string {
@@ -141,8 +143,9 @@ func (index reportIndex) checkChange(current, changed storedModule, facts machin
 	case changed.isEnabled && !current.isEnabled && !reported.Available:
 		return &RefusedError{Refusal: RefusalNotAvailable}
 	}
-	if configError := reported.Contract.Config.Validate(changed.config, sdk.MaximumConfigSize); configError != nil {
-		return &InvalidConfigError{Reason: configError.Error()}
+	configError := reported.Contract.Config.Validate(changed.config, sdk.MaximumConfigSize)
+	if rejected, isRejected := errors.AsType[*schema.PayloadError](configError); isRejected {
+		return &InvalidConfigError{Faults: rejected.Faults}
 	}
 	return nil
 }

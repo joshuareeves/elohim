@@ -264,3 +264,45 @@ func TestRunRunsDiagnosticsInDeveloperMode(test *testing.T) {
 		test.Errorf("audited %q, want %q", audited, want)
 	}
 }
+
+// declaringModule is a module with panels of its own choosing.
+type declaringModule struct {
+	sdk.Module
+	panels string
+}
+
+func (module declaringModule) Describe(ctx context.Context) (sdk.Description, error) {
+	description, describeError := module.Module.Describe(ctx)
+	description.Panels = json.RawMessage(module.panels)
+	return description, describeError
+}
+
+// Spec m1/settings-screens, AC-2, AC-7 and AC-8, from a real agent to the API: a
+// module whose panels are invalid runs, and says what is wrong with them; what
+// is wrong with a config or an input is said at its field; and the module has
+// the number of machines that it's enabled on.
+func TestRunSaysWhatIsWrongWithAModule(test *testing.T) {
+	hub := startModuleHub(test, map[string]sdk.Constructor{faultinjection.ModuleID: func() sdk.Module {
+		return declaringModule{Module: faultinjection.NewProbe().Constructor()(), panels: `{"bogus":1}`}
+	}})
+	hub.waitForStates(test, "fault_injection disabled")
+	checkAnswer := func(method, resource, body string, wantStatus int, want string) {
+		test.Helper()
+		if status, answer := hub.send(test, method, resource, body); status != wantStatus || !strings.Contains(answer, want) {
+			test.Errorf("%s %s is %d %s, want %d with %s", method, resource, status, answer, wantStatus, want)
+		}
+	}
+	checkAnswer(http.MethodPut, "modules/fault_injection", `{"enabled":true,"config":{"seriesCount":-1,"bogus":1}}`, http.StatusBadRequest,
+		`"errors":[{"detail":"Unknown field.","pointer":"/config/bogus"},{"detail":"Must be at least 0.","pointer":"/config/seriesCount"}]`)
+	checkAnswer(http.MethodPut, "modules/fault_injection", `{"enabled":true}`, http.StatusOK, `"stateReason":"declarationInvalid"`)
+	hub.waitForStates(test, "fault_injection running")
+	checkAnswer(http.MethodGet, "modules", "", http.StatusOK, `additional properties 'bogus' not allowed`)
+	checkAnswer(http.MethodPost, "modules/fault_injection/capabilities/echo", `{"text":5}`, http.StatusBadRequest,
+		`"errors":[{"detail":"Must be a string.","pointer":"/text"}]`)
+	if status, body := get(test, fmt.Sprintf("http://%s/api/v1/modules/fault_injection", hub.address)); status != http.StatusOK || strings.TrimSpace(body) != `{"enabledMachineCount":1}` {
+		test.Errorf("the module is %d %s, want it enabled on 1 machine", status, body)
+	}
+	if strings.Contains(hub.logs.String(), "bogus") {
+		test.Errorf("the hub logged what is wrong: %s", hub.logs.String())
+	}
+}

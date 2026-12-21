@@ -12,10 +12,11 @@
 // root, absent or exactly the 2020-12 URI. Any other keyword is refused
 // rather than ignored. There are no references at all: even local ones let a
 // small schema cost exponential work per payload. An enum holds at most
-// sdk.MaximumEnumValues strings, and a pattern is at most
-// sdk.MaximumPatternSize bytes, which bounds what each value checked against
-// them costs. Patterns run on Go's linear-time regexp, and nothing is ever
-// loaded from a URL.
+// sdk.MaximumEnumValues strings, required at most sdk.MaximumRequiredNames
+// names, and a pattern is at most sdk.MaximumPatternSize bytes and compiles to
+// at most sdk.MaximumPatternInstructions instructions, which bounds what each
+// value checked against them costs. Patterns run on Go's linear-time regexp,
+// and nothing is ever loaded from a URL.
 package schema
 
 import (
@@ -28,6 +29,7 @@ import (
 	"regexp/syntax"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/santhosh-tekuri/jsonschema/v6/kind"
 
 	"elohim/sdk"
 	"elohim/sdk/strictjson"
@@ -46,10 +48,11 @@ const resourceURL = "elohim:///module-schema.json"
 // such as in an API response, so they're bounded however much was sent.
 const maximumRejectionSize = 4 << 10
 
-// maximumReportedFaults caps how many of a payload's faults a rejection
-// describes. The library describes every fault, and one fault can quote a
-// whole enum, so describing all of a hostile payload's thousands of faults
-// would cost seconds and hundreds of megabytes before the text is cut.
+// maximumReportedFaults caps how many of a payload's or a schema's faults a
+// rejection describes, and how many a PayloadError lists. The library describes
+// every fault, and one fault can quote a whole enum, so describing all of a
+// hostile payload's thousands of faults would cost seconds and hundreds of
+// megabytes before the text is cut.
 const maximumReportedFaults = 8
 
 // allowedKeywords is the subset of JSON Schema a module may use. Adding a
@@ -148,6 +151,9 @@ func compileUnchecked(root map[string]any) (*jsonschema.Schema, error) {
 		return nil, fmt.Errorf("loading the schema: %w", addError)
 	}
 	compiled, compileError := compiler.Compile(resourceURL)
+	if invalid, isInvalid := errors.AsType[*jsonschema.SchemaValidationError](compileError); isInvalid {
+		compileError = &jsonschema.SchemaValidationError{URL: invalid.URL, Err: FirstFaults(invalid.Err)}
+	}
 	if compileError != nil {
 		return nil, fmt.Errorf("the schema doesn't compile: %w", compileError)
 	}
@@ -194,6 +200,10 @@ func checkKeywords(node any, path []string) error {
 		case "enum":
 			if enumError := checkEnum(value, path); enumError != nil {
 				return enumError
+			}
+		case "required":
+			if requiredError := checkRequired(value, path); requiredError != nil {
+				return requiredError
 			}
 		case "pattern":
 			if patternError := checkPattern(value, path); patternError != nil {
@@ -309,6 +319,16 @@ func checkEnum(value any, path []string) error {
 	return nil
 }
 
+// checkRequired refuses a required of more than sdk.MaximumRequiredNames
+// names, since every object checked costs a look for each. A value that isn't a
+// list of names is left to the compiler's metaschema check.
+func checkRequired(value any, path []string) error {
+	if names, isList := value.([]any); isList && len(names) > sdk.MaximumRequiredNames {
+		return fmt.Errorf("the required at %q has %d names, over the limit of %d", pointer(path), len(names), sdk.MaximumRequiredNames)
+	}
+	return nil
+}
+
 // sortedNames returns an object's names in order.
 func sortedNames(object map[string]any) []string {
 	names := make([]string, 0, len(object))
@@ -336,25 +356,45 @@ func pointer(path []string) string {
 // holds), JSON with no name twice in an object, nested no deeper than
 // sdk.MaximumSchemaDepth, and matching the schema. Call it on every payload
 // that crosses between the hub, the agent and a module, on each side. The
-// error says why, in at most 4 KiB. It may quote the payload, which may hold
-// a secret, so it's for the caller only: return it, never log or audit it.
+// error is always a *PayloadError, which says why in one text of at most 4 KiB
+// and as a list of faults. Both are for the caller only, since they may quote
+// the payload, which may hold a secret: return them, never log or audit them.
 func (schema *Schema) Validate(payload []byte, maximumSize int) error {
 	if len(payload) > maximumSize {
-		return fmt.Errorf("the payload is %d bytes, over the %d-byte limit", len(payload), maximumSize)
+		return wholePayloadError(
+			fmt.Errorf("the payload is %d bytes, over the %d-byte limit", len(payload), maximumSize),
+			fmt.Sprintf("Must be at most %d bytes of JSON.", maximumSize))
 	}
 	instance, parseError := strictjson.ParseLimitingDepth(payload, sdk.MaximumSchemaDepth)
 	if parseError != nil {
-		return boundedError(fmt.Errorf("the payload isn't valid JSON: %w", parseError))
+		return wholePayloadError(fmt.Errorf("the payload isn't valid JSON: %w", parseError), unreadableText)
 	}
-	if validateError := schema.compiled.Validate(instance); validateError != nil {
-		var validation *jsonschema.ValidationError
-		if errors.As(validateError, &validation) {
-			remaining := maximumReportedFaults
-			validateError = firstFaults(validation, &remaining)
-		}
-		return boundedError(fmt.Errorf("the payload doesn't match its schema: %w", validateError))
+	validateError := schema.compiled.Validate(instance)
+	if validateError == nil {
+		return nil
 	}
-	return nil
+	validation, isValidation := errors.AsType[*jsonschema.ValidationError](validateError)
+	if !isValidation {
+		// The library's Validate returns no other error.
+		panic(fmt.Sprintf("checking a payload returned a %T", validateError))
+	}
+	describedError := boundedError(fmt.Errorf("the payload doesn't match its schema: %w", FirstFaults(validateError)))
+	return &PayloadError{Faults: firstOrderedFaults(validation), reason: describedError.Error()}
+}
+
+// FirstFaults returns an error that describes at most the first 8 of the
+// faults that validateError does, which the schema library's Validate
+// returned; any other error comes back as it is. Use it before turning the
+// result of checking a hostile document into text: the library describes
+// every fault, which can take seconds. Of a list of missing or unknown names it
+// has only as many as fit in 4 KiB. The text may still be longer: cut it.
+func FirstFaults(validateError error) error {
+	validation, isValidation := errors.AsType[*jsonschema.ValidationError](validateError)
+	if !isValidation {
+		return validateError
+	}
+	remaining := maximumReportedFaults
+	return firstFaults(validation, &remaining)
 }
 
 // firstFaults copies a validation error's tree with only its first faults
@@ -363,6 +403,12 @@ func firstFaults(validation *jsonschema.ValidationError, remaining *int) *jsonsc
 	pruned := *validation
 	if len(validation.Causes) == 0 {
 		*remaining--
+		switch faultKind := validation.ErrorKind.(type) {
+		case *kind.Required:
+			pruned.ErrorKind = &kind.Required{Missing: describedNames(faultKind.Missing)}
+		case *kind.AdditionalProperties:
+			pruned.ErrorKind = &kind.AdditionalProperties{Properties: describedNames(faultKind.Properties)}
+		}
 		return &pruned
 	}
 	pruned.Causes = make([]*jsonschema.ValidationError, 0, min(len(validation.Causes), *remaining))
@@ -373,6 +419,14 @@ func firstFaults(validation *jsonschema.ValidationError, remaining *int) *jsonsc
 		pruned.Causes = append(pruned.Causes, firstFaults(cause, remaining))
 	}
 	return &pruned
+}
+
+// describedNames returns as many of names as can be in a rejection's text
+// before it's cut: each takes at least four bytes there, two quotes, a comma
+// and a space.
+func describedNames(names []string) []string {
+	const maximumDescribedNames = maximumRejectionSize/4 + 1
+	return names[:min(len(names), maximumDescribedNames)]
 }
 
 // boundedError cuts a rejection's text to maximumRejectionSize bytes, on a

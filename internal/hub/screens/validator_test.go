@@ -324,9 +324,9 @@ func TestModuleBindingsOutsideTheModulesScopeAreRejected(test *testing.T) {
 	}
 }
 
-// AC-7: every problem is reported, not just the first, so an author can fix
+// AC-7: several problems are reported, not just the first, so an author can fix
 // them in one pass.
-func TestEveryProblemInADeclarationIsReported(test *testing.T) {
+func TestSeveralProblemsInADeclarationAreReported(test *testing.T) {
 	declaration := declarationWithPanels(
 		panelBoundTo("version", `{"kind": "api", "operation": "getVersion"}`),
 		panelFollowing("state", ownCapability, `{"topic": "machineState", "machine": {"route": "machineId"}}`),
@@ -334,6 +334,40 @@ func TestEveryProblemInADeclarationIsReported(test *testing.T) {
 	validateError := moduleRejection(newTestValidator(test), declaration)
 	checkRejected(test, validateError, `panel "version": binds to API operation`)
 	checkRejected(test, validateError, `panel "state": follows machine state`)
+}
+
+// Spec m1/settings-screens, AC-2, settled: a rejection describes at most 8
+// faults, whether the schema finds them or the rules on panels, and however many
+// of them one panel has: a hostile module can have thousands.
+func TestARejectionDescribesTheFirstEightFaults(test *testing.T) {
+	validator := newTestValidator(test)
+	var seriesNames strings.Builder
+	for seriesNumber := range 16 {
+		if seriesNumber > 0 {
+			seriesNames.WriteString(",")
+		}
+		fmt.Fprintf(&seriesNames, `"core.series_%d"`, seriesNumber)
+	}
+	manySeriesBinding := fmt.Sprintf(`{"kind": "metrics", "machine": {"value": "fixed-machine"}, "series": [%s]}`, seriesNames.String())
+	manyPanels := make([]string, 0, 12)
+	for panelNumber := range 12 {
+		manyPanels = append(manyPanels, panelBoundTo(fmt.Sprintf("panel-%d", panelNumber), `{"kind": "api", "operation": "getVersion"}`))
+	}
+	for name, testCase := range map[string]struct {
+		declaration []byte
+		// fault begins each fault's line.
+		fault string
+	}{
+		"of the schema":        {[]byte(`{"id": "a", "title": "a", "sections": [` + strings.Repeat("0,", 999) + `0]}`), "\n- at "},
+		"of one panel's rules": {declarationWithPanels(panelBoundTo("panel", manySeriesBinding)), `panel "panel": binds to`},
+		"of many panels":       {declarationWithPanels(manyPanels...), `panel "panel-`},
+	} {
+		rejection := moduleRejection(validator, testCase.declaration)
+		checkRejected(test, rejection, testCase.fault)
+		if describedCount := strings.Count(rejection.Error(), testCase.fault); describedCount != 8 {
+			test.Errorf("%s: %d faults described, want 8:\n%v", name, describedCount, rejection)
+		}
+	}
 }
 
 // AC-7: core declarations bind to operations api/openapi.yaml defines and to

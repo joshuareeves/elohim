@@ -37,6 +37,7 @@ import (
 	"elohim/internal/hub/history"
 	"elohim/internal/hub/hubkeys"
 	"elohim/internal/hub/machines"
+	"elohim/internal/hub/screens"
 	"elohim/internal/hub/vault"
 	"elohim/internal/shared/agenthandshake"
 	"elohim/internal/shared/agentprotocol"
@@ -335,8 +336,8 @@ func (hub *testHub) replaceDialer(test *testing.T) {
 	dialer, dialerError := NewDialer(Config{
 		MainDatabase: hub.mainDatabase, AuditLog: hub.auditLog, AgentCA: hub.agentCA, Identity: hub.identity, Now: hub.clock.now,
 		LookupIP: hub.resolver.lookupIP, MetricsStore: hub.metricsStore, LivePublisher: hub.livePublisher,
-		ModuleSettings: hub.moduleSettings,
-		Logger:         slog.New(slog.NewJSONHandler(hub.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		ModuleSettings: hub.moduleSettings, ScreenValidator: screenValidator(test),
+		Logger: slog.New(slog.NewJSONHandler(hub.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	})
 	if dialerError != nil {
 		test.Fatal(dialerError)
@@ -349,6 +350,18 @@ func (hub *testHub) replaceDialer(test *testing.T) {
 	dialer.startEventStreamWait = hub.eventStreamWaits.start
 	hub.dialer = dialer
 	hub.registry = machines.NewRegistry(hub.mainDatabase, hub.auditLog, hub.clock.now, dialer, hub.metricsStore, slog.New(slog.DiscardHandler))
+}
+
+// compileScreenValidator compiles the screen schema once for all tests.
+var compileScreenValidator = sync.OnceValues(screens.NewValidator)
+
+func screenValidator(test *testing.T) *screens.Validator {
+	test.Helper()
+	validator, compileError := compileScreenValidator()
+	if compileError != nil {
+		test.Fatal(compileError)
+	}
+	return validator
 }
 
 // restart stops the running dialer and starts a new one, which dials every
@@ -647,7 +660,8 @@ func listenOn(test *testing.T, port int) (net.Listener, int) {
 	return listener, listener.Addr().(*net.TCPAddr).Port
 }
 
-// closedPort returns a loopback port nothing listens on.
+// closedPort returns a loopback port nothing listens on. A listener opened
+// later can be given the same one, so open the test's others first.
 func closedPort(test *testing.T) int {
 	test.Helper()
 	listener, port := listenLoopback(test)

@@ -176,7 +176,7 @@ export interface paths {
         get?: never;
         /**
          * Enable, disable or configure a module on a machine.
-         * @description Audited, and sent to the agent at once if it's connected, or else when it connects. Saving an enabled module again, also with nothing changed, has the agent start it afresh, which is how a failed one is retried. Disabling works in any state of the machine and the module. Enabling a module, saving an enabled one again and changing a config need the machine up and its agent reporting the module, and enabling needs it available too; they are refused with 409 otherwise. A config that doesn't match the module's schema is refused with 400, as is enabling a module whose stored config doesn't. If the save is refused nothing changes. A body with an unknown field or a repeated name is refused.
+         * @description Audited, and sent to the agent at once if it's connected, or else when it connects. Saving an enabled module again, also with nothing changed, has the agent start it afresh, which is how a failed one is retried. Disabling works in any state of the machine and the module. Enabling a module, saving an enabled one again and changing a config need the machine up and its agent reporting the module, and enabling needs it available too; they are refused with 409 otherwise. A config that doesn't match the module's schema is refused with 400, as is enabling a module whose stored config doesn't, and the problem points at the first 8 wrong fields under /config. If the save is refused nothing changes. A body with an unknown field or a repeated name is refused.
          */
         put: operations["saveMachineModule"];
         post?: never;
@@ -197,7 +197,7 @@ export interface paths {
         put?: never;
         /**
          * Run a capability of a module on a machine, and return its result.
-         * @description The body is the capability's input: a JSON object of at most 32 KiB that matches the capability's input schema, or 400. The hub waits 30 seconds for the result and never calls twice. 429 while 4 other calls wait for the machine, 504 when the time is over, and 502 when the call failed otherwise. A 502 and a 504 don't say that nothing happened: the module may have done some or all of it. A call of a capability that isn't read-only is audited, without its input and result.
+         * @description The body is the capability's input: a JSON object of at most 32 KiB that matches the capability's input schema, or 400 with a problem that points at its first 8 wrong fields. The hub waits 30 seconds for the result and never calls twice. 429 while 4 other calls wait for the machine, 504 when the time is over, and 502 when the call failed otherwise. A 502 and a 504 don't say that nothing happened: the module may have done some or all of it. A call of a capability that isn't read-only is audited, without its input and result.
          */
         post: operations["runModuleCapability"];
         delete?: never;
@@ -218,6 +218,26 @@ export interface paths {
          * @description The filters choose from the latest 100 events of the machine, which the hub keeps in memory only: a restart of the hub loses them. An unknown parameter, or one given twice, is refused.
          */
         get: operations["listModuleEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/modules/{module}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the hub has of a module across the machines.
+         * @description The hub has no list of all modules, so for one that nobody has enabled or that doesn't exist the answer is 200 too, with a count of 0. 400 is for an ID that no module can have.
+         */
+        get: operations["getModule"];
         put?: never;
         post?: never;
         delete?: never;
@@ -762,6 +782,8 @@ export interface components {
             };
             state: components["schemas"]["MachineModuleState"];
             stateReason?: components["schemas"]["MachineModuleStateReason"];
+            /** @description What is wrong with the panels that the module declares, for its author, exactly when stateReason is declarationInvalid. It may have several lines, and it quotes the module: text only. */
+            declarationProblem?: string;
         };
         /**
          * @description disabled: the hub has it disabled. pending: it's enabled, and the agent hasn't confirmed its latest settings yet. running: the agent runs it with them. failed: it isn't running, for stateReason; saving its settings again has the agent retry it. unavailable: it's enabled, but the agent doesn't report it, or not with a valid description.
@@ -770,9 +792,12 @@ export interface components {
         MachineModuleState: "disabled" | "pending" | "running" | "failed" | "unavailable";
         /**
          * @description Why a module failed. Also describeInvalid for a disabled or
-         *     unavailable module that can't be enabled for it.
+         *     unavailable module that can't be enabled for it, and
+         *     declarationInvalid for a running or pending one, which has no panels
+         *     for it.
          *
          *     Found by the hub:
+         *     - declarationInvalid: the panels that the module declares are invalid, as declarationProblem says. It works all the same.
          *     - configInvalid: its stored config doesn't match its schema (any more), so it isn't sent. Saving one that does cures it.
          *
          *     Found by the hub or the agent:
@@ -789,7 +814,12 @@ export interface components {
          *     - other: a reason that this hub doesn't know.
          * @enum {string}
          */
-        MachineModuleStateReason: "configInvalid" | "describeInvalid" | "panicked" | "timedOut" | "crashed" | "configRefused" | "exited" | "handshakeFailed" | "versionMismatch" | "other";
+        MachineModuleStateReason: "declarationInvalid" | "configInvalid" | "describeInvalid" | "panicked" | "timedOut" | "crashed" | "configRefused" | "exited" | "handshakeFailed" | "versionMismatch" | "other";
+        /** @description A module, whichever machines it's on. */
+        Module: {
+            /** @description On how many machines the hub has the module enabled, those that are down included. */
+            enabledMachineCount: number;
+        };
         MachineModuleChange: {
             enabled: boolean;
             /** @description The whole config, at most 32 KiB, which must match the module's configSchema. Absent to keep the stored one. Not for secrets: it's returned as it was stored. */
@@ -1536,6 +1566,31 @@ export interface operations {
             };
             400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getModule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The module's ID, which is never core. */
+                module: components["parameters"]["ModuleId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The module. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Module"];
+                };
+            };
+            400: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
     };

@@ -20,6 +20,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"elohim/internal/agent/modules"
+	"elohim/internal/hub/audit"
 	"elohim/internal/hub/live"
 	"elohim/internal/hub/machines"
 	"elohim/internal/shared/agentprotocol"
@@ -49,6 +50,9 @@ func fakeModule(id string) *agentprotocol.ModuleDescription {
 type moduleFake struct {
 	machineID string
 	fake      *fakeAgent
+	port      int
+	// stop ends the fake agent's server, and so the hub's connection to it.
+	stop func()
 }
 
 // serveModuleFake has a fake agent, which answers heartbeats and whatever
@@ -63,12 +67,32 @@ func (hub *testHub) serveModuleFake(test *testing.T, configure func(fake *fakeAg
 	hub.eventually(test, "the machine is down after its agent stopped", func() bool {
 		return hub.dialer.Connections()[enrolled.machineID].Status != machines.ConnectionUp
 	})
-	listener, _ := listenOn(test, enrolled.port)
-	serveFakeAgent(test, fake, listener)
+	machine := moduleFake{machineID: enrolled.machineID, fake: fake, port: enrolled.port}
+	hub.connectModuleFake(test, &machine)
+	return machine
+}
+
+// connectModuleFake serves the machine's fake agent and waits until the machine
+// is up with it. The agent's calls are counted from 0 again.
+func (hub *testHub) connectModuleFake(test *testing.T, machine *moduleFake) {
+	test.Helper()
+	listener, _ := listenOn(test, machine.port)
+	machine.stop = serveFakeAgent(test, machine.fake, listener)
 	hub.eventually(test, "the machine is up with the fake agent", func() bool {
-		return hub.dialer.Connections()[enrolled.machineID].Status == machines.ConnectionUp && fake.callCount(agentprotocol.Agent_Heartbeat_FullMethodName) > 0
+		return hub.dialer.Connections()[machine.machineID].Status == machines.ConnectionUp &&
+			machine.fake.callCount(agentprotocol.Agent_Heartbeat_FullMethodName) > 0
 	})
-	return moduleFake{machineID: enrolled.machineID, fake: fake}
+}
+
+// reconnectModuleFake ends the hub's connection to the machine's fake agent and
+// waits until the machine is up on another.
+func (hub *testHub) reconnectModuleFake(test *testing.T, machine *moduleFake) {
+	test.Helper()
+	machine.stop()
+	hub.eventually(test, "the machine is down", func() bool {
+		return hub.dialer.Connections()[machine.machineID].Status != machines.ConnectionUp
+	})
+	hub.connectModuleFake(test, machine)
 }
 
 // describing answers DescribeModules with modules.
@@ -118,6 +142,20 @@ func (descriptions *scriptedDescriptions) Recv() (*agentprotocol.ModuleDescripti
 	return descriptions.agent.describe()
 }
 
+// newCheckingDialer returns a dialer that can only check modules and run their
+// capabilities, as the hub does, on the clock now.
+func newCheckingDialer(test *testing.T, now func() time.Time) *Dialer {
+	test.Helper()
+	validator := screenValidator(test)
+	return &Dialer{
+		now: now, machineModules: map[string]*machineModules{},
+		checkModule: func(module *agentprotocol.ModuleDescription) (ReportedModule, bool) {
+			return checkModuleDescription(module, validator)
+		},
+		checkResult: checkCapabilityResult, moduleCheckTurn: make(chan struct{}, 1), resultCheckTurn: make(chan struct{}, 1),
+	}
+}
+
 // checkDescriptions returns the hub's check of an answer with modules.
 func checkDescriptions(test *testing.T, modules ...*agentprotocol.ModuleDescription) describedModules {
 	test.Helper()
@@ -128,7 +166,7 @@ func checkDescriptions(test *testing.T, modules ...*agentprotocol.ModuleDescript
 		}
 		return modules[agent.receiveCount-1], nil
 	}
-	answer, callError := receiveModuleDescriptions(context.Background(), agent)
+	answer, callError := newCheckingDialer(test, time.Now).receiveModuleDescriptions(context.Background(), agent, &checkingBudget{})
 	if callError != nil {
 		test.Fatal(callError)
 	}
@@ -578,6 +616,83 @@ func TestCheckModuleDescriptions(test *testing.T) {
 	}
 }
 
+// boundPanels is a declaration within fakeModule's scope: its own capability,
+// if that is read-only, and its own event.
+const boundPanels = `{"id":"fake","title":"Fake","sections":[{"id":"main","title":"Main","panels":[{
+	"id":"echo","type":"stat","layout":{"span":4},
+	"binding":{"kind":"capability","module":"fake","capability":"echo","machine":{"route":"machineId"}},
+	"live":{"topic":"moduleEvents","machine":{"route":"machineId"},"module":"fake","event":"happened"}
+}]}]}`
+
+// Spec m1/settings-screens, AC-2, settled: the hub checks each module's panels
+// against the screen format and what the module declares. It keeps what is
+// wrong with them, at most 4 KiB of it, beside the module, which isn't refused.
+// A module without panels has no problem; one whose panels aren't one JSON value
+// is refused.
+func TestModulePanelsAreCheckedByTheScreenValidator(test *testing.T) {
+	describe := func(panels string, isReadOnly bool) *agentprotocol.ModuleDescription {
+		module := fakeModule("fake")
+		module.Panels = []byte(panels)
+		module.Capabilities[0].ReadOnly = isReadOnly
+		return module
+	}
+	for name, testCase := range map[string]struct {
+		module *agentprotocol.ModuleDescription
+		// wantProblem is in the problem; "" is none.
+		wantProblem string
+	}{
+		"no panels":                    {describe("", true), ""},
+		"panels within its scope":      {describe(boundPanels, true), ""},
+		"panels that change something": {describe(boundPanels, false), "isn't read-only"},
+		"no declaration":               {describe(`{"bogus":1}`, true), "'bogus'"},
+		"null":                         {describe(`null`, true), "want object"},
+		"more to say than fits":        {describe(`{"`+strings.Repeat("x", 60000)+`":1}`, true), "(cut)"},
+	} {
+		answer := checkDescriptions(test, testCase.module)
+		if len(answer.reported) != 1 || len(answer.refused) != 0 {
+			test.Errorf("%s: kept %d and refused %v, want it kept", name, len(answer.reported), answer.refused)
+			continue
+		}
+		problem := answer.reported[0].DeclarationProblem
+		if !strings.Contains(problem, testCase.wantProblem) || (problem == "") != (testCase.wantProblem == "") || len(problem) > 4096 {
+			test.Errorf("%s: the problem is %.300q, want one with %q within 4 KiB", name, problem, testCase.wantProblem)
+		}
+	}
+	for _, panels := range []string{`{"bogus"`, `{"bogus":1,"bogus":2}`, `"` + strings.Repeat("x", sdk.MaximumPanelsSize) + `"`} {
+		if answer := checkDescriptions(test, describe(panels, true)); len(answer.reported) != 0 || len(answer.refused) != 1 {
+			test.Errorf("panels %.30s: kept %d modules, want it refused", panels, len(answer.reported))
+		}
+	}
+}
+
+// Spec m1/settings-screens, AC-2, settled: a module with an invalid declaration
+// is in the report of a connected agent, and nothing of what is wrong with it is
+// logged or audited.
+func TestAnInvalidDeclarationIsReportedAndNotLogged(test *testing.T) {
+	hub := startTestHub(test)
+	module := fakeModule("fake")
+	module.Panels = fmt.Appendf(nil, `{%q:1}`, reportSecret)
+	machine := hub.serveModuleFake(test, func(fake *fakeAgent) { fake.describeModules = describing(module) })
+	hub.eventually(test, "the hub has the fake agent's report", func() bool {
+		report, found := hub.dialer.ModuleReport(machine.machineID)
+		return found && !report.Stale
+	})
+	report, _ := hub.dialer.ModuleReport(machine.machineID)
+	if len(report.Modules) != 1 || !strings.Contains(report.Modules[0].DeclarationProblem, reportSecret) {
+		test.Fatalf("the report is %+v, want the module with its declaration's problem", report)
+	}
+	if strings.Contains(hub.logs.String(), reportSecret) {
+		test.Error("the declaration's problem is in the hub's log")
+	}
+	records, readError := hub.auditLog.Read(context.Background(), 0, audit.MaxPageSize)
+	if readError != nil {
+		test.Fatal(readError)
+	}
+	if strings.Contains(fmt.Sprint(records), reportSecret) {
+		test.Error("the declaration's problem is in the audit log")
+	}
+}
+
 // Settled in review of task e: an agent that never stops sending modules is
 // cut off. The hub reads 17 messages, refuses the answer whole, and ends the
 // call; the machine stays up.
@@ -590,7 +705,7 @@ func TestHubStopsReadingAnEndlessModuleAnswer(test *testing.T) {
 		}
 		return fakeModule(fmt.Sprintf("module_%d", agent.receiveCount)), nil
 	}
-	answer, callError := receiveModuleDescriptions(context.Background(), agent)
+	answer, callError := newCheckingDialer(test, time.Now).receiveModuleDescriptions(context.Background(), agent, &checkingBudget{})
 	if callError != nil || answer.rejection != rejectionTooManyModules || len(answer.reported) != 0 {
 		test.Fatalf("answer refused for %q with %d modules kept, %v; want it refused whole", answer.rejection, len(answer.reported), callError)
 	}
@@ -658,10 +773,11 @@ func TestAMessageFullOfEmptyCapabilitiesTakesBoundedMemory(test *testing.T) {
 	if decodeBytes > 32*megabyte {
 		test.Errorf("decoding the message allocated %d bytes, want at most 32 MiB", decodeBytes)
 	}
-	var isValid bool
-	checkBytes := allocatedBytes(func() { _, isValid = checkModuleDescription(decoded) })
-	if isValid || checkBytes > megabyte {
-		test.Errorf("checking it: valid %v, %d bytes allocated; want it refused within 1 MiB", isValid, checkBytes)
+	screenValidator(test) // so that compiling it isn't counted
+	var answer describedModules
+	checkBytes := allocatedBytes(func() { answer = checkDescriptions(test, decoded) })
+	if len(answer.refused) != 1 || checkBytes > megabyte {
+		test.Errorf("checking it: refused %v, %d bytes allocated; want it refused within 1 MiB", answer.refused, checkBytes)
 	}
 
 	hub := startTestHub(test)
@@ -677,7 +793,7 @@ func TestAMessageFullOfEmptyCapabilitiesTakesBoundedMemory(test *testing.T) {
 
 	tooManyEvents := fakeModule("hostile")
 	tooManyEvents.EventNames = make([]string, sdk.MaximumEvents+1)
-	if _, isValid := checkModuleDescription(tooManyEvents); isValid {
+	if answer := checkDescriptions(test, tooManyEvents); len(answer.refused) != 1 {
 		test.Error("a module with 65 event names was taken")
 	}
 }

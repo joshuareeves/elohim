@@ -25,9 +25,9 @@ const (
 )
 
 // The errors RunCapability returns. None holds an agent's or a module's text,
-// so each can be answered as it is; only ErrInputInvalid wraps the schema
-// check's reason, which may quote the caller's input and so goes back to the
-// caller only.
+// so each can be answered as it is; only ErrInputInvalid comes with the schema
+// check's *schema.PayloadError, which may quote the caller's input and so goes
+// back to the caller only.
 var (
 	// ErrMachineNotUp is a machine with no connection up to its agent.
 	ErrMachineNotUp = errors.New("the machine isn't up")
@@ -78,7 +78,9 @@ type CapabilityResult struct {
 // capability's schema first, and the result after, both from the fresh
 // report of the agent (ModuleReport). The call has the hub's deadline of 30
 // seconds, or ctx's if sooner, which the agent gets too, and is never sent
-// twice. At most maximumCapabilityCallsInFlight calls wait for one machine.
+// twice. Results are checked one at a time, over all machines: the wait for that
+// has no deadline but ctx's, and isn't in the result's Duration. At most
+// maximumCapabilityCallsInFlight calls wait for one machine, for either.
 // The errors are those above, besides ctx's own when it ends first. Whether
 // the module is enabled is the caller's to check; the agent refuses a call
 // to one it doesn't run. The input may hold what the user typed: it's never
@@ -95,9 +97,6 @@ func (dialer *Dialer) RunCapability(
 		return CapabilityResult{}, reserveError
 	}
 	defer known.endCall()
-	if len(input) > sdk.MaximumInputSize {
-		return CapabilityResult{}, fmt.Errorf("%w: it's %d bytes, over the %d-byte limit", ErrInputInvalid, len(input), sdk.MaximumInputSize)
-	}
 	if inputError := capability.Input.Validate(input, sdk.MaximumInputSize); inputError != nil {
 		return CapabilityResult{}, fmt.Errorf("%w: %w", ErrInputInvalid, inputError)
 	}
@@ -115,19 +114,37 @@ func (dialer *Dialer) RunCapability(
 	if failureError := capabilityFailureError(response.GetFailure()); failureError != nil {
 		return CapabilityResult{}, failureError
 	}
-	output := response.GetOutput()
+	var result json.RawMessage
+	var checkError error
+	// By ctx, not callContext: the agent answered in time, and mustn't look late
+	// because of the results of others.
+	waitError := runInTurn(ctx, dialer.resultCheckTurn, func() {
+		result, checkError = dialer.checkResult(response.GetOutput(), capability)
+	})
+	if waitError != nil {
+		return CapabilityResult{}, waitError
+	}
+	if checkError != nil {
+		return CapabilityResult{}, checkError
+	}
+	return CapabilityResult{Result: result, Duration: duration}, nil
+}
+
+// checkCapabilityResult checks what the capability's module returned, and
+// returns it re-encoded, or ErrResultTooLarge or ErrResultInvalid.
+func checkCapabilityResult(output []byte, capability schema.Capability) (json.RawMessage, error) {
 	if len(output) > sdk.MaximumOutputSize {
-		return CapabilityResult{}, ErrResultTooLarge
+		return nil, ErrResultTooLarge
 	}
 	// The reason quotes the result, which is the module's: it goes nowhere.
 	if capability.Output.Validate(output, sdk.MaximumOutputSize) != nil {
-		return CapabilityResult{}, ErrResultInvalid
+		return nil, ErrResultInvalid
 	}
 	result, encodeError := reencode(output, parseNested)
 	if encodeError != nil {
-		return CapabilityResult{}, ErrResultInvalid
+		return nil, ErrResultInvalid
 	}
-	return CapabilityResult{Result: result, Duration: duration}, nil
+	return result, nil
 }
 
 // reserveCall counts a capability call as waiting for the machine's agent,

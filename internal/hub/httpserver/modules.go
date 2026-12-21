@@ -13,6 +13,7 @@ import (
 	"elohim/internal/hub/machines"
 	"elohim/internal/hub/modules"
 	"elohim/sdk"
+	"elohim/sdk/schema"
 )
 
 // The names that the body of a module change may hold.
@@ -105,7 +106,7 @@ func (operations operations) SaveMachineModule(ctx context.Context, request Save
 	}
 	if invalid, isInvalid := errors.AsType[*modules.InvalidConfigError](saveError); isInvalid {
 		return SaveMachineModule400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse(
-			newFieldsProblem([]FieldError{{Pointer: "/" + moduleConfigField, Detail: invalid.Reason}}),
+			newFieldsProblem(payloadFieldErrors("/"+moduleConfigField, invalid.Faults)),
 		)}, nil
 	}
 	if refused, isRefused := errors.AsType[*modules.RefusedError](saveError); isRefused {
@@ -141,10 +142,11 @@ func (operations operations) RunModuleCapability(ctx context.Context, request Ru
 	if errors.Is(runError, machines.ErrNotFound) {
 		return RunModuleCapability404ApplicationProblemPlusJSONResponse(newProblem(http.StatusNotFound, noMachineDetail)), nil
 	}
-	if errors.Is(runError, agents.ErrInputInvalid) {
-		// It quotes only the caller's input and the schema, and is bounded.
+	// Only the input's faults are the caller's to correct: a module's result has
+	// faults of the same type.
+	if rejected, isRejected := errors.AsType[*schema.PayloadError](runError); isRejected && errors.Is(runError, agents.ErrInputInvalid) {
 		return RunModuleCapability400ApplicationProblemPlusJSONResponse{
-			ProblemApplicationProblemPlusJSONResponse(newProblem(http.StatusBadRequest, runError.Error())),
+			ProblemApplicationProblemPlusJSONResponse(newFieldsProblem(payloadFieldErrors("", rejected.Faults))),
 		}, nil
 	}
 	if errors.Is(runError, agents.ErrTooManyCapabilityCalls) {
@@ -215,12 +217,40 @@ func (operations operations) ListModuleEvents(ctx context.Context, request ListM
 	return ListModuleEvents200JSONResponse{Events: events}, nil
 }
 
+// GetModule answers with what the hub knows of a module across the machines. An
+// ID that no module can have is a 400 problem; the hub can't tell whether a
+// module with any other exists.
+func (operations operations) GetModule(ctx context.Context, request GetModuleRequestObject) (GetModuleResponseObject, error) {
+	if sdk.CheckModuleID(request.Module) != nil {
+		return GetModule400ApplicationProblemPlusJSONResponse{
+			ProblemApplicationProblemPlusJSONResponse(newProblem(http.StatusBadRequest, badModuleIDDetail)),
+		}, nil
+	}
+	enabledMachineCount, countError := operations.modules.EnabledMachineCount(ctx, request.Module)
+	if countError != nil {
+		return nil, countError
+	}
+	return GetModule200JSONResponse{EnabledMachineCount: enabledMachineCount}, nil
+}
+
+// payloadFieldErrors returns the faults of a payload that a module's schema
+// refused as the errors of a request body that has the payload at the JSON
+// pointer location.
+func payloadFieldErrors(location string, faults []schema.Fault) []FieldError {
+	fieldErrors := make([]FieldError, 0, len(faults))
+	for _, fault := range faults {
+		fieldErrors = append(fieldErrors, FieldError{Pointer: location + fault.Pointer, Detail: fault.Text})
+	}
+	return fieldErrors
+}
+
 // moduleEntry returns module as the API has it.
 func moduleEntry(module modules.Module) MachineModule {
 	entry := MachineModule{
 		Id: module.ID, Title: unlessEmpty(module.Title), Version: unlessEmpty(module.Version),
 		Available: module.IsAvailable, AvailabilityReason: unlessEmpty(module.AvailabilityReason), Stale: module.IsStale,
 		Enabled: module.IsEnabled, Config: module.Config, State: MachineModuleState(module.State),
+		DeclarationProblem: unlessEmpty(module.DeclarationProblem),
 	}
 	if module.ConfigSchema != nil {
 		entry.ConfigSchema = &module.ConfigSchema

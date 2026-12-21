@@ -24,7 +24,8 @@ import (
 )
 
 // Tests for spec m1/module-sdk, task f; AC numbers refer to it, and "settled"
-// to its Decision "Settled before building tasks e and f".
+// to its Decision "Settled before building tasks e and f", unless they name
+// m1/settings-screens.
 
 const (
 	testSourceIP = "192.0.2.7"
@@ -267,6 +268,9 @@ func TestListHasWhatIsReportedAndWhatIsSet(test *testing.T) {
 	}
 }
 
+// declarationProblem is what a fake report says is wrong with a module's panels.
+const declarationProblem = "text of the validator"
+
 // Settled: the states in the API, each decided from what is stored and what the
 // agent reports.
 func TestStates(test *testing.T) {
@@ -330,6 +334,34 @@ func TestStates(test *testing.T) {
 				report.Statuses = running(1)
 			}, wantState: StateRunning,
 		},
+		// m1/settings-screens AC-2, settled: an invalid declaration stops
+		// nothing, and is the reason only where there is no other.
+		"an invalid declaration, not confirmed yet": {
+			change:    func(report *agents.ModuleReport) { report.Modules[0].DeclarationProblem = declarationProblem },
+			wantState: StatePending, wantReason: StateReasonDeclarationInvalid,
+		},
+		"an invalid declaration, running": {
+			change: func(report *agents.ModuleReport) {
+				report.Modules[0].DeclarationProblem = declarationProblem
+				report.Statuses = running(1)
+			}, wantState: StateRunning, wantReason: StateReasonDeclarationInvalid,
+		},
+		"an invalid declaration of a disabled module": {
+			change:     func(report *agents.ModuleReport) { report.Modules[0].DeclarationProblem = declarationProblem },
+			isDisabled: true, wantState: StateDisabled,
+		},
+		"an invalid declaration of a module that failed": {
+			change: func(report *agents.ModuleReport) {
+				report.Modules[0].DeclarationProblem = declarationProblem
+				report.Statuses = []agents.ModuleStatus{{ID: "docker", State: agents.ModuleStateFailed, Failure: agents.ModuleFailureCrashed, Revision: 1}}
+			}, wantState: StateFailed, wantReason: "crashed",
+		},
+		"an invalid declaration beside a config that no longer fits": {
+			change: func(report *agents.ModuleReport) {
+				report.Modules = []agents.ReportedModule{fakeModule(test, "docker", `{"type":"object","additionalProperties":false}`)}
+				report.Modules[0].DeclarationProblem = declarationProblem
+			}, wantState: StateFailed, wantReason: StateReasonConfigInvalid,
+		},
 	}
 	for name, testCase := range cases {
 		test.Run(name, func(test *testing.T) {
@@ -342,6 +374,13 @@ func TestStates(test *testing.T) {
 			listed := registry.mustList(test, firstMachineID)
 			if len(listed) != 1 || listed[0].State != testCase.wantState || listed[0].StateReason != testCase.wantReason || listed[0].IsStale {
 				test.Fatalf("listed %+v, want docker %s with the reason %q, not stale", listed, testCase.wantState, testCase.wantReason)
+			}
+			wantProblem := ""
+			if testCase.wantReason == StateReasonDeclarationInvalid {
+				wantProblem = declarationProblem
+			}
+			if listed[0].DeclarationProblem != wantProblem {
+				test.Errorf("the declaration's problem is %q, want %q", listed[0].DeclarationProblem, wantProblem)
 			}
 			registry.changeReport(firstMachineID, func(report *agents.ModuleReport) { report.Stale = true })
 			if stale := registry.mustList(test, firstMachineID)[0]; !stale.IsStale || stale.State != testCase.wantState {
@@ -508,15 +547,15 @@ func refusalOf(_ Module, saveError error) string {
 	return ""
 }
 
-// AC-8: a config is checked against the module's schema and its size limit. The
-// reason is for the caller, and not in the error's text, which may be logged.
+// AC-8: a config is checked against the module's schema and its size limit. Its
+// faults are for the caller, and not in the error's text, which may be logged.
 func TestSaveChecksTheConfig(test *testing.T) {
 	registry := newTestRegistry(test)
 	registry.connect(firstMachineID, fakeModule(test, "docker", noteSchema), fakeModule(test, "large", `{"type":"object"}`))
 	_, saveError := registry.save(firstMachineID, "docker", true, `{"note":"too long"}`)
 	invalid, isInvalid := errors.AsType[*InvalidConfigError](saveError)
-	if !isInvalid || !strings.Contains(invalid.Reason, "maxLength") || strings.Contains(saveError.Error(), "maxLength") {
-		test.Errorf("a config that doesn't match gives %v, want an *InvalidConfigError with the reason", saveError)
+	if !isInvalid || !slices.Equal(invalid.Faults, []schema.Fault{{Pointer: "/note", Text: "Must be at most 5 characters."}}) || strings.Contains(saveError.Error(), "note") {
+		test.Errorf("a config that doesn't match gives %v, want an *InvalidConfigError with the fault", saveError)
 	}
 	configOfSize := func(size int) string {
 		return fmt.Sprintf(`{"note":%q}`, strings.Repeat("x", size-len(`{"note":""}`)))
@@ -525,6 +564,64 @@ func TestSaveChecksTheConfig(test *testing.T) {
 		test.Errorf("a config over the limit gives %q, want it refused", refusal)
 	}
 	registry.mustSave(test, firstMachineID, "large", true, configOfSize(sdk.MaximumConfigSize))
+}
+
+// m1/settings-screens AC-2, AC-9, settled: a module whose panels are invalid is
+// enabled, sent to its agent and run like any other, and what is wrong with them
+// is neither logged nor audited.
+func TestAnInvalidDeclarationDoesNotStopItsModule(test *testing.T) {
+	registry := newTestRegistry(test)
+	reported := fakeModule(test, "docker", noteSchema)
+	reported.DeclarationProblem = declarationProblem
+	registry.connect(firstMachineID, reported)
+	saved := registry.mustSave(test, firstMachineID, "docker", true, "")
+	if saved.State != StatePending || saved.StateReason != StateReasonDeclarationInvalid || saved.DeclarationProblem != declarationProblem {
+		test.Errorf("saved %+v, want it pending with its declaration's problem", saved)
+	}
+	checkEqual(test, "sent", registry.settingsToSend(test, firstMachineID), []string{`docker 1 {}`})
+	registry.changeReport(firstMachineID, func(report *agents.ModuleReport) {
+		report.Statuses = []agents.ModuleStatus{{ID: "docker", State: agents.ModuleStateRunning, Revision: 1}}
+	})
+	registry.dialer.run = func(context.Context, json.RawMessage) (agents.CapabilityResult, error) {
+		return agents.CapabilityResult{Result: json.RawMessage(`{}`)}, nil
+	}
+	if _, runError := registry.run(context.Background(), "act"); runError != nil {
+		test.Errorf("running its capability: %v", runError)
+	}
+	audited := strings.Join(registry.audited(test, 0), "\n")
+	if strings.Contains(audited, declarationProblem) || strings.Contains(registry.logs.String(), declarationProblem) {
+		test.Errorf("audited %s and logged %s, want nothing of the problem", audited, registry.logs)
+	}
+}
+
+// m1/settings-screens AC-7, settled: the count is of the stored setting, whatever
+// the machines' agents report and also of machines that are down, and it's what
+// turning developer mode off changes.
+func TestEnabledMachineCount(test *testing.T) {
+	registry := newTestRegistry(test)
+	checkCount := func(moduleID string, want int) {
+		test.Helper()
+		if count, countError := registry.EnabledMachineCount(context.Background(), moduleID); countError != nil || count != want {
+			test.Errorf("%s is enabled on %d machines, %v; want %d", moduleID, count, countError, want)
+		}
+	}
+	checkCount("diagnostics", 0)
+	registry.setDeveloperMode(test, true)
+	for _, machineID := range []string{firstMachineID, secondMachineID} {
+		registry.connect(machineID, fakeModule(test, "diagnostics", noteSchema), fakeModule(test, "docker", noteSchema))
+		registry.mustSave(test, machineID, "diagnostics", true, "")
+	}
+	registry.mustSave(test, firstMachineID, "docker", true, "")
+	registry.mustSave(test, secondMachineID, "docker", false, `{"note":"hi"}`)
+	clear(registry.dialer.connections)
+	clear(registry.dialer.reports)
+	checkCount("diagnostics", 2)
+	checkCount("docker", 1)
+	checkCount("nothing", 0)
+
+	registry.setDeveloperMode(test, false)
+	checkCount("diagnostics", 0)
+	checkCount("docker", 1)
 }
 
 // AC-8: nothing is stored that couldn't be audited, whichever its action.

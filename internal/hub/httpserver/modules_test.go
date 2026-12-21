@@ -3,7 +3,6 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -23,7 +22,8 @@ import (
 	"elohim/sdk/schema"
 )
 
-// Tests for spec m1/module-sdk, task f; AC numbers refer to it.
+// Tests for spec m1/module-sdk, task f, and for m1/settings-screens, task b. AC
+// numbers refer to the first unless they name the second.
 
 // callText is in every error of the fake dialer, so that a test can look for it
 // in what the API answers and logs.
@@ -167,8 +167,9 @@ func TestInvalidModuleSavesAreRefused(test *testing.T) {
 		"enabled as text":      {"docker", `{"enabled": "true"}`, []string{"/enabled"}},
 		"config as null":       {"docker", `{"enabled": true, "config": null}`, []string{"/config"}},
 		"config as text":       {"docker", `{"enabled": 1, "config": "{}"}`, []string{"/enabled", "/config"}},
-		"config not matching":  {"docker", `{"enabled": true, "config": {"note": "too long"}}`, []string{"/config"}},
-		"config with unknown":  {"docker", `{"enabled": true, "config": {"other": 1}}`, []string{"/config"}},
+		"config not matching":  {"docker", `{"enabled": true, "config": {"note": "too long"}}`, []string{"/config/note"}},
+		"config with unknown":  {"docker", `{"enabled": true, "config": {"other": 1, "note": 2}}`, []string{"/config/note", "/config/other"}},
+		"config too large":     {"docker", `{"enabled": true, "config": {"note": "` + strings.Repeat("x", sdk.MaximumConfigSize) + `"}}`, []string{"/config"}},
 		"config name repeated": {"docker", `{"enabled": true, "config": {"note": "a", "note": "b"}}`, nil},
 		"unknown field":        {"docker", `{"enabled": true, "revision": 5}`, []string{"/revision"}},
 		"a list":               {"docker", `[]`, nil},
@@ -269,14 +270,13 @@ func TestRunningACapability(test *testing.T) {
 
 // AC-10, settled: every failure of a call has its status and, for a 502, its
 // code. Nothing that the dialer's error says beyond that is answered, logged or
-// audited, except why an input is invalid, which is for the caller alone.
+// audited.
 func TestCapabilityFailuresHaveTheirStatus(test *testing.T) {
 	for _, testCase := range []struct {
 		dialerError error
 		wantStatus  int
 		wantCode    string
 	}{
-		{agents.ErrInputInvalid, http.StatusBadRequest, ""},
 		{agents.ErrTooManyCapabilityCalls, http.StatusTooManyRequests, ""},
 		{agents.ErrCapabilityTimedOut, http.StatusGatewayTimeout, ""},
 		{agents.ErrModuleFailed, http.StatusBadGateway, "moduleFailed"},
@@ -290,9 +290,8 @@ func TestCapabilityFailuresHaveTheirStatus(test *testing.T) {
 		api.dialer.callError = fmt.Errorf("%w: %s", testCase.dialerError, callText)
 		response := api.send(http.MethodPost, api.path("modules/docker/capabilities/restart"), `{}`)
 		checkCodedProblem(test, response, testCase.wantStatus, testCase.wantCode)
-		isForCaller := errors.Is(testCase.dialerError, agents.ErrInputInvalid)
-		if strings.Contains(response.Body.String(), callText) != isForCaller || strings.Contains(api.logs.String(), callText) {
-			test.Errorf("%v is answered %s and logged %s; want its text only in the answer to an invalid input", testCase.dialerError, response.Body.String(), api.logs)
+		if strings.Contains(response.Body.String(), callText) || strings.Contains(api.logs.String(), callText) {
+			test.Errorf("%v is answered %s and logged %s; want nothing of its text", testCase.dialerError, response.Body.String(), api.logs)
 		}
 		for _, record := range api.auditRecords(test) {
 			if strings.Contains(fmt.Sprint(record.Details), callText) {
@@ -390,5 +389,137 @@ func TestModuleOperationsOfAnUnknownMachine(test *testing.T) {
 		{http.MethodGet, "events", ""},
 	} {
 		checkProblem(test, api.send(testCase.method, api.path(testCase.target), testCase.body), http.StatusNotFound)
+	}
+}
+
+// fieldErrorsOf returns the errors of a 400 problem, as "pointer detail" each.
+func fieldErrorsOf(test *testing.T, response *httptest.ResponseRecorder) []string {
+	test.Helper()
+	checkProblem(test, response, http.StatusBadRequest)
+	var problem Problem
+	if decodeError := json.Unmarshal(response.Body.Bytes(), &problem); decodeError != nil {
+		test.Fatal(decodeError)
+	}
+	if problem.Errors == nil {
+		return nil
+	}
+	fieldErrors := make([]string, 0, len(*problem.Errors))
+	for _, fieldError := range *problem.Errors {
+		fieldErrors = append(fieldErrors, fmt.Sprintf("%s %s", fieldError.Pointer, fieldError.Detail))
+	}
+	return fieldErrors
+}
+
+// m1/settings-screens AC-8, settled: the 400 of a config that doesn't match has
+// an entry at each field at fault, under /config, also when it's the stored
+// config that doesn't. Neither the answer nor the log quotes the values.
+func TestConfigErrorsAreAtTheirFields(test *testing.T) {
+	api := newModuleAPI(test)
+	const secret = "a secret value"
+	response := api.send(http.MethodPut, api.path("modules/docker"), fmt.Sprintf(`{"enabled":true,"config":{"note":%q,"b/c":1}}`, secret))
+	want := []string{"/config/b~1c Unknown field.", "/config/note Must be at most 5 characters."}
+	if fieldErrors := fieldErrorsOf(test, response); !slices.Equal(fieldErrors, want) {
+		test.Errorf("errors %q, want %q", fieldErrors, want)
+	}
+	if strings.Contains(response.Body.String(), secret) || strings.Contains(api.logs.String(), secret) {
+		test.Errorf("answered %s and logged %s, want no value in either", response.Body.String(), api.logs)
+	}
+
+	// Stored while it matched, and an update of the agent changed the schema.
+	if saveResponse := api.send(http.MethodPut, api.path("modules/docker"), `{"enabled":false,"config":{"note":"hi"}}`); saveResponse.Code != http.StatusOK {
+		test.Fatalf("storing a config: %d %s", saveResponse.Code, saveResponse.Body.String())
+	}
+	contract, checkError := schema.CheckDescription(sdk.Description{
+		ID: "docker", Title: "Docker", Version: "2",
+		ConfigSchema: json.RawMessage(`{"type":"object","required":["socket"],"properties":{"note":{"type":"integer"}}}`),
+	})
+	if checkError != nil {
+		test.Fatal(checkError)
+	}
+	api.dialer.report.Modules[0].Contract = contract
+	want = []string{"/config/note Must be a whole number.", "/config/socket Required."}
+	if fieldErrors := fieldErrorsOf(test, api.send(http.MethodPut, api.path("modules/docker"), `{"enabled":true}`)); !slices.Equal(fieldErrors, want) {
+		test.Errorf("enabling with a stored config that doesn't match gives the errors %q, want %q", fieldErrors, want)
+	}
+}
+
+// m1/settings-screens, settled: the 400 of an input that a capability's schema
+// refuses has the same entries, with the pointers into the input.
+func TestInputErrorsAreAtTheirFields(test *testing.T) {
+	api := newModuleAPI(test)
+	api.enable(test)
+	inputSchema, compileError := schema.Compile([]byte(`{"type":"object","additionalProperties":false,"required":["message"],"properties":{"message":{"type":"string"}}}`))
+	if compileError != nil {
+		test.Fatal(compileError)
+	}
+	for input, want := range map[string][]string{
+		`{"other":1}`: {"/message Required.", "/other Unknown field."},
+		`"text"`:      {" Must be an object."},
+	} {
+		// As the dialer returns it.
+		api.dialer.callError = fmt.Errorf("%w: %w", agents.ErrInputInvalid, inputSchema.Validate([]byte(input), sdk.MaximumInputSize))
+		if fieldErrors := fieldErrorsOf(test, api.send(http.MethodPost, api.path("modules/docker/capabilities/restart"), input)); !slices.Equal(fieldErrors, want) {
+			test.Errorf("the input %s gives the errors %q, want %q", input, fieldErrors, want)
+		}
+	}
+	if strings.Contains(api.logs.String(), "message") {
+		test.Errorf("logged %s, want nothing of why the inputs were refused", api.logs)
+	}
+
+	// The faults of anything else, such as a module's result, aren't the
+	// caller's to correct or to see.
+	api.dialer.callError = fmt.Errorf("checking the result: %w", inputSchema.Validate([]byte(`{}`), sdk.MaximumOutputSize))
+	response := api.send(http.MethodPost, api.path("modules/docker/capabilities/restart"), `{}`)
+	checkProblem(test, response, http.StatusInternalServerError)
+	if strings.Contains(response.Body.String(), "message") {
+		test.Errorf("answered %s, want nothing of the result's faults", response.Body.String())
+	}
+}
+
+// m1/settings-screens AC-2, AC-9: a module whose panels are invalid keeps its
+// state, with the reason declarationInvalid and, beside it, what is wrong.
+func TestAnInvalidDeclarationIsTheModulesProblem(test *testing.T) {
+	api := newModuleAPI(test)
+	const declarationProblem = "it doesn't match:\n- \"bogus\""
+	api.dialer.report.Modules[0].DeclarationProblem = declarationProblem
+	type listing struct {
+		Modules []struct {
+			State              string  `json:"state"`
+			StateReason        *string `json:"stateReason"`
+			DeclarationProblem *string `json:"declarationProblem"`
+		} `json:"modules"`
+	}
+	list := func() listing {
+		var listed listing
+		if decodeError := json.Unmarshal(api.send(http.MethodGet, api.path("modules"), "").Body.Bytes(), &listed); decodeError != nil || len(listed.Modules) != 1 {
+			test.Fatalf("listed %+v, %v; want one module", listed, decodeError)
+		}
+		return listed
+	}
+	if disabledModule := list().Modules[0]; disabledModule.StateReason != nil || disabledModule.DeclarationProblem != nil {
+		test.Errorf("a disabled module is %+v, want neither a reason nor a problem", disabledModule)
+	}
+	api.enable(test)
+	enabledModule := list().Modules[0]
+	if enabledModule.State != "running" || enabledModule.StateReason == nil || *enabledModule.StateReason != "declarationInvalid" || enabledModule.DeclarationProblem == nil || *enabledModule.DeclarationProblem != declarationProblem {
+		test.Errorf("the module is %+v, want it running with the reason declarationInvalid and the problem", enabledModule)
+	}
+	if strings.Contains(api.logs.String(), "bogus") || strings.Contains(fmt.Sprint(api.auditRecords(test)), "bogus") {
+		test.Errorf("the problem is in the log or the audit log: %s", api.logs)
+	}
+}
+
+// m1/settings-screens AC-7, settled: a module has the number of machines that it's
+// enabled on, 0 for one that nobody has enabled or that doesn't exist, and 400
+// for an ID that no module can have.
+func TestAModuleHasItsEnabledMachineCount(test *testing.T) {
+	api := newModuleAPI(test)
+	const target = "/api/v1/modules/docker"
+	checkBody(test, api.send(http.MethodGet, target, ""), `{"enabledMachineCount":0}`)
+	api.enable(test)
+	checkBody(test, api.send(http.MethodGet, target, ""), `{"enabledMachineCount":1}`)
+	checkBody(test, api.send(http.MethodGet, "/api/v1/modules/nothing", ""), `{"enabledMachineCount":0}`)
+	for _, moduleID := range []string{"core", "Docker", strings.Repeat("a", 33)} {
+		checkProblem(test, api.send(http.MethodGet, "/api/v1/modules/"+moduleID, ""), http.StatusBadRequest)
 	}
 }

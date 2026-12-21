@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"maps"
@@ -20,6 +21,9 @@ import (
 	"elohim/internal/hub/hubkeys"
 	"elohim/internal/hub/live"
 	"elohim/internal/hub/machines"
+	"elohim/internal/hub/screens"
+	"elohim/internal/shared/agentprotocol"
+	"elohim/sdk/schema"
 )
 
 const (
@@ -60,7 +64,9 @@ type Config struct {
 	// ModuleSettings is where the set of enabled modules to send each
 	// machine's agent is read.
 	ModuleSettings ModuleSettingsSource
-	Logger         *slog.Logger
+	// ScreenValidator checks the panels that agents' modules declare.
+	ScreenValidator *screens.Validator
+	Logger          *slog.Logger
 }
 
 // Dialer keeps the hub connected to the agents of registered machines. It
@@ -97,6 +103,17 @@ type Dialer struct {
 	livePublisher  live.Publisher
 	moduleSettings ModuleSettingsSource
 	logger         *slog.Logger
+	// checkModule checks one module of an agent's DescribeModules answer:
+	// checkModuleDescription with the hub's screen validator, which tests
+	// replace to choose how long a check takes.
+	checkModule func(module *agentprotocol.ModuleDescription) (checked ReportedModule, isValid bool)
+	// checkResult checks a capability's result: checkCapabilityResult, which
+	// tests replace to choose how long a check takes.
+	checkResult func(output []byte, capability schema.Capability) (json.RawMessage, error)
+	// moduleCheckTurn and resultCheckTurn are full while checkModule and
+	// checkResult run, for any machine (runInTurn). They are two so that a
+	// user's call doesn't wait behind descriptions.
+	moduleCheckTurn, resultCheckTurn chan struct{}
 	// startWait starts the wait between two attempts: time.NewTimer, which
 	// tests replace to see each wait and to end it at once.
 	startWait func(delay time.Duration) *time.Timer
@@ -183,7 +200,13 @@ func NewDialer(config Config) (*Dialer, error) {
 	return &Dialer{
 		mainDatabase: config.MainDatabase, auditLog: config.AuditLog, agentCA: config.AgentCA, agentCARoots: agentCARoots,
 		hubCertificate: hubCertificate, now: config.Now, lookupIP: config.LookupIP, metricsStore: config.MetricsStore,
-		livePublisher: config.LivePublisher, moduleSettings: config.ModuleSettings, logger: config.Logger,
+		livePublisher: config.LivePublisher, moduleSettings: config.ModuleSettings,
+		logger: config.Logger,
+		checkModule: func(module *agentprotocol.ModuleDescription) (ReportedModule, bool) {
+			return checkModuleDescription(module, config.ScreenValidator)
+		},
+		checkResult:     checkCapabilityResult,
+		moduleCheckTurn: make(chan struct{}, 1), resultCheckTurn: make(chan struct{}, 1),
 		startWait:       time.NewTimer,
 		startHeartbeats: startTicker, heartbeatTimeout: heartbeatTimeout,
 		versionCallTimeout:   versionCallTimeout,
@@ -409,6 +432,9 @@ func (dialer *Dialer) dialMachine(ctx context.Context, machineID string, wake ch
 				logger.Error("reading the machine to dial failed", "error", loadError)
 			}
 		case !found || !machine.dialed(dialer.now()):
+			if !found {
+				dialer.forgetModules(machineID)
+			}
 			logger.Debug("not dialing: the machine has no certificate and no usable token, or isn't registered")
 			return
 		default:
