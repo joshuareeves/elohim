@@ -146,6 +146,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/machines/{id}/modules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The modules on a machine, with what the hub has set for each.
+         * @description Every module that the machine's agent reports, and every one that was ever enabled or configured on the machine, ordered by ID. The diagnostics module is left out unless the setting developerMode is on.
+         */
+        get: operations["listMachineModules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/machines/{id}/modules/{module}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Enable, disable or configure a module on a machine.
+         * @description Audited, and sent to the agent at once if it's connected, or else when it connects. Saving an enabled module again, also with nothing changed, has the agent start it afresh, which is how a failed one is retried. Disabling works in any state of the machine and the module. Enabling a module, saving an enabled one again and changing a config need the machine up and its agent reporting the module, and enabling needs it available too; they are refused with 409 otherwise. A config that doesn't match the module's schema is refused with 400, as is enabling a module whose stored config doesn't. If the save is refused nothing changes. A body with an unknown field or a repeated name is refused.
+         */
+        put: operations["saveMachineModule"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/machines/{id}/modules/{module}/capabilities/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run a capability of a module on a machine, and return its result.
+         * @description The body is the capability's input: a JSON object of at most 32 KiB that matches the capability's input schema, or 400. The hub waits 30 seconds for the result and never calls twice. 429 while 4 other calls wait for the machine, 504 when the time is over, and 502 when the call failed otherwise. A 502 and a 504 don't say that nothing happened: the module may have done some or all of it. A call of a capability that isn't read-only is audited, without its input and result.
+         */
+        post: operations["runModuleCapability"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/machines/{id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The latest events of the modules on a machine.
+         * @description The filters choose from the latest 100 events of the machine, which the hub keeps in memory only: a restart of the hub loses them. An unknown parameter, or one given twice, is refused.
+         */
+        get: operations["listModuleEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/metrics/latest": {
         parameters: {
             query?: never;
@@ -215,7 +295,7 @@ export interface paths {
         };
         /**
          * The hub's settings.
-         * @description A setting that has no value is absent. The retention settings always have one.
+         * @description A setting that has no value is absent. The retention settings and developerMode always have one.
          */
         get: operations["getSettings"];
         put?: never;
@@ -565,6 +645,130 @@ export interface components {
              */
             lastAt: number;
         };
+        MachineModuleList: {
+            modules: components["schemas"]["MachineModule"][];
+        };
+        /** @description A module on a machine: what its agent last said of it, and what the hub has set. title, version, availabilityReason and configSchema are the module's own, and absent unless the agent reports it with a valid description. */
+        MachineModule: {
+            id: string;
+            /** @description The module's name for people. Text only. */
+            title?: string;
+            /** @description The module's version, not necessarily a semantic one. Text only. */
+            version?: string;
+            /** @description Whether the module found that it can run on the machine. It decides only whether it can be enabled. */
+            available: boolean;
+            /** @description Why it can't, or what it found. Text only. */
+            availabilityReason?: string;
+            /** @description Whether what the agent said is from before now: it isn't connected, or hasn't said anything on this connection yet. */
+            stale: boolean;
+            /** @description Whether the hub has the module enabled on the machine. */
+            enabled: boolean;
+            /** @description The stored config; empty if the module was never configured. */
+            config: {
+                [key: string]: unknown;
+            };
+            /** @description The JSON Schema (draft 2020-12, the subset of docs/specs/m1/module-sdk.md) that the config must match. */
+            configSchema?: {
+                [key: string]: unknown;
+            };
+            state: components["schemas"]["MachineModuleState"];
+            stateReason?: components["schemas"]["MachineModuleStateReason"];
+        };
+        /**
+         * @description disabled: the hub has it disabled. pending: it's enabled, and the agent hasn't confirmed its latest settings yet. running: the agent runs it with them. failed: it isn't running, for stateReason; saving its settings again has the agent retry it. unavailable: it's enabled, but the agent doesn't report it, or not with a valid description.
+         * @enum {string}
+         */
+        MachineModuleState: "disabled" | "pending" | "running" | "failed" | "unavailable";
+        /**
+         * @description Why a module failed. Also describeInvalid for a disabled or
+         *     unavailable module that can't be enabled for it.
+         *
+         *     Found by the hub:
+         *     - configInvalid: its stored config doesn't match its schema (any more), so it isn't sent. Saving one that does cures it.
+         *
+         *     Found by the hub or the agent:
+         *     - describeInvalid: the module's description of itself is invalid.
+         *
+         *     Reported by the agent, whose own log has the details:
+         *     - panicked: the module panicked.
+         *     - timedOut: a call of the module passed its deadline.
+         *     - crashed: the module stopped by itself.
+         *     - configRefused: the module refused its config.
+         *     - exited: its process ended.
+         *     - handshakeFailed: its process couldn't be started or talked to.
+         *     - versionMismatch: it speaks no version of the module protocol that the agent does.
+         *     - other: a reason that this hub doesn't know.
+         * @enum {string}
+         */
+        MachineModuleStateReason: "configInvalid" | "describeInvalid" | "panicked" | "timedOut" | "crashed" | "configRefused" | "exited" | "handshakeFailed" | "versionMismatch" | "other";
+        MachineModuleChange: {
+            enabled: boolean;
+            /** @description The whole config, at most 32 KiB, which must match the module's configSchema. Absent to keep the stored one. Not for secrets: it's returned as it was stored. */
+            config?: {
+                [key: string]: unknown;
+            };
+        };
+        /** @description A capability's input, in the form of its input schema. */
+        CapabilityInput: {
+            [key: string]: unknown;
+        };
+        CapabilityResult: {
+            /** @description The capability's result, any JSON that matches its output schema. It's the module's: text only. */
+            result: unknown;
+            /**
+             * Format: int64
+             * @description How long the call took from the hub to the agent and back.
+             */
+            durationMilliseconds: number;
+        };
+        /** @description RFC 9457 problem details with status 409, and why as a code. */
+        ModuleProblem: {
+            /** Format: uri-reference */
+            type: string;
+            title: string;
+            status: number;
+            detail: string;
+            code: components["schemas"]["ModuleProblemCode"];
+        };
+        /**
+         * @description machineNotUp: the machine isn't up. moduleNotReported: its agent doesn't report the module, or hasn't reported any on this connection yet. moduleNotAvailable: the module can't run on the machine. developerModeOff: the module is offered only while the setting developerMode is on. When running a capability also moduleDisabled: the module isn't enabled; moduleNotApplied: it is, but the agent hasn't applied its latest settings; and unknownCapability: the module doesn't declare the capability.
+         * @enum {string}
+         */
+        ModuleProblemCode: "machineNotUp" | "moduleNotReported" | "moduleNotAvailable" | "developerModeOff" | "moduleDisabled" | "moduleNotApplied" | "unknownCapability";
+        /** @description RFC 9457 problem details with status 502, and what failed as a code. */
+        CapabilityProblem: {
+            /** Format: uri-reference */
+            type: string;
+            title: string;
+            status: number;
+            detail: string;
+            code: components["schemas"]["CapabilityProblemCode"];
+        };
+        /**
+         * @description moduleFailed: the module returned an error or has failed. resultInvalid: its result doesn't match its schema. resultTooLarge: its result is over 256 KiB. agentRefused: the agent refused the call. connectionLost: the connection to the agent failed during the call.
+         * @enum {string}
+         */
+        CapabilityProblemCode: "moduleFailed" | "resultInvalid" | "resultTooLarge" | "agentRefused" | "connectionLost";
+        ModuleEventList: {
+            events: components["schemas"]["ModuleEvent"][];
+        };
+        ModuleEvent: {
+            /**
+             * Format: uint64
+             * @description Rises with every event of any machine that the hub keeps, from 1 at each start of the hub.
+             */
+            id: number;
+            /** @description The ID of the module that emitted it, or core for an event of the agent's about a module, which the summary names. */
+            module: string;
+            event: string;
+            /**
+             * Format: int64
+             * @description When the hub received it, in Unix milliseconds.
+             */
+            time: number;
+            /** @description The module's own text, in one line. Text only. */
+            summary: string;
+        };
         /** @description A series' labels. Agent data, so untrusted: render it as text only. */
         MetricLabels: {
             [key: string]: string;
@@ -713,6 +917,8 @@ export interface components {
             metricsOneMinuteRetentionHours: number;
             /** @description How long ten-minute rollups of metrics are kept, in hours. */
             metricsTenMinuteRetentionHours: number;
+            /** @description Whether the diagnostics module is offered. It's off unless it was turned on. */
+            developerMode: boolean;
         };
         /** @description The settings to change. An absent field is left as it is; null clears the setting, or sets its default again if it has one. Raw samples can't be kept longer than one-minute rollups, nor those longer than ten-minute rollups. A shorter time deletes the older history within minutes. */
         SettingsChange: {
@@ -730,6 +936,8 @@ export interface components {
             metricsOneMinuteRetentionHours?: number | null;
             /** @description Whole hours, written without a fraction or an exponent. The default is 720. */
             metricsTenMinuteRetentionHours?: number | null;
+            /** @description null is off, the default. Turning it off disables the diagnostics module on every machine and keeps its config; turning it on enables nothing. */
+            developerMode?: boolean | null;
         };
         ReleaseStatus: {
             /**
@@ -845,6 +1053,15 @@ export interface components {
         };
     };
     responses: {
+        /** @description What was asked isn't possible as things are now; the code says why. */
+        ModuleConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["ModuleProblem"];
+            };
+        };
         /** @description An error, as RFC 9457 problem details. */
         Problem: {
             headers: {
@@ -869,6 +1086,8 @@ export interface components {
     parameters: {
         /** @description The metric, as namespace.name, such as core.cpu_usage_ratio. */
         MetricName: string;
+        /** @description The module's ID, which is never core. */
+        ModuleId: string;
     };
     requestBodies: never;
     headers: never;
@@ -1095,6 +1314,137 @@ export interface operations {
             400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             503: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    listMachineModules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The modules. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineModuleList"];
+                };
+            };
+            404: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    saveMachineModule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                /** @description The module's ID, which is never core. */
+                module: components["parameters"]["ModuleId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MachineModuleChange"];
+            };
+        };
+        responses: {
+            /** @description The module after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineModule"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["ModuleConflict"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    runModuleCapability: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                /** @description The module's ID, which is never core. */
+                module: components["parameters"]["ModuleId"];
+                /** @description The capability's name, as the module declares it. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CapabilityInput"];
+            };
+        };
+        responses: {
+            /** @description The capability ran. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityResult"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["ModuleConflict"];
+            429: components["responses"]["Problem"];
+            /** @description The call failed at the agent, or on the way to it or back. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["CapabilityProblem"];
+                };
+            };
+            504: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    listModuleEvents: {
+        parameters: {
+            query?: {
+                /** @description Only events of the module with this ID. core has the agent's own events about modules. */
+                module?: string;
+                /** @description Only events with this name. */
+                event?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The events, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleEventList"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
     };

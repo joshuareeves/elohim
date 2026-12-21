@@ -246,6 +246,8 @@ const ReadOperationPaths: { [Operation in ReadOperation]: ReadPath<Operation> } 
   listMachines: "/api/v1/machines",
   getMachine: "/api/v1/machines/{id}",
   getMachineMetrics: "/api/v1/machines/{id}/metrics",
+  listMachineModules: "/api/v1/machines/{id}/modules",
+  listModuleEvents: "/api/v1/machines/{id}/events",
   getLatestMetrics: "/api/v1/metrics/latest",
   getMeterThresholds: "/api/v1/metrics/thresholds",
   getOverview: "/api/v1/overview",
@@ -388,8 +390,8 @@ async function call<Result>(
 
 /**
  * The real data sources: screens, API operations and metrics history through
- * the generated client. Capabilities aren't in the contract yet (they arrive
- * with m1/module-sdk), so those reject with a reason until then.
+ * the generated client. Capabilities can't be run from the UI yet (that
+ * arrives with m1/settings-screens), so those reject with a reason until then.
  */
 export function createHubDataSources(client: Client<paths>): ScreenDataSources {
   return {

@@ -15,10 +15,15 @@ import (
 
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
+	"elohim/internal/hub/modules"
 	"elohim/internal/hub/settings"
 )
 
 // Tests for spec m1/release-manifest; AC numbers refer to it.
+
+// developerModeOff is what developer mode adds to a settings response while it's
+// off.
+const developerModeOff = `"developerMode":false`
 
 // defaultRetention is what the retention settings add to a settings response
 // while none of them was changed.
@@ -57,8 +62,11 @@ func newSettingsAPI(test *testing.T) settingsAPI {
 	test.Helper()
 	mainDatabase, auditLog := migratedDatabases(test)
 	return settingsAPI{
-		operations: operations{settings: settings.NewStore(mainDatabase, auditLog, make(chan struct{}, 1))},
-		auditLog:   auditLog,
+		operations: operations{
+			settings: settings.NewStore(mainDatabase, auditLog, make(chan struct{}, 1)),
+			modules:  modules.NewRegistry(mainDatabase, auditLog, &moduleDialer{}, slog.New(slog.DiscardHandler)),
+		},
+		auditLog: auditLog,
 	}
 }
 
@@ -90,15 +98,15 @@ func checkSettingsResponse(test *testing.T, response *httptest.ResponseRecorder)
 // slash), returns them, and null clears one.
 func TestSettingsCanBeSetAndCleared(test *testing.T) {
 	api := newSettingsAPI(test)
-	want := fmt.Sprintf("{%s,%s}", defaultRetention, defaultRedirectServers)
+	want := fmt.Sprintf("{%s,%s,%s}", developerModeOff, defaultRetention, defaultRedirectServers)
 	if body := strings.TrimSpace(api.get(test)); body != want {
 		test.Errorf("new settings %s, want only %s", body, want)
 	}
 
 	response := api.patch(`{"releaseFilesUrl": "https://github.com/owner/elohim/releases/download/", "agentImageRepository": "ghcr.io/owner/elohim-agent"}`)
 	checkSettingsResponse(test, response)
-	want = fmt.Sprintf(`{"agentImageRepository":"ghcr.io/owner/elohim-agent",%s,"releaseFilesUrl":"https://github.com/owner/elohim/releases/download",%s}`,
-		defaultRetention, defaultRedirectServers)
+	want = fmt.Sprintf(`{"agentImageRepository":"ghcr.io/owner/elohim-agent",%s,%s,"releaseFilesUrl":"https://github.com/owner/elohim/releases/download",%s}`,
+		developerModeOff, defaultRetention, defaultRedirectServers)
 	if body := strings.TrimSpace(response.Body.String()); body != want {
 		test.Errorf("PATCH returned %s, want %s", body, want)
 	}
@@ -109,7 +117,8 @@ func TestSettingsCanBeSetAndCleared(test *testing.T) {
 	// An absent field is left as it is; an empty object changes nothing.
 	checkSettingsResponse(test, api.patch(`{"agentImageRepository": null}`))
 	checkSettingsResponse(test, api.patch(`{}`))
-	want = fmt.Sprintf(`{%s,"releaseFilesUrl":"https://github.com/owner/elohim/releases/download",%s}`, defaultRetention, defaultRedirectServers)
+	want = fmt.Sprintf(`{%s,%s,"releaseFilesUrl":"https://github.com/owner/elohim/releases/download",%s}`,
+		developerModeOff, defaultRetention, defaultRedirectServers)
 	if body := strings.TrimSpace(api.get(test)); body != want {
 		test.Errorf("after clearing, GET returned %s, want %s", body, want)
 	}
@@ -119,13 +128,13 @@ func TestSettingsCanBeSetAndCleared(test *testing.T) {
 // canonical form, and null clears it.
 func TestTheHubAddressCanBeSetAndCleared(test *testing.T) {
 	api := newSettingsAPI(test)
-	want := fmt.Sprintf(`{"hubAddress":"2001:db8::1",%s,%s}`, defaultRetention, defaultRedirectServers)
+	want := fmt.Sprintf(`{%s,"hubAddress":"2001:db8::1",%s,%s}`, developerModeOff, defaultRetention, defaultRedirectServers)
 	response := api.patch(`{"hubAddress": "2001:DB8::1"}`)
 	if body := strings.TrimSpace(response.Body.String()); body != want || strings.TrimSpace(api.get(test)) != want {
 		test.Errorf("PATCH returned %s and GET %s, want %s", body, api.get(test), want)
 	}
 	checkSettingsResponse(test, api.patch(`{"hubAddress": null}`))
-	if body := strings.TrimSpace(api.get(test)); body != fmt.Sprintf("{%s,%s}", defaultRetention, defaultRedirectServers) {
+	if body := strings.TrimSpace(api.get(test)); body != fmt.Sprintf("{%s,%s,%s}", developerModeOff, defaultRetention, defaultRedirectServers) {
 		test.Errorf("after null, GET returned %s, want no hub address", body)
 	}
 }
@@ -194,6 +203,8 @@ func TestSettingsRejectInvalidInput(test *testing.T) {
 		"redirect server as null":   {`{"releaseRedirectServers": [null]}`, []string{"/releaseRedirectServers"}},
 		"redirect server as a URL":  {`{"releaseRedirectServers": ["https://secret.example.com"]}`, []string{"/releaseRedirectServers"}},
 		"redirect server wildcard":  {`{"releaseRedirectServers": ["*.example.com"]}`, []string{"/releaseRedirectServers"}},
+		"developer mode as text":    {`{"developerMode": "true"}`, []string{"/developerMode"}},
+		"developer mode as number":  {`{"developerMode": 1}`, []string{"/developerMode"}},
 		"control character in URL":  {`{"releaseFilesUrl": "https://example.com/a\u0000b"}`, []string{"/releaseFilesUrl"}},
 		"non-ASCII host in the URL": {`{"releaseFilesUrl": "https://bücher.example/releases"}`, []string{"/releaseFilesUrl"}},
 	}
@@ -248,7 +259,7 @@ func TestTheRedirectServersCanBeSetEmptiedAndReset(test *testing.T) {
 	} {
 		response := api.patch(step.body)
 		checkSettingsResponse(test, response)
-		want := fmt.Sprintf("{%s,%s}", defaultRetention, step.want)
+		want := fmt.Sprintf("{%s,%s,%s}", developerModeOff, defaultRetention, step.want)
 		if body := strings.TrimSpace(response.Body.String()); body != want || strings.TrimSpace(api.get(test)) != want {
 			test.Errorf("%s returned %s and GET %s, want %s", step.body, body, api.get(test), want)
 		}
@@ -272,19 +283,66 @@ func TestTheRedirectServersCanBeSetEmptiedAndReset(test *testing.T) {
 	}
 }
 
+// Spec m1/module-sdk, AC-13: developer mode is off on a new hub, a PATCH turns it
+// on and off, and null is off. Each change is audited, and nothing else.
+func TestDeveloperModeCanBeTurnedOnAndOff(test *testing.T) {
+	api := newModuleAPI(test)
+	patch := func(body string) string {
+		response := api.send(http.MethodPatch, "/api/v1/settings", body)
+		checkSettingsResponse(test, response)
+		return response.Body.String()
+	}
+	for _, step := range []struct {
+		body string
+		want bool
+	}{
+		{`{}`, false},
+		{`{"developerMode": true}`, true},
+		{`{"hubAddress": null}`, true},
+		{`{"developerMode": false}`, false},
+		{`{"developerMode": true}`, true},
+		{`{"developerMode": null}`, false},
+		{`{"developerMode": null}`, false},
+	} {
+		want := fmt.Sprintf(`"developerMode":%v`, step.want)
+		if body := patch(step.body); !strings.Contains(body, want) {
+			test.Errorf("%s returned %s, want %s", step.body, body, want)
+		}
+		if body := api.send(http.MethodGet, "/api/v1/settings", "").Body.String(); !strings.Contains(body, want) {
+			test.Errorf("after %s, GET returned %s, want %s", step.body, body, want)
+		}
+	}
+	records := api.auditRecords(test)
+	changes := make([]string, 0, len(records))
+	for _, record := range records {
+		if record.Action != "machine.registered" {
+			changes = append(changes, fmt.Sprint(record.Action, " ", record.TargetID, " ", record.Details["old"], " ", record.Details["new"]))
+		}
+	}
+	want := []string{
+		"setting.changed developerMode false true", "setting.changed developerMode true false",
+		"setting.changed developerMode false true", "setting.changed developerMode true false",
+	}
+	if !slices.Equal(changes, want) {
+		test.Errorf("audited %q, want %q", changes, want)
+	}
+}
+
 // Spec m1/metrics-store, AC-10: the retention settings are JSON numbers of
 // whole hours; null sets the default again, and every response has them.
 func TestRetentionSettingsCanBeSetAndReset(test *testing.T) {
 	api := newSettingsAPI(test)
 	response := api.patch(`{"metricsRawRetentionHours": 48, "metricsOneMinuteRetentionHours": 720, "metricsTenMinuteRetentionHours": 17520}`)
 	checkSettingsResponse(test, response)
-	want := fmt.Sprintf(`{"metricsOneMinuteRetentionHours":720,"metricsRawRetentionHours":48,"metricsTenMinuteRetentionHours":17520,%s}`, defaultRedirectServers)
+	want := fmt.Sprintf(`{%s,"metricsOneMinuteRetentionHours":720,"metricsRawRetentionHours":48,"metricsTenMinuteRetentionHours":17520,%s}`,
+		developerModeOff, defaultRedirectServers)
 	if body := strings.TrimSpace(response.Body.String()); body != want || strings.TrimSpace(api.get(test)) != want {
 		test.Errorf("PATCH returned %s and GET %s, want %s", body, api.get(test), want)
 	}
 
 	checkSettingsResponse(test, api.patch(`{"metricsOneMinuteRetentionHours": null, "metricsTenMinuteRetentionHours": null}`))
-	want = fmt.Sprintf(`{"metricsOneMinuteRetentionHours":168,"metricsRawRetentionHours":48,"metricsTenMinuteRetentionHours":720,%s}`, defaultRedirectServers)
+	want = fmt.Sprintf(`{%s,"metricsOneMinuteRetentionHours":168,"metricsRawRetentionHours":48,"metricsTenMinuteRetentionHours":720,%s}`,
+		developerModeOff, defaultRedirectServers)
 	if body := strings.TrimSpace(api.get(test)); body != want {
 		test.Errorf("after null, GET returned %s, want %s", body, want)
 	}

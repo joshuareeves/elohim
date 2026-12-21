@@ -59,7 +59,7 @@ func (store testStore) mustExpire(test *testing.T) {
 
 func (store testStore) changeSettings(test *testing.T, update settings.Update) {
 	test.Helper()
-	if _, updateError := store.settings.Update(context.Background(), update, ""); updateError != nil {
+	if _, updateError := store.settings.Update(context.Background(), update, nil, ""); updateError != nil {
 		test.Fatal(updateError)
 	}
 }

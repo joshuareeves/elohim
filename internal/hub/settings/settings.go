@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -43,10 +44,13 @@ const (
 	// NameMetricsTenMinuteRetentionHours is how long the ten-minute rollups
 	// are kept.
 	NameMetricsTenMinuteRetentionHours Name = "metricsTenMinuteRetentionHours"
+	// NameDeveloperMode is developer mode (spec m1/module-sdk).
+	NameDeveloperMode Name = "developerMode"
 )
 
 // Values is every setting's current value. An empty string is a setting
-// with no value; the redirect servers and the retention hours always have one.
+// with no value; the redirect servers, the retention hours and developer mode
+// always have one.
 type Values struct {
 	// ReleaseFilesURL is an https:// URL without a trailing slash, under
 	// which each release's files are in v<version>/.
@@ -68,6 +72,9 @@ type Values struct {
 	MetricsRawRetentionHours       int
 	MetricsOneMinuteRetentionHours int
 	MetricsTenMinuteRetentionHours int
+	// DeveloperMode is whether the hub offers the module that is for diagnosing
+	// (package modules).
+	DeveloperMode bool
 }
 
 // DefaultValues returns the settings of a hub on which none was changed. The
@@ -114,6 +121,18 @@ type Update struct {
 	MetricsRawRetentionHours       *HoursChange
 	MetricsOneMinuteRetentionHours *HoursChange
 	MetricsTenMinuteRetentionHours *HoursChange
+	DeveloperMode                  *bool
+}
+
+// DeveloperModules is what Update needs of the modules that only developer mode
+// offers (modules.Registry).
+type DeveloperModules interface {
+	// DisableDeveloperModules disables them on every machine in transaction,
+	// audits that, and returns the machines on which one was enabled.
+	DisableDeveloperModules(ctx context.Context, transaction *sql.Tx, sourceIP string) (machineIDs []string, disableError error)
+	// SendModules has the machine's agent sent its set of modules again. It
+	// never blocks.
+	SendModules(machineID string)
 }
 
 // InvalidField is one setting in an update that broke its rules. Detail is
@@ -167,7 +186,7 @@ func NewStore(mainDatabase *sql.DB, auditLog *audit.Log, fetchSettingsChanged ch
 func (store *Store) Get(ctx context.Context) (Values, error) {
 	values, scanError := scanValues(store.mainDatabase.QueryRowContext(ctx, `
 		SELECT release_files_url, release_redirect_servers, agent_image_repository, hub_address,
-			metrics_raw_retention_hours, metrics_one_minute_retention_hours, metrics_ten_minute_retention_hours
+			metrics_raw_retention_hours, metrics_one_minute_retention_hours, metrics_ten_minute_retention_hours, developer_mode
 		FROM settings WHERE id = 1`))
 	if scanError != nil {
 		return Values{}, fmt.Errorf("reading the settings: %w", scanError)
@@ -190,7 +209,8 @@ func scanValues(row *sql.Row) (Values, error) {
 	var values Values
 	var releaseFilesURL, releaseRedirectServers, agentImageRepository, hubAddress sql.NullString
 	scanError := row.Scan(&releaseFilesURL, &releaseRedirectServers, &agentImageRepository, &hubAddress,
-		&values.MetricsRawRetentionHours, &values.MetricsOneMinuteRetentionHours, &values.MetricsTenMinuteRetentionHours)
+		&values.MetricsRawRetentionHours, &values.MetricsOneMinuteRetentionHours, &values.MetricsTenMinuteRetentionHours,
+		&values.DeveloperMode)
 	if scanError != nil {
 		return Values{}, scanError
 	}
@@ -210,6 +230,10 @@ func scanValues(row *sql.Row) (Values, error) {
 // if any is invalid, none of them. It returns the settings after the update,
 // as Get would.
 // sourceIP is the caller's address, for the audit entries ("" if unknown).
+// Turning developer mode off disables developerModules on every machine in the
+// same transaction, and then has their agents told. developerModules is used for
+// nothing else and may be nil: an update that would turn developer mode off then
+// returns an error and changes and audits nothing.
 //
 // Each setting whose value changes gets a setting.changed audit entry with
 // its old and new values, appended before the update commits; a change to
@@ -217,7 +241,7 @@ func scanValues(row *sql.Row) (Values, error) {
 // *InvalidUpdateError naming each invalid value. The order of the retention
 // settings is judged as it would be after the update, once each value is
 // acceptable by itself.
-func (store *Store) Update(ctx context.Context, update Update, sourceIP string) (Values, error) {
+func (store *Store) Update(ctx context.Context, update Update, developerModules DeveloperModules, sourceIP string) (Values, error) {
 	normalized, invalidError := update.normalize()
 	if invalidError != nil {
 		return Values{}, invalidError
@@ -225,6 +249,7 @@ func (store *Store) Update(ctx context.Context, update Update, sourceIP string) 
 
 	var updated Values
 	var hasFetchSettingsChange bool
+	var changedMachineIDs []string
 	updateError := database.InTransaction(ctx, store.mainDatabase, func(transaction *sql.Tx) error {
 		// The transaction's first statement is a write, so it holds the write
 		// lock from the start: reading first and writing after would fail
@@ -233,7 +258,7 @@ func (store *Store) Update(ctx context.Context, update Update, sourceIP string) 
 		current, scanError := scanValues(transaction.QueryRowContext(ctx, `
 			UPDATE settings SET id = id WHERE id = 1
 			RETURNING release_files_url, release_redirect_servers, agent_image_repository, hub_address,
-				metrics_raw_retention_hours, metrics_one_minute_retention_hours, metrics_ten_minute_retention_hours`))
+				metrics_raw_retention_hours, metrics_one_minute_retention_hours, metrics_ten_minute_retention_hours, developer_mode`))
 		if scanError != nil {
 			return fmt.Errorf("reading the settings: %w", scanError)
 		}
@@ -245,6 +270,10 @@ func (store *Store) Update(ctx context.Context, update Update, sourceIP string) 
 		if len(changes) == 0 {
 			return nil
 		}
+		isDeveloperModeEnding := current.DeveloperMode && !updated.DeveloperMode
+		if isDeveloperModeEnding && developerModules == nil {
+			return errors.New("developer mode can't be turned off without the modules to disable")
+		}
 
 		storedRedirectServers, encodeError := encodeRedirectServers(updated.ReleaseRedirectServers)
 		if encodeError != nil {
@@ -252,17 +281,25 @@ func (store *Store) Update(ctx context.Context, update Update, sourceIP string) 
 		}
 		_, writeError := transaction.ExecContext(ctx, `
 			UPDATE settings SET release_files_url = ?, release_redirect_servers = ?, agent_image_repository = ?, hub_address = ?,
-				metrics_raw_retention_hours = ?, metrics_one_minute_retention_hours = ?, metrics_ten_minute_retention_hours = ?
+				metrics_raw_retention_hours = ?, metrics_one_minute_retention_hours = ?, metrics_ten_minute_retention_hours = ?,
+				developer_mode = ?
 			WHERE id = 1`,
 			nullUnlessSet(updated.ReleaseFilesURL), storedRedirectServers,
 			nullUnlessSet(updated.AgentImageRepository), nullUnlessSet(updated.HubAddress),
-			updated.MetricsRawRetentionHours, updated.MetricsOneMinuteRetentionHours, updated.MetricsTenMinuteRetentionHours)
+			updated.MetricsRawRetentionHours, updated.MetricsOneMinuteRetentionHours, updated.MetricsTenMinuteRetentionHours,
+			updated.DeveloperMode)
 		if writeError != nil {
 			return fmt.Errorf("storing the settings: %w", writeError)
 		}
 		for _, change := range changes {
 			if auditError := store.auditChange(ctx, change, sourceIP); auditError != nil {
 				return auditError
+			}
+		}
+		if isDeveloperModeEnding {
+			var disableError error
+			if changedMachineIDs, disableError = developerModules.DisableDeveloperModules(ctx, transaction, sourceIP); disableError != nil {
+				return disableError
 			}
 		}
 		hasFetchSettingsChange = updated.ReleaseFilesURL != current.ReleaseFilesURL ||
@@ -279,6 +316,9 @@ func (store *Store) Update(ctx context.Context, update Update, sourceIP string) 
 			// A signal is already waiting; the fetcher reads the settings
 			// afresh when it wakes, so one is enough.
 		}
+	}
+	for _, machineID := range changedMachineIDs {
+		developerModules.SendModules(machineID)
 	}
 	return updated.withoutRefusedURL(), nil
 }
@@ -298,6 +338,9 @@ func (update Update) applyTo(values Values) Values {
 	applyHoursChange(&values.MetricsRawRetentionHours, update.MetricsRawRetentionHours, defaults.MetricsRawRetentionHours)
 	applyHoursChange(&values.MetricsOneMinuteRetentionHours, update.MetricsOneMinuteRetentionHours, defaults.MetricsOneMinuteRetentionHours)
 	applyHoursChange(&values.MetricsTenMinuteRetentionHours, update.MetricsTenMinuteRetentionHours, defaults.MetricsTenMinuteRetentionHours)
+	if update.DeveloperMode != nil {
+		values.DeveloperMode = *update.DeveloperMode
+	}
 	return values
 }
 
@@ -341,6 +384,7 @@ func changesBetween(currentValues, updatedValues Values) []valueChange {
 		{NameMetricsRawRetentionHours, currentValues.MetricsRawRetentionHours, updatedValues.MetricsRawRetentionHours},
 		{NameMetricsOneMinuteRetentionHours, currentValues.MetricsOneMinuteRetentionHours, updatedValues.MetricsOneMinuteRetentionHours},
 		{NameMetricsTenMinuteRetentionHours, currentValues.MetricsTenMinuteRetentionHours, updatedValues.MetricsTenMinuteRetentionHours},
+		{NameDeveloperMode, currentValues.DeveloperMode, updatedValues.DeveloperMode},
 	}
 	changes := make([]valueChange, 0, len(settings))
 	for _, setting := range settings {
@@ -436,6 +480,7 @@ func (update Update) normalize() (Update, error) {
 	normalized.MetricsRawRetentionHours = update.MetricsRawRetentionHours
 	normalized.MetricsOneMinuteRetentionHours = update.MetricsOneMinuteRetentionHours
 	normalized.MetricsTenMinuteRetentionHours = update.MetricsTenMinuteRetentionHours
+	normalized.DeveloperMode = update.DeveloperMode
 	invalidFields = append(invalidFields, update.checkRetentionBounds()...)
 	if len(invalidFields) > 0 {
 		return Update{}, &InvalidUpdateError{Fields: invalidFields}

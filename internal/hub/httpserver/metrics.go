@@ -36,6 +36,7 @@ type queryRule struct {
 var queryRules = map[string]queryRule{
 	"GetMachineMetrics": {parameters: map[string]struct{}{"name": {}, "from": {}, "to": {}, "points": {}}, acceptsLabelFilters: true},
 	"GetLatestMetrics":  {parameters: map[string]struct{}{"name": {}}},
+	"ListModuleEvents":  {parameters: map[string]struct{}{"module": {}, "event": {}}},
 }
 
 // refuseUnclearQueries is the strict-server middleware that answers 400 to a

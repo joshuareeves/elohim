@@ -9,6 +9,7 @@ import (
 	"elohim/internal/hub/history"
 	"elohim/internal/hub/hubrelease"
 	"elohim/internal/hub/machines"
+	"elohim/internal/hub/modules"
 	"elohim/internal/hub/screens"
 	"elohim/internal/hub/settings"
 	"elohim/internal/shared/version"
@@ -33,6 +34,9 @@ type operations struct {
 	demo *demo.Source
 	// machines is the registry behind the machine operations.
 	machines *machines.Registry
+	// modules is the registry behind the module operations, and what turning
+	// developer mode off goes to.
+	modules *modules.Registry
 	// hubPin is the hub identity's pin, which agents are started with.
 	hubPin string
 	// settings is the store behind the settings operations, which install

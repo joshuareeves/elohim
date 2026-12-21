@@ -145,7 +145,7 @@ func TestRunStoresTheMetricsAgentsStream(test *testing.T) {
 func TestRunServesTheRetentionSettings(test *testing.T) {
 	hub := startHub(test, ownerOnlyDirectory(test), "127.0.0.1:0")
 	status, body := patchSettings(test, hub.address, `{"metricsRawRetentionHours": 48}`)
-	want := `{"metricsOneMinuteRetentionHours":168,"metricsRawRetentionHours":48,"metricsTenMinuteRetentionHours":720,` +
+	want := `{"developerMode":false,"metricsOneMinuteRetentionHours":168,"metricsRawRetentionHours":48,"metricsTenMinuteRetentionHours":720,` +
 		`"releaseRedirectServers":["release-assets.githubusercontent.com"]}`
 	if status != http.StatusOK || strings.TrimSpace(body) != want {
 		test.Errorf("PATCH /api/v1/settings = %d %s, want 200 %s", status, body, want)

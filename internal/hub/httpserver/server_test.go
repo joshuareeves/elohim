@@ -92,6 +92,22 @@ func (failingOperations) UpdateSettings(context.Context, UpdateSettingsRequestOb
 	return nil, errors.New(internalErrorText)
 }
 
+func (failingOperations) ListMachineModules(context.Context, ListMachineModulesRequestObject) (ListMachineModulesResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) SaveMachineModule(context.Context, SaveMachineModuleRequestObject) (SaveMachineModuleResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) RunModuleCapability(context.Context, RunModuleCapabilityRequestObject) (RunModuleCapabilityResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) ListModuleEvents(context.Context, ListModuleEventsRequestObject) (ListModuleEventsResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
 func (failingOperations) GetRelease(context.Context, GetReleaseRequestObject) (GetReleaseResponseObject, error) {
 	return nil, errors.New(internalErrorText)
 }
@@ -157,6 +173,22 @@ func (panickingOperations) GetSettings(context.Context, GetSettingsRequestObject
 }
 
 func (panickingOperations) UpdateSettings(context.Context, UpdateSettingsRequestObject) (UpdateSettingsResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) ListMachineModules(context.Context, ListMachineModulesRequestObject) (ListMachineModulesResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) SaveMachineModule(context.Context, SaveMachineModuleRequestObject) (SaveMachineModuleResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) RunModuleCapability(context.Context, RunModuleCapabilityRequestObject) (RunModuleCapabilityResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) ListModuleEvents(context.Context, ListModuleEventsRequestObject) (ListModuleEventsResponseObject, error) {
 	panic(internalErrorText)
 }
 
@@ -411,7 +443,7 @@ func TestUndeclaredOversizedBodiesFailWhenRead(test *testing.T) {
 
 // AC-12: the server sets read-header, read and idle timeouts.
 func TestNewSetsReadAndIdleTimeouts(test *testing.T) {
-	server := New(slog.New(slog.DiscardHandler), fixtureUI, fixtureBoundAddress, nil, nil, nil, "", nil, nil, nil)
+	server := New(slog.New(slog.DiscardHandler), fixtureUI, fixtureBoundAddress, nil, nil, nil, nil, "", nil, nil, nil)
 	if server.ReadHeaderTimeout <= 0 || server.ReadTimeout <= 0 || server.IdleTimeout <= 0 {
 		test.Errorf("ReadHeaderTimeout %v, ReadTimeout %v, IdleTimeout %v, want all set",
 			server.ReadHeaderTimeout, server.ReadTimeout, server.IdleTimeout)

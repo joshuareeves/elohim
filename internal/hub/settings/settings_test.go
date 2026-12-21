@@ -74,7 +74,7 @@ func (store testStore) mustGet(test *testing.T) Values {
 
 func (store testStore) mustUpdate(test *testing.T, update Update) Values {
 	test.Helper()
-	values, updateError := store.Update(context.Background(), update, testSourceIP)
+	values, updateError := store.Update(context.Background(), update, nil, testSourceIP)
 	if updateError != nil {
 		test.Fatal(updateError)
 	}
@@ -98,6 +98,29 @@ func (store testStore) signalled() bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// Spec m1/module-sdk, AC-13: an update without the modules to disable can do
+// anything but turn developer mode off, which is refused before anything of the
+// update is stored or audited.
+func TestDeveloperModeIsNotTurnedOffWithoutItsModules(test *testing.T) {
+	store := newTestStore(test)
+	// Off already, so nothing is to be disabled.
+	store.mustUpdate(test, Update{DeveloperMode: new(false)})
+	store.mustUpdate(test, Update{DeveloperMode: new(true)})
+	before := store.mustUpdate(test, Update{HubAddress: set("192.0.2.1")})
+	auditedBefore := len(store.auditRecords(test))
+
+	_, updateError := store.Update(context.Background(), Update{DeveloperMode: new(false), HubAddress: set("192.0.2.2")}, nil, testSourceIP)
+	if updateError == nil {
+		test.Error("developer mode was turned off without its modules, want an error")
+	}
+	if after := store.mustGet(test); !reflect.DeepEqual(after, before) {
+		test.Errorf("settings %+v after the refused update, want %+v", after, before)
+	}
+	if audited := len(store.auditRecords(test)); audited != auditedBefore {
+		test.Errorf("%d audit entries after the refused update, want %d", audited, auditedBefore)
 	}
 }
 
@@ -160,7 +183,7 @@ func TestUpdateStoresAndAuditsTheHubAddress(test *testing.T) {
 	if updated := store.mustUpdate(test, Update{HubAddress: set("2001:DB8::1")}); !reflect.DeepEqual(updated, want) || !reflect.DeepEqual(store.mustGet(test), want) {
 		test.Errorf("Update returned %+v and Get %+v, want %+v", updated, store.mustGet(test), want)
 	}
-	_, updateError := store.Update(context.Background(), Update{HubAddress: set("hub.example.com")}, testSourceIP)
+	_, updateError := store.Update(context.Background(), Update{HubAddress: set("hub.example.com")}, nil, testSourceIP)
 	invalid, isInvalid := errors.AsType[*InvalidUpdateError](updateError)
 	if !isInvalid || len(invalid.Fields) != 1 || invalid.Fields[0].Name != NameHubAddress || !reflect.DeepEqual(store.mustGet(test), want) {
 		test.Errorf("Update to a name returned %v and left %+v, want the hub address refused and unchanged", updateError, store.mustGet(test))
@@ -218,7 +241,7 @@ func TestUpdateWithAnInvalidValueChangesNothing(test *testing.T) {
 	_, updateError := store.Update(context.Background(), Update{
 		ReleaseFilesURL:      set("http://example.com/other"),
 		AgentImageRepository: set("owner/elohim-agent:latest"),
-	}, testSourceIP)
+	}, nil, testSourceIP)
 	invalid, isInvalid := errors.AsType[*InvalidUpdateError](updateError)
 	if !isInvalid {
 		test.Fatalf("Update returned %v, want an *InvalidUpdateError", updateError)
@@ -238,7 +261,7 @@ func TestUpdateWithAnInvalidValueChangesNothing(test *testing.T) {
 	_, mixedError := store.Update(context.Background(), Update{
 		ReleaseFilesURL:      set("https://example.com/other"),
 		AgentImageRepository: set("not a repository"),
-	}, testSourceIP)
+	}, nil, testSourceIP)
 	if _, isInvalid := errors.AsType[*InvalidUpdateError](mixedError); !isInvalid {
 		test.Fatalf("Update returned %v, want an *InvalidUpdateError", mixedError)
 	}
@@ -333,7 +356,7 @@ func TestRedirectServerRules(test *testing.T) {
 		"an empty text":                 {""},
 		"more than 10 with repetitions": slices.Repeat([]string{"assets.example.com"}, 11),
 	} {
-		_, updateError := store.Update(context.Background(), Update{ReleaseRedirectServers: setServers(refused...)}, testSourceIP)
+		_, updateError := store.Update(context.Background(), Update{ReleaseRedirectServers: setServers(refused...)}, nil, testSourceIP)
 		if names := invalidNames(test, updateError); !slices.Equal(names, []Name{NameReleaseRedirectServers}) {
 			test.Errorf("%s: refused %v, want the redirect servers", name, names)
 		}

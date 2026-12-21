@@ -48,7 +48,7 @@ const unavailableReasonHidden = "The agent's reason couldn't be shown."
 type ModuleSetting struct {
 	// ID is the module's.
 	ID string
-	// Config is the module's config, which the caller has checked against
+	// Config is the module's config, which the source has checked against
 	// the module's config schema. It may hold credentials: never log it.
 	Config json.RawMessage
 	// Revision changes with every change of the module's settings that the
@@ -62,10 +62,12 @@ type ModuleSetting struct {
 // to send a machine's agent: the whole set, at most
 // agentprotocol.MaximumModulesPerSet modules. The dialer reads it after each
 // connection's first DescribeModules answer, after SendModules, and again
-// after a SetModules that failed, at the next heartbeat. It must be safe for
+// after a SetModules that failed, at the next heartbeat. report is what the
+// agent reports then, which is fresh: the set may hold only modules in it, each
+// with a config that matches the module's schema there. It must be safe for
 // concurrent use.
 type ModuleSettingsSource interface {
-	ModuleSettings(ctx context.Context, machineID string) ([]ModuleSetting, error)
+	ModuleSettings(ctx context.Context, machineID string, report ModuleReport) ([]ModuleSetting, error)
 }
 
 // ModuleState is where a module is on its agent, as the agent last reported
@@ -306,22 +308,27 @@ func (dialer *Dialer) ModuleReport(machineID string) (report ModuleReport, found
 	if known == nil {
 		return ModuleReport{}, false
 	}
-	known.mutex.Lock()
-	defer known.mutex.Unlock()
-	if !known.isDescribed {
+	return known.report()
+}
+
+// report is ModuleReport for these modules.
+func (modules *machineModules) report() (report ModuleReport, found bool) {
+	modules.mutex.Lock()
+	defer modules.mutex.Unlock()
+	if !modules.isDescribed {
 		return ModuleReport{}, false
 	}
 	report = ModuleReport{
-		Stale: known.isStale, DescribedAt: known.describedAt,
-		Modules:  make([]ReportedModule, 0, len(known.reported)),
-		Refused:  slices.Clone(known.refused),
-		Statuses: make([]ModuleStatus, 0, len(known.statuses)),
+		Stale: modules.isStale, DescribedAt: modules.describedAt,
+		Modules:  make([]ReportedModule, 0, len(modules.reported)),
+		Refused:  slices.Clone(modules.refused),
+		Statuses: make([]ModuleStatus, 0, len(modules.statuses)),
 	}
-	for _, module := range known.reported {
+	for _, module := range modules.reported {
 		report.Modules = append(report.Modules, module)
 	}
 	slices.SortFunc(report.Modules, func(first, second ReportedModule) int { return strings.Compare(first.ID, second.ID) })
-	for _, moduleStatus := range known.statuses {
+	for _, moduleStatus := range modules.statuses {
 		report.Statuses = append(report.Statuses, moduleStatus)
 	}
 	slices.SortFunc(report.Statuses, func(first, second ModuleStatus) int { return strings.Compare(first.ID, second.ID) })
@@ -656,7 +663,9 @@ func isShowableText(text string, maximumBytes int) bool {
 func (dialer *Dialer) setModules(
 	ctx context.Context, client agentprotocol.AgentClient, machineID string, known *machineModules, logger *slog.Logger,
 ) bool {
-	settings, sourceError := dialer.moduleSettings.ModuleSettings(ctx, machineID)
+	// Without a report there is no module to send, which the empty one says.
+	report, _ := known.report()
+	settings, sourceError := dialer.moduleSettings.ModuleSettings(ctx, machineID, report)
 	if sourceError != nil {
 		if ctx.Err() == nil {
 			logger.Error("reading the machine's enabled modules failed; sending them at the next heartbeat", "error", sourceError)

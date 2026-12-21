@@ -16,6 +16,7 @@ import (
 
 	"elohim/internal/agent"
 	"elohim/internal/agent/modules"
+	"elohim/sdk"
 )
 
 // Tests for spec m1/agent-enrollment; AC numbers refer to it.
@@ -72,13 +73,23 @@ func startAgent(test *testing.T, listener net.Listener, issued enrollmentCredent
 func startAgentWithMetrics(test *testing.T, listener net.Listener, issued enrollmentCredentials, metrics *agent.MetricBuffer) string {
 	test.Helper()
 	updater := agent.NewUpdater(agent.PackagingNative, nil, nil, slog.New(slog.DiscardHandler))
-	return startAgentWith(test, listener, issued, metrics, updater)
+	return startAgentWith(test, listener, issued, metrics, updater, newModuleHost(test, nil))
 }
 
-// startAgentWith is startAgentWithMetrics with the agent's updater chosen by
-// the test too.
+// newModuleHost returns an agent's module host with the modules that constructors
+// make, by ID, which is closed when the test ends.
+func newModuleHost(test *testing.T, constructors map[string]sdk.Constructor) *modules.Host {
+	test.Helper()
+	moduleHost := modules.New(context.Background(), constructors, time.Now, slog.New(slog.DiscardHandler))
+	test.Cleanup(moduleHost.Close)
+	return moduleHost
+}
+
+// startAgentWith is startAgentWithMetrics with the agent's updater and module
+// host chosen by the test too.
 func startAgentWith(
 	test *testing.T, listener net.Listener, issued enrollmentCredentials, metrics *agent.MetricBuffer, updater *agent.Updater,
+	moduleHost *modules.Host,
 ) string {
 	test.Helper()
 	stateDirectory := test.TempDir()
@@ -94,8 +105,6 @@ func startAgentWith(
 		test.Fatal(loadError)
 	}
 	discardLogger := slog.New(slog.NewJSONHandler(io.Discard, nil))
-	moduleHost := modules.New(context.Background(), nil, time.Now, discardLogger)
-	test.Cleanup(moduleHost.Close)
 	server, serverError := agent.NewServer(state, stateDirectory, agent.MachineDetails{Hostname: "test-machine", CPUCoreCount: 4},
 		agent.NewRateLimiter(time.Now), metrics, updater, moduleHost, func() {}, time.Now, discardLogger)
 	if serverError != nil {

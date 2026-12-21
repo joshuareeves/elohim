@@ -1252,7 +1252,7 @@ type testModuleSettings struct {
 	readCount int
 }
 
-func (settings *testModuleSettings) ModuleSettings(context.Context, string) ([]ModuleSetting, error) {
+func (settings *testModuleSettings) ModuleSettings(context.Context, string, ModuleReport) ([]ModuleSetting, error) {
 	settings.mutex.Lock()
 	defer settings.mutex.Unlock()
 	settings.readCount++

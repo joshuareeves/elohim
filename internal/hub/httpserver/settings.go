@@ -29,7 +29,7 @@ func (operations operations) UpdateSettings(ctx context.Context, request UpdateS
 	if problem != nil {
 		return UpdateSettings400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse(*problem)}, nil
 	}
-	values, updateError := operations.settings.Update(ctx, update, sourceIP(ctx))
+	values, updateError := operations.settings.Update(ctx, update, operations.modules, sourceIP(ctx))
 	if invalid, isInvalid := errors.AsType[*settings.InvalidUpdateError](updateError); isInvalid {
 		fieldErrors := make([]FieldError, 0, len(invalid.Fields))
 		for _, field := range invalid.Fields {
@@ -54,6 +54,7 @@ func settingsResponse(values settings.Values) Settings {
 		MetricsRawRetentionHours:       values.MetricsRawRetentionHours,
 		MetricsOneMinuteRetentionHours: values.MetricsOneMinuteRetentionHours,
 		MetricsTenMinuteRetentionHours: values.MetricsTenMinuteRetentionHours,
+		DeveloperMode:                  values.DeveloperMode,
 	}
 }
 
@@ -66,6 +67,7 @@ var knownSettings = map[settings.Name]struct{}{
 	settings.NameMetricsRawRetentionHours:       {},
 	settings.NameMetricsOneMinuteRetentionHours: {},
 	settings.NameMetricsTenMinuteRetentionHours: {},
+	settings.NameDeveloperMode:                  {},
 }
 
 // decodeSettingsChange reads a settings change strictly: valid UTF-8, one
@@ -103,6 +105,14 @@ func decodeSettingsChange(body json.RawMessage) (settings.Update, *Problem) {
 	update.MetricsRawRetentionHours, fieldErrors = optionalHoursChange(fields, settings.NameMetricsRawRetentionHours, fieldErrors)
 	update.MetricsOneMinuteRetentionHours, fieldErrors = optionalHoursChange(fields, settings.NameMetricsOneMinuteRetentionHours, fieldErrors)
 	update.MetricsTenMinuteRetentionHours, fieldErrors = optionalHoursChange(fields, settings.NameMetricsTenMinuteRetentionHours, fieldErrors)
+	if value, isPresent := fields[string(settings.NameDeveloperMode)]; isPresent {
+		isDeveloperMode, isBoolean := value.(bool)
+		if !isBoolean && value != nil {
+			fieldErrors = append(fieldErrors, FieldError{Pointer: "/" + string(settings.NameDeveloperMode), Detail: "Must be true, false or null."})
+		}
+		// null sets the default, which is off.
+		update.DeveloperMode = &isDeveloperMode
+	}
 
 	unknownNames := make([]string, 0, len(fields))
 	for name := range fields {

@@ -78,7 +78,7 @@ func TestRunUpdatesAnAgentOnRequest(test *testing.T) {
 	}, discardLogger)
 	listener, port := listenLoopback(test)
 	updatable := registerMachine(test, hub.address, port)
-	startAgentWith(test, listener, updatable, agent.NewMetricBuffer(time.Now, discardLogger), installing)
+	startAgentWith(test, listener, updatable, agent.NewMetricBuffer(time.Now, discardLogger), installing, newModuleHost(test, nil))
 	waitForMachineList(test, hub, `"state":"up"`)
 	waitForMachineList(test, hub, `"update":{"state":"available","targetVersion":"v0.3.0"}`)
 	waitForMachineList(test, hub, `"agentProtocolMajor":1`)

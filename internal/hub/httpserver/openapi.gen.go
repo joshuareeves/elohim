@@ -39,6 +39,33 @@ func (e BundleProblemCode) Valid() bool {
 	}
 }
 
+// Defines values for CapabilityProblemCode.
+const (
+	AgentRefused   CapabilityProblemCode = "agentRefused"
+	ConnectionLost CapabilityProblemCode = "connectionLost"
+	ModuleFailed   CapabilityProblemCode = "moduleFailed"
+	ResultInvalid  CapabilityProblemCode = "resultInvalid"
+	ResultTooLarge CapabilityProblemCode = "resultTooLarge"
+)
+
+// Valid indicates whether the value is a known member of the CapabilityProblemCode enum.
+func (e CapabilityProblemCode) Valid() bool {
+	switch e {
+	case AgentRefused:
+		return true
+	case ConnectionLost:
+		return true
+	case ModuleFailed:
+		return true
+	case ResultInvalid:
+		return true
+	case ResultTooLarge:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ChipColor.
 const (
 	Aqua       ChipColor = "aqua"
@@ -216,6 +243,75 @@ func (e MachineIcon) Valid() bool {
 	}
 }
 
+// Defines values for MachineModuleState.
+const (
+	MachineModuleStateDisabled    MachineModuleState = "disabled"
+	MachineModuleStateFailed      MachineModuleState = "failed"
+	MachineModuleStatePending     MachineModuleState = "pending"
+	MachineModuleStateRunning     MachineModuleState = "running"
+	MachineModuleStateUnavailable MachineModuleState = "unavailable"
+)
+
+// Valid indicates whether the value is a known member of the MachineModuleState enum.
+func (e MachineModuleState) Valid() bool {
+	switch e {
+	case MachineModuleStateDisabled:
+		return true
+	case MachineModuleStateFailed:
+		return true
+	case MachineModuleStatePending:
+		return true
+	case MachineModuleStateRunning:
+		return true
+	case MachineModuleStateUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MachineModuleStateReason.
+const (
+	MachineModuleStateReasonConfigInvalid   MachineModuleStateReason = "configInvalid"
+	MachineModuleStateReasonConfigRefused   MachineModuleStateReason = "configRefused"
+	MachineModuleStateReasonCrashed         MachineModuleStateReason = "crashed"
+	MachineModuleStateReasonDescribeInvalid MachineModuleStateReason = "describeInvalid"
+	MachineModuleStateReasonExited          MachineModuleStateReason = "exited"
+	MachineModuleStateReasonHandshakeFailed MachineModuleStateReason = "handshakeFailed"
+	MachineModuleStateReasonOther           MachineModuleStateReason = "other"
+	MachineModuleStateReasonPanicked        MachineModuleStateReason = "panicked"
+	MachineModuleStateReasonTimedOut        MachineModuleStateReason = "timedOut"
+	MachineModuleStateReasonVersionMismatch MachineModuleStateReason = "versionMismatch"
+)
+
+// Valid indicates whether the value is a known member of the MachineModuleStateReason enum.
+func (e MachineModuleStateReason) Valid() bool {
+	switch e {
+	case MachineModuleStateReasonConfigInvalid:
+		return true
+	case MachineModuleStateReasonConfigRefused:
+		return true
+	case MachineModuleStateReasonCrashed:
+		return true
+	case MachineModuleStateReasonDescribeInvalid:
+		return true
+	case MachineModuleStateReasonExited:
+		return true
+	case MachineModuleStateReasonHandshakeFailed:
+		return true
+	case MachineModuleStateReasonOther:
+		return true
+	case MachineModuleStateReasonPanicked:
+		return true
+	case MachineModuleStateReasonTimedOut:
+		return true
+	case MachineModuleStateReasonVersionMismatch:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MachineState.
 const (
 	MachineStateAwaitingEnrollment  MachineState = "awaitingEnrollment"
@@ -366,6 +462,39 @@ func (e MetricRejectionReason) Valid() bool {
 	case TooManySamples:
 		return true
 	case ValueNotFinite:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModuleProblemCode.
+const (
+	DeveloperModeOff   ModuleProblemCode = "developerModeOff"
+	MachineNotUp       ModuleProblemCode = "machineNotUp"
+	ModuleDisabled     ModuleProblemCode = "moduleDisabled"
+	ModuleNotApplied   ModuleProblemCode = "moduleNotApplied"
+	ModuleNotAvailable ModuleProblemCode = "moduleNotAvailable"
+	ModuleNotReported  ModuleProblemCode = "moduleNotReported"
+	UnknownCapability  ModuleProblemCode = "unknownCapability"
+)
+
+// Valid indicates whether the value is a known member of the ModuleProblemCode enum.
+func (e ModuleProblemCode) Valid() bool {
+	switch e {
+	case DeveloperModeOff:
+		return true
+	case MachineNotUp:
+		return true
+	case ModuleDisabled:
+		return true
+	case ModuleNotApplied:
+		return true
+	case ModuleNotAvailable:
+		return true
+	case ModuleNotReported:
+		return true
+	case UnknownCapability:
 		return true
 	default:
 		return false
@@ -668,6 +797,31 @@ type BundleProblem struct {
 // BundleProblemCode The first of these that applies. settingMissing: the bundle needs settings that have no value; missingSettings names them. noVerifiedRelease: the hub has no verified manifest of its release; releaseReason says why. artifactMissing: its release has no agent for the platform.
 type BundleProblemCode string
 
+// CapabilityInput A capability's input, in the form of its input schema.
+type CapabilityInput = json.RawMessage
+
+// CapabilityProblem RFC 9457 problem details with status 502, and what failed as a code.
+type CapabilityProblem struct {
+	// Code moduleFailed: the module returned an error or has failed. resultInvalid: its result doesn't match its schema. resultTooLarge: its result is over 256 KiB. agentRefused: the agent refused the call. connectionLost: the connection to the agent failed during the call.
+	Code   CapabilityProblemCode `json:"code"`
+	Detail string                `json:"detail"`
+	Status int                   `json:"status"`
+	Title  string                `json:"title"`
+	Type   string                `json:"type"`
+}
+
+// CapabilityProblemCode moduleFailed: the module returned an error or has failed. resultInvalid: its result doesn't match its schema. resultTooLarge: its result is over 256 KiB. agentRefused: the agent refused the call. connectionLost: the connection to the agent failed during the call.
+type CapabilityProblemCode string
+
+// CapabilityResult defines model for CapabilityResult.
+type CapabilityResult struct {
+	// DurationMilliseconds How long the call took from the hub to the agent and back.
+	DurationMilliseconds int64 `json:"durationMilliseconds"`
+
+	// Result The capability's result, any JSON that matches its output schema. It's the module's: text only.
+	Result json.RawMessage `json:"result"`
+}
+
 // ChipColor The color of the machine's reference chip, one of the identity palette, here in its default order.
 type ChipColor string
 
@@ -931,6 +1085,88 @@ type MachineMeters struct {
 	Temperature *Meter `json:"temperature,omitempty"`
 }
 
+// MachineModule A module on a machine: what its agent last said of it, and what the hub has set. title, version, availabilityReason and configSchema are the module's own, and absent unless the agent reports it with a valid description.
+type MachineModule struct {
+	// AvailabilityReason Why it can't, or what it found. Text only.
+	AvailabilityReason *string `json:"availabilityReason,omitempty"`
+
+	// Available Whether the module found that it can run on the machine. It decides only whether it can be enabled.
+	Available bool `json:"available"`
+
+	// Config The stored config; empty if the module was never configured.
+	Config json.RawMessage `json:"config"`
+
+	// ConfigSchema The JSON Schema (draft 2020-12, the subset of docs/specs/m1/module-sdk.md) that the config must match.
+	ConfigSchema *json.RawMessage `json:"configSchema,omitempty"`
+
+	// Enabled Whether the hub has the module enabled on the machine.
+	Enabled bool   `json:"enabled"`
+	Id      string `json:"id"`
+
+	// Stale Whether what the agent said is from before now: it isn't connected, or hasn't said anything on this connection yet.
+	Stale bool `json:"stale"`
+
+	// State disabled: the hub has it disabled. pending: it's enabled, and the agent hasn't confirmed its latest settings yet. running: the agent runs it with them. failed: it isn't running, for stateReason; saving its settings again has the agent retry it. unavailable: it's enabled, but the agent doesn't report it, or not with a valid description.
+	State MachineModuleState `json:"state"`
+
+	// StateReason Why a module failed. Also describeInvalid for a disabled or
+	// unavailable module that can't be enabled for it.
+	//
+	// Found by the hub:
+	// - configInvalid: its stored config doesn't match its schema (any more), so it isn't sent. Saving one that does cures it.
+	//
+	// Found by the hub or the agent:
+	// - describeInvalid: the module's description of itself is invalid.
+	//
+	// Reported by the agent, whose own log has the details:
+	// - panicked: the module panicked.
+	// - timedOut: a call of the module passed its deadline.
+	// - crashed: the module stopped by itself.
+	// - configRefused: the module refused its config.
+	// - exited: its process ended.
+	// - handshakeFailed: its process couldn't be started or talked to.
+	// - versionMismatch: it speaks no version of the module protocol that the agent does.
+	// - other: a reason that this hub doesn't know.
+	StateReason *MachineModuleStateReason `json:"stateReason,omitempty"`
+
+	// Title The module's name for people. Text only.
+	Title *string `json:"title,omitempty"`
+
+	// Version The module's version, not necessarily a semantic one. Text only.
+	Version *string `json:"version,omitempty"`
+}
+
+// MachineModuleChange defines model for MachineModuleChange.
+type MachineModuleChange = json.RawMessage
+
+// MachineModuleList defines model for MachineModuleList.
+type MachineModuleList struct {
+	Modules []MachineModule `json:"modules"`
+}
+
+// MachineModuleState disabled: the hub has it disabled. pending: it's enabled, and the agent hasn't confirmed its latest settings yet. running: the agent runs it with them. failed: it isn't running, for stateReason; saving its settings again has the agent retry it. unavailable: it's enabled, but the agent doesn't report it, or not with a valid description.
+type MachineModuleState string
+
+// MachineModuleStateReason Why a module failed. Also describeInvalid for a disabled or
+// unavailable module that can't be enabled for it.
+//
+// Found by the hub:
+// - configInvalid: its stored config doesn't match its schema (any more), so it isn't sent. Saving one that does cures it.
+//
+// Found by the hub or the agent:
+// - describeInvalid: the module's description of itself is invalid.
+//
+// Reported by the agent, whose own log has the details:
+// - panicked: the module panicked.
+// - timedOut: a call of the module passed its deadline.
+// - crashed: the module stopped by itself.
+// - configRefused: the module refused its config.
+// - exited: its process ended.
+// - handshakeFailed: its process couldn't be started or talked to.
+// - versionMismatch: it speaks no version of the module protocol that the agent does.
+// - other: a reason that this hub doesn't know.
+type MachineModuleStateReason string
+
 // MachineProblem defines model for MachineProblem.
 type MachineProblem struct {
 	Condition MachineCondition `json:"condition"`
@@ -1065,6 +1301,41 @@ type MetricSeries struct {
 	Points [][]float64 `json:"points"`
 }
 
+// ModuleEvent defines model for ModuleEvent.
+type ModuleEvent struct {
+	Event string `json:"event"`
+
+	// Id Rises with every event of any machine that the hub keeps, from 1 at each start of the hub.
+	Id uint64 `json:"id"`
+
+	// Module The ID of the module that emitted it, or core for an event of the agent's about a module, which the summary names.
+	Module string `json:"module"`
+
+	// Summary The module's own text, in one line. Text only.
+	Summary string `json:"summary"`
+
+	// Time When the hub received it, in Unix milliseconds.
+	Time int64 `json:"time"`
+}
+
+// ModuleEventList defines model for ModuleEventList.
+type ModuleEventList struct {
+	Events []ModuleEvent `json:"events"`
+}
+
+// ModuleProblem RFC 9457 problem details with status 409, and why as a code.
+type ModuleProblem struct {
+	// Code machineNotUp: the machine isn't up. moduleNotReported: its agent doesn't report the module, or hasn't reported any on this connection yet. moduleNotAvailable: the module can't run on the machine. developerModeOff: the module is offered only while the setting developerMode is on. When running a capability also moduleDisabled: the module isn't enabled; moduleNotApplied: it is, but the agent hasn't applied its latest settings; and unknownCapability: the module doesn't declare the capability.
+	Code   ModuleProblemCode `json:"code"`
+	Detail string            `json:"detail"`
+	Status int               `json:"status"`
+	Title  string            `json:"title"`
+	Type   string            `json:"type"`
+}
+
+// ModuleProblemCode machineNotUp: the machine isn't up. moduleNotReported: its agent doesn't report the module, or hasn't reported any on this connection yet. moduleNotAvailable: the module can't run on the machine. developerModeOff: the module is offered only while the setting developerMode is on. When running a capability also moduleDisabled: the module isn't enabled; moduleNotApplied: it is, but the agent hasn't applied its latest settings; and unknownCapability: the module doesn't declare the capability.
+type ModuleProblemCode string
+
 // Overview defines model for Overview.
 type Overview struct {
 	// Counts How many machines are in each state. Down, critical and warning count the machines with at least one condition of that severity, so one with conditions of two severities counts in both, and the counts can add up to more than the total. Informational and healthy count the machines of that health. The total has each machine once.
@@ -1164,6 +1435,9 @@ type Settings struct {
 	// AgentImageRepository The agent image's repository, with its registry host and no tag or digest (the digest comes from the release manifest), e.g. ghcr.io/owner/elohim-agent.
 	AgentImageRepository *string `json:"agentImageRepository,omitempty"`
 
+	// DeveloperMode Whether the diagnostics module is offered. It's off unless it was turned on.
+	DeveloperMode bool `json:"developerMode"`
+
 	// HubAddress The hub's IP address as agents see it, in canonical form. The Windows install bundle needs it: its firewall rule lets in this address only. Changing the setting doesn't change the firewall rule on Windows machines already installed; pasting a new bundle there does.
 	HubAddress *string `json:"hubAddress,omitempty"`
 
@@ -1243,6 +1517,21 @@ type Version struct {
 // MetricName defines model for MetricName.
 type MetricName = string
 
+// ModuleId defines model for ModuleId.
+type ModuleId = string
+
+// ModuleConflict RFC 9457 problem details with status 409, and why as a code.
+type ModuleConflict = ModuleProblem
+
+// ListModuleEventsParams defines parameters for ListModuleEvents.
+type ListModuleEventsParams struct {
+	// Module Only events of the module with this ID. core has the agent's own events about modules.
+	Module *string `form:"module,omitempty" json:"module,omitempty"`
+
+	// Event Only events with this name.
+	Event *string `form:"event,omitempty" json:"event,omitempty"`
+}
+
 // GetMachineMetricsParams defines parameters for GetMachineMetrics.
 type GetMachineMetricsParams struct {
 	// Name The metric, as namespace.name, such as core.cpu_usage_ratio.
@@ -1273,6 +1562,12 @@ type RegisterMachineJSONRequestBody = MachineRegistration
 // ChangeMachineJSONRequestBody defines body for ChangeMachine for application/json ContentType.
 type ChangeMachineJSONRequestBody = MachineChange
 
+// SaveMachineModuleJSONRequestBody defines body for SaveMachineModule for application/json ContentType.
+type SaveMachineModuleJSONRequestBody = MachineModuleChange
+
+// RunModuleCapabilityJSONRequestBody defines body for RunModuleCapability for application/json ContentType.
+type RunModuleCapabilityJSONRequestBody = CapabilityInput
+
 // IssueMachineTokenJSONRequestBody defines body for IssueMachineToken for application/json ContentType.
 type IssueMachineTokenJSONRequestBody = TokenRequest
 
@@ -1296,9 +1591,21 @@ type ServerInterface interface {
 	// ChangeMachine Change how a machine is shown, and where its agent is.
 	// (PATCH /api/v1/machines/{id})
 	ChangeMachine(w http.ResponseWriter, r *http.Request, id string)
+	// ListModuleEvents The latest events of the modules on a machine.
+	// (GET /api/v1/machines/{id}/events)
+	ListModuleEvents(w http.ResponseWriter, r *http.Request, id string, params ListModuleEventsParams)
 	// GetMachineMetrics One metric's history on a machine, downsampled for a chart.
 	// (GET /api/v1/machines/{id}/metrics)
 	GetMachineMetrics(w http.ResponseWriter, r *http.Request, id string, params GetMachineMetricsParams)
+	// ListMachineModules The modules on a machine, with what the hub has set for each.
+	// (GET /api/v1/machines/{id}/modules)
+	ListMachineModules(w http.ResponseWriter, r *http.Request, id string)
+	// SaveMachineModule Enable, disable or configure a module on a machine.
+	// (PUT /api/v1/machines/{id}/modules/{module})
+	SaveMachineModule(w http.ResponseWriter, r *http.Request, id string, module ModuleId)
+	// RunModuleCapability Run a capability of a module on a machine, and return its result.
+	// (POST /api/v1/machines/{id}/modules/{module}/capabilities/{name})
+	RunModuleCapability(w http.ResponseWriter, r *http.Request, id string, module ModuleId, name string)
 	// IssueMachineToken Issue a new enrollment token for a machine, replacing its old one.
 	// (POST /api/v1/machines/{id}/token)
 	IssueMachineToken(w http.ResponseWriter, r *http.Request, id string)
@@ -1434,6 +1741,61 @@ func (siw *ServerInterfaceWrapper) ChangeMachine(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// ListModuleEvents operation middleware
+func (siw *ServerInterfaceWrapper) ListModuleEvents(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListModuleEventsParams
+
+	// ------------- Optional query parameter "module" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "module", r.URL.Query(), &params.Module, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "module"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "module", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "event" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "event", r.URL.Query(), &params.Event, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "event"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "event", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListModuleEvents(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetMachineMetrics operation middleware
 func (siw *ServerInterfaceWrapper) GetMachineMetrics(w http.ResponseWriter, r *http.Request) {
 
@@ -1519,6 +1881,111 @@ func (siw *ServerInterfaceWrapper) GetMachineMetrics(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetMachineMetrics(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListMachineModules operation middleware
+func (siw *ServerInterfaceWrapper) ListMachineModules(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMachineModules(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SaveMachineModule operation middleware
+func (siw *ServerInterfaceWrapper) SaveMachineModule(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "module" -------------
+	var module ModuleId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "module", r.PathValue("module"), &module, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "module", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SaveMachineModule(w, r, id, module)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RunModuleCapability operation middleware
+func (siw *ServerInterfaceWrapper) RunModuleCapability(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "module" -------------
+	var module ModuleId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "module", r.PathValue("module"), &module, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "module", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RunModuleCapability(w, r, id, module, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1852,6 +2319,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/machines/{id}/token", wrapper.IssueMachineToken)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/machines/{id}/update", wrapper.RequestMachineUpdate)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/machines/{id}/metrics", wrapper.GetMachineMetrics)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/machines/{id}/modules", wrapper.ListMachineModules)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/machines/{id}/modules/{module}", wrapper.SaveMachineModule)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/machines/{id}/modules/{module}/capabilities/{name}", wrapper.RunModuleCapability)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/machines/{id}/events", wrapper.ListModuleEvents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/metrics/latest", wrapper.GetLatestMetrics)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/metrics/thresholds", wrapper.GetMeterThresholds)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/overview", wrapper.GetOverview)
@@ -1871,6 +2342,8 @@ type EnrollmentCredentialsJSONResponse struct {
 
 	Headers EnrollmentCredentialsResponseHeaders
 }
+
+type ModuleConflictApplicationProblemPlusJSONResponse ModuleProblem
 
 type ProblemApplicationProblemPlusJSONResponse Problem
 
@@ -2183,6 +2656,76 @@ func (response ChangeMachinedefaultApplicationProblemPlusJSONResponse) VisitChan
 	return err
 }
 
+type ListModuleEventsRequestObject struct {
+	Id     string `json:"id"`
+	Params ListModuleEventsParams
+}
+
+type ListModuleEventsResponseObject interface {
+	VisitListModuleEventsResponse(w http.ResponseWriter) error
+}
+
+type ListModuleEvents200JSONResponse ModuleEventList
+
+func (response ListModuleEvents200JSONResponse) VisitListModuleEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListModuleEvents400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response ListModuleEvents400ApplicationProblemPlusJSONResponse) VisitListModuleEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListModuleEvents404ApplicationProblemPlusJSONResponse Problem
+
+func (response ListModuleEvents404ApplicationProblemPlusJSONResponse) VisitListModuleEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListModuleEventsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListModuleEventsdefaultApplicationProblemPlusJSONResponse) VisitListModuleEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetMachineMetricsRequestObject struct {
 	Id     string `json:"id"`
 	Params GetMachineMetricsParams
@@ -2256,6 +2799,278 @@ type GetMachineMetricsdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response GetMachineMetricsdefaultApplicationProblemPlusJSONResponse) VisitGetMachineMetricsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMachineModulesRequestObject struct {
+	Id string `json:"id"`
+}
+
+type ListMachineModulesResponseObject interface {
+	VisitListMachineModulesResponse(w http.ResponseWriter) error
+}
+
+type ListMachineModules200JSONResponse MachineModuleList
+
+func (response ListMachineModules200JSONResponse) VisitListMachineModulesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMachineModules404ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response ListMachineModules404ApplicationProblemPlusJSONResponse) VisitListMachineModulesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMachineModulesdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListMachineModulesdefaultApplicationProblemPlusJSONResponse) VisitListMachineModulesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveMachineModuleRequestObject struct {
+	Id     string   `json:"id"`
+	Module ModuleId `json:"module"`
+	Body   *SaveMachineModuleJSONRequestBody
+}
+
+type SaveMachineModuleResponseObject interface {
+	VisitSaveMachineModuleResponse(w http.ResponseWriter) error
+}
+
+type SaveMachineModule200JSONResponse MachineModule
+
+func (response SaveMachineModule200JSONResponse) VisitSaveMachineModuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveMachineModule400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response SaveMachineModule400ApplicationProblemPlusJSONResponse) VisitSaveMachineModuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveMachineModule404ApplicationProblemPlusJSONResponse Problem
+
+func (response SaveMachineModule404ApplicationProblemPlusJSONResponse) VisitSaveMachineModuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveMachineModule409ApplicationProblemPlusJSONResponse struct {
+	ModuleConflictApplicationProblemPlusJSONResponse
+}
+
+func (response SaveMachineModule409ApplicationProblemPlusJSONResponse) VisitSaveMachineModuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ModuleConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveMachineModuledefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response SaveMachineModuledefaultApplicationProblemPlusJSONResponse) VisitSaveMachineModuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunModuleCapabilityRequestObject struct {
+	Id     string   `json:"id"`
+	Module ModuleId `json:"module"`
+	Name   string   `json:"name"`
+	Body   *RunModuleCapabilityJSONRequestBody
+}
+
+type RunModuleCapabilityResponseObject interface {
+	VisitRunModuleCapabilityResponse(w http.ResponseWriter) error
+}
+
+type RunModuleCapability200JSONResponse CapabilityResult
+
+func (response RunModuleCapability200JSONResponse) VisitRunModuleCapabilityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunModuleCapability400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response RunModuleCapability400ApplicationProblemPlusJSONResponse) VisitRunModuleCapabilityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunModuleCapability404ApplicationProblemPlusJSONResponse Problem
+
+func (response RunModuleCapability404ApplicationProblemPlusJSONResponse) VisitRunModuleCapabilityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunModuleCapability409ApplicationProblemPlusJSONResponse struct {
+	ModuleConflictApplicationProblemPlusJSONResponse
+}
+
+func (response RunModuleCapability409ApplicationProblemPlusJSONResponse) VisitRunModuleCapabilityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ModuleConflictApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunModuleCapability429ApplicationProblemPlusJSONResponse Problem
+
+func (response RunModuleCapability429ApplicationProblemPlusJSONResponse) VisitRunModuleCapabilityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunModuleCapability502ApplicationProblemPlusJSONResponse CapabilityProblem
+
+func (response RunModuleCapability502ApplicationProblemPlusJSONResponse) VisitRunModuleCapabilityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunModuleCapability504ApplicationProblemPlusJSONResponse Problem
+
+func (response RunModuleCapability504ApplicationProblemPlusJSONResponse) VisitRunModuleCapabilityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(504)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunModuleCapabilitydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RunModuleCapabilitydefaultApplicationProblemPlusJSONResponse) VisitRunModuleCapabilityResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -2797,9 +3612,21 @@ type StrictServerInterface interface {
 	// ChangeMachine Change how a machine is shown, and where its agent is.
 	// (PATCH /api/v1/machines/{id})
 	ChangeMachine(ctx context.Context, request ChangeMachineRequestObject) (ChangeMachineResponseObject, error)
+	// ListModuleEvents The latest events of the modules on a machine.
+	// (GET /api/v1/machines/{id}/events)
+	ListModuleEvents(ctx context.Context, request ListModuleEventsRequestObject) (ListModuleEventsResponseObject, error)
 	// GetMachineMetrics One metric's history on a machine, downsampled for a chart.
 	// (GET /api/v1/machines/{id}/metrics)
 	GetMachineMetrics(ctx context.Context, request GetMachineMetricsRequestObject) (GetMachineMetricsResponseObject, error)
+	// ListMachineModules The modules on a machine, with what the hub has set for each.
+	// (GET /api/v1/machines/{id}/modules)
+	ListMachineModules(ctx context.Context, request ListMachineModulesRequestObject) (ListMachineModulesResponseObject, error)
+	// SaveMachineModule Enable, disable or configure a module on a machine.
+	// (PUT /api/v1/machines/{id}/modules/{module})
+	SaveMachineModule(ctx context.Context, request SaveMachineModuleRequestObject) (SaveMachineModuleResponseObject, error)
+	// RunModuleCapability Run a capability of a module on a machine, and return its result.
+	// (POST /api/v1/machines/{id}/modules/{module}/capabilities/{name})
+	RunModuleCapability(ctx context.Context, request RunModuleCapabilityRequestObject) (RunModuleCapabilityResponseObject, error)
 	// IssueMachineToken Issue a new enrollment token for a machine, replacing its old one.
 	// (POST /api/v1/machines/{id}/token)
 	IssueMachineToken(ctx context.Context, request IssueMachineTokenRequestObject) (IssueMachineTokenResponseObject, error)
@@ -3012,6 +3839,33 @@ func (sh *strictHandler) ChangeMachine(w http.ResponseWriter, r *http.Request, i
 	}
 }
 
+// ListModuleEvents operation middleware
+func (sh *strictHandler) ListModuleEvents(w http.ResponseWriter, r *http.Request, id string, params ListModuleEventsParams) {
+	var request ListModuleEventsRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListModuleEvents(ctx, request.(ListModuleEventsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListModuleEvents")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListModuleEventsResponseObject); ok {
+		if err := validResponse.VisitListModuleEventsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetMachineMetrics operation middleware
 func (sh *strictHandler) GetMachineMetrics(w http.ResponseWriter, r *http.Request, id string, params GetMachineMetricsParams) {
 	var request GetMachineMetricsRequestObject
@@ -3032,6 +3886,101 @@ func (sh *strictHandler) GetMachineMetrics(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetMachineMetricsResponseObject); ok {
 		if err := validResponse.VisitGetMachineMetricsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListMachineModules operation middleware
+func (sh *strictHandler) ListMachineModules(w http.ResponseWriter, r *http.Request, id string) {
+	var request ListMachineModulesRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListMachineModules(ctx, request.(ListMachineModulesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListMachineModules")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListMachineModulesResponseObject); ok {
+		if err := validResponse.VisitListMachineModulesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SaveMachineModule operation middleware
+func (sh *strictHandler) SaveMachineModule(w http.ResponseWriter, r *http.Request, id string, module ModuleId) {
+	var request SaveMachineModuleRequestObject
+
+	request.Id = id
+	request.Module = module
+
+	var body SaveMachineModuleJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SaveMachineModule(ctx, request.(SaveMachineModuleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SaveMachineModule")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SaveMachineModuleResponseObject); ok {
+		if err := validResponse.VisitSaveMachineModuleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RunModuleCapability operation middleware
+func (sh *strictHandler) RunModuleCapability(w http.ResponseWriter, r *http.Request, id string, module ModuleId, name string) {
+	var request RunModuleCapabilityRequestObject
+
+	request.Id = id
+	request.Module = module
+	request.Name = name
+
+	var body RunModuleCapabilityJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RunModuleCapability(ctx, request.(RunModuleCapabilityRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RunModuleCapability")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RunModuleCapabilityResponseObject); ok {
+		if err := validResponse.VisitRunModuleCapabilityResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

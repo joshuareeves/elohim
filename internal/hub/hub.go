@@ -23,6 +23,7 @@ import (
 	"elohim/internal/hub/hubrelease"
 	"elohim/internal/hub/live"
 	"elohim/internal/hub/machines"
+	"elohim/internal/hub/modules"
 	"elohim/internal/hub/settings"
 	"elohim/internal/hub/vault"
 	"elohim/internal/shared/release"
@@ -180,12 +181,13 @@ func run(ctx context.Context, config Config, logger *slog.Logger, source release
 		LookupIP: func(ctx context.Context, hostname string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", hostname)
 		},
-		MetricsStore: metricsStore, LivePublisher: liveChannel, ModuleSettings: noModuleSettings{},
+		MetricsStore: metricsStore, LivePublisher: liveChannel, ModuleSettings: modules.NewSettingsSource(mainDatabase),
 	})
 	if dialerError != nil {
 		return dialerError
 	}
 	machineRegistry := machines.NewRegistry(mainDatabase, auditLog, time.Now, agentDialer, metricsStore, logger)
+	moduleRegistry := modules.NewRegistry(mainDatabase, auditLog, agentDialer, logger)
 	// The machines registered in earlier runs; later ones are woken by the
 	// registry.
 	if wakeError := agentDialer.WakeAll(ctx); wakeError != nil {
@@ -222,19 +224,9 @@ func run(ctx context.Context, config Config, logger *slog.Logger, source release
 	warnIfReachableFromNetwork(logger, listener.Addr())
 	logger.Info("hub started", "version", version.String(), "address", listener.Addr().String())
 
-	return serveUntilDone(ctx, httpserver.New(logger, web.BuiltUI(), listener.Addr(), liveChannel, demoSource, machineRegistry, identity.Pin,
+	return serveUntilDone(ctx, httpserver.New(logger, web.BuiltUI(), listener.Addr(), liveChannel, demoSource, machineRegistry, moduleRegistry, identity.Pin,
 		settingsStore, metricsStore, releaseFetcher),
 		listener, drainTimeout, logger)
-}
-
-// noModuleSettings is the set of enabled modules every machine's agent is
-// sent until the hub stores one (spec m1/module-sdk, task f): none, so every
-// module is disabled.
-type noModuleSettings struct{}
-
-// ModuleSettings returns no module.
-func (noModuleSettings) ModuleSettings(context.Context, string) ([]agents.ModuleSetting, error) {
-	return nil, nil
 }
 
 // startDemo starts the demo's fake live source, publishing to liveChannel,

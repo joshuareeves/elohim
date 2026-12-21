@@ -12,6 +12,7 @@ import (
 	"elohim/internal/hub/hubrelease"
 	"elohim/internal/hub/live"
 	"elohim/internal/hub/machines"
+	"elohim/internal/hub/modules"
 	"elohim/internal/hub/settings"
 )
 
@@ -32,7 +33,8 @@ const (
 // uiFiles (the built web/dist) everywhere else. demoSource, when not nil,
 // is the demo's fake live source, which GET /api/v1/demo serves (only with
 // ELOHIM_DEMO). machineRegistry backs the machine operations, which hand out
-// hubPin, the hub identity's pin, with each enrollment token. settingsStore
+// hubPin, the hub identity's pin, with each enrollment token. moduleRegistry
+// backs the module operations. settingsStore
 // backs the settings operations, metricsStore the metric operations, and
 // releaseFetcher reports the release status; the machine operations make
 // install bundles from the settings and the release. boundAddress is the
@@ -48,11 +50,12 @@ const (
 // deadline readTimeout leaves on it.
 func New(
 	logger *slog.Logger, uiFiles fs.FS, boundAddress net.Addr, liveChannel *live.Channel, demoSource *demo.Source,
-	machineRegistry *machines.Registry, hubPin string, settingsStore *settings.Store, metricsStore history.MetricsStore,
+	machineRegistry *machines.Registry, moduleRegistry *modules.Registry, hubPin string, settingsStore *settings.Store, metricsStore history.MetricsStore,
 	releaseFetcher *hubrelease.Fetcher,
 ) *http.Server {
 	api := operations{
-		demo: demoSource, machines: machineRegistry, hubPin: hubPin, settings: settingsStore, metrics: metricsStore, release: releaseFetcher,
+		demo: demoSource, machines: machineRegistry, modules: moduleRegistry, hubPin: hubPin,
+		settings: settingsStore, metrics: metricsStore, release: releaseFetcher,
 	}
 	return &http.Server{
 		Handler:           newHandler(logger, api, uiFiles, boundAddress, liveChannel),

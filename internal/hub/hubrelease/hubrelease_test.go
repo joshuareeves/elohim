@@ -214,7 +214,7 @@ func (harness *harness) setReleaseFilesURL(test *testing.T, releaseFilesURL stri
 	test.Helper()
 	_, updateError := harness.settings.Update(context.Background(), settings.Update{
 		ReleaseFilesURL: &settings.Change{Value: releaseFilesURL},
-	}, "192.0.2.7")
+	}, nil, "192.0.2.7")
 	if updateError != nil {
 		test.Fatal(updateError)
 	}
@@ -227,7 +227,7 @@ func (harness *harness) setReleaseFilesURLQuietly(test *testing.T, releaseFilesU
 	quietSettings := settings.NewStore(harness.mainDatabase, harness.auditLog, nil)
 	_, updateError := quietSettings.Update(context.Background(), settings.Update{
 		ReleaseFilesURL: &settings.Change{Value: releaseFilesURL},
-	}, "192.0.2.7")
+	}, nil, "192.0.2.7")
 	if updateError != nil {
 		test.Fatal(updateError)
 	}
@@ -671,7 +671,7 @@ func (harness *harness) setRedirectServers(test *testing.T, servers ...string) {
 	test.Helper()
 	_, updateError := harness.settings.Update(context.Background(), settings.Update{
 		ReleaseRedirectServers: &settings.ServersChange{Servers: servers},
-	}, "192.0.2.7")
+	}, nil, "192.0.2.7")
 	if updateError != nil {
 		test.Fatal(updateError)
 	}
