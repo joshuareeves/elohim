@@ -106,8 +106,9 @@ flowchart LR
     Browser[Admin browser]
     subgraph HubHost[Hub host]
       Hub[Elohim hub<br/>API + UI + SQLite]
-      ProxyI[Internal proxy<br/>Caddy]
+      AgentH[Agent]
     end
+    ProxyI[Internal proxy<br/>Caddy]
     AgentsI[Internal agents]
     NAS[(Backup target<br/>NFS)]
     GW[Gateway API]
@@ -120,11 +121,12 @@ flowchart LR
   DNSP[DNS provider API]
 
   Browser -->|HTTPS, hub terminates TLS itself| Hub
+  Hub -->|mTLS, hub dials| AgentH
   Hub -->|mTLS, hub dials| AgentsI
   Hub -->|mTLS, hub dials| AgentsD
   Hub -->|SSH with certs| AgentsI
   Hub -->|SSH with certs| AgentsD
-  Hub -->|certs + config| ProxyI
+  Hub -->|certs + config via agent| ProxyI
   Hub -->|certs + config via agent| ProxyE
   Hub -->|ACME DNS-01| LE
   Hub -->|TXT records, DDNS| DNSP
@@ -299,6 +301,19 @@ The agent is one codebase with two packagings:
 ### Appliances
 
 Self-managing appliances (e.g. TrueNAS) run the agent for **monitoring only**. They don't get SSH or update management, since the appliance owns both. Deeper integration (later) is an **agent module that calls the appliance's API locally**, e.g. a TrueNAS module (§8).
+
+### The hub's own machine
+
+**Decided (2026-12-21): the hub has no agent built in. Its machine runs an ordinary agent, installed together with the hub.** To the user it's part of the hub; to Elohim it's an agent like any other, with the same certificates, updates and modules.
+- **Why not built in:** the hub serves the web UI and holds the secrets, so its process shouldn't also have root and the Docker socket. For the same reason the hub doesn't install the agent through Docker itself.
+- **The hub's compose file has two services,** the hub and the agent, so one `docker compose up` starts both.
+- **Pairing needs no user step.** On first start the hub registers its own machine and puts the hub key pin and one-time enrollment token in a small folder only the two containers share, instead of showing them to paste. The agent reads them there, and enrollment then runs as below.
+- **It isn't hidden:** first-run setup says in one line that this machine is monitored too, since the agent has far-reaching access to it.
+- **Opting out** is deleting the agent's service from the compose file. The hub then shows no dead machine.
+- **Both are updated together** when the hub updates itself (M7).
+- **Docker Desktop** (Windows, macOS): the agent would see Docker's Linux VM, not the computer. The user leaves the service out there and, where there's a native agent, installs that.
+
+It's built with the spec that packages the hub, which settles the details.
 
 ### Where an integration lives: agent module or hub provider
 
@@ -814,7 +829,7 @@ See §9.4.
 
 | Role | Runs | Requirements |
 |---|---|---|
-| Hub host | Hub container (serves its own TLS), local agent. **Recommended: no proxy here** (§9.7) | Internal zone; **local SSD/NVMe** for SQLite; ~150–300 MB RAM |
+| Hub host | Hub container (serves its own TLS) and agent container, from one compose file (§7). **Recommended: no proxy here** (§9.7) | Internal zone; **local SSD/NVMe** for SQLite; ~150–300 MB RAM |
 | Internal proxy host | Agent (Proxy module enabled → internal Caddy) | Internal zone, **not the hub host** |
 | External proxy host | Agent (Proxy module enabled → external Caddy) | DMZ |
 | *Every managed host* | The same base agent, listening on its agent port; modules enabled from the UI | Reachable from the hub by hostname or IP. Host firewall allows that port from the hub only |
