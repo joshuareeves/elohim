@@ -55,7 +55,7 @@ export type Panel = PanelTypeRules & {
  */
 export type PanelTypeRules = unknown;
 /**
- * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, hostEnrollment, hostToken, overview, releaseStatus, developerMode, groupedTemperatures, diskUsage and moduleOrigin are internal, for the core only.
+ * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, hostEnrollment, hostToken, overview, releaseStatus, developerMode, zoneList, zoneHeader, zoneChip, groupedTemperatures, diskUsage and moduleOrigin are internal, for the core only.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "PanelType".
@@ -77,6 +77,9 @@ export type PanelType =
   | "overview"
   | "releaseStatus"
   | "developerMode"
+  | "zoneList"
+  | "zoneHeader"
+  | "zoneChip"
   | "groupedTemperatures"
   | "diskUsage"
   | "moduleOrigin";
@@ -330,7 +333,7 @@ export interface Screen {
   sections: [Section, ...Section[]];
 }
 /**
- * Makes the screen the page of one object, such as a host (docs/design/ui-style-guide.md §5): a header, and panels above every section. The object is what the header, a hostHeader panel, is bound to. The page reads it first, and shows no panel before it's there. list is the list that has the object, which the breadcrumbs begin with. Header action panels have their place in headerActions only, on such a page. Core screens only.
+ * Makes the screen the page of one object, such as a host (docs/design/ui-style-guide.md §5): a header, and panels above every section. The object is what the header, a hostHeader panel, is bound to. The page reads it first, and shows no panel before it's there. list is the list that has the object, which the breadcrumbs lead to. listPage is the page that the list is a section of, such as Settings, if it is: the breadcrumbs begin with it. Header action panels have their place in headerActions only, on such a page. Core screens only.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "ScreenObject".
@@ -355,6 +358,7 @@ export interface ScreenObject {
    */
   namePointer: string;
   list: LinkAction;
+  listPage?: LinkAction;
   /**
    * Text shown to the user.
    */
@@ -1727,6 +1731,12 @@ export interface StoredForm {
   choices?: {
     [k: string]: FieldChoices;
   };
+  /**
+   * The choices of fields that are picked from what the hub has, by the field's name. A field is here or in choices, not in both.
+   */
+  fetchedChoices?: {
+    [k: string]: FetchedChoices;
+  };
 }
 /**
  * This interface was referenced by `Screen`'s JSON-Schema
@@ -1760,6 +1770,49 @@ export interface FieldChoice {
    * A color of the identity palette (docs/design/ui-style-guide.md), shown before the label, which has to name it.
    */
   swatch?: "aqua" | "violet" | "pink" | "teal" | "orchid" | "mint" | "magenta" | "periwinkle";
+}
+/**
+ * Choices that an operation answers with, for an optional field, which is a dropdown then. While they can't be read, the field shows the value that is stored, and only this field can't be changed.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "FetchedChoices".
+ */
+export interface FetchedChoices {
+  /**
+   * The operationId of the GET operation that has them. It takes no parameters.
+   */
+  operation: string;
+  /**
+   * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+   */
+  listPointer: string;
+  /**
+   * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+   */
+  valuePointer: string;
+  /**
+   * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+   */
+  labelPointer: string;
+  /**
+   * Words after the name of an item that has true at the pointer, such as (exposed).
+   */
+  mark?: {
+    pointer: Pointer;
+    text: Label;
+  };
+  /**
+   * A JSON pointer (RFC 6901) into the panel's data; the empty pointer is the whole of it.
+   */
+  storedItemPointer?: string;
+  /**
+   * Text shown to the user.
+   */
+  noneLabel: string;
+  /**
+   * Text shown to the user.
+   */
+  emptyHint: string;
 }
 /**
  * A problem banner with its fix action. It shows only while the message in the data is a non-empty string.
@@ -1859,6 +1912,27 @@ export interface ReleaseStatusOptions {}
  * via the `definition` "DeveloperModeOptions".
  */
 export interface DeveloperModeOptions {}
+/**
+ * Internal. The zones in the list pattern, as a table. The panel knows the API's zone, so the data is an array of those (listZones). It takes no options.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "ZoneListOptions".
+ */
+export interface ZoneListOptions {}
+/**
+ * Internal. The header of a zone's page: its name, how many hosts are in it, and Delete zone, which asks first. The panel knows the API's zone, so the data is one of those (getZone). It takes no options.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "ZoneHeaderOptions".
+ */
+export interface ZoneHeaderOptions {}
+/**
+ * Internal. The chip of a zone as it will look, from what the section's form for stored values shows in its fields name and exposed. So it has no binding, and it takes no options.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "ZoneChipOptions".
+ */
+export interface ZoneChipOptions {}
 /**
  * Internal. Temperature sensors grouped by their names (CPU, storage, network, board), each group's hottest as a line; expanding shows each sensor with its high and critical lines. Bound to core.temperature_celsius, and optionally core.temperature_high_celsius and core.temperature_critical_celsius.
  *

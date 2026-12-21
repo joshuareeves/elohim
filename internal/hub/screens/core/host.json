@@ -556,6 +556,11 @@
                   "minimum": 1,
                   "maximum": 65535
                 },
+                "zoneId": {
+                  "type": "string",
+                  "title": "Zone",
+                  "description": "A label for the part of the network that this host is in."
+                },
                 "chipColor": {
                   "type": "string",
                   "title": "Chip color",
@@ -647,6 +652,21 @@
                       "label": "NAS"
                     }
                   ]
+                }
+              },
+              "fetchedChoices": {
+                "zoneId": {
+                  "operation": "listZones",
+                  "listPointer": "/zones",
+                  "valuePointer": "/id",
+                  "labelPointer": "/name",
+                  "mark": {
+                    "pointer": "/exposed",
+                    "text": "(exposed)"
+                  },
+                  "storedItemPointer": "/zone",
+                  "noneLabel": "No zone",
+                  "emptyHint": "There are no zones yet. They're made in Settings, under Zones."
                 }
               }
             }

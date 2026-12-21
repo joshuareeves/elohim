@@ -5,6 +5,7 @@ import { api } from "../api/client";
 import type { components, operations, paths } from "../api/openapi.gen";
 import type { Screen } from "../api/screen.gen";
 import { LabelNamePattern } from "../live/liveMessages";
+import { isZoneId } from "../zones/zone";
 import type { MetricsHistory, MetricsPoint, MetricsQuery, MetricsSeries } from "./metrics";
 
 /**
@@ -91,6 +92,9 @@ export type IssuedBundle = {
 /** What a machine is registered with (the API's `MachineRegistration`). */
 export type MachineRegistration = components["schemas"]["MachineRegistration"];
 
+/** What a zone is made with (the API's `ZoneCreation`). */
+export type ZoneCreation = components["schemas"]["ZoneCreation"];
+
 /** A platform that an agent is installed on, which decides the form of its bundle. */
 export type Platform = components["schemas"]["Platform"];
 
@@ -137,6 +141,13 @@ export interface ScreenDataSources {
   registerMachine(registration: MachineRegistration): Promise<IssuedBundle>;
   /** Gives a machine a new token, for an agent on `platform`, which replaces the one before. */
   issueMachineToken(machineId: string, platform: Platform): Promise<IssuedBundle>;
+  /**
+   * Makes a zone, and gives its ID. Rejects like `saveOperation` when it's the
+   * zone that the hub won't have.
+   */
+  createZone(creation: ZoneCreation): Promise<string>;
+  /** Deletes a zone; rejects with a `NotFoundError` if the hub has none with the ID. */
+  deleteZone(zoneId: string): Promise<void>;
 }
 
 // Bounds on a metrics answer. A machine has at most 500 series (the shared
@@ -513,7 +524,29 @@ export function createHubDataSources(client: Client<paths>): ScreenDataSources {
       );
       return checkedIssuedBundle(answer);
     },
+    async createZone(creation) {
+      const answer = await call(
+        undefined,
+        () => client.POST("/api/v1/zones", { body: creation }),
+        saveError,
+      );
+      return checkedZoneId(answer);
+    },
+    async deleteZone(zoneId) {
+      await call(
+        undefined,
+        () => client.DELETE("/api/v1/zones/{id}", { params: { path: { id: zoneId } } }),
+        operationError,
+      );
+    },
   };
+}
+
+/** The ID in the hub's answer with a new zone, which the page then goes to. */
+function checkedZoneId(answer: unknown): string {
+  if (!isRecord(answer) || typeof answer.id !== "string" || !isZoneId(answer.id))
+    throw new PanelLoadError("The hub sent the new zone in a shape the UI can't read.");
+  return answer.id;
 }
 
 const UnreadableCredentials = "The hub sent a new token in a shape the UI can't read.";

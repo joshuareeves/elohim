@@ -16,7 +16,7 @@ export interface OperationSave {
  * Reads every operation shown again, also one whose answer is still under way:
  * that may be from before the write.
  */
-async function readShownAgain(queryClient: QueryClient): Promise<void> {
+export async function readShownAgain(queryClient: QueryClient): Promise<void> {
   const filters = { queryKey: [OperationKeyKind] };
   await queryClient.cancelQueries(filters);
   await queryClient.invalidateQueries(filters);

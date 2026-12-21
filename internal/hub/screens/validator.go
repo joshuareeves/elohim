@@ -88,6 +88,9 @@ var internalPanelTypes = map[string]struct{}{
 	"overview":            {},
 	"releaseStatus":       {},
 	"developerMode":       {},
+	"zoneList":            {},
+	"zoneHeader":          {},
+	"zoneChip":            {},
 	"groupedTemperatures": {},
 	"diskUsage":           {},
 	moduleOriginPanelType: {},
@@ -197,12 +200,12 @@ func (validator *Validator) validateModule(declaration []byte, module Module) (M
 }
 
 // validateCore checks a core screen declaration: the schema, and bindings
-// and live topics that name an operation in operations (the HTTP method of each
-// operation of api/openapi.yaml, by operation ID) or a known core series. Core screens may use every panel
+// and live topics that name an operation in operations (each operation of
+// api/openapi.yaml, by operation ID) or a known core series. Core screens may use every panel
 // type, bind to any API operation and name a fixed machine. Core
 // declarations are embedded in the hub, so task check runs this over each
 // of them (core_test.go).
-func (validator *Validator) validateCore(declaration []byte, operations map[string]string) error {
+func (validator *Validator) validateCore(declaration []byte, operations map[string]apiOperation) error {
 	instance, parseError := parse(declaration, validator.screenSchema)
 	if parseError != nil {
 		return parseError
@@ -287,11 +290,18 @@ type panelOptions struct {
 }
 
 // storedForm names the operation that stores a form's values, and has the
-// choices of its fields, by the field's name.
+// choices of its fields, by the field's name: those it lists itself, and those
+// that an operation answers with.
 type storedForm struct {
-	Operation string                     `json:"operation"`
-	Conflict  *storedConflict            `json:"conflict"`
-	Choices   map[string]json.RawMessage `json:"choices"`
+	Operation      string                     `json:"operation"`
+	Conflict       *storedConflict            `json:"conflict"`
+	Choices        map[string]json.RawMessage `json:"choices"`
+	FetchedChoices map[string]fetchedChoices  `json:"fetchedChoices"`
+}
+
+// fetchedChoices names the operation that answers with a field's choices.
+type fetchedChoices struct {
+	Operation string `json:"operation"`
 }
 
 // storedConflict names the field that a form's message for a conflict shows at.
@@ -522,11 +532,19 @@ func checkTotal(totalSeries string, chartBinding *binding) error {
 	return nil
 }
 
+// apiOperation is what the core rules know of an operation of api/openapi.yaml.
+type apiOperation struct {
+	// method is its HTTP method, in lower case.
+	method string
+	// hasParameters is whether it takes any, in its path or its query.
+	hasParameters bool
+}
+
 // coreRules allow every panel type, any API operation and fixed machines,
 // and check that each binding names something that exists.
 type coreRules struct {
-	// operations has the HTTP method of each, by operationId.
-	operations map[string]string
+	// operations has each operation, by operationId.
+	operations map[string]apiOperation
 }
 
 // checkID keeps the IDs that the hub gives a module's panels (servedID) for them.
@@ -564,24 +582,28 @@ func (coreRules) checkLive(updates liveUpdates) error {
 // checkOptions allows the core's links and the hub's thresholds: the schema
 // keeps the links to paths in the UI, never another site. A form that stores
 // its values has to name a PATCH operation, which the UI saves with, and its
-// choices and its conflict's message have to be at fields of its own.
+// choices and its conflict's message have to be at fields of its own. Choices
+// that the UI fetches come from a GET operation without parameters.
 func (rules coreRules) checkOptions(options panelOptions) error {
 	stored := options.Stored
 	if stored == nil {
 		return nil
 	}
 	var problems []error
-	method, found := rules.operations[stored.Operation]
+	operation, found := rules.operations[stored.Operation]
 	switch {
 	case !found:
 		problems = append(problems, fmt.Errorf("stores its values with API operation %q, which api/openapi.yaml doesn't define", stored.Operation))
-	case method != "patch":
-		problems = append(problems, fmt.Errorf("stores its values with API operation %q, which is a %s, not a patch", stored.Operation, method))
+	case operation.method != "patch":
+		problems = append(problems, fmt.Errorf("stores its values with API operation %q, which is a %s, not a patch", stored.Operation, operation.method))
 	}
 	for fieldName := range stored.Choices {
 		if _, isField := options.Schema.Properties[fieldName]; !isField {
 			problems = append(problems, fmt.Errorf("has choices for %q, which isn't one of its fields", fieldName))
 		}
+	}
+	for fieldName, fetched := range stored.FetchedChoices {
+		problems = append(problems, rules.checkFetchedChoices(fieldName, fetched, options)...)
 	}
 	if stored.Conflict != nil {
 		if _, isField := options.Schema.Properties[stored.Conflict.Field]; !isField {
@@ -589,6 +611,29 @@ func (rules coreRules) checkOptions(options panelOptions) error {
 		}
 	}
 	return errors.Join(problems...)
+}
+
+// checkFetchedChoices returns what is wrong with the choices that a form, whose
+// options are given, fetches for the field named fieldName.
+func (rules coreRules) checkFetchedChoices(fieldName string, fetched fetchedChoices, options panelOptions) []error {
+	var problems []error
+	if _, isField := options.Schema.Properties[fieldName]; !isField {
+		problems = append(problems, fmt.Errorf("fetches choices for %q, which isn't one of its fields", fieldName))
+	}
+	if _, hasChoices := options.Stored.Choices[fieldName]; hasChoices {
+		problems = append(problems, fmt.Errorf("fetches choices for %q, which has choices already", fieldName))
+	}
+	// The UI reads them with no parameters at all.
+	operation, found := rules.operations[fetched.Operation]
+	switch {
+	case !found:
+		problems = append(problems, fmt.Errorf("fetches choices with API operation %q, which api/openapi.yaml doesn't define", fetched.Operation))
+	case operation.method != "get":
+		problems = append(problems, fmt.Errorf("fetches choices with API operation %q, which is a %s, not a get", fetched.Operation, operation.method))
+	case operation.hasParameters:
+		problems = append(problems, fmt.Errorf("fetches choices with API operation %q, which takes parameters", fetched.Operation))
+	}
+	return problems
 }
 
 // checkCoreSeries returns a problem for each of series that isn't a known

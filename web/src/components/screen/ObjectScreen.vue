@@ -118,6 +118,7 @@ const name = computed(() => {
 useDocumentTitle(() => (isUnknown.value ? undefined : name.value));
 
 const breadcrumbs = computed(() => [
+  ...(properties.object.listPage === undefined ? [] : [properties.object.listPage]),
   properties.object.list,
   { label: name.value ?? properties.screen.title },
 ]);

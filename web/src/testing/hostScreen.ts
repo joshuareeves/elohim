@@ -43,6 +43,7 @@ export function hostSources(overrides: Partial<ScreenDataSources> = {}): ScreenD
         return Promise.resolve(fixtureMachines[parameters.id as FixtureHost]);
       if (operation === "getMeterThresholds") return Promise.resolve(FixtureThresholds);
       if (operation === "getRelease") return Promise.resolve(VerifiedRelease);
+      if (operation === "listZones") return Promise.resolve({ zones: [] });
       return Promise.reject(new Error(`The host screen asked for ${operation}.`));
     },
     fetchMetrics: (query) => Promise.resolve(fixtureMetrics(query)),

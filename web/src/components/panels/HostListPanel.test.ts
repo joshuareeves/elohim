@@ -4,7 +4,13 @@ import type { Router } from "vue-router";
 
 import type { components } from "../../api/openapi.gen";
 import type { Screen } from "../../api/screen.gen";
-import { exampleFleet, exampleMachine, NeverConnected } from "../../fixtures/exampleMachines";
+import {
+  exampleFleet,
+  exampleMachine,
+  ExposedZone,
+  NeverConnected,
+  PlainZone,
+} from "../../fixtures/exampleMachines";
 import { fixtureEnd } from "../../fixtures/metricSeries";
 import { PanelLoadError, type ScreenDataSources } from "../../screens/dataSources";
 import { GatheringMilliseconds } from "../../screens/refetchSoon";
@@ -277,6 +283,104 @@ describe("the filters in the address", () => {
   });
 });
 
+// m1/settings-screens AC-6, with the rulings "The zone chip" and "The zone filter".
+describe("zones", () => {
+  function router(): Router {
+    if (wrapper === undefined) throw new Error("nothing is mounted");
+    return wrapper.vm.$router;
+  }
+
+  function chip(element: DOMWrapper<Element>) {
+    return element.get("[data-zone-chip]");
+  }
+
+  function zoneOptions(): string[] {
+    const texts: string[] = [];
+    for (const label of document.body.querySelectorAll("[role=dialog] label"))
+      texts.push(label.textContent.trim());
+    return texts;
+  }
+
+  async function openZoneMenu() {
+    for (const button of wrapper?.findAll("button") ?? [])
+      if (button.text() === "Zone") await button.trigger("click");
+    await flushPromises();
+  }
+
+  it("are a chip on a host's tile: purple with a globe and words for an exposed one, grey otherwise", async () => {
+    await showHosts(exampleFleet);
+    const exposed = chip(tile("aspen"));
+    expect(exposed.text()).toBe("DMZ(exposed)");
+    expect(exposed.classes()).toContain("text-exposed");
+    expect(exposed.find("svg").exists()).toBe(true);
+    expect(exposed.get(".sr-only").text()).toBe("(exposed)");
+    expect(exposed.find("a").exists()).toBe(false);
+
+    const plain = chip(tile("cedar"));
+    expect(plain.text()).toBe("Lab");
+    expect(plain.classes()).not.toContain("text-exposed");
+    expect(plain.find("svg").exists()).toBe(false);
+    expect(tile("birch").find("[data-zone-chip]").exists()).toBe(false);
+  });
+
+  it("are a Zone column of the table, right after State, which sorts by the zone's name", async () => {
+    layout("table");
+    const hosts = await showHosts(exampleFleet);
+    const headings = hosts.findAll("thead th").map((heading) => heading.text());
+    expect(headings.slice(1, 3)).toEqual(["State", "Zone"]);
+    expect(cells("aspen").zone).toBe("DMZ(exposed)");
+    expect(cells("cedar").zone).toBe("Lab");
+    expect(cells("birch").zone).toBe("—No value");
+    for (const button of hosts.findAll("thead button"))
+      if (button.text() === "Zone") await button.trigger("click");
+    await flushPromises();
+    expect(names().slice(0, 2)).toEqual(["aspen", "cedar"]);
+  });
+
+  it("filter by the zone's ID in the address, with none for hosts in none", async () => {
+    await showHosts(exampleFleet, `/?zone=${PlainZone.id}`);
+    expect(names()).toEqual(["cedar"]);
+    await chooseFilter("Zone", "DMZ");
+    expect(router().currentRoute.value.query.zone).toEqual([PlainZone.id, ExposedZone.id]);
+    expect(names()).toEqual(["cedar", "aspen"]);
+    wrapper?.unmount();
+
+    await showHosts(exampleFleet, "/?zone=none");
+    expect(names()).toHaveLength(exampleFleet.length - 2);
+    expect(names()).not.toContain("aspen");
+  });
+
+  it("offer the zones that the hosts are in, by name, and No zone, and no filter while none is in one", async () => {
+    await showHosts(exampleFleet);
+    await openZoneMenu();
+    expect(zoneOptions()).toEqual(["No zone", "DMZ", "Lab"]);
+    wrapper?.unmount();
+
+    const withoutZones: Machine[] = [];
+    for (const machine of exampleFleet)
+      withoutZones.push({ ...machine, zoneId: undefined, zone: undefined });
+    const hosts = await showHosts(withoutZones);
+    expect(hosts.findAll("button").map((button) => button.text())).not.toContain("Zone");
+  });
+
+  it("keep a chosen zone when its last host leaves it, so that no hosts match", async () => {
+    const hosts = await showHosts(exampleFleet, `/?zone=${ExposedZone.id}`);
+    expect(names()).toEqual(["aspen"]);
+    machines = exampleFleet.filter((machine) => machine.id !== "example-01");
+    await pass(RefetchMilliseconds);
+    expect(hosts.text()).toContain("No hosts match.");
+    expect(hosts.find("button[aria-label='Remove filter Zone: DMZ']").exists()).toBe(true);
+    expect(router().currentRoute.value.query.zone).toBe(ExposedZone.id);
+  });
+
+  it("keep a chosen zone that no host is in, and ignore what can't be a zone's ID", async () => {
+    const hosts = await showHosts(exampleFleet, "/?zone=unknownzoneaaaaaaaaaaaaaaa&zone=../x");
+    expect(hosts.text()).toContain("No hosts match.");
+    expect(hosts.find("button[aria-label='Remove filter Zone: Unknown zone']").exists()).toBe(true);
+    expect(hosts.findAll("button[aria-label^='Remove filter']")).toHaveLength(1);
+  });
+});
+
 describe("a host list that isn't its screen's list", () => {
   it("keeps its filters to itself and leaves the address alone", async () => {
     const withoutOptions = structuredClone(HostsScreen);
@@ -297,7 +401,8 @@ describe("a host's tile", () => {
     const aspen = tile("aspen");
     expect(aspen.find("svg").exists()).toBe(true);
     const hidden = aspen.findAll(".sr-only").map((words) => words.text());
-    expect(hidden).toEqual(["Linux server", "Healthy"]);
+    // m1/settings-screens AC-6: its zone is exposed.
+    expect(hidden).toEqual(["Linux server", "Healthy", "(exposed)"]);
     expect(aspen.text()).toContain(
       "Intel NUC12 · Intel Core i5-1240P · 16\u00a0cores · 32\u00a0GiBDebian 13",
     );

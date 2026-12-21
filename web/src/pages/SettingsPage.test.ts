@@ -182,14 +182,16 @@ async function goTo(path: string) {
   await flushPromises();
 }
 
-describe("the sections (AC-3)", () => {
-  it("are Agent distribution under Fleet and Developer mode under Advanced", async () => {
+describe("the sections (AC-3, AC-5)", () => {
+  it("are Zones, first, and Agent distribution under Fleet and Developer mode under Advanced", async () => {
+    hub.onRead = ({ operation }) =>
+      operation === "listZones" ? Promise.resolve({ zones: [] }) : undefined;
     await open("");
     const texts: string[] = [];
     for (const element of page.get("nav[aria-label=Sections]").findAll("h2, a"))
       texts.push(element.text());
-    expect(texts).toEqual(["Fleet", "Agent distribution", "Advanced", "Developer mode"]);
-    expect(page.get("nav [aria-current=page]").text()).toBe("Agent distribution");
+    expect(texts).toEqual(["Fleet", "Zones", "Agent distribution", "Advanced", "Developer mode"]);
+    expect(page.get("nav [aria-current=page]").text()).toBe("Zones");
     expect(page.get("h1").text()).toBe("Settings");
   });
 

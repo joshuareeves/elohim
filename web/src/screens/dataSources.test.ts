@@ -144,6 +144,40 @@ describe("hub data sources", () => {
     await expect(Requests[0]?.json()).resolves.toEqual({ address: "PI.example" });
   });
 
+  // m1/settings-screens AC-5.
+  it("makes a zone with a POST, and gives its ID", async () => {
+    let answer = json({ id: "abcdefghijklmnopqrstuvwxyz", name: "DMZ", exposed: true }, 201);
+    const sources = sourcesAnswering(() => answer);
+    await expect(sources.createZone({ name: "DMZ", exposed: true })).resolves.toBe(
+      "abcdefghijklmnopqrstuvwxyz",
+    );
+    expect(Requests[0]?.method).toBe("POST");
+    expect(new URL(Requests[0]?.url ?? "").pathname).toBe("/api/v1/zones");
+    await expect(Requests[0]?.json()).resolves.toEqual({ name: "DMZ", exposed: true });
+
+    // The ID goes into the page's address.
+    answer = json({ id: "../hosts", name: "DMZ", exposed: true }, 201);
+    await expect(sources.createZone({ name: "DMZ", exposed: true })).rejects.toThrow(
+      new PanelLoadError("The hub sent the new zone in a shape the UI can't read."),
+    );
+    answer = json({ title: "Conflict", status: 409, detail: "Taken." }, 409);
+    await expect(sources.createZone({ name: "DMZ", exposed: true })).rejects.toBeInstanceOf(
+      ConflictError,
+    );
+  });
+
+  // m1/settings-screens AC-5.
+  it("deletes a zone, and says when the hub has none with the ID", async () => {
+    let answer = new Response(null, { status: 204 });
+    const sources = sourcesAnswering(() => answer);
+    await sources.deleteZone("a/b");
+    expect(Requests[0]?.method).toBe("DELETE");
+    expect(new URL(Requests[0]?.url ?? "").pathname).toBe("/api/v1/zones/a%2Fb");
+
+    answer = json({ title: "Not Found", status: 404, detail: "No zone has this ID." }, 404);
+    await expect(sources.deleteZone("z")).rejects.toBeInstanceOf(NotFoundError);
+  });
+
   it("only saves with operations that it knows to write", async () => {
     const sources = sourcesAnswering(() => json({}));
     await expect(

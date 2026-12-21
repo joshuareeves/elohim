@@ -70,7 +70,7 @@
       }
     },
     "ScreenObject": {
-      "description": "Makes the screen the page of one object, such as a host (docs/design/ui-style-guide.md §5): a header, and panels above every section. The object is what the header, a hostHeader panel, is bound to. The page reads it first, and shows no panel before it's there. list is the list that has the object, which the breadcrumbs begin with. Header action panels have their place in headerActions only, on such a page. Core screens only.",
+      "description": "Makes the screen the page of one object, such as a host (docs/design/ui-style-guide.md §5): a header, and panels above every section. The object is what the header, a hostHeader panel, is bound to. The page reads it first, and shows no panel before it's there. list is the list that has the object, which the breadcrumbs lead to. listPage is the page that the list is a section of, such as Settings, if it is: the breadcrumbs begin with it. Header action panels have their place in headerActions only, on such a page. Core screens only.",
       "type": "object",
       "additionalProperties": false,
       "required": ["header", "namePointer", "list", "notFoundMessage"],
@@ -100,6 +100,9 @@
           "$ref": "#/$defs/Pointer"
         },
         "list": {
+          "$ref": "#/$defs/LinkAction"
+        },
+        "listPage": {
           "$ref": "#/$defs/LinkAction"
         },
         "notFoundMessage": {
@@ -665,6 +668,63 @@
           "if": {
             "properties": {
               "type": {
+                "const": "zoneList"
+              }
+            }
+          },
+          "then": {
+            "required": ["binding"],
+            "properties": {
+              "options": {
+                "$ref": "#/$defs/ZoneListOptions"
+              },
+              "binding": {
+                "$ref": "#/$defs/APIBinding"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "zoneHeader"
+              }
+            }
+          },
+          "then": {
+            "required": ["binding"],
+            "properties": {
+              "options": {
+                "$ref": "#/$defs/ZoneHeaderOptions"
+              },
+              "binding": {
+                "$ref": "#/$defs/APIBinding"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "zoneChip"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "options": {
+                "$ref": "#/$defs/ZoneChipOptions"
+              },
+              "binding": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
                 "const": "groupedTemperatures"
               }
             }
@@ -724,7 +784,7 @@
       ]
     },
     "PanelType": {
-      "description": "A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, hostEnrollment, hostToken, overview, releaseStatus, developerMode, groupedTemperatures, diskUsage and moduleOrigin are internal, for the core only.",
+      "description": "A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, hostEnrollment, hostToken, overview, releaseStatus, developerMode, zoneList, zoneHeader, zoneChip, groupedTemperatures, diskUsage and moduleOrigin are internal, for the core only.",
       "type": "string",
       "enum": [
         "summaryStrip",
@@ -743,6 +803,9 @@
         "overview",
         "releaseStatus",
         "developerMode",
+        "zoneList",
+        "zoneHeader",
+        "zoneChip",
         "groupedTemperatures",
         "diskUsage",
         "moduleOrigin"
@@ -1241,6 +1304,17 @@
           "additionalProperties": {
             "$ref": "#/$defs/FieldChoices"
           }
+        },
+        "fetchedChoices": {
+          "description": "The choices of fields that are picked from what the hub has, by the field's name. A field is here or in choices, not in both.",
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/FetchedChoices"
+          }
         }
       }
     },
@@ -1271,6 +1345,64 @@
           "items": {
             "$ref": "#/$defs/FieldChoice"
           }
+        }
+      }
+    },
+    "FetchedChoices": {
+      "description": "Choices that an operation answers with, for an optional field, which is a dropdown then. While they can't be read, the field shows the value that is stored, and only this field can't be changed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operation",
+        "listPointer",
+        "valuePointer",
+        "labelPointer",
+        "noneLabel",
+        "emptyHint"
+      ],
+      "properties": {
+        "operation": {
+          "description": "The operationId of the GET operation that has them. It takes no parameters.",
+          "type": "string",
+          "pattern": "^[a-z][A-Za-z0-9]{0,127}$"
+        },
+        "listPointer": {
+          "description": "The array of items in the answer, one for each choice.",
+          "$ref": "#/$defs/Pointer"
+        },
+        "valuePointer": {
+          "description": "An item's value for the field.",
+          "$ref": "#/$defs/Pointer"
+        },
+        "labelPointer": {
+          "description": "An item's name.",
+          "$ref": "#/$defs/Pointer"
+        },
+        "mark": {
+          "description": "Words after the name of an item that has true at the pointer, such as (exposed).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["pointer", "text"],
+          "properties": {
+            "pointer": {
+              "$ref": "#/$defs/Pointer"
+            },
+            "text": {
+              "$ref": "#/$defs/Label"
+            }
+          }
+        },
+        "storedItemPointer": {
+          "description": "What the bound data has of the item whose value is stored now: its name and mark, at the same pointers in it. A stored value that isn't among the choices is shown with them.",
+          "$ref": "#/$defs/Pointer"
+        },
+        "noneLabel": {
+          "description": "The first choice, which leaves the field without a value.",
+          "$ref": "#/$defs/Label"
+        },
+        "emptyHint": {
+          "description": "What the field says in place of its description while there are no items: where they're made.",
+          "$ref": "#/$defs/Label"
         }
       }
     },
@@ -1391,6 +1523,21 @@
     },
     "DeveloperModeOptions": {
       "description": "Internal. The switch for developer mode, which acts at once and asks before turning it off. The data is the API's settings (getSettings). It takes no options.",
+      "type": "object",
+      "additionalProperties": false
+    },
+    "ZoneListOptions": {
+      "description": "Internal. The zones in the list pattern, as a table. The panel knows the API's zone, so the data is an array of those (listZones). It takes no options.",
+      "type": "object",
+      "additionalProperties": false
+    },
+    "ZoneHeaderOptions": {
+      "description": "Internal. The header of a zone's page: its name, how many hosts are in it, and Delete zone, which asks first. The panel knows the API's zone, so the data is one of those (getZone). It takes no options.",
+      "type": "object",
+      "additionalProperties": false
+    },
+    "ZoneChipOptions": {
+      "description": "Internal. The chip of a zone as it will look, from what the section's form for stored values shows in its fields name and exposed. So it has no binding, and it takes no options.",
       "type": "object",
       "additionalProperties": false
     },

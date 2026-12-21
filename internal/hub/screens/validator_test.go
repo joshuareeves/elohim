@@ -546,6 +546,7 @@ func TestLinksAreDeclarableOnlyWhereTheModuleCheckReadsThem(test *testing.T) {
 		"/$defs/LinkAction/properties/to":              "#/$defs/InternalPath",
 		"/$defs/BannerOptions/properties/action":       "#/$defs/LinkAction",
 		"/$defs/ScreenObject/properties/list":          "#/$defs/LinkAction",
+		"/$defs/ScreenObject/properties/listPage":      "#/$defs/LinkAction",
 		"/$defs/HeaderActionOptions/properties/action": "#/$defs/LinkAction",
 	}
 	if !reflect.DeepEqual(foundReferences, want) {

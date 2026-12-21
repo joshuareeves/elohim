@@ -11,6 +11,7 @@ import {
 import AppTooltip from "../shared/AppTooltip.vue";
 import { isProblem, StateTextClass, StateWords } from "../shared/healthState";
 import NoValue from "../shared/NoValue.vue";
+import ZoneChip from "../shared/ZoneChip.vue";
 import UpdateChip from "./UpdateChip.vue";
 
 /**
@@ -71,6 +72,12 @@ const sinceSeen = computed(() =>
     v-if="columnKey === 'update' && host.update"
     class="w-max max-w-cell"
     :update="host.update"
+  />
+  <ZoneChip
+    v-else-if="columnKey === 'zone' && host.zone"
+    class="max-w-cell"
+    :name="host.zone.name"
+    :exposed="host.zone.exposed"
   />
   <template v-else-if="columnKey === 'lastSeen'">
     <AppTooltip v-if="host.lastSeenAt !== undefined" :text="formatMoment(host.lastSeenAt)">

@@ -1,5 +1,6 @@
 import type { ListColumn, ListFilter, ListRow } from "../lists/listModel";
 import { type HealthState } from "../components/shared/healthState";
+import { isZoneId, NoZoneLabel } from "../zones/zone";
 import { type Host, PlatformNames, updateText } from "./host";
 
 /** The fields of a host that the View menu can hide: everything but its name, state and reason. */
@@ -12,15 +13,18 @@ export type HostColumnKey =
   | "disk"
   | "temperature"
   | "update"
+  | "zone"
   | "agentVersion"
   | "uptime"
   | "lastSeen";
 
 /**
- * The columns of the hosts table, and the fields of a host's tile. The vital
- * signs come first: not every column fits into a window.
+ * The columns of the hosts table, and the fields of a host's tile. The zone
+ * and the vital signs come first, right after the state: not every column fits
+ * into a window.
  */
 export const HostColumns: (ListColumn & { key: HostColumnKey })[] = [
+  { key: "zone", label: "Zone" },
   { key: "cpu", label: "CPU" },
   { key: "memory", label: "Memory" },
   { key: "disk", label: "Disk" },
@@ -50,6 +54,10 @@ export const HostStates: HealthState[] = [
 export const HostTileParts = ["machine", "meters", "temperature"];
 
 const PlatformFilterKey = "platform";
+const ZoneFilterKey = "zone";
+/** The zone filter's value for hosts in none. */
+const NoZoneValue = "none";
+const zoneCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 /** The filter of hosts by what their agent is installed on. */
 export const platformFilter: ListFilter = {
@@ -57,6 +65,41 @@ export const platformFilter: ListFilter = {
   label: "Platform",
   options: Object.entries(PlatformNames).map(([value, label]) => ({ value, label })),
 };
+
+/**
+ * The filter of hosts by their zone, by its ID, and `none` for hosts in none:
+ * the zones that the hosts of `rows` are in, by name, and those of `chosen` beside them,
+ * which stay so that a list filtered to a zone without hosts says that none
+ * match, by the name that `lastNames` has for them. What can't be a zone's ID
+ * isn't one of them. Undefined while no host is in a zone and none is chosen.
+ */
+export function zoneFilter(
+  rows: readonly HostRow[],
+  chosen: string[],
+  lastNames: ReadonlyMap<string, string>,
+): ListFilter | undefined {
+  const names = new Map<string, string>();
+  let hasHostWithout = false;
+  for (const {
+    host: { zone },
+  } of rows) {
+    if (zone === undefined) hasHostWithout = true;
+    else names.set(zone.id, zone.name);
+  }
+  for (const zoneId of chosen) {
+    if (isZoneId(zoneId) && !names.has(zoneId))
+      names.set(zoneId, lastNames.get(zoneId) ?? "Unknown zone");
+  }
+  if (names.size === 0) return undefined;
+  const options: ListFilter["options"] = [];
+  if (hasHostWithout || chosen.includes(NoZoneValue))
+    options.push({ value: NoZoneValue, label: NoZoneLabel });
+  const byName: ListFilter["options"] = [];
+  for (const [value, label] of names) byName.push({ value, label });
+  byName.sort((first, second) => zoneCollator.compare(first.label, second.label));
+  for (const option of byName) options.push(option);
+  return { key: ZoneFilterKey, label: "Zone", options };
+}
 
 /** A host as a row of the list pattern: its cells and its tile are drawn from `host`, so `values` is empty. */
 export interface HostRow extends ListRow {
@@ -77,6 +120,7 @@ export function hostRow(host: Host, hostIndex: number): HostRow {
     disk: host.disk?.value,
     temperature: host.temperature?.value,
     update: host.update && updateText(host.update),
+    zone: host.zone?.name,
     agentVersion: host.agentVersion,
     uptime: host.uptimeSeconds,
     lastSeen: host.lastSeenAt,
@@ -94,6 +138,9 @@ export function hostRow(host: Host, hostIndex: number): HostRow {
     sortValues,
     host,
     searchText: `${host.name}\n${host.address}`,
-    filterValues: { [PlatformFilterKey]: host.platform },
+    filterValues: {
+      [PlatformFilterKey]: host.platform,
+      [ZoneFilterKey]: host.zone?.id ?? NoZoneValue,
+    },
   };
 }

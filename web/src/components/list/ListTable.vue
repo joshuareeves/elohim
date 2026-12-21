@@ -33,6 +33,8 @@ defineProps<{
   textWrapped: boolean;
   /** Whether rows of the list have an action: without, there is no column for it. */
   hasActions: boolean;
+  /** Whether rows have a state, which things without health don't: without, there is no column for it. */
+  hasState: boolean;
 }>();
 
 defineEmits<{ sort: [columnKey: string]; rowAction: [row: TRow] }>();
@@ -75,6 +77,7 @@ useFocusThroughMoves();
         </th>
         <!-- Only as wide as its words, unless a reason has no other column to run across. -->
         <th
+          v-if="hasState"
           :id="stateHeaderId"
           scope="col"
           class="px-3 py-3 font-medium"
@@ -133,7 +136,11 @@ useFocusThroughMoves();
           </div>
           <ListRowName v-else :row="row" />
         </th>
-        <td class="whitespace-nowrap px-3 pt-3" :class="row.reason ? 'pb-1' : 'pb-3'">
+        <td
+          v-if="hasState"
+          class="whitespace-nowrap px-3 pt-3"
+          :class="row.reason ? 'pb-1' : 'pb-3'"
+        >
           <StateLabel :state="row.state" :word="row.stateWord" />
         </td>
         <td

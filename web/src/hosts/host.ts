@@ -56,6 +56,13 @@ export interface HostMeter {
 /** An update of a host's agent that is there to be started, or goes on. */
 export type HostUpdate = { state: "available" } | { state: "updating"; targetVersion?: string };
 
+/** The zone that a host is in, by what the hub gave with the host. */
+export interface HostZone {
+  id: string;
+  name: string;
+  exposed: boolean;
+}
+
 /**
  * A host as the screens show it: everything of the API's machine that has
  * words, an icon or a state of its own in the UI. What isn't known, or isn't
@@ -92,6 +99,8 @@ export interface Host {
   lastSeenAt?: number;
   /** Whether the hub couldn't read its metrics, so that missing values say nothing. */
   isMetricsUnavailable: boolean;
+  /** Absent for a host in none. */
+  zone?: HostZone;
 }
 
 // A table's entry for a value from the API, which can be anything: only the
@@ -241,6 +250,14 @@ export function hostIdentity(machine: unknown): Pick<Host, "id" | "name" | "link
   };
 }
 
+/** The zone a machine is in; undefined for none, or one without an ID and a name. */
+function zoneOf(machine: unknown): HostZone | undefined {
+  const id = resolvePointer(machine, "/zoneId");
+  const name = resolvePointer(machine, "/zone/name");
+  if (typeof id !== "string" || id === "" || typeof name !== "string") return undefined;
+  return { id, name, exposed: resolvePointer(machine, "/zone/exposed") === true };
+}
+
 /**
  * Reads one of the API's machines (listMachines, getMachine) as a host. Every
  * field is checked on the way, since much of a machine is agent data: one
@@ -270,6 +287,7 @@ export function readHost(machine: unknown): Host {
     uptimeSeconds: asFiniteNumber(resolvePointer(machine, "/uptimeSeconds")),
     lastSeenAt: asMoment(resolvePointer(machine, "/lastSeenAt")),
     isMetricsUnavailable: resolvePointer(machine, "/metricsUnavailable") === true,
+    zone: zoneOf(machine),
   };
 }
 

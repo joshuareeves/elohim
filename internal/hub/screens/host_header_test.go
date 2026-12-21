@@ -41,7 +41,7 @@ var settingsPanel = formStoring(`{"operation": "changeMachine", "parameters": {"
 // header, JSON of banners and panel of its one section.
 func objectScreen(header, banners, sectionPanel string) []byte {
 	return fmt.Appendf(nil, `{"id": "host", "title": "Host", "object": {"header": %s, "banners": [%s], "namePointer": "/displayName",
-		"list": {"label": "Hosts", "to": "/hosts"}, "notFoundMessage": "Not found."},
+		"list": {"label": "Hosts", "to": "/hosts"}, "listPage": {"label": "Overview", "to": "/"}, "notFoundMessage": "Not found."},
 		"sections": [{"id": "main", "title": "Main", "group": "System", "panels": [%s]}]}`, header, banners, sectionPanel)
 }
 
@@ -111,6 +111,9 @@ func TestModulesCannotDeclareAnObjectsPage(test *testing.T) {
 		{"hostEnrollment", enrollmentPanel},
 		{"hostToken", issuePanel},
 		{"releaseStatus", `{"id": "release", "type": "releaseStatus", "binding": {"kind": "api", "operation": "getRelease"}, "layout": {"span": 12}}`},
+		{"zoneList", `{"id": "zones", "type": "zoneList", "binding": {"kind": "api", "operation": "listZones"}, "layout": {"span": 12}}`},
+		{"zoneHeader", `{"id": "header", "type": "zoneHeader", "binding": {"kind": "api", "operation": "getZone"}, "layout": {"span": 12}}`},
+		{"zoneChip", `{"id": "chip", "type": "zoneChip", "layout": {"span": 12}}`},
 		{"developerMode", `{"id": "developer-mode", "type": "developerMode", "binding": {"kind": "api", "operation": "getSettings"}, "layout": {"span": 12}}`},
 	}
 	for _, internalPanel := range internalPanels {
@@ -161,6 +164,39 @@ func TestEverySectionOfACoreScreenMayHaveAFormForStoredValues(test *testing.T) {
 		if validateError := validator.validateCore([]byte(declaration), operations); validateError != nil {
 			test.Errorf("%s with a form in each of two sections was rejected:\n%v", name, validateError)
 		}
+	}
+}
+
+// fetchedZones returns a form for stored values whose field gets its choices from
+// an operation, with other members of the stored form after it.
+func fetchedZones(fieldName, operation, others string) string {
+	return formStoring(fmt.Sprintf(`{"operation": "changeMachine", "fetchedChoices": {%q: {"operation": %q, "listPointer": "/zones", "valuePointer": "/id", "labelPointer": "/name",
+		"mark": {"pointer": "/exposed", "text": "(exposed)"}, "storedItemPointer": "/zone", "noneLabel": "No zone", "emptyHint": "None yet."}}%s}`, fieldName, operation, others))
+}
+
+// m1/settings-screens, AC-6 (Decisions, "The zone field"): the choices of a form
+// for stored values may come from a GET operation, for core screens.
+func TestAFormsChoicesMayComeFromAReadOperation(test *testing.T) {
+	validator := newTestValidator(test)
+	operations := openAPIOperations(test)
+	if validateError := validator.validateCore(objectScreen(headerPanel, "", fetchedZones("chipColor", "listZones", "")), operations); validateError != nil {
+		test.Errorf("a form with fetched choices was rejected:\n%v", validateError)
+	}
+	cases := []struct {
+		name       string
+		form       string
+		wantReason string
+	}{
+		{"an unknown operation", fetchedZones("chipColor", "listNothing", ""), `panel "settings": fetches choices with API operation "listNothing", which api/openapi.yaml doesn't define`},
+		{"an operation that writes", fetchedZones("chipColor", "createZone", ""), `panel "settings": fetches choices with API operation "createZone", which is a post, not a get`},
+		{"an operation that takes parameters", fetchedZones("chipColor", "getZone", ""), `panel "settings": fetches choices with API operation "getZone", which takes parameters`},
+		{"another form's field", fetchedZones("color", "listZones", ""), `panel "settings": fetches choices for "color", which isn't one of its fields`},
+		{"a field that has choices", fetchedZones("chipColor", "listZones", `, "choices": {"chipColor": {"options": [{"value": "aqua", "label": "Aqua"}]}}`), `panel "settings": fetches choices for "chipColor", which has choices already`},
+	}
+	for _, testCase := range cases {
+		test.Run(testCase.name, func(test *testing.T) {
+			checkRejected(test, validator.validateCore(objectScreen(headerPanel, "", testCase.form), operations), testCase.wantReason)
+		})
 	}
 }
 

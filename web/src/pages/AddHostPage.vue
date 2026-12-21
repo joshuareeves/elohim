@@ -78,7 +78,7 @@ const saveBlockedReason = computed(() => {
 });
 
 async function register(changes: Record<string, unknown>) {
-  const { displayName, address, port, platform, chipColor } = changes;
+  const { displayName, address, port, platform, chipColor, zoneId } = changes;
   const registration: MachineRegistration = {
     displayName: typeof displayName === "string" ? displayName : "",
     address: typeof address === "string" ? address : "",
@@ -87,6 +87,7 @@ async function register(changes: Record<string, unknown>) {
   };
   const color = asIdentityColor(chipColor);
   if (color !== undefined) registration.chipColor = color;
+  if (typeof zoneId === "string") registration.zoneId = zoneId;
 
   const issued = await sources.registerMachine(registration);
   if (isPageLeft) return;

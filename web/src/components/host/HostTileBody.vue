@@ -5,6 +5,7 @@ import type { Host } from "../../hosts/host";
 import type { HostColumnKey } from "../../hosts/hostRows";
 import type { ListColumn } from "../../lists/listModel";
 import MeterBar from "../shared/MeterBar.vue";
+import ZoneChip from "../shared/ZoneChip.vue";
 import TemperatureRow from "./TemperatureRow.vue";
 import UpdateChip from "./UpdateChip.vue";
 
@@ -35,7 +36,19 @@ function isShown(key: HostColumnKey): boolean {
       {{ host.hardware }}
     </p>
     <p v-if="host.os && isShown('os')" class="line-clamp-2 wrap-anywhere">{{ host.os }}</p>
-    <UpdateChip v-if="host.update && isShown('update')" :update="host.update" class="mt-1" />
+    <div
+      v-if="(host.zone && isShown('zone')) || (host.update && isShown('update'))"
+      class="mt-1 flex max-w-full flex-wrap gap-2"
+    >
+      <!-- Above the name's link, which covers the tile, so that a cut name shows its tooltip. -->
+      <ZoneChip
+        v-if="host.zone && isShown('zone')"
+        class="relative max-w-full"
+        :name="host.zone.name"
+        :exposed="host.zone.exposed"
+      />
+      <UpdateChip v-if="host.update && isShown('update')" :update="host.update" />
+    </div>
   </div>
   <div v-else-if="part === 'meters'" class="flex flex-col gap-2">
     <MeterBar v-if="isShown('cpu')" label="CPU" :ratio="host.cpu?.value" :state="host.cpu?.state" />

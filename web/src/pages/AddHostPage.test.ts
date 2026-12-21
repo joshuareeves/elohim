@@ -3,6 +3,7 @@ import { flushPromises, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Router } from "vue-router";
 
+import { ExposedZone, PlainZone } from "../fixtures/exampleMachines";
 import { fixtureEnd } from "../fixtures/metricSeries";
 import { keptBundleOf } from "../hosts/enrollment";
 import { ConflictError, PanelLoadError, RefusedFieldsError } from "../screens/dataSources";
@@ -192,6 +193,57 @@ describe("Save", () => {
     await addHost();
     expect(hub.registrations).toEqual([
       { displayName: "birch", address: "birch.example.com", port: 7475, platform: "docker" },
+    ]);
+  });
+
+  // m1/settings-screens AC-6.
+  it("sends the zone that was picked, after Port, from the hub's zones", async () => {
+    hub.zones = [ExposedZone, PlainZone];
+    await open();
+    await fillIn();
+    const zone = form().get<HTMLSelectElement>("[data-fetched-choices] select");
+    expect(zone.findAll("option").map((option) => option.text())).toEqual([
+      "No zone",
+      "DMZ (exposed)",
+      "Lab",
+    ]);
+    const labels = form()
+      .findAll("label")
+      .map((label) => label.text());
+    expect(labels.indexOf("Zone")).toBe(labels.indexOf("Port") + 1);
+    await zone.setValue(ExposedZone.id);
+    await press("Save");
+    expect(hub.registrations).toEqual([
+      {
+        displayName: "birch",
+        address: "birch.example.com",
+        port: 7475,
+        platform: "docker",
+        zoneId: ExposedZone.id,
+      },
+    ]);
+  });
+
+  // m1/settings-screens AC-6, "The zone field": a zone deleted elsewhere.
+  it("says at the zone that the hub has no such zone, and reads the zones again", async () => {
+    hub.zones = [ExposedZone, PlainZone];
+    await open();
+    await fillIn();
+    const zone = form().get<HTMLSelectElement>("[data-fetched-choices] select");
+    await zone.setValue(ExposedZone.id);
+    hub.zones = [PlainZone];
+    hub.failure = new RefusedFieldsError(
+      "The hub answered 400 Bad Request.",
+      new Map([["/zoneId", "No zone has this ID."]]),
+    );
+    await press("Save");
+    expect(zone.attributes("aria-invalid")).toBe("true");
+    expect(form().text()).toContain("No zone has this ID.");
+    // Read again, with the one picked kept by its last name.
+    expect(zone.findAll("option").map((option) => option.text())).toEqual([
+      "No zone",
+      "Lab",
+      "DMZ (exposed)",
     ]);
   });
 

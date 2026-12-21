@@ -13,29 +13,54 @@ import (
 // openAPIContract is the contract API bindings must name operations from.
 const openAPIContract = "../../../api/openapi.yaml"
 
-// operationIDLine matches an operation's operationId key, with the method on the
-// line before. The contract is YAML, but its operationIds are always plain
-// scalars on the line after their method, which this reads without a YAML
-// parser (and without one more dependency).
-var operationIDLine = regexp.MustCompile(`(?m)^\s+(get|put|post|patch|delete):\s*\n\s+operationId:\s*["']?([A-Za-z][A-Za-z0-9_]*)["']?\s*$`)
+// The lines of api/openapi.yaml that say what its operations are. The contract
+// is YAML, but it always writes these the same way, which this reads without a
+// YAML parser (and without one more dependency): a method under its path, the
+// operationId as a plain scalar on the line after it, and an operation's own
+// list of parameters under the method, after its operationId.
+var (
+	methodLine              = regexp.MustCompile(`^    (get|put|post|patch|delete):\s*$`)
+	operationIDLine         = regexp.MustCompile(`^      operationId:\s*["']?([A-Za-z][A-Za-z0-9_]*)["']?\s*$`)
+	operationParametersLine = regexp.MustCompile(`^      parameters:\s*$`)
+	// pathParametersLine would be parameters of all of a path's operations.
+	pathParametersLine = regexp.MustCompile(`(?m)^    parameters:\s*$`)
+)
 
-// openAPIOperations returns the HTTP method of each operation that
-// api/openapi.yaml defines, by its operationId.
-func openAPIOperations(test *testing.T) map[string]string {
+// openAPIOperations returns each operation that api/openapi.yaml defines, by
+// its operationId.
+func openAPIOperations(test *testing.T) map[string]apiOperation {
 	test.Helper()
 	contract, readError := os.ReadFile(openAPIContract)
 	if readError != nil {
 		test.Fatalf("reading the OpenAPI contract: %v", readError)
 	}
-	operations := map[string]string{}
-	for _, match := range operationIDLine.FindAllStringSubmatch(string(contract), -1) {
-		operations[match[2]] = match[1]
+	if pathParametersLine.Match(contract) {
+		test.Fatal("the OpenAPI contract has parameters for all of a path's operations, which this doesn't read")
+	}
+	operations := map[string]apiOperation{}
+	method := ""      // that of the line before
+	operationID := "" // that of the operation being read
+	for _, line := range strings.Split(string(contract), "\n") {
+		if match := operationIDLine.FindStringSubmatch(line); match != nil && method != "" {
+			operationID = match[1]
+			operations[operationID] = apiOperation{method: method}
+		} else if operationParametersLine.MatchString(line) && operationID != "" {
+			operations[operationID] = apiOperation{method: operations[operationID].method, hasParameters: true}
+		}
+		method = ""
+		if match := methodLine.FindStringSubmatch(line); match != nil {
+			method = match[1]
+		}
 	}
 	// Guards the line match itself: these operations exist at this commit.
-	knownOperations := []struct{ operation, method string }{{"getVersion", "get"}, {"getScreen", "get"}, {"changeMachine", "patch"}}
+	knownOperations := []struct {
+		operation     string
+		method        string
+		hasParameters bool
+	}{{"getVersion", "get", false}, {"getScreen", "get", true}, {"changeMachine", "patch", true}, {"listZones", "get", false}}
 	for _, known := range knownOperations {
-		if operations[known.operation] != known.method {
-			test.Fatalf("found operations %v in the OpenAPI contract, which lack %s %q", operations, known.method, known.operation)
+		if operations[known.operation] != (apiOperation{method: known.method, hasParameters: known.hasParameters}) {
+			test.Fatalf("found operations %v in the OpenAPI contract, which lack %+v", operations, known)
 		}
 	}
 	if operationCount := strings.Count(string(contract), "operationId:"); len(operations) != operationCount {

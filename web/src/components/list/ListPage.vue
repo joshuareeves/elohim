@@ -33,7 +33,9 @@ import SummaryStrip from "./SummaryStrip.vue";
  * chips, a toolbar (paging, table/tile toggle, Sort by for tiles, View) and
  * the list. Every list uses it; pass `tilesAllowed` false for long lists of
  * uniform records, which are table-only. Choices are remembered per `listId`.
- * The caller owns the data and its loading and error states. The slots `cell`
+ * A list of things without health (`isWithoutHealth`) has no summary strip,
+ * State column or Status filter, and is sorted by name until the user sorts it
+ * otherwise. The caller owns the data and its loading and error states. The slots `cell`
  * (a table's) and `tile` (a part of a tile's body, see `tileParts`) are those
  * of `ListTable` and `ListTiles`.
  */
@@ -67,6 +69,8 @@ const properties = withDefaults(
     keepsFiltersInAddress?: boolean;
     /** The parts of a tile's body, if it has one of its own (`ListTiles`). */
     tileParts?: string[];
+    /** Whether the rows are of things without health, such as zones: their `state` is shown nowhere. */
+    isWithoutHealth?: boolean;
   }>(),
   {
     loading: false,
@@ -79,6 +83,7 @@ const properties = withDefaults(
     createAction: undefined,
     keepsFiltersInAddress: false,
     tileParts: undefined,
+    isWithoutHealth: false,
   },
 );
 
@@ -98,6 +103,9 @@ const columnKeys = computed(() => {
 const preferences = reactive(
   loadPreferences(properties.listId, columnKeys.value, properties.defaultLayout),
 );
+// Without health, what needs attention first is nothing.
+if (properties.isWithoutHealth && preferences.sortKey === AttentionSortKey)
+  preferences.sortKey = NameColumnKey;
 watch(preferences, () => {
   savePreferences(properties.listId, preferences);
 });
@@ -133,7 +141,11 @@ const visibleColumns = computed(() => {
   return visible;
 });
 
-const allFilters = computed(() => [statusFilterOf(properties.states), ...properties.filters]);
+const allFilters = computed(() =>
+  properties.isWithoutHealth
+    ? properties.filters
+    : [statusFilterOf(properties.states), ...properties.filters],
+);
 
 /** The values chosen of each filter. */
 const chosenFilters: Ref<ChosenFilters> = properties.keepsFiltersInAddress
@@ -239,7 +251,7 @@ const sortOptions = computed(() => {
     </div>
 
     <template v-else>
-      <SummaryStrip :rows="rows" :states="states" />
+      <SummaryStrip v-if="!isWithoutHealth" :rows="rows" :states="states" />
 
       <div class="flex flex-wrap items-center gap-2">
         <label class="relative">
@@ -437,6 +449,7 @@ const sortOptions = computed(() => {
           :sort-direction="preferences.sortDirection"
           :text-wrapped="preferences.textWrapped"
           :has-actions="hasActions"
+          :has-state="!isWithoutHealth"
           @sort="sortBy"
           @row-action="$emit('rowAction', $event)"
         >

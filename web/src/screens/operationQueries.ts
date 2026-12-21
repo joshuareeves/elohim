@@ -23,6 +23,12 @@ export function operationKey(
   return [OperationKeyKind, screenId, operation, parameters];
 }
 
+/** Whether a query's key is an `operationKey` for `operation`, on any screen. */
+export function isOperationKeyOf(queryKey: QueryKey, operation: string): boolean {
+  const [kind, , keyOperation] = queryKey;
+  return kind === OperationKeyKind && keyOperation === operation;
+}
+
 /** The shortest wait for a refetch that's due. */
 const MinimumRefetchDelayMilliseconds = 1000;
 

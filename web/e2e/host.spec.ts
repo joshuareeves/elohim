@@ -561,6 +561,8 @@ test.describe("host Settings (AC-11)", () => {
     for (const focused of [
       page.getByLabel("Address"),
       page.getByLabel("Port"),
+      // m1/settings-screens AC-6: the zone's dropdown, after Port.
+      page.getByLabel("Zone", { exact: true }),
       page.getByRole("radio", { name: "Pink" }),
       page.getByRole("radio", { name: /^Best guess/ }),
     ]) {

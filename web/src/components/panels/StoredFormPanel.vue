@@ -16,7 +16,7 @@ import { optionsOf } from "../../screens/panelOptions";
 import { resolvePointer } from "../../screens/pointer";
 import { registerObjectEdit } from "../object/objectEdit";
 import type { Choice } from "../shared/ChoiceField.vue";
-import FormFields from "./FormFields.vue";
+import FormFields, { type FetchedFieldChoices } from "./FormFields.vue";
 
 /**
  * The form panel for what the hub stores (`stored` in its options), whose page
@@ -30,7 +30,8 @@ import FormFields from "./FormFields.vue";
  * it: the fields show what's stored, also if that's what was sent.
  * Save waits for a required field that is empty, as on the page of an object
  * that isn't stored yet, where nothing is: its field says so only once it's
- * been changed.
+ * been changed. A field whose choices are read from the hub
+ * (`fetchedChoices`) is a dropdown of those (`FetchedChoiceField`).
  */
 const properties = defineProps<{
   panel: Panel & { type: "form" };
@@ -204,6 +205,8 @@ registerObjectEdit({
   saveFailure: () => saveFailure.value,
   save: () => void save(),
   discard,
+  isSaving: () => isSaving.value,
+  shownValues: () => shownValues.value,
 });
 
 /** The choices of a field, with the one for no value first, which says what it comes down to now. */
@@ -219,6 +222,24 @@ function choicesOf({ none, options: offered }: FieldChoices): Choice[] {
 
   return [{ value: "", label: noneLabel }, ...offered];
 }
+
+const fetchedChoicesByName = computed(() => {
+  const byName = new Map<string, FetchedFieldChoices>();
+  const stored = options.value.stored;
+  const current = resolvePointer(properties.data, options.value.valuePointer ?? "");
+  for (const [name, choices] of Object.entries(stored?.fetchedChoices ?? {})) {
+    const storedValue = storedValues.value[name];
+    byName.set(name, {
+      choices,
+      storedValue: typeof storedValue === "string" ? storedValue : "",
+      storedItem:
+        choices.storedItemPointer === undefined
+          ? undefined
+          : resolvePointer(current, choices.storedItemPointer),
+    });
+  }
+  return byName;
+});
 
 const choicesByName = computed(() => {
   const byName = new Map<string, Choice[]>();
@@ -236,6 +257,7 @@ const choicesByName = computed(() => {
     :values="shownValues"
     :errors="shownErrors"
     :choices-by-name="choicesByName"
+    :fetched-choices-by-name="fetchedChoicesByName"
     @update="update"
   />
 </template>

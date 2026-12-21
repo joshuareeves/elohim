@@ -20,6 +20,9 @@ import type {
   StatOptions,
   SummaryStripOptions,
   TableOptions,
+  ZoneChipOptions,
+  ZoneHeaderOptions,
+  ZoneListOptions,
 } from "../api/screen.gen";
 
 /** Each panel type's options, as api/screen.schema.json defines them. */
@@ -40,6 +43,9 @@ export interface PanelOptionsByType {
   overview: OverviewOptions;
   releaseStatus: ReleaseStatusOptions;
   developerMode: DeveloperModeOptions;
+  zoneList: ZoneListOptions;
+  zoneHeader: ZoneHeaderOptions;
+  zoneChip: ZoneChipOptions;
   groupedTemperatures: GroupedTemperaturesOptions;
   diskUsage: DiskUsageOptions;
   moduleOrigin: ModuleOriginOptions;

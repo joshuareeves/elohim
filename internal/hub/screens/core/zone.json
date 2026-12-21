@@ -1,0 +1,104 @@
+{
+  "id": "zone",
+  "title": "Zone",
+  "object": {
+    "header": {
+      "id": "header",
+      "type": "zoneHeader",
+      "title": "This zone",
+      "binding": {
+        "kind": "api",
+        "operation": "getZone",
+        "parameters": {
+          "id": {
+            "route": "zoneId"
+          }
+        },
+        "refetchIntervalSeconds": 15
+      },
+      "live": {
+        "topic": "fleet"
+      },
+      "layout": {
+        "span": 12
+      }
+    },
+    "namePointer": "/name",
+    "list": {
+      "label": "Zones",
+      "to": "/settings?section=zones"
+    },
+    "listPage": {
+      "label": "Settings",
+      "to": "/settings"
+    },
+    "notFoundMessage": "There is no zone with this ID."
+  },
+  "sections": [
+    {
+      "id": "zone",
+      "title": "Zone",
+      "panels": [
+        {
+          "id": "settings",
+          "type": "form",
+          "title": "General",
+          "options": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "title": "Name",
+                  "maxLength": 64
+                },
+                "exposed": {
+                  "type": "boolean",
+                  "title": "Exposed",
+                  "description": "The zone faces the internet. It's only a label: it changes nothing about what a host may do."
+                }
+              },
+              "required": ["name"]
+            },
+            "stored": {
+              "operation": "changeZone",
+              "parameters": {
+                "id": {
+                  "route": "zoneId"
+                }
+              },
+              "conflict": {
+                "field": "name",
+                "message": "Another zone already has this name."
+              }
+            }
+          },
+          "binding": {
+            "kind": "api",
+            "operation": "getZone",
+            "parameters": {
+              "id": {
+                "route": "zoneId"
+              }
+            },
+            "refetchIntervalSeconds": 15
+          },
+          "live": {
+            "topic": "fleet"
+          },
+          "layout": {
+            "span": 12
+          }
+        },
+        {
+          "id": "chip",
+          "type": "zoneChip",
+          "title": "Chip",
+          "layout": {
+            "span": 12
+          }
+        }
+      ]
+    }
+  ]
+}

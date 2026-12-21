@@ -3,9 +3,11 @@ import { createRouter, createWebHistory, type RouterHistory } from "vue-router";
 import AddHostPage from "./pages/AddHostPage.vue";
 import HostPage from "./pages/HostPage.vue";
 import HostsPage from "./pages/HostsPage.vue";
+import NewZonePage from "./pages/NewZonePage.vue";
 import NotFoundPage from "./pages/NotFoundPage.vue";
 import OverviewPage from "./pages/OverviewPage.vue";
 import SettingsPage from "./pages/SettingsPage.vue";
+import ZonePage from "./pages/ZonePage.vue";
 
 /**
  * The app's routes. The hub serves index.html for any unknown path, so
@@ -23,6 +25,8 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
       { path: "/hosts/new", component: AddHostPage },
       { path: "/hosts/:machineId", component: HostPage },
       { path: "/settings", component: SettingsPage },
+      { path: "/settings/zones/new", component: NewZonePage },
+      { path: "/settings/zones/:zoneId", component: ZonePage },
       { path: "/fixtures/list", component: () => import("./pages/FixtureListPage.vue") },
       { path: "/fixtures/object/:id", component: () => import("./pages/FixtureObjectPage.vue") },
       { path: "/fixtures/screen/:id", component: () => import("./pages/FixtureScreenPage.vue") },

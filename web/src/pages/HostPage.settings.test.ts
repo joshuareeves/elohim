@@ -65,6 +65,7 @@ async function open(save: Save = storeChanges, sources: Partial<ScreenDataSource
       fetchOperation: ({ operation }) => {
         if (operation === "getMeterThresholds") return Promise.resolve(FixtureThresholds);
         if (operation === "getRelease") return Promise.resolve(VerifiedRelease);
+        if (operation === "listZones") return Promise.resolve({ zones: [] });
         return stored instanceof Error ? Promise.reject(stored) : Promise.resolve(stored);
       },
       fetchMetrics: never,

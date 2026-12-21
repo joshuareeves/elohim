@@ -13,6 +13,7 @@ import AppTooltip from "../shared/AppTooltip.vue";
 import ConfirmDialog from "../shared/ConfirmDialog.vue";
 import { isProblem, StateTextClass } from "../shared/healthState";
 import StateLabel from "../shared/StateLabel.vue";
+import ZoneChip from "../shared/ZoneChip.vue";
 
 /**
  * The header of a host's page (internal): what it is, how it is, and the update
@@ -115,6 +116,12 @@ const question = computed(
           stateReason
         }}</span>
       </span>
+      <ZoneChip
+        v-if="host.zone"
+        class="max-w-full"
+        :name="host.zone.name"
+        :exposed="host.zone.exposed"
+      />
       <UpdateChip v-if="host.update?.state === 'available'" :update="host.update" />
       <!-- Always there and never hidden, or a screen reader could miss that an update starts. While
            it's empty, the margin takes back the gap before it. -->

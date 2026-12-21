@@ -19,7 +19,9 @@ export type IconName =
   | "chevron-left"
   | "chevron-right"
   | "alert"
-  | "cube";
+  | "cube"
+  | "globe"
+  | "tag";
 
 defineProps<{ name: IconName }>();
 
@@ -45,6 +47,9 @@ const Paths: Record<IconName, string> = {
   "chevron-right": "M9 5l7 7-7 7",
   alert: "M12 4l9 16H3zM12 10v4M12 17h.01",
   cube: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12L4 7.5M12 12v9",
+  tag: "M4 4h7l9 9-7 7-9-9zM8 8h.01",
+  globe:
+    "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9M12 3c-2.5 2.5-3.5 5.5-3.5 9s1 6.5 3.5 9",
 };
 </script>
 

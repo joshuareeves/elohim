@@ -1,23 +1,41 @@
 <script setup lang="ts">
 import { useTemplateRef } from "vue";
 
+import type { FetchedChoices } from "../../api/screen.gen";
 import type { FormFieldModel, FormValues } from "../../screens/formModel";
 import ChoiceField, { type Choice } from "../shared/ChoiceField.vue";
 import CheckboxField from "../shared/CheckboxField.vue";
 import SelectField from "../shared/SelectField.vue";
 import TextField from "../shared/TextField.vue";
+import FetchedChoiceField from "./FetchedChoiceField.vue";
+
+/** The choices of a field that are read from the hub, with what the form's data has of the stored one. */
+export interface FetchedFieldChoices {
+  choices: FetchedChoices;
+  storedValue: string;
+  storedItem: unknown;
+}
 
 /**
  * The fields of a form panel, in the schema's order, each as the control for
- * its kind. A field in `choicesByName` is picked from those. The panel owns the
- * values and the messages in `errors`.
+ * its kind. A field in `choicesByName` is picked from those, and one in
+ * `fetchedChoicesByName` from what the hub has. The panel owns the values and
+ * the messages in `errors`.
  */
-defineProps<{
+const properties = defineProps<{
   fields: FormFieldModel[];
   values: FormValues;
   errors: ReadonlyMap<string, string | undefined>;
   choicesByName?: ReadonlyMap<string, Choice[]>;
+  fetchedChoicesByName?: ReadonlyMap<string, FetchedFieldChoices>;
 }>();
+
+/** The read choices of a field that has them, which only such a field asks for. */
+function fetchedChoicesOf(name: string): FetchedFieldChoices {
+  const fetched = properties.fetchedChoicesByName?.get(name);
+  if (fetched === undefined) throw new Error(`the field ${name} has no choices to read`);
+  return fetched;
+}
 
 defineEmits<{ update: [field: FormFieldModel, value: string | boolean] }>();
 
@@ -40,6 +58,15 @@ defineExpose({
         v-if="field.schema.type === 'boolean'"
         :model-value="values[field.name] === true"
         :label="field.schema.title"
+        :hint="field.schema.description"
+        :error="errors.get(field.name)"
+        @update:model-value="$emit('update', field, $event)"
+      />
+      <FetchedChoiceField
+        v-else-if="fetchedChoicesByName?.has(field.name)"
+        :model-value="String(values[field.name] ?? '')"
+        :label="field.schema.title"
+        v-bind="fetchedChoicesOf(field.name)"
         :hint="field.schema.description"
         :error="errors.get(field.name)"
         @update:model-value="$emit('update', field, $event)"

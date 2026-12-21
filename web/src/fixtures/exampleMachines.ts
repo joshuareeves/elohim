@@ -128,9 +128,28 @@ export const NeverConnected: Partial<Machine> = {
   totalMemoryBytes: undefined,
 };
 
-/** A fleet with a machine in every state that Hosts shows, in the order the API lists them: by name. */
+/** The zone of the example fleet that faces the internet, as the API's zone. */
+export const ExposedZone = {
+  id: "exampledmzzoneaaaaaaaaaaaa",
+  name: "DMZ",
+  exposed: true,
+  machineCount: 1,
+};
+
+/** The zone of the example fleet that doesn't, as the API's zone. */
+export const PlainZone = {
+  id: "examplelabzoneaaaaaaaaaaaa",
+  name: "Lab",
+  exposed: false,
+  machineCount: 1,
+};
+
+/**
+ * A fleet with a machine in every state that Hosts shows, in the order the API
+ * lists them: by name. aspen is in the exposed zone and cedar in the plain one.
+ */
 export const exampleFleet: Machine[] = [
-  HealthyMachine,
+  { ...HealthyMachine, zoneId: ExposedZone.id, zone: { name: "DMZ", exposed: true } },
   {
     ...HealthyMachine,
     id: "example-02",
@@ -144,6 +163,8 @@ export const exampleFleet: Machine[] = [
     ...HealthyMachine,
     id: "example-03",
     displayName: "cedar",
+    zoneId: PlainZone.id,
+    zone: { name: "Lab", exposed: false },
     address: "cedar.example.test",
     platform: "docker",
     icon: "nas",

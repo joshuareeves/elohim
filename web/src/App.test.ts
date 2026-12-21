@@ -108,6 +108,7 @@ describe("App shell", () => {
     const sections = wrapper.get("nav[aria-label=Sections]");
 
     expect(sections.findAll("a").map((link) => link.text())).toEqual([
+      "Zones",
       "Agent distribution",
       "Developer mode",
     ]);
@@ -117,8 +118,6 @@ describe("App shell", () => {
   it("opens a page's first section when the URL names none", async () => {
     const { wrapper } = await mountAt("/settings", settingsSources);
 
-    expect(wrapper.get("nav[aria-label=Sections] a[aria-current=page]").text()).toBe(
-      "Agent distribution",
-    );
+    expect(wrapper.get("nav[aria-label=Sections] a[aria-current=page]").text()).toBe("Zones");
   });
 });

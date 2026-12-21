@@ -253,6 +253,35 @@ describe("the header", () => {
     }
   });
 
+  // m1/settings-screens AC-6, and the ruling "The zone chip".
+  it("has the zone's chip beside the state: purple with words for an exposed one, never a link", async () => {
+    await open(
+      exampleMachine({
+        zoneId: "exampledmzzoneaaaaaaaaaaaa",
+        zone: { name: "DMZ", exposed: true },
+      }),
+    );
+    const exposed = header().get("[data-zone-chip]");
+    expect(exposed.text()).toBe("DMZ(exposed)");
+    expect(exposed.classes()).toContain("text-exposed");
+    expect(exposed.find("svg").exists()).toBe(true);
+    expect(exposed.find("a").exists()).toBe(false);
+    page.unmount();
+
+    await open(
+      exampleMachine({
+        zoneId: "examplelabzoneaaaaaaaaaaaa",
+        zone: { name: "Lab", exposed: false },
+      }),
+    );
+    expect(header().get("[data-zone-chip]").text()).toBe("Lab");
+    expect(header().get("[data-zone-chip]").classes()).not.toContain("text-exposed");
+    page.unmount();
+
+    await open(exampleMachine());
+    expect(header().find("[data-zone-chip]").exists()).toBe(false);
+  });
+
   it("shows agent data as text", async () => {
     const markup = "<img src=x onerror=alert(1)>";
     await open(

@@ -1,5 +1,6 @@
-import type { FieldChoices, Panel } from "../api/screen.gen";
+import type { FetchedChoices, FieldChoices, Panel } from "../api/screen.gen";
 import type { Platform } from "../screens/dataSources";
+import { NoZoneLabel } from "../zones/zone";
 import { PlatformChoices } from "./enrollment";
 
 /** What every screen about hosts says while there are none, above `AddHostAction`. */
@@ -26,6 +27,17 @@ const ChipColorChoices: FieldChoices = {
     { value: "magenta", label: "Magenta", swatch: "magenta" },
     { value: "periwinkle", label: "Periwinkle", swatch: "periwinkle" },
   ],
+};
+
+// As in the host's Settings (host.json).
+const ZoneChoices: FetchedChoices = {
+  operation: "listZones",
+  listPointer: "/zones",
+  valuePointer: "/id",
+  labelPointer: "/name",
+  mark: { pointer: "/exposed", text: "(exposed)" },
+  noneLabel: NoZoneLabel,
+  emptyHint: "There are no zones yet. They're made in Settings, under Zones.",
 };
 
 /**
@@ -57,6 +69,11 @@ export const AddHostForm: Panel & { type: "form" } = {
           minimum: 1,
           maximum: 65535,
         },
+        zoneId: {
+          type: "string",
+          title: "Zone",
+          description: "A label for the part of the network that this host is in.",
+        },
         platform: {
           type: "string",
           title: "Platform",
@@ -78,6 +95,7 @@ export const AddHostForm: Panel & { type: "form" } = {
           "A host with this address and port is already registered. Open it from Hosts and issue a new token there.",
       },
       choices: { platform: { options: PlatformChoices }, chipColor: ChipColorChoices },
+      fetchedChoices: { zoneId: ZoneChoices },
     },
   },
   layout: { span: 12 },

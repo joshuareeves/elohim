@@ -3,6 +3,30 @@
   "title": "Settings",
   "sections": [
     {
+      "id": "zones",
+      "title": "Zones",
+      "group": "Fleet",
+      "panels": [
+        {
+          "id": "zones",
+          "type": "zoneList",
+          "title": "Zones",
+          "binding": {
+            "kind": "api",
+            "operation": "listZones",
+            "pointer": "/zones",
+            "refetchIntervalSeconds": 15
+          },
+          "live": {
+            "topic": "fleet"
+          },
+          "layout": {
+            "span": 12
+          }
+        }
+      ]
+    },
+    {
       "id": "agent-distribution",
       "title": "Agent distribution",
       "group": "Fleet",

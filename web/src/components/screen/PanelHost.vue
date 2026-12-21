@@ -50,6 +50,9 @@ import StatPanel from "../panels/StatPanel.vue";
 import StoredFormPanel from "../panels/StoredFormPanel.vue";
 import SummaryStripPanel from "../panels/SummaryStripPanel.vue";
 import TablePanel from "../panels/TablePanel.vue";
+import ZoneChipPanel from "../panels/ZoneChipPanel.vue";
+import ZoneHeaderPanel from "../panels/ZoneHeaderPanel.vue";
+import ZoneListPanel from "../panels/ZoneListPanel.vue";
 import PanelCard, { type PanelStatus } from "./PanelCard.vue";
 import PanelDetails from "./PanelDetails.vue";
 import { useIsObjectQuery } from "./screenObject";
@@ -366,7 +369,7 @@ onScopeDispose(live.onResubscribed(refetchInPlace));
 
 const hasData = computed(() => query.data.value !== undefined);
 
-const ListTypes = new Set<PanelType>(["table", "hostList"]);
+const ListTypes = new Set<PanelType>(["table", "hostList", "zoneList"]);
 const overview = computed(() =>
   properties.panel.type === "overview" ? readOverview(panelData.value) : undefined,
 );
@@ -471,12 +474,14 @@ const FramedTypes = new Set<PanelType>([
   "diskUsage",
   "hostToken",
   "developerMode",
+  "zoneChip",
 ]);
 
 // A banner says what's wrong in its own words, the host list is what its page
 // is about, a host's header is the heading, the overview and the release
 // status are made of cards with theirs, and developer mode's switch says what it
-// is: none has a heading of its own.
+// is: none has a heading of its own. Nor have the zones, which are what their
+// section is about, and a zone's header.
 const UntitledTypes = new Set<PanelType>([
   "banner",
   "hostList",
@@ -486,6 +491,8 @@ const UntitledTypes = new Set<PanelType>([
   "overview",
   "releaseStatus",
   "developerMode",
+  "zoneList",
+  "zoneHeader",
 ]);
 const shownTitle = computed(() =>
   UntitledTypes.has(properties.panel.type) && status.value !== "error"
@@ -590,6 +597,14 @@ function retry() {
       :data="panelData"
       :screen-id="screenId"
     />
+    <ZoneListPanel
+      v-else-if="isPanelOf(panel, 'zoneList')"
+      :data="panelData"
+      :screen-id="screenId"
+      :panel-id="panel.id"
+    />
+    <ZoneHeaderPanel v-else-if="isPanelOf(panel, 'zoneHeader')" :data="panelData" />
+    <ZoneChipPanel v-else-if="isPanelOf(panel, 'zoneChip')" />
     <GroupedTemperaturesPanel
       v-else-if="isPanelOf(panel, 'groupedTemperatures')"
       v-model:is-expanded="areDetailsOpen"

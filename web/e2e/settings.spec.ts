@@ -69,7 +69,7 @@ test.describe("Agent distribution", () => {
       fetchedAt: fixtureEnd,
       artifacts: [],
     });
-    await page.goto("/settings");
+    await page.goto("/settings?section=agent-distribution");
     await expect(page.locator('[data-panel="release"]')).toContainText("Verified");
     await expect(page.locator("[data-banner]")).toHaveCount(0);
     await expectNoAccessibilityViolations(page);
@@ -82,7 +82,7 @@ test.describe("Agent distribution", () => {
       reason: "redirectRefused",
       artifacts: [],
     });
-    await page.goto("/settings");
+    await page.goto("/settings?section=agent-distribution");
     const banner = page.locator("[data-banner]");
     await expect(banner).toContainText("redirected to a server that isn't allowed");
     const bannerBox = await banner.boundingBox();

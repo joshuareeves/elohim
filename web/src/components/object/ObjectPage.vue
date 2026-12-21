@@ -64,6 +64,7 @@ let answerLeave: ((leaveConfirmed: boolean) => void) | undefined;
 
 function questionFor(isSectionChange: boolean): LeaveQuestion | undefined {
   const heldQuestion = isSectionChange ? undefined : properties.leaveQuestion?.(properties.dirty);
+  if (heldQuestion === false) return undefined;
   return heldQuestion ?? (properties.dirty ? UnsavedQuestion : undefined);
 }
 
@@ -104,8 +105,13 @@ function answer(leaveConfirmed: boolean) {
 
 // Closing the tab or reloading isn't a route change; the browser shows its own prompt.
 function warnBeforeUnload(event: BeforeUnloadEvent) {
-  if (properties.dirty || properties.leaveQuestion?.(false) !== undefined) event.preventDefault();
+  if (questionFor(false) !== undefined) event.preventDefault();
 }
+
+defineExpose({
+  /** Whether the page asks now whether to leave it. */
+  isAskingToLeave: () => pendingLeave.value !== undefined,
+});
 
 const page = useTemplateRef<HTMLElement>("page");
 const saveBar = useTemplateRef("saveBar");

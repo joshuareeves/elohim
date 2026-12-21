@@ -17,6 +17,10 @@ export interface ObjectEdit {
   saveFailure(): string | undefined;
   save(): void;
   discard(): void;
+  /** Whether the hub is at a save. */
+  isSaving(): boolean;
+  /** What the fields show now, by name: what was typed, or else what's stored. */
+  shownValues(): Readonly<Record<string, string | boolean>>;
 }
 
 const objectEditKey: InjectionKey<ShallowRef<ObjectEdit | undefined>> = Symbol("objectEdit");

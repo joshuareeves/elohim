@@ -341,4 +341,6 @@ export const panelGallerySources: ScreenDataSources = {
   saveOperation: () => Promise.reject(new PanelLoadError("The gallery stores nothing.")),
   registerMachine: () => Promise.reject(new PanelLoadError("The gallery adds no hosts.")),
   issueMachineToken: () => Promise.reject(new PanelLoadError("The gallery issues no tokens.")),
+  createZone: () => Promise.reject(new PanelLoadError("The gallery makes no zones.")),
+  deleteZone: () => Promise.reject(new PanelLoadError("The gallery deletes no zones.")),
 };

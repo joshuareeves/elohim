@@ -36,6 +36,8 @@ export function testSources(overrides: Partial<ScreenDataSources> = {}): ScreenD
     saveOperation: unexpected("answer to a save"),
     registerMachine: unexpected("registration"),
     issueMachineToken: unexpected("token"),
+    createZone: unexpected("new zone"),
+    deleteZone: unexpected("deletion"),
     ...overrides,
   };
 }

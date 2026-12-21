@@ -59,6 +59,8 @@ export interface EnrollmentHub {
   failure?: Error;
   /** While set, registrations and token requests are answered only once it settles. */
   hold?: Promise<void>;
+  /** The API's zones, which the zone field offers. */
+  zones: unknown[];
 }
 
 /**
@@ -66,7 +68,7 @@ export interface EnrollmentHub {
  * fields to change what the hub answers from then on, and reads what was asked.
  */
 export function createEnrollmentHub(): EnrollmentHub {
-  return { registrations: [], tokenRequests: [] };
+  return { registrations: [], tokenRequests: [], zones: [] };
 }
 
 /** Holds the hub's answers to registrations and new tokens until the function it gives is called. */
@@ -121,6 +123,7 @@ export function enrollmentSources(hub: EnrollmentHub): ScreenDataSources {
         return Promise.resolve({ machines: [], nextChipColor: "violet" });
       if (operation === "getMeterThresholds") return Promise.resolve(FixtureThresholds);
       if (operation === "getRelease") return Promise.resolve(VerifiedRelease);
+      if (operation === "listZones") return Promise.resolve({ zones: hub.zones });
       return hub.machine === undefined
         ? Promise.reject(new NotFoundError("The hub answered 404 Not Found."))
         : Promise.resolve(hub.machine);

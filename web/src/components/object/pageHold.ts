@@ -23,9 +23,10 @@ export interface PageHold {
   /**
    * The question to ask before the page is left, while leaving loses what
    * shows; otherwise undefined. With `hasUnsavedChanges` it's one question
-   * that names those too.
+   * that names those too. False lets the page go without a question, also with
+   * unsaved changes, as while its object is deleted.
    */
-  leaveQuestion: (hasUnsavedChanges: boolean) => LeaveQuestion | undefined;
+  leaveQuestion: (hasUnsavedChanges: boolean) => LeaveQuestion | false | undefined;
   /** Why Save waits, while it does; otherwise undefined. */
   saveBlockedReason: () => string | undefined;
 }
