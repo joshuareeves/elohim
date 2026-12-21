@@ -22,7 +22,7 @@ The hub gets users. The first admin is created with a token from the hub's log, 
 | Manage the hub | zones, settings | | | yes |
 
 - **What each role is for** (decided by the owner, 2026-12-21): a Viewer sees everything and changes nothing. An Operator works with what is set up: the operations above now, and Docker containers, reverse proxies and their certificates when M4 and M5 bring them. An Admin decides what is set up: machines, modules and plugins, settings.
-- **Login limits slow an attacker down without locking the owner out.** Five failures for one username from one address make that pair wait one minute, doubling up to 15. An address gets at most 20 failures in 15 minutes over all usernames. An account is never locked for everyone, since anyone on the network could then lock out the only admin. This narrows the "lockout" of [ARCHITECTURE §9.1](../../ARCHITECTURE.md#91-authentication-and-authorization).
+- **Login limits slow guessing down, per username and per address** (decided by the owner, 2026-12-21). Five failures for one username, from any addresses, make that username wait one minute, doubling up to 15. An address gets at most 20 failures in 15 minutes over all usernames. A username that doesn't exist waits in the same way, so the wait gives nothing away. No account is locked until someone unlocks it. Sessions that are already open aren't affected.
 - **The cookie is `Secure` whenever the connection is HTTPS.** Over plain HTTP it can't be, because browsers may drop it. [security.md](../../standards/security.md) asks for `Secure` always, while [ARCHITECTURE §2.1](../../ARCHITECTURE.md#21-domains-and-tls) allows a hub without TLS; the standard needs that exception written down, with the owner's OK.
 
 ## Acceptance criteria
@@ -60,7 +60,7 @@ The hub gets users. The first admin is created with a token from the hub's log, 
 
 ## Open questions
 
-1. Is a login limit without a full lockout right?
+1. Anyone who can reach the hub can keep a username waiting by failing on purpose. Should a browser that has signed in as that user before skip the username's wait, with a limit of its own?
 2. Is the `Secure` exception for plain HTTP accepted?
 3. What do the setup and sign-in pages look like? The style guide has no page outside the app shell yet, so these need pictures first.
 
