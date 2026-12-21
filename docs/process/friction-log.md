@@ -632,3 +632,10 @@ Review entries:
 - **Impact:** three fix rounds.
 - **Triage:** review later
 - **Action:** none yet.
+
+### 2026-12-20: m1/module-sdk task c merged
+- **Spec:** m1/module-sdk, task c (ACs 5, 9, 12 agent side)
+- **What happened:** full review plus three verification rounds (the cap, nothing open). Verification 2: security and spec clean (one spec wording question, settled by extending the spec), quality 1 blocking (a context named as a time) and 2 warnings (a context parameter only one caller used; a self-contradicting `Close` doc). Verification 3: clean. Two rebases (onto a, then b) had no conflicts. Dropping the context parameter did not remove the contextcheck suppression as hoped; it became two narrower inline ones.
+- **Impact:** three fix rounds. Like task b, a fix in one round (drop all cancellation) caused a finding in the next (shutdown no longer reached calls).
+- **Triage:** review later
+- **Action:** none yet.
