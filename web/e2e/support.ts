@@ -1,10 +1,11 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 /** An error on a page's console; url is the script or the resource it's about. */
 export interface ConsoleError {
@@ -202,13 +203,21 @@ async function useThenStop(started: StartedProgram, use: () => Promise<void>): P
  */
 export type HubBuild = "development" | "withRelease";
 
+/** The value of a text field in a program's JSON log line. */
+function loggedText(line: string, field: string): string {
+  const value = (JSON.parse(line) as Record<string, unknown>)[field];
+  if (typeof value !== "string") throw new Error(`the program didn't log its ${field}`);
+  return value;
+}
+
 /**
- * Runs a hub of the test's own, and gives `use` its origin. For a test that
- * stores something: the other tests share a hub, and some need it empty.
+ * Runs a hub of the test's own, and gives `use` its origin and the line in
+ * which it logged that it's ready. `withNothingSet` is `withRelease` before
+ * anyone gave it its release.
  */
-export async function withOwnHub(
-  use: (hubOrigin: string) => Promise<void>,
-  build: HubBuild = "development",
+async function withHub(
+  build: HubBuild | "withNothingSet",
+  use: (hubOrigin: string, readyLine: string) => Promise<void>,
 ): Promise<void> {
   const dataPath = await mkdtemp(join(".e2e", "own-hub-"));
   try {
@@ -225,20 +234,56 @@ export async function withOwnHub(
             ".e2e/hub-with-release",
             ["-test.run=^TestHubForBrowserTests$", "-test.timeout=10m"],
             [
-              ["ELOHIM_BROWSER_TEST_HUB", "1"],
+              ["ELOHIM_BROWSER_TEST_HUB", build],
               ["ELOHIM_DATA_DIR", dataPath],
               ["ELOHIM_LISTEN", "127.0.0.1:0"],
             ],
             "hub ready for the browser tests",
           );
-    await useThenStop(hub, async () => {
-      const address = /"address":"([^"]+)"/.exec(hub.readyLine)?.[1];
-      if (address === undefined) throw new Error("the hub didn't log its address");
-      await use(`http://${address}`);
-    });
+    await useThenStop(hub, () =>
+      use(`http://${loggedText(hub.readyLine, "address")}`, hub.readyLine),
+    );
   } finally {
     await rm(dataPath, { recursive: true, force: true });
   }
+}
+
+/**
+ * Runs a hub of the test's own, and gives `use` its origin. For a test that
+ * stores something: the other tests share a hub, and some need it empty.
+ */
+export function withOwnHub(
+  use: (hubOrigin: string) => Promise<void>,
+  build: HubBuild = "development",
+): Promise<void> {
+  return withHub(build, use);
+}
+
+/**
+ * Runs a hub of the test's own that could get its release but has nothing set
+ * yet, and gives `use` its origin and the URL of its distribution point. The
+ * release is in that one's folder /releases; anything else there is a 404.
+ */
+export function withHubToSetUp(
+  use: (hubOrigin: string, distributionPointUrl: string) => Promise<void>,
+): Promise<void> {
+  return withHub("withNothingSet", (hubOrigin, readyLine) =>
+    use(hubOrigin, loggedText(readyLine, "distributionPointUrl")),
+  );
+}
+
+/** A port on loopback that nothing listens on now. */
+export async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  await new Promise<void>((resolve) =>
+    server.close(() => {
+      resolve();
+    }),
+  );
+  if (address === null || typeof address === "string") throw new Error("no port to listen on");
+  return address.port;
 }
 
 /** What an agent enrolls with, and the port it listens on: what a bundle has. */
@@ -249,10 +294,25 @@ export interface Enrollment {
 }
 
 /**
+ * The pin, token and port of a Docker bundle, as the agent's container would
+ * get them. Its errors never quote the bundle, which holds the token.
+ */
+export function enrollmentOf(bundle: string): Enrollment {
+  const valueOf = (name: string) => new RegExp(`^ {6}${name}: "([^"]*)"$`, "m").exec(bundle)?.[1];
+  const hubPin = valueOf("ELOHIM_AGENT_HUB_PIN");
+  const token = valueOf("ELOHIM_AGENT_TOKEN");
+  const port = /^:(\d+)$/.exec(valueOf("ELOHIM_AGENT_LISTEN") ?? "")?.[1];
+  if (hubPin === undefined || token === undefined || port === undefined)
+    throw new Error("the bundle has no pin, token or listen address for the agent");
+  return { hubPin, token, port: Number(port) };
+}
+
+/**
  * Runs an agent of the test's own until `use` ends: the agent's test binary
- * with made-up metrics (internal/agent/browsertest_test.go), on loopback
- * only, enrolling with `enrollment`. `use` gets the function that stops it
- * with SIGTERM, as a service manager would, for a test that does so itself.
+ * with made-up metrics and the real diagnostics module
+ * (internal/agent/browsertest_test.go), on loopback only, enrolling with
+ * `enrollment`. `use` gets the function that stops it with SIGTERM, as a
+ * service manager would, for a test that does so itself.
  */
 export async function withAgent(
   enrollment: Enrollment,
@@ -276,4 +336,35 @@ export async function withAgent(
   } finally {
     await rm(statePath, { recursive: true, force: true });
   }
+}
+
+/** Whether a chart's card has lines, and each joins up two points or more. */
+export function hasLinesOfTwoPoints(page: Page, panelId: string): Promise<boolean> {
+  return page.locator(`[data-panel="${panelId}"] path[data-line]`).evaluateAll((lines) => {
+    for (const line of lines) {
+      // Each point is a move (M) or a line (L) to it.
+      let points = 0;
+      for (const command of line.getAttribute("d") ?? "")
+        if (command === "M" || command === "L") points += 1;
+      if (points < 2) return false;
+    }
+    return lines.length > 0;
+  });
+}
+
+/** The exposed zone's purple (style guide §2), as the browser computes it. */
+const ExposedPurple = "rgb(188, 140, 255)";
+
+/** That a chip is the exposed zone's: purple, and said so to a screen reader. */
+export async function expectExposedChip(chip: Locator) {
+  await expect(chip).toBeVisible();
+  await expect(chip).toHaveCSS("color", ExposedPurple);
+  await expect(chip.locator(".sr-only")).toHaveText("(exposed)");
+}
+
+/** That a chip is a plain zone's: not purple, and nothing more said. */
+export async function expectPlainChip(chip: Locator) {
+  await expect(chip).toBeVisible();
+  await expect(chip).not.toHaveCSS("color", ExposedPurple);
+  await expect(chip.locator(".sr-only")).toHaveCount(0);
 }

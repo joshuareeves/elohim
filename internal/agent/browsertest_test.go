@@ -7,25 +7,30 @@ import (
 	"math"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
 
+	"elohim/extensions/agent/diagnostics"
 	"elohim/internal/agent/collector"
 	"elohim/internal/shared/agentprotocol"
 	"elohim/internal/shared/metrics"
+	"elohim/sdk"
 )
 
 // madeUpCollectionInterval is the real collector's interval.
 const madeUpCollectionInterval = 15 * time.Second
 
-// TestAgentForBrowserTests is the agent of the browser tests' live flow
-// (web/e2e/liveHost.spec.ts), which task e2e builds with go test -c and
-// starts with ELOHIM_BROWSER_TEST_AGENT set. It's the agent's own run command,
-// configured from its ELOHIM_AGENT_* variables, with metrics that are made up
-// and all below the hub's thresholds: a nearly full disk on the machine that
-// runs the tests can't turn the host critical. Enrollment, heartbeat and
-// streaming are the shipped code. It runs until SIGTERM or SIGINT.
+// TestAgentForBrowserTests is the agent of the browser tests' live flows
+// (web/e2e/liveHost.spec.ts and settingsFlow.spec.ts), which task e2e builds
+// with go test -c and starts with ELOHIM_BROWSER_TEST_AGENT set. It's the
+// agent's own run command, configured from its ELOHIM_AGENT_* variables, with
+// metrics that are made up and all below the hub's thresholds: a nearly full
+// disk on the machine that runs the tests can't turn the host critical.
+// Enrollment, heartbeat, streaming and the diagnostics module are the shipped
+// code. That module's self-test has no program to start here, so it fails. It
+// runs until SIGTERM or SIGINT.
 func TestAgentForBrowserTests(test *testing.T) {
 	if os.Getenv("ELOHIM_BROWSER_TEST_AGENT") == "" {
 		test.Skip("only the browser tests run this agent (task e2e)")
@@ -37,15 +42,22 @@ func TestAgentForBrowserTests(test *testing.T) {
 	signalContext, stopSignals := signal.NotifyContext(test.Context(), syscall.SIGTERM, syscall.SIGINT)
 	defer stopSignals()
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if runError := run(signalContext, config, nil, logger, func() {}, startMadeUpCollection); runError != nil {
+	registry := map[string]sdk.Constructor{
+		diagnostics.ModuleID: diagnostics.New(diagnostics.Options{
+			Executable:   func() (string, error) { return filepath.Join(config.StateDirectory, "no-program-here"), nil },
+			SocketFolder: config.StateDirectory,
+		}),
+	}
+	if runError := run(signalContext, config, registry, logger, func() {}, startMadeUpCollection); runError != nil {
 		test.Fatal(runError)
 	}
 }
 
 // startMadeUpCollection is a collectionStarter whose collections are made up
-// by madeUpSamples, at once and then at the real collector's interval.
+// by madeUpSamples, at once and then at the real collector's interval, each
+// with the modules' real samples of that moment.
 func startMadeUpCollection(
-	ctx context.Context, _ string, now func() time.Time, _ collector.Modules, deliver func([]*agentprotocol.MetricSample), _ *slog.Logger,
+	ctx context.Context, _ string, now func() time.Time, modules collector.Modules, deliver func([]*agentprotocol.MetricSample), _ *slog.Logger,
 ) func() {
 	collectContext, cancelCollecting := context.WithCancel(ctx)
 	finished := make(chan struct{})
@@ -54,7 +66,13 @@ func startMadeUpCollection(
 		ticker := time.NewTicker(madeUpCollectionInterval)
 		defer ticker.Stop()
 		for collection := 0; ; collection++ {
-			deliver(madeUpSamples(now(), collection))
+			collectedAt := now()
+			samples := madeUpSamples(collectedAt, collection)
+			for _, sample := range modules.Collect(collectContext) {
+				sample.TimestampUnixMilliseconds = collectedAt.UnixMilli()
+				samples = append(samples, sample)
+			}
+			deliver(samples)
 			select {
 			case <-collectContext.Done():
 				return

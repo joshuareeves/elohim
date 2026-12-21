@@ -1,11 +1,11 @@
-import { createServer } from "node:net";
-
 import { expect, type Page, type Response, test } from "@playwright/test";
 
 import {
-  type Enrollment,
+  enrollmentOf,
   expectNoAccessibilityViolations,
   expectPageStayedWithinTheHub,
+  freePort,
+  hasLinesOfTwoPoints,
   watchPage,
   withAgent,
   withOwnHub,
@@ -128,49 +128,7 @@ function recordHealthAnswers(page: Page) {
   };
 }
 
-/** A port on loopback that nothing listens on now. */
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  await new Promise<void>((resolve) =>
-    server.close(() => {
-      resolve();
-    }),
-  );
-  if (address === null || typeof address === "string") throw new Error("no port to listen on");
-  return address.port;
-}
-
-/**
- * The pin, token and port of a Docker bundle, as the agent's container would
- * get them. Its errors never quote the bundle, which holds the token.
- */
-function enrollmentOf(bundle: string): Enrollment {
-  const valueOf = (name: string) => new RegExp(`^ {6}${name}: "([^"]*)"$`, "m").exec(bundle)?.[1];
-  const hubPin = valueOf("ELOHIM_AGENT_HUB_PIN");
-  const token = valueOf("ELOHIM_AGENT_TOKEN");
-  const port = /^:(\d+)$/.exec(valueOf("ELOHIM_AGENT_LISTEN") ?? "")?.[1];
-  if (hubPin === undefined || token === undefined || port === undefined)
-    throw new Error("the copied bundle has no pin, token or listen address for the agent");
-  return { hubPin, token, port: Number(port) };
-}
-
 const headerState = (page: Page) => page.locator(HeaderStateSelector);
-
-/** Whether a chart's card has lines, and each joins up two points or more. */
-function hasLinesOfTwoPoints(page: Page, panelId: string): Promise<boolean> {
-  return page.locator(`[data-panel="${panelId}"] path[data-line]`).evaluateAll((lines) => {
-    for (const line of lines) {
-      // Each point is a move (M) or a line (L) to it.
-      let points = 0;
-      for (const command of line.getAttribute("d") ?? "")
-        if (command === "M" || command === "L") points += 1;
-      if (points < 2) return false;
-    }
-    return lines.length > 0;
-  });
-}
 
 /** The words the page may show from Save until the host is up: none of them red. */
 const HeaderStatesUntilUp = new Set(["Waiting for agent", "Enrolled", "Healthy"]);

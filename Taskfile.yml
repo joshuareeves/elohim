@@ -412,7 +412,7 @@ tasks:
       # run clean, also after one that was killed.
       - rm -rf web/.e2e && mkdir -p web/.e2e/tmp
       - go build -o web/.e2e/elohim-hub ./cmd/elohim-hub
-      # The live flow's hub with a release signed by a test key, and its agent
+      # The live flows' hub with a release signed by a test key, and their agent
       # with made-up metrics: test binaries, so the shipped programs have
       # nothing for tests (TestHubForBrowserTests, TestAgentForBrowserTests).
       - go test -c -o web/.e2e/hub-with-release ./internal/hub

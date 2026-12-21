@@ -8,32 +8,18 @@ import {
 } from "../src/fixtures/exampleMachines";
 import { fixtureEnd } from "../src/fixtures/metricSeries";
 import {
+  expectExposedChip,
   expectNoAccessibilityViolations,
   expectPageStayedWithinTheHub,
+  expectPlainChip,
   watchPage,
   withOwnHub,
 } from "./support";
 
 // m1/settings-screens AC-5 and AC-6: zones, in a browser and through axe, and
 // the purple of an exposed zone's chip by its computed color. What stores
-// something has a hub of its own.
-
-/** The exposed zone's purple (style guide §2), as the browser computes it. */
-const ExposedPurple = "rgb(188, 140, 255)";
-
-/** That a chip is the exposed zone's: purple, and said so to a screen reader. */
-async function expectExposedChip(chip: Locator) {
-  await expect(chip).toBeVisible();
-  expect(await chip.evaluate((element) => getComputedStyle(element).color)).toBe(ExposedPurple);
-  await expect(chip.locator(".sr-only")).toHaveText("(exposed)");
-}
-
-/** That a chip is a plain zone's: not purple, and nothing more said. */
-async function expectPlainChip(chip: Locator) {
-  await expect(chip).toBeVisible();
-  expect(await chip.evaluate((element) => getComputedStyle(element).color)).not.toBe(ExposedPurple);
-  await expect(chip.locator(".sr-only")).toHaveCount(0);
-}
+// something has a hub of its own. And AC-11's pictures of Zones and of a zone's
+// page, from made-up answers.
 
 test("zones are made, shown, changed and deleted, and pass axe at every step", async ({ page }) => {
   await withOwnHub(async (hubOrigin) => {
@@ -206,4 +192,33 @@ test("a zone's long name is cut, with the whole of it as a tooltip, wherever its
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto(`/hosts/${aspen.id}`);
   await expectCutWithTooltip(page, page.locator("header [data-zone-chip]"));
+});
+
+test("Zones matches its baseline", async ({ page }) => {
+  const zones = [
+    ExposedZone,
+    { ...PlainZone, id: `${"a".repeat(25)}b`, name: "Guests", machineCount: 0 },
+    { ...PlainZone, machineCount: 4 },
+  ];
+  await page.route("**/api/v1/zones", (route) => route.fulfill({ json: { zones } }));
+  await page.goto("/settings?section=zones");
+  await expect(page.locator("tbody tr")).toHaveCount(3);
+  await expect(page.locator("main")).toHaveScreenshot("zones.png");
+});
+
+test("an exposed zone's page with a change matches its baseline", async ({ page }) => {
+  await page.route(`**/api/v1/zones/${ExposedZone.id}`, (route) =>
+    route.fulfill({ json: ExposedZone }),
+  );
+  await page.goto(`/settings/zones/${ExposedZone.id}`);
+  const name = page.getByLabel("Name");
+  await name.fill("Public servers");
+  await expect(page.locator('[data-panel="chip"] [data-zone-chip]')).toContainText(
+    "Public servers",
+  );
+  await expect(page.getByRole("region", { name: "Unsaved changes" })).toBeVisible();
+  // It keeps its focus ring and its caret otherwise.
+  await name.blur();
+  await expect(page.locator("main")).toHaveScreenshot("zone-exposed-changed.png");
+  await expectNoAccessibilityViolations(page);
 });

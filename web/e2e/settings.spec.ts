@@ -10,7 +10,8 @@ import {
 } from "./support";
 
 // m1/settings-screens AC-3, AC-4 and AC-7: Agent distribution with the release
-// status, and Developer mode. What stores something has a hub of its own.
+// status, and Developer mode. What stores something has a hub of its own. And
+// AC-11's pictures of them, from made-up answers at a fixed time.
 
 const ExampleSettings: components["schemas"]["Settings"] = {
   releaseFilesUrl: "https://releases.example.com/elohim",
@@ -25,6 +26,7 @@ const ExampleSettings: components["schemas"]["Settings"] = {
 
 /** Answers for the settings and the release in the hub's place: the test hub is a development build. */
 async function serveRelease(page: Page, release: components["schemas"]["ReleaseStatus"]) {
+  await page.clock.setFixedTime(fixtureEnd);
   await page.route("**/api/v1/settings", (route) => route.fulfill({ json: ExampleSettings }));
   await page.route("**/api/v1/release", (route) => route.fulfill({ json: release }));
 }
@@ -62,7 +64,7 @@ test.describe("Agent distribution", () => {
     });
   });
 
-  test("says that the hub's release is verified", async ({ page }) => {
+  test("says that the hub's release is verified, and matches its baseline", async ({ page }) => {
     await serveRelease(page, {
       status: "verified",
       version: "v0.3.0",
@@ -72,10 +74,14 @@ test.describe("Agent distribution", () => {
     await page.goto("/settings?section=agent-distribution");
     await expect(page.locator('[data-panel="release"]')).toContainText("Verified");
     await expect(page.locator("[data-banner]")).toHaveCount(0);
+    await expect(page.getByLabel("Hub address")).toHaveValue(ExampleSettings.hubAddress ?? "");
+    await expect(page.locator("main")).toHaveScreenshot("settings-distribution-verified.png");
     await expectNoAccessibilityViolations(page);
   });
 
-  test("has a banner above the form while the hub can't get its release", async ({ page }) => {
+  test("has a banner above the form while the hub can't get its release, and matches its baseline", async ({
+    page,
+  }) => {
     await serveRelease(page, {
       status: "failed",
       version: "v0.3.0",
@@ -88,11 +94,20 @@ test.describe("Agent distribution", () => {
     const bannerBox = await banner.boundingBox();
     const formBox = await page.locator('[data-panel="distribution"]').boundingBox();
     expect((bannerBox?.y ?? 0) + (bannerBox?.height ?? 0)).toBeLessThan(formBox?.y ?? 0);
+    await expect(page.getByLabel("Hub address")).toHaveValue(ExampleSettings.hubAddress ?? "");
+    await expect(page.locator("main")).toHaveScreenshot("settings-distribution-failed.png");
     await expectNoAccessibilityViolations(page);
   });
 });
 
 test.describe("Developer mode", () => {
+  test("matches its baseline while it's on", async ({ page }) => {
+    await page.route("**/api/v1/settings", (route) => route.fulfill({ json: ExampleSettings }));
+    await page.goto("/settings?section=developer-mode");
+    await expect(page.getByRole("switch", { name: "Developer mode" })).toBeChecked();
+    await expect(page.locator("main")).toHaveScreenshot("settings-developer-mode.png");
+  });
+
   test("turns on at once, and asks before turning off", async ({ page }) => {
     await withOwnHub(async (hubOrigin) => {
       const watch = await watchPage(page);

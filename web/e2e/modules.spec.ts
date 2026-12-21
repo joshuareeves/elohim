@@ -154,6 +154,29 @@ test.describe("a module's panels", () => {
     expectPageStayedWithinTheHub(watch, new URL(baseURL ?? "").origin);
   });
 
+  test("the Diagnostics section passes axe during a run", async ({ page }) => {
+    await serveHostWithModules(page);
+    let releaseAnswer = () => {};
+    const released = new Promise<void>((resolve) => {
+      releaseAnswer = resolve;
+    });
+    await page.route("**/capabilities/echo", async (route) => {
+      await released;
+      await route.fallback();
+    });
+    await page.goto(Diagnostics);
+    await settled(page);
+    const echo = page.locator('[data-panel="diagnostics--echo"]');
+    await echo.getByLabel("Text").fill("Hello from the example");
+    const send = echo.getByRole("button", { name: "Send" });
+    await send.click();
+    await expect(echo.getByRole("status")).toHaveText("Running…");
+    await expect(send).toHaveAttribute("aria-disabled", "true");
+    await expectNoAccessibilityViolations(page);
+    releaseAnswer();
+    await expect(echo.getByRole("status")).toContainText("Answered in");
+  });
+
   test("the Diagnostics section of a failed module", async ({ page }) => {
     await serveHostWithModules(page, {
       modules: machineModules({ diagnostics: { state: "failed", stateReason: "panicked" } }),
