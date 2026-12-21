@@ -760,3 +760,11 @@ Review entries:
 - **Impact:** two fix rounds.
 - **Triage:** review later
 - **Action:** none yet. A pattern across tasks c, e and f: the last verification round finds only a name in a test, and the orchestrator renames it without another round. After the merge, main's check failed once in `TestRunUpdatesAnAgentOnRequest` (internal/hub, integration): the second update request got 409, likely because the test asks as soon as the list says "available", before the machine is up. It passed when rerun alone. Still open.
+
+### 2026-12-21: m1/settings-screens task g merged
+- **Spec:** m1/settings-screens, task g (AC 8, and the end of AC 9)
+- **What happened:** built beside task f from its unmerged tip; the developer rebased it onto main with three conflicts, both sides kept. Full review: security 1 blocking (an agent's `required` names reached Elohim's Save bar as text) / 1 warning, spec 0 blocking / 2 warnings, quality 1 blocking (names) / 3 warnings. Asked for others of the same kinds, the developer found the same hole open in task f's merged capability forms, two more places that showed an agent's titles outside its card, and six more failures that outlived their subject. Verification round 1: security and spec clean, quality 1 blocking (three names); round 2: clean. **Deviation:** the orchestrator made those renames itself; a new reviewer checked them.
+- **Left open:** a schema name of letters, digits and underscores that isn't a field still shows in the Save bar. With the owner.
+- **Impact:** two fix rounds.
+- **Triage:** review later
+- **Action:** none yet.
