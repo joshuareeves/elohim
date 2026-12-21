@@ -819,7 +819,7 @@ See §9.4.
     - **Account mapping:** role → principal → default OS account, with per-host overrides.
     - **Certificate authorities:** one card per CA (algorithm, created, what it issues, who trusts it, fingerprint, recent signings) with **Rotate…** (step-up) and a link to the signing log.
     - **Your access:** your current certificate and the three steps to connect from your own machine (install the CLI, `elohim login`, `ssh`).
-  - **Settings:** grouped sections. **Hub:** General, Hub TLS, Storage and backups. **Access:** Users, Roles, Sign-in policy. **Fleet:** Zones, Domains, DNS provider, Agent updates, Modules.
+  - **Settings:** grouped sections. **Hub:** General, Hub TLS, Storage and backups. **Access:** Users, Roles, Sign-in policy. **Fleet:** Zones, Agent distribution, Domains, DNS provider, Modules. **Advanced:** Developer mode.
     - **Hub TLS** shows the current mode, hostname, certificate and passkey binding, with **Change mode or hostname…** and the confirm-from-the-new-address flow spelled out (§9.7).
     - Users, Domains and Zones are lists in the standard pattern. The other sections aren't mocked up yet.
 

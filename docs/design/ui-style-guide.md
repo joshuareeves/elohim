@@ -171,6 +171,8 @@ Problem rows and tiles:
 - give the reason in one line. In a table that line is the row's second one: it runs across all columns but the name, which spans both lines;
 - sort first.
 
+**A list of things without health** (zones) leaves out what is about it: no summary strip, State column or Status filter, and it's sorted by name.
+
 Deliberately-off items are grey, show why and since when instead of live data, sort last and are counted separately in the summary strip. A forgotten item stays visible without alerting.
 
 ## 5. Pages, creating and editing
