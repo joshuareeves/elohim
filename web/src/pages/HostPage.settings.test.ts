@@ -510,13 +510,22 @@ describe("Save", () => {
     expect(document.activeElement).toBe(textField("Display name").element);
   });
 
+  // m1/settings-screens, "Errors at fields": named, not as a pointer; and what's
+  // below a field's pointer is the field's.
   it("says in the Save bar what isn't about a field of the form", async () => {
-    let failure: Error = new RefusedFieldsError("Refused.", new Map([["/zone", "Unknown field."]]));
+    let failure: Error = new RefusedFieldsError(
+      "Refused.",
+      new Map([
+        ["/zone", "Unknown field."],
+        ["/address/0", "Not an address."],
+      ]),
+    );
     await open(() => Promise.reject(failure));
     await textField("Address").setValue("192.0.2.50");
     await press("Save");
     const message = () => saveBar().get("[role=alert]").text();
-    expect(message()).toBe("Not saved. The hub refused /zone: Unknown field.");
+    expect(message()).toBe("Not saved. The hub refused zone: Unknown field.");
+    expect(textField("Address").attributes("aria-invalid")).toBe("true");
     // It's about what was sent, so it goes with the next change.
     await textField("Port").setValue("7476");
     expect(saveBar().find("[role=alert]").exists()).toBe(false);

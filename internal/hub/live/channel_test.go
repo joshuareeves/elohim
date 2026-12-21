@@ -311,14 +311,14 @@ func TestClientsGetEventsOfTheirTopicsOnly(test *testing.T) {
 	expect(test, connection, eventType, machineOneCPU)
 }
 
-// AC-12: a connection holds at most maxSubscriptions topics. One more is
+// AC-12: a connection holds at most MaxSubscriptions topics. One more is
 // refused with the reason, and the connection stays usable; a topic already
 // held counts once.
 func TestSubscriptionsPerConnectionAreLimited(test *testing.T) {
 	_, url := startChannel(test)
 	connection := dial(test, url)
 
-	for machineIndex := range maxSubscriptions {
+	for machineIndex := range MaxSubscriptions {
 		subscribe(test, connection, Topic{Kind: MachineState, MachineID: fmt.Sprintf("machine-%d", machineIndex)})
 	}
 	extra := Topic{Kind: MachineState, MachineID: "one-too-many"}

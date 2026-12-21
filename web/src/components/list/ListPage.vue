@@ -35,7 +35,10 @@ import SummaryStrip from "./SummaryStrip.vue";
  * uniform records, which are table-only. Choices are remembered per `listId`.
  * A list of things without health (`isWithoutHealth`) has no summary strip,
  * State column or Status filter, and is sorted by name until the user sorts it
- * otherwise. The caller owns the data and its loading and error states. The slots `cell`
+ * otherwise. A list of records (`isRecords`), such as a module's events, has no
+ * health either; its rows stay in the data's order, whose headers don't sort,
+ * and the first column is their time.
+ * The caller owns the data and its loading and error states. The slots `cell`
  * (a table's) and `tile` (a part of a tile's body, see `tileParts`) are those
  * of `ListTable` and `ListTiles`.
  */
@@ -71,6 +74,8 @@ const properties = withDefaults(
     tileParts?: string[];
     /** Whether the rows are of things without health, such as zones: their `state` is shown nowhere. */
     isWithoutHealth?: boolean;
+    /** Whether the rows are records in the data's order, each named by its time (table only). */
+    isRecords?: boolean;
   }>(),
   {
     loading: false,
@@ -84,6 +89,7 @@ const properties = withDefaults(
     keepsFiltersInAddress: false,
     tileParts: undefined,
     isWithoutHealth: false,
+    isRecords: false,
   },
 );
 
@@ -142,7 +148,7 @@ const visibleColumns = computed(() => {
 });
 
 const allFilters = computed(() =>
-  properties.isWithoutHealth
+  properties.isWithoutHealth || properties.isRecords
     ? properties.filters
     : [statusFilterOf(properties.states), ...properties.filters],
 );
@@ -154,7 +160,9 @@ const chosenFilters: Ref<ChosenFilters> = properties.keepsFiltersInAddress
 
 const matching = computed(() => filterRows(properties.rows, search.value, chosenFilters.value));
 const sorted = computed(() =>
-  sortRows(matching.value, preferences.sortKey, preferences.sortDirection),
+  properties.isRecords
+    ? matching.value
+    : sortRows(matching.value, preferences.sortKey, preferences.sortDirection),
 );
 // pageOf clamps the page, so rows that shrink (a refetch) never leave an empty page.
 const shown = computed(() => pageOf(sorted.value, page.value, preferences.pageSize));
@@ -251,7 +259,7 @@ const sortOptions = computed(() => {
     </div>
 
     <template v-else>
-      <SummaryStrip v-if="!isWithoutHealth" :rows="rows" :states="states" />
+      <SummaryStrip v-if="!isWithoutHealth && !isRecords" :rows="rows" :states="states" />
 
       <div class="flex flex-wrap items-center gap-2">
         <label class="relative">
@@ -449,7 +457,8 @@ const sortOptions = computed(() => {
           :sort-direction="preferences.sortDirection"
           :text-wrapped="preferences.textWrapped"
           :has-actions="hasActions"
-          :has-state="!isWithoutHealth"
+          :has-state="!isWithoutHealth && !isRecords"
+          :is-records="isRecords"
           @sort="sortBy"
           @row-action="$emit('rowAction', $event)"
         >

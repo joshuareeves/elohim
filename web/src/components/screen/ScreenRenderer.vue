@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { useQuery } from "@tanstack/vue-query";
-import { computed, watch } from "vue";
+import { useQuery, useQueryClient } from "@tanstack/vue-query";
+import { computed, onScopeDispose, watch } from "vue";
 
 import type { Panel } from "../../api/screen.gen";
+import { useLiveChannel } from "../../live/liveChannel";
 import { PanelLoadError, useScreenDataSources } from "../../screens/dataSources";
+import { refetchSoon } from "../../screens/refetchSoon";
 import { provideObjectEdit } from "../object/objectEdit";
 import ObjectPage from "../object/ObjectPage.vue";
 import ObjectScreen from "./ObjectScreen.vue";
@@ -21,14 +23,42 @@ import { listedSections, sectionShown } from "./sections";
  * values in the section shown gets the page's Save bar, and its question before
  * the page or the section is left. Every panel loads on its own.
  * `fallbackTitle` is the page title until the declaration (and its title) is in.
+ *
+ * The screen of a machine (`machineId`) has the panels of its modules, so it's
+ * read for that machine, and its query is that machine's: no host's panels show
+ * on another's page. It's read again, in place, whenever the machine's topic
+ * says that something changed, once that topic's subscription is acknowledged,
+ * and after a reconnect (docs/specs/m1/settings-screens.md, "Settled before
+ * building task c"). Panels keep their state through that: a one-shot form
+ * keeps what was typed and its result.
  */
-const properties = defineProps<{ screenId: string; fallbackTitle: string }>();
+const properties = defineProps<{ screenId: string; fallbackTitle: string; machineId?: string }>();
 
 const sources = useScreenDataSources();
+const queryKey = computed(() => ["screen", properties.screenId, properties.machineId]);
 const query = useQuery({
-  queryKey: computed(() => ["screen", properties.screenId]),
-  queryFn: ({ signal }) => sources.fetchScreen(properties.screenId, signal),
+  queryKey,
+  queryFn: ({ signal }) => sources.fetchScreen(properties.screenId, signal, properties.machineId),
 });
+
+const queryClient = useQueryClient();
+const live = useLiveChannel();
+function readAgain() {
+  refetchSoon(queryClient, queryKey.value);
+}
+watch(
+  () => properties.machineId,
+  (machineId, previous, onCleanup) => {
+    if (machineId === undefined) return;
+    onCleanup(live.follow({ kind: "machineState", machineId }, readAgain, readAgain));
+  },
+  { immediate: true },
+);
+onScopeDispose(
+  live.onResubscribed(() => {
+    if (properties.machineId !== undefined) readAgain();
+  }),
+);
 
 // As in PanelHost: anything but the hub's answer is a bug, for the console.
 watch(query.error, (failure) => {

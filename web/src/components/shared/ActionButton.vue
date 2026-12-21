@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useId, useTemplateRef } from "vue";
+import { computed, useId, useTemplateRef } from "vue";
 
 import AppTooltip from "./AppTooltip.vue";
 
@@ -8,15 +8,18 @@ import AppTooltip from "./AppTooltip.vue";
  * reason as a tooltip (style guide §5), never hidden: pass `disabledReason`.
  * The button stays focusable so keyboard users reach the reason, which is also
  * its accessible description (tooltips alone aren't announced). A disabled
- * submit button doesn't submit its form.
+ * submit button doesn't submit its form. `note` is a tooltip that the button
+ * always has, after any reason, and is part of its description too: what a
+ * label can't say, such as whose the action is.
  */
 const properties = withDefaults(
   defineProps<{
     variant?: "default" | "primary" | "destructive";
     disabledReason?: string;
     type?: "button" | "submit";
+    note?: string;
   }>(),
-  { variant: "default", disabledReason: undefined, type: "button" },
+  { variant: "default", disabledReason: undefined, type: "button", note: undefined },
 );
 
 // The attributes (class, aria-label...) belong on the button, not on the tooltip wrapper.
@@ -25,6 +28,13 @@ defineOptions({ inheritAttrs: false });
 const emit = defineEmits<{ click: [] }>();
 
 const reasonId = useId();
+
+const description = computed(() => {
+  const parts: string[] = [];
+  if (properties.disabledReason !== undefined) parts.push(properties.disabledReason);
+  if (properties.note !== undefined) parts.push(properties.note);
+  return parts.length === 0 ? undefined : parts.join(" ");
+});
 
 const button = useTemplateRef("button");
 defineExpose({
@@ -48,7 +58,7 @@ function activate(event: MouseEvent) {
 </script>
 
 <template>
-  <AppTooltip :text="disabledReason ?? ''" :disabled="disabledReason === undefined">
+  <AppTooltip :text="description ?? ''" :disabled="description === undefined">
     <button
       ref="button"
       v-bind="$attrs"
@@ -59,14 +69,12 @@ function activate(event: MouseEvent) {
         disabledReason === undefined ? '' : 'cursor-not-allowed opacity-60',
       ]"
       :aria-disabled="disabledReason === undefined ? undefined : 'true'"
-      :aria-describedby="disabledReason === undefined ? undefined : reasonId"
+      :aria-describedby="description === undefined ? undefined : reasonId"
       @click="activate"
     >
       <slot />
     </button>
   </AppTooltip>
   <!-- Beside the button, not inside it, so the reason isn't part of its name as well as its description. -->
-  <span v-if="disabledReason !== undefined" :id="reasonId" class="sr-only">{{
-    disabledReason
-  }}</span>
+  <span v-if="description !== undefined" :id="reasonId" class="sr-only">{{ description }}</span>
 </template>

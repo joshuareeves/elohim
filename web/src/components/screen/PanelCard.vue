@@ -8,6 +8,7 @@ import { useId } from "vue";
 
 import ActionButton from "../shared/ActionButton.vue";
 import IconGlyph from "../shared/IconGlyph.vue";
+import ModuleChip from "../shared/ModuleChip.vue";
 import StaleNotice from "./StaleNotice.vue";
 
 /**
@@ -24,7 +25,8 @@ import StaleNotice from "./StaleNotice.vue";
  * (capability panels don't refetch by themselves): the error state is for a
  * panel with nothing to show.
  * `isDetail` is for a chart in another panel's card: its heading is one under
- * that panel's.
+ * that panel's. `moduleId` names the module that a card outside the module's own
+ * section is from, in its heading (`ModuleChip`), whatever state it's in.
  */
 withDefaults(
   defineProps<{
@@ -39,8 +41,10 @@ withDefaults(
     /** When what the panel shows was loaded, in Unix milliseconds. */
     loadedAt?: number;
     isDetail?: boolean;
+    moduleId?: string;
   }>(),
   {
+    moduleId: undefined,
     title: undefined,
     errorReason: undefined,
     quietWhileLoading: false,
@@ -70,6 +74,7 @@ const headingId = useId();
     >
       <IconGlyph name="alert" />
       {{ title ?? "This panel" }}
+      <ModuleChip v-if="moduleId" :module-id="moduleId" class="font-normal" />
     </component>
     <p class="text-text-2">Couldn't load. {{ errorReason }}</p>
     <ActionButton :disabled-reason="retryDisabledReason" @click="$emit('retry')"
@@ -86,9 +91,17 @@ const headingId = useId();
     :class="framed ? 'h-full rounded-card border border-border bg-card p-4' : ''"
   >
     <h3 v-if="title && isDetail" class="text-body font-medium text-text">{{ title }}</h3>
+    <h2
+      v-else-if="title && moduleId"
+      class="flex flex-wrap items-center gap-x-2 gap-y-1 text-heading font-semibold text-text"
+    >
+      {{ title }}
+      <ModuleChip :module-id="moduleId" class="font-normal" />
+    </h2>
     <h2 v-else-if="title" class="text-heading font-semibold text-text">
       {{ title }}
     </h2>
+    <ModuleChip v-else-if="moduleId" :module-id="moduleId" class="self-start" />
     <p v-if="status === 'loading'" role="status" class="text-text-secondary">Loading…</p>
     <template v-else>
       <StaleNotice

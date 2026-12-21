@@ -66,7 +66,8 @@ export function notUp(health: Machine["health"], cause: Condition): Partial<Mach
   };
 }
 
-const NoAnswer: Condition = {
+/** Why a machine whose agent doesn't answer is down. */
+export const NoAnswer: Condition = {
   code: "down",
   severity: "down",
   reason: "The agent doesn't answer the hub.",

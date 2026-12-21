@@ -390,7 +390,9 @@ describe("once its topic's subscription is acknowledged", () => {
   });
 
   it("a capability-bound panel doesn't run again", async () => {
-    const runCapability = vi.fn(() => Promise.resolve({ message: "hello" }));
+    const runCapability = vi.fn(() =>
+      Promise.resolve({ result: { message: "hello" }, durationMilliseconds: 5 }),
+    );
     await host(
       {
         id: "echo",
@@ -421,7 +423,9 @@ describe("after the live channel reconnects", () => {
   });
 
   it("a capability-bound panel runs again, though no event runs it", async () => {
-    const runCapability = vi.fn(() => Promise.resolve({ message: "hello" }));
+    const runCapability = vi.fn(() =>
+      Promise.resolve({ result: { message: "hello" }, durationMilliseconds: 5 }),
+    );
     const capabilityStat: Panel = {
       id: "echo",
       type: "stat",
@@ -440,7 +444,7 @@ describe("after the live channel reconnects", () => {
   });
 
   it("a form never runs its capability", async () => {
-    const runCapability = vi.fn(() => Promise.resolve({}));
+    const runCapability = vi.fn(() => Promise.resolve({ result: {}, durationMilliseconds: 5 }));
     await host(
       {
         ...galleryPanel("connection-check"),

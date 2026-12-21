@@ -4,6 +4,7 @@ import { inject, type InjectionKey } from "vue";
 import { api } from "../api/client";
 import type { components, operations, paths } from "../api/openapi.gen";
 import type { Screen } from "../api/screen.gen";
+import { CapabilityFailureTexts, ModuleRefusalTexts } from "../hosts/moduleTexts";
 import { LabelNamePattern } from "../live/liveMessages";
 import { isZoneId } from "../zones/zone";
 import type { MetricsHistory, MetricsPoint, MetricsQuery, MetricsSeries } from "./metrics";
@@ -53,6 +54,31 @@ export class RefusedFieldsError extends PanelLoadError {
 /** The hub refused to store changes because of something else that it stores: 409. */
 export class ConflictError extends PanelLoadError {
   override name = "ConflictError";
+}
+
+/**
+ * A capability's call that failed, though not for its input (that is a
+ * `RefusedFieldsError`). `mayHaveRun` says that the module may have done some or
+ * all of it all the same: the call failed at the module, its answer got lost,
+ * came too late, or the connection broke off. Nothing runs it again by itself.
+ */
+export class CapabilityRunError extends PanelLoadError {
+  override name = "CapabilityRunError";
+
+  constructor(
+    message: string,
+    readonly mayHaveRun: boolean,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+  }
+}
+
+/** What a capability answered: its result, and how long the call took from the hub to the agent and back. */
+export interface CapabilityAnswer {
+  /** The module's own JSON: text only. */
+  result: unknown;
+  durationMilliseconds: number;
 }
 
 /**
@@ -116,12 +142,22 @@ export interface CapabilityRequest {
  * `screenDataSourcesKey` for a subtree of components.
  */
 export interface ScreenDataSources {
-  /** A screen's declaration, as the hub serves it (already checked against the schema). */
-  fetchScreen(id: string, signal: AbortSignal): Promise<Screen>;
+  /**
+   * A screen's declaration, as the hub serves it (already checked against the
+   * schema). The host screen for a machine (`machineId`) has the panels of the
+   * modules enabled on it too.
+   */
+  fetchScreen(id: string, signal: AbortSignal, machineId?: string): Promise<Screen>;
   fetchOperation(request: OperationRequest, signal: AbortSignal): Promise<unknown>;
   /** A MetricsHistory as it arrives: untrusted until `checkedMetricsHistory` has read it. */
   fetchMetrics(query: MetricsQuery, signal: AbortSignal): Promise<unknown>;
-  runCapability(request: CapabilityRequest): Promise<unknown>;
+  /**
+   * Runs a capability once, never again by itself. Rejects with a
+   * `RefusedFieldsError` for an input that the hub refuses at its fields, a
+   * `NotFoundError` for a machine that the hub doesn't know, and a
+   * `CapabilityRunError` for anything else.
+   */
+  runCapability(request: CapabilityRequest): Promise<CapabilityAnswer>;
   /**
    * Asks the hub to update a machine's agent. That it resolves says only that
    * the hub took the request: what becomes of it shows in the machine.
@@ -405,16 +441,65 @@ async function call<Result>(
   return result.data;
 }
 
+// What a call of a capability says when the hub's answer can't be had or read.
+const LostCapabilityAnswer = "The hub couldn't be reached, or its answer got lost.";
+const UnreadableCapabilityAnswer = "The hub answered in a shape the UI can't read.";
+const TooManyCallsStatus = 429;
+const TooManyCallsText = "4 other calls wait for this host. Try again in a moment.";
+const ModuleConflictStatus = 409;
+const FailedCallStatus = 502;
+const CallTimeoutStatus = 504;
+
+function isCode<TCode extends string>(table: Record<TCode, unknown>, code: unknown): code is TCode {
+  return typeof code === "string" && Object.hasOwn(table, code);
+}
+
 /**
- * The real data sources: screens, API operations and metrics history through
- * the generated client. Capabilities can't be run from the UI yet (that
- * arrives with m1/settings-screens), so those reject with a reason until then.
+ * Why the hub didn't run a capability, or what became of a call that failed, in
+ * words: the API's codes by the UI's own tables, never a module's text.
  */
+function capabilityError(status: number, body: unknown): PanelLoadError {
+  const code = isRecord(body) ? body.code : undefined;
+  if (status === InvalidFieldsStatus) {
+    const fieldDetails = fieldDetailsOf(body);
+    if (fieldDetails.size > 0)
+      return new RefusedFieldsError(failureReason(status, body), fieldDetails);
+  }
+  if (status === ModuleConflictStatus && isCode(ModuleRefusalTexts, code))
+    return new CapabilityRunError(ModuleRefusalTexts[code], false);
+  if (status === FailedCallStatus && isCode(CapabilityFailureTexts, code)) {
+    const { text, mayHaveRun } = CapabilityFailureTexts[code];
+    return new CapabilityRunError(text, mayHaveRun);
+  }
+  if (status === CallTimeoutStatus)
+    return new CapabilityRunError("The host's agent didn't answer within 30 seconds.", true);
+  if (status === TooManyCallsStatus) return new CapabilityRunError(TooManyCallsText, false);
+  if (status === NotFoundStatus) return new NotFoundError(failureReason(status, body));
+  // A failure of the hub's own, such as one to audit the call, can come after it.
+  return new CapabilityRunError(failureReason(status, body), status >= 500);
+}
+
+/** Reads what the hub answered to a capability's call, before anything shows it. */
+function checkedCapabilityAnswer(answer: unknown): CapabilityAnswer {
+  const duration = isRecord(answer) ? answer.durationMilliseconds : undefined;
+  if (
+    !isRecord(answer) ||
+    !Object.hasOwn(answer, "result") ||
+    typeof duration !== "number" ||
+    !Number.isSafeInteger(duration) ||
+    duration < 0
+  )
+    throw new CapabilityRunError(UnreadableCapabilityAnswer, true);
+  return { result: answer.result, durationMilliseconds: duration };
+}
+
+/** The real data sources: screens, API operations, metrics history and capabilities, through the generated client. */
 export function createHubDataSources(client: Client<paths>): ScreenDataSources {
   return {
-    async fetchScreen(id, signal) {
+    async fetchScreen(id, signal, machineId) {
+      const query = machineId === undefined ? {} : { machine: machineId };
       const declaration = await call(signal, () =>
-        client.GET("/api/v1/screens/{id}", { params: { path: { id } }, signal }),
+        client.GET("/api/v1/screens/{id}", { params: { path: { id }, query }, signal }),
       );
       // The contract's Screen is an opaque object (OpenAPI 3.0 can't express
       // the declaration schema); the hub serves only declarations it checked
@@ -484,8 +569,18 @@ export function createHubDataSources(client: Client<paths>): ScreenDataSources {
       }
       return { pointIntervalMilliseconds, series };
     },
-    runCapability() {
-      return Promise.reject(new PanelLoadError("The hub can't run module capabilities yet."));
+    async runCapability({ module, capability, machineId, input }) {
+      let answered: Awaited<ReturnType<typeof client.POST>>;
+      try {
+        answered = await client.POST("/api/v1/machines/{id}/modules/{module}/capabilities/{name}", {
+          params: { path: { id: machineId, module, name: capability } },
+          body: input,
+        });
+      } catch (fetchError) {
+        throw new CapabilityRunError(LostCapabilityAnswer, true, { cause: fetchError });
+      }
+      if (!answered.response.ok) throw capabilityError(answered.response.status, answered.error);
+      return checkedCapabilityAnswer(answered.data);
     },
     async requestMachineUpdate(machineId) {
       await call(undefined, () =>

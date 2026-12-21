@@ -3,6 +3,7 @@ import { computed, ref, shallowReactive, watch } from "vue";
 
 import type { Panel, Section } from "../../api/screen.gen";
 import type { MetricsRange } from "../../screens/metrics";
+import { moduleIdOf, moduleOfSection } from "../../screens/modulePanels";
 import { loadPickedRange, savePickedRange } from "../../screens/ranges";
 import { provideChartSection } from "../chart/chartSection";
 import { panelsInRowsOf } from "./gridRows";
@@ -17,6 +18,7 @@ import RangePicker from "./RangePicker.vue";
  * whose charts then share one time axis and crosshair, and is remembered for
  * the screen. The cards of a row are equally high, unless one of them has its
  * details open: each then has its own height. Header actions aren't shown here: they're in the page header.
+ * A module's card in another section than its module's own has the module's ID on it.
  * Give it the section's ID as its key: which section it is never changes.
  */
 const properties = defineProps<{ screenId: string; section: Section }>();
@@ -34,6 +36,12 @@ const gridPanels = computed(() => {
 
   return panels;
 });
+
+/** The module whose ID a panel's card shows: its module's, unless it's in that module's section. */
+function shownModuleId(panel: Panel): string | undefined {
+  const moduleId = moduleIdOf(panel.id);
+  return moduleId === moduleOfSection(properties.section.id) ? undefined : moduleId;
+}
 
 /** The panels whose cards are left out, by ID. */
 const omittedIds = shallowReactive(new Set<string>());
@@ -87,6 +95,7 @@ const SpanClasses = [
         <PanelHost
           :screen-id="screenId"
           :panel="panel"
+          :shown-module-id="shownModuleId(panel)"
           @omit="keepIn(omittedIds, panel.id, $event)"
           @toggle-details="keepIn(openIds, panel.id, $event)"
         />

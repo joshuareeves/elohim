@@ -35,4 +35,13 @@ describe("a tooltip for cut text", () => {
   it("stays away where the text fits", async () => {
     expect(await shownFor(100)).toBeUndefined();
   });
+
+  // m1/settings-screens, found in task f's security review: a module's text, as
+  // a name in its summary strip, can't draw outside the tooltip.
+  it("keeps what it shows within itself", async () => {
+    await shownFor(101);
+    const content = document.body.querySelector("[role=tooltip]")?.parentElement;
+    expect(content?.classList).toContain("overflow-hidden");
+    expect(content?.classList).toContain("wrap-anywhere");
+  });
 });

@@ -2,7 +2,9 @@ import createClient from "openapi-fetch";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { paths } from "../api/openapi.gen";
+import { CapabilityFailureTexts, ModuleRefusalTexts } from "../hosts/moduleTexts";
 import {
+  CapabilityRunError,
   checkedMetricsHistory,
   checkedMetricsSeries,
   ConflictError,
@@ -222,19 +224,121 @@ describe("hub data sources", () => {
       "Couldn't reach the hub.",
     );
   });
+});
 
-  it("says capabilities aren't served yet, without calling the hub", async () => {
-    const sources = sourcesAnswering(() => json({}));
-    await expect(
-      sources.runCapability({
-        panelId: "p",
-        module: "diagnostics",
-        capability: "echo",
-        machineId: "m",
-        input: {},
-      }),
-    ).rejects.toThrow("The hub can't run module capabilities yet.");
-    expect(Requests).toHaveLength(0);
+// m1/settings-screens AC-9 and AC-10: forms and header actions run a module's
+// capability through the hub, and say what became of it in words.
+describe("running a capability", () => {
+  const request = {
+    panelId: "diagnostics--echo",
+    module: "diagnostics",
+    capability: "echo",
+    machineId: "m 1",
+    input: { message: "hi" },
+  };
+
+  function problem(status: number, body: Record<string, unknown>): Response {
+    return json(
+      { type: "about:blank", title: "", status, ...body },
+      status,
+      "application/problem+json",
+    );
+  }
+
+  it("posts the input to the machine's module and gives the result and the duration", async () => {
+    const sources = sourcesAnswering(() =>
+      json({ result: { text: "hi" }, durationMilliseconds: 23 }),
+    );
+    await expect(sources.runCapability(request)).resolves.toEqual({
+      result: { text: "hi" },
+      durationMilliseconds: 23,
+    });
+    const sent = Requests[0];
+    expect(sent?.method).toBe("POST");
+    expect(new URL(sent?.url ?? "").pathname).toBe(
+      "/api/v1/machines/m%201/modules/diagnostics/capabilities/echo",
+    );
+    expect(await sent?.json()).toEqual({ message: "hi" });
+  });
+
+  it("refuses an answer that isn't the API's, as one that may have run", async () => {
+    for (const answer of [
+      { result: 1 },
+      { durationMilliseconds: 3 },
+      { result: 1, durationMilliseconds: -1 },
+      { result: 1, durationMilliseconds: 1.5 },
+      { result: 1, durationMilliseconds: "3" },
+      [1],
+    ]) {
+      const sources = sourcesAnswering(() => json(answer));
+      const failure: unknown = await sources
+        .runCapability(request)
+        .catch((runFailure: unknown) => runFailure);
+      expect(failure).toBeInstanceOf(CapabilityRunError);
+      expect((failure as CapabilityRunError).mayHaveRun).toBe(true);
+    }
+  });
+
+  it("puts what the hub refused of the input at its pointers", async () => {
+    const sources = sourcesAnswering(() =>
+      problem(400, { errors: [{ pointer: "/message", detail: "Too long." }] }),
+    );
+    const failure: unknown = await sources
+      .runCapability(request)
+      .catch((runFailure: unknown) => runFailure);
+    expect(failure).toBeInstanceOf(RefusedFieldsError);
+    expect((failure as RefusedFieldsError).fieldDetails).toEqual(
+      new Map([["/message", "Too long."]]),
+    );
+  });
+
+  // Settled before building tasks f and g, "Reasons, refusals and failures in
+  // words": from the UI's own tables by the API's codes, never the hub's or a
+  // module's text; one whose answer got lost, came too late or was cut off may
+  // have run.
+  it("says why it wasn't run, or what became of it, in its own words", async () => {
+    const cases: [Response | Error, string, boolean][] = [
+      [
+        problem(409, { code: "machineNotUp", detail: "<b>x</b>" }),
+        ModuleRefusalTexts.machineNotUp,
+        false,
+      ],
+      [problem(409, { code: "developerModeOff" }), ModuleRefusalTexts.developerModeOff, false],
+      [problem(502, { code: "moduleFailed" }), CapabilityFailureTexts.moduleFailed.text, true],
+      [problem(502, { code: "resultTooLarge" }), CapabilityFailureTexts.resultTooLarge.text, false],
+      [problem(502, { code: "connectionLost" }), CapabilityFailureTexts.connectionLost.text, true],
+      [problem(504, {}), "The host's agent didn't answer within 30 seconds.", true],
+      [problem(429, {}), "4 other calls wait for this host. Try again in a moment.", false],
+      [
+        new TypeError("Failed to fetch"),
+        "The hub couldn't be reached, or its answer got lost.",
+        true,
+      ],
+      [problem(500, { detail: "Couldn't audit the call." }), "Couldn't audit the call.", true],
+    ];
+    for (const [answer, text, mayHaveRun] of cases) {
+      const sources = sourcesAnswering(() =>
+        answer instanceof Error ? Promise.reject(answer) : answer,
+      );
+      const failure: unknown = await sources
+        .runCapability(request)
+        .catch((runFailure: unknown) => runFailure);
+      expect(failure).toBeInstanceOf(CapabilityRunError);
+      expect((failure as CapabilityRunError).message).toContain(text);
+      expect((failure as CapabilityRunError).mayHaveRun).toBe(mayHaveRun);
+    }
+  });
+
+  it("says that a machine it doesn't know is gone", async () => {
+    const sources = sourcesAnswering(() => problem(404, { detail: "No machine has this ID." }));
+    await expect(sources.runCapability(request)).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  // Settled before building task c: the host screen is read for its machine.
+  it("reads the host screen for its machine", async () => {
+    const sources = sourcesAnswering(() => json({ id: "host", title: "Host", sections: [] }));
+    await sources.fetchScreen("host", signal, "m 1");
+    expect(new URL(Requests[0]?.url ?? "").searchParams.get("machine")).toBe("m 1");
   });
 });
 

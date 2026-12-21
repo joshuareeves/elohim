@@ -19,7 +19,8 @@ import ZoneChip from "../shared/ZoneChip.vue";
  * The header of a host's page (internal): what it is, how it is, and the update
  * of its agent, with the one dialog that asks before it. A fact that isn't
  * known is left out. `data` is the API's machine, and `loadedAt` when the hub
- * gave it (Unix milliseconds), which "last seen" counts back from.
+ * gave it (Unix milliseconds), which "last seen" counts back from. The
+ * `actions` slot is for the header actions of the host's modules, before its own.
  */
 const properties = defineProps<{ data: unknown; loadedAt: number }>();
 
@@ -151,6 +152,7 @@ const question = computed(
       </p>
     </template>
     <template #actions>
+      <slot name="actions" />
       <!-- Always there, so that a screen reader says a refusal when it comes. Empty, it's out of
            the layout. -->
       <p role="status" class="max-w-dialog text-right wrap-anywhere text-warning empty:sr-only">

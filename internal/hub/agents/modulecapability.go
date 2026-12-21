@@ -49,8 +49,9 @@ var (
 	// returned an error.
 	ErrModuleFailed = errors.New("the module failed")
 	// ErrResultInvalid is a result that doesn't match the capability's
-	// output schema, by the hub's check or the agent's.
-	ErrResultInvalid = errors.New("the module's result doesn't match its schema")
+	// output schema, by the hub's check or the agent's, or that has a string
+	// holding a character that can't be shown (isShowableResult).
+	ErrResultInvalid = errors.New("the module's result doesn't match its schema or can't be shown")
 	// ErrResultTooLarge is a result over sdk.MaximumOutputSize.
 	ErrResultTooLarge = errors.New("the module's result is over its size limit")
 	// ErrAgentRefused is a call the agent refused: it doesn't have the
@@ -140,11 +141,45 @@ func checkCapabilityResult(output []byte, capability schema.Capability) (json.Ra
 	if capability.Output.Validate(output, sdk.MaximumOutputSize) != nil {
 		return nil, ErrResultInvalid
 	}
-	result, encodeError := reencode(output, parseNested)
+	result, encodeError := reencode(output, func(document []byte) (any, error) {
+		parsed, parseError := parseNested(document)
+		if parseError == nil && !isShowableResult(parsed) {
+			return nil, ErrResultInvalid
+		}
+		return parsed, parseError
+	})
 	if encodeError != nil {
 		return nil, ErrResultInvalid
 	}
 	return result, nil
+}
+
+// isShowableResult reports whether every string in a parsed result, the names
+// of its objects too, is free of the characters sdk.IsForbiddenTextCharacter
+// refuses, but for newlines and tabs: the UI shows them as the module's text, as
+// it does declarations and event summaries.
+func isShowableResult(value any) bool {
+	switch value := value.(type) {
+	case string:
+		for _, character := range value {
+			if character != '\n' && character != '\t' && sdk.IsForbiddenTextCharacter(character) {
+				return false
+			}
+		}
+	case []any:
+		for _, item := range value {
+			if !isShowableResult(item) {
+				return false
+			}
+		}
+	case map[string]any:
+		for name, item := range value {
+			if !isShowableResult(name) || !isShowableResult(item) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // reserveCall counts a capability call as waiting for the machine's agent,

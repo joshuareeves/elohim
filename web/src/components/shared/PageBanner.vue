@@ -8,7 +8,8 @@ import IconGlyph from "./IconGlyph.vue";
  * (e.g. "Retry now"). `severity` is the problem's health state; the message
  * says it in words, so color is never the only signal. An informational banner
  * is for what isn't a problem: grey, without the warning sign. It isn't a live
- * region itself: put it in a `BannerRegion`, which is there before it.
+ * region itself: put it in a `BannerRegion`, which is there before it. The
+ * default slot is for a fix that is a link, after the message.
  */
 defineProps<{
   severity: ProblemState | "informational";
@@ -40,5 +41,6 @@ defineEmits<{ action: [] }>();
       @click="$emit('action')"
       >{{ actionLabel }}</ActionButton
     >
+    <slot />
   </div>
 </template>

@@ -16,5 +16,5 @@ provideTokenIssue(ScreenId, properties.machineId);
 </script>
 
 <template>
-  <ScreenRenderer :screen-id="ScreenId" fallback-title="Host" />
+  <ScreenRenderer :screen-id="ScreenId" fallback-title="Host" :machine-id="machineId" />
 </template>

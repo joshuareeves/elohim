@@ -17,3 +17,20 @@ export function useIsObjectQuery(): (queryKey: QueryKey) => boolean {
   const objectKey = inject(objectQueryKey, undefined);
   return (queryKey) => objectKey !== undefined && hashKey(objectKey()) === hashKey(queryKey);
 }
+
+const pageObjectKey: InjectionKey<() => unknown> = Symbol("pageObject");
+
+/**
+ * Tells the panels of an object's page what the object is as last read (its
+ * part of the answer), for what they do or offer by its state. Call it in the
+ * page's setup.
+ */
+export function providePageObject(object: () => unknown): void {
+  provide(pageObjectKey, object);
+}
+
+/** The object of the page that the component is on, as last read; undefined on a page of none, or before it's read. */
+export function usePageObject(): () => unknown {
+  const object = inject(pageObjectKey, undefined);
+  return () => object?.();
+}

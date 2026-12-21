@@ -3,7 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Panel } from "../../api/screen.gen";
 import { panelGallerySources } from "../../fixtures/panelGallery";
-import { PanelLoadError, type ScreenDataSources } from "../../screens/dataSources";
+import {
+  type CapabilityAnswer,
+  PanelLoadError,
+  type ScreenDataSources,
+} from "../../screens/dataSources";
 import type { MetricsSeries } from "../../screens/metrics";
 import { galleryPanel } from "../../testing/gallery";
 import { mountWithScreens, stubResizeObserver, testSources } from "../../testing/screenTesting";
@@ -190,7 +194,9 @@ describe("form", () => {
 
   it("sends its values to the capability it's bound to and shows the result", async () => {
     const panel: Panel = { ...galleryPanel("connection-check"), binding: echo };
-    const runCapability = vi.fn(() => Promise.resolve({ reachable: true }));
+    const runCapability = vi.fn(() =>
+      Promise.resolve({ result: { reachable: true }, durationMilliseconds: 12 }),
+    );
     const form = await show(panel, testSources({ runCapability }));
     // A form bound to a capability doesn't run it on load.
     expect(runCapability).not.toHaveBeenCalled();
@@ -210,7 +216,7 @@ describe("form", () => {
   });
 
   it("doesn't send invalid values, and focuses the first problem", async () => {
-    const runCapability = vi.fn(() => Promise.resolve({}));
+    const runCapability = vi.fn(() => Promise.resolve({ result: {}, durationMilliseconds: 1 }));
     const panel: Panel = {
       ...galleryPanel("connection-check"),
       binding: echo,
@@ -238,7 +244,7 @@ describe("form", () => {
     const form = await show(panel, testSources({ runCapability: () => Promise.reject(bug) }));
     await form.get("form").trigger("submit");
     await flushPromises();
-    expect(form.get('[role="alert"]').text()).toContain("Something went wrong running it.");
+    expect(form.get('[role="status"]').text()).toContain("Something went wrong running it.");
     expect(logged).toHaveBeenCalledWith(bug);
   });
 
@@ -256,7 +262,7 @@ describe("form", () => {
     );
     await form.get("form").trigger("submit");
     await flushPromises();
-    expect(form.get('[role="alert"]').text()).toContain("The agent is offline.");
+    expect(form.get('[role="status"]').text()).toContain("The agent is offline.");
   });
 });
 
@@ -323,7 +329,7 @@ describe("header action", () => {
     let finish: (reason: unknown) => void = () => undefined;
     const runCapability = vi.fn(
       () =>
-        new Promise((_, reject) => {
+        new Promise<CapabilityAnswer>((_, reject) => {
           finish = reject;
         }),
     );
@@ -345,7 +351,7 @@ describe("header action", () => {
     expect(action.text()).toContain("Running…");
     finish(new PanelLoadError("The agent is offline."));
     await flushPromises();
-    expect(action.get('[role="alert"]').text()).toBe(
+    expect(action.get('[role="status"]').text()).toBe(
       "Couldn't run Restart agent. The agent is offline.",
     );
     expect(action.get("button").attributes("aria-disabled")).toBeUndefined();
@@ -370,7 +376,7 @@ describe("header action", () => {
     const action = await show(panel, testSources({ runCapability: () => Promise.reject(bug) }));
     await action.get("button").trigger("click");
     await flushPromises();
-    expect(action.get('[role="alert"]').text()).toBe(
+    expect(action.get('[role="status"]').text()).toBe(
       "Couldn't run Restart agent. Something went wrong running it.",
     );
     expect(logged).toHaveBeenCalledWith(bug);

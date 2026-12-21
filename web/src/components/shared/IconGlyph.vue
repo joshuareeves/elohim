@@ -21,7 +21,8 @@ export type IconName =
   | "alert"
   | "cube"
   | "globe"
-  | "tag";
+  | "tag"
+  | "module";
 
 defineProps<{ name: IconName }>();
 
@@ -50,6 +51,8 @@ const Paths: Record<IconName, string> = {
   tag: "M4 4h7l9 9-7 7-9-9zM8 8h.01",
   globe:
     "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9M12 3c-2.5 2.5-3.5 5.5-3.5 9s1 6.5 3.5 9",
+  // A puzzle piece: what a module adds to the agent.
+  module: "M5 8h4V7a2 2 0 0 1 4 0v1h4v4h1a2 2 0 0 1 0 4h-1v4H5z",
 };
 </script>
 

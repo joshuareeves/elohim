@@ -8,18 +8,26 @@ export interface Section {
   /** Sections with the same group sit under one small heading. The catalog defines groups; modules don't. */
   group?: string;
   badge?: CountBadge;
+  /** The module whose section it is: its entry says so, since a module titles its section itself. */
+  moduleId?: string;
 }
 </script>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, useId } from "vue";
 
+import { moduleOriginNote } from "../../screens/modulePanels";
+import AppTooltip from "../shared/AppTooltip.vue";
+import IconGlyph from "../shared/IconGlyph.vue";
 import CountBadgeView from "./CountBadgeView.vue";
 
 /**
  * The vertical section list on the left of a page with sub-pages (never top
  * tabs). The current section lives in the `section` query parameter, so it
  * survives reloads and can be linked to. Use it even for a page with two sections.
+ * A module's section has the module icon after its title, whose tooltip and
+ * description say whose it is (docs/specs/m1/settings-screens.md, "A module's
+ * panels say whose they are"); a long title is cut.
  */
 const properties = defineProps<{ sections: Section[]; current: string }>();
 
@@ -42,6 +50,8 @@ const groups = computed(() => {
   }
   return [...byHeading.values()];
 });
+
+const notePrefix = useId();
 </script>
 
 <template>
@@ -55,15 +65,31 @@ const groups = computed(() => {
       </h2>
       <ul class="flex flex-col gap-0.5">
         <li v-for="section in group.sections" :key="section.id">
-          <RouterLink
-            :to="{ query: { section: section.id } }"
-            class="flex h-control items-center rounded-card px-3 text-body hover:bg-hover"
-            :class="section.id === current ? 'bg-selected text-text' : 'text-text-2'"
-            :aria-current="section.id === current ? 'page' : undefined"
+          <AppTooltip
+            :text="section.moduleId === undefined ? '' : moduleOriginNote(section.moduleId)"
+            :disabled="section.moduleId === undefined"
+            side="right"
           >
-            {{ section.label }}
-            <CountBadgeView v-if="section.badge" :badge="section.badge" class="ml-auto" />
-          </RouterLink>
+            <RouterLink
+              :to="{ query: { section: section.id } }"
+              class="flex h-control items-center gap-2 rounded-card px-3 text-body hover:bg-hover"
+              :class="section.id === current ? 'bg-selected text-text' : 'text-text-2'"
+              :aria-current="section.id === current ? 'page' : undefined"
+              :aria-describedby="
+                section.moduleId === undefined ? undefined : `${notePrefix}-${section.id}`
+              "
+            >
+              <span class="min-w-0 truncate">{{ section.label }}</span>
+              <IconGlyph v-if="section.moduleId !== undefined" name="module" data-module-icon />
+              <CountBadgeView v-if="section.badge" :badge="section.badge" class="ml-auto" />
+            </RouterLink>
+          </AppTooltip>
+          <span
+            v-if="section.moduleId !== undefined"
+            :id="`${notePrefix}-${section.id}`"
+            class="sr-only"
+            >{{ moduleOriginNote(section.moduleId) }}</span
+          >
         </li>
       </ul>
     </div>

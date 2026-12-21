@@ -23,6 +23,7 @@ import {
 } from "../../screens/metrics";
 import { operationKey, untilRefetch } from "../../screens/operationQueries";
 import { useOperationSave } from "../../screens/operationSaves";
+import { moduleIdOf } from "../../screens/modulePanels";
 import { isPanelOf, optionsOf } from "../../screens/panelOptions";
 import { resolvePointer } from "../../screens/pointer";
 import { hasGivenUp } from "../../screens/queryClient";
@@ -44,6 +45,7 @@ import HostEnrollmentPanel from "../panels/HostEnrollmentPanel.vue";
 import HostHeaderPanel from "../panels/HostHeaderPanel.vue";
 import HostListPanel from "../panels/HostListPanel.vue";
 import HostTokenPanel from "../panels/HostTokenPanel.vue";
+import ModuleOriginPanel from "../panels/ModuleOriginPanel.vue";
 import OverviewPanel from "../panels/OverviewPanel.vue";
 import ReleaseStatusPanel from "../panels/ReleaseStatusPanel.vue";
 import StatPanel from "../panels/StatPanel.vue";
@@ -55,7 +57,7 @@ import ZoneHeaderPanel from "../panels/ZoneHeaderPanel.vue";
 import ZoneListPanel from "../panels/ZoneListPanel.vue";
 import PanelCard, { type PanelStatus } from "./PanelCard.vue";
 import PanelDetails from "./PanelDetails.vue";
-import { useIsObjectQuery } from "./screenObject";
+import { useIsObjectQuery, usePageObject } from "./screenObject";
 
 /**
  * One declared panel: resolves its binding against the page's route, fetches
@@ -98,10 +100,22 @@ import { useIsObjectQuery } from "./screenObject";
  * does both for all. `isDetail` is for a chart in another panel's card
  * (`PanelDetails`).
  *
+ * A module's panel (`moduleIdOf`) is drawn within its card, whatever its text,
+ * and runs nothing while the page's host isn't up: its buttons say so. One
+ * outside its module's section has the module's ID on its card
+ * (`shownModuleId`). A host's header gets the module's header actions in its
+ * `actions` slot.
+ *
  * It emits whether its card is left out, and whether its details are open,
  * which decide how the cards beside it are laid out.
  */
-const properties = defineProps<{ screenId: string; panel: Panel; isDetail?: boolean }>();
+const properties = defineProps<{
+  screenId: string;
+  panel: Panel;
+  isDetail?: boolean;
+  /** The module whose ID the card shows, for a module's card outside the module's section. */
+  shownModuleId?: string;
+}>();
 const emit = defineEmits<{ omit: [isOmitted: boolean]; toggleDetails: [areOpen: boolean] }>();
 
 const route = useRoute();
@@ -176,7 +190,7 @@ async function load(binding: ResolvedBinding, signal: AbortSignal): Promise<Pane
       // with what the user entered, when clicked, never as a load.
       if (runsOnDemand.value) throw new Error("an action's capability never loads as data");
       // A data panel bound to a (read-only) capability shows what it returns for no input.
-      return { data: await sources.runCapability({ ...binding.request, input: {} }) };
+      return { data: (await sources.runCapability({ ...binding.request, input: {} })).result };
     case "none":
     case "unresolved":
       return {};
@@ -441,6 +455,19 @@ const staleReason = computed(() =>
     : undefined,
 );
 
+const moduleId = computed(() => moduleIdOf(properties.panel.id));
+const pageObject = usePageObject();
+/** Whether the page's host is up, as last read; undefined on a page of no host, or before it's read. */
+const isHostUp = computed(() => {
+  const state = resolvePointer(pageObject(), "/state");
+  return state === undefined ? undefined : state === "up";
+});
+// A module's buttons wait for its host, like Update agent; the hub's 409 stays
+// for a change in the last moment.
+const runBlockedReason = computed(() =>
+  moduleId.value !== undefined && isHostUp.value === false ? "The host isn't up." : undefined,
+);
+
 const run = computed(() => {
   const binding = resolved.value;
   if (!runsOnDemand.value || binding.kind !== "capability") return undefined;
@@ -524,7 +551,20 @@ function retry() {
     :status="status"
     :error-reason="errorReason"
     :run="run"
+    :run-blocked-reason="runBlockedReason"
     :retry-disabled-reason="retryDisabledReason"
+    :module-id="moduleId"
+    :data-panel="panel.id"
+    @retry="retry"
+  />
+  <ModuleOriginPanel
+    v-else-if="isPanelOf(panel, 'moduleOrigin')"
+    :module-id="optionsOf(panel).module"
+    :data="panelData"
+    :status="status"
+    :error-reason="errorReason"
+    :retry-disabled-reason="retryDisabledReason"
+    :is-host-up="isHostUp"
     :data-panel="panel.id"
     @retry="retry"
   />
@@ -539,6 +579,8 @@ function retry() {
     :retry-disabled-reason="retryDisabledReason"
     :stale-reason="staleReason"
     :loaded-at="query.dataUpdatedAt.value"
+    :module-id="shownModuleId"
+    :class="moduleId === undefined ? '' : 'contain-paint wrap-anywhere'"
     :data-panel="panel.id"
     :aria-busy="query.isPlaceholderData.value ? 'true' : undefined"
     @retry="retry"
@@ -568,7 +610,13 @@ function retry() {
       :data="panelData"
       :store="store"
     />
-    <FormPanel v-else-if="isPanelOf(panel, 'form')" :panel="panel" :data="panelData" :run="run" />
+    <FormPanel
+      v-else-if="isPanelOf(panel, 'form')"
+      :panel="panel"
+      :data="panelData"
+      :run="run"
+      :run-blocked-reason="runBlockedReason"
+    />
     <BannerPanel v-else-if="isPanelOf(panel, 'banner')" :panel="panel" :data="panelData" />
     <CodePanel v-else-if="isPanelOf(panel, 'code')" :panel="panel" :data="panelData" />
     <HostListPanel
@@ -582,7 +630,8 @@ function retry() {
       v-else-if="isPanelOf(panel, 'hostHeader')"
       :data="panelData"
       :loaded-at="query.dataUpdatedAt.value"
-    />
+      ><template #actions><slot name="actions" /></template
+    ></HostHeaderPanel>
     <HostBannersPanel v-else-if="isPanelOf(panel, 'hostBanners')" :data="panelData" />
     <HostEnrollmentPanel v-else-if="isPanelOf(panel, 'hostEnrollment')" :data="panelData" />
     <HostTokenPanel v-else-if="isPanelOf(panel, 'hostToken')" :data="panelData" />

@@ -112,7 +112,7 @@
       }
     },
     "ModulePanels": {
-      "description": "The panels that a module declares in Describe, by where they go on the page of a host that it's enabled on. IDs are unique within the document and have at most 30 characters, since the hub puts the module's ID and -- in front of each. Panel types are the public ones; bindings and live topics are the module's own, of the machine that the route parameter machineId names. No text holds a control or format character.",
+      "description": "The panels that a module declares in Describe, by where they go on the page of a host that it's enabled on. IDs are unique within the document and have at most 30 characters, since the hub puts the module's ID and -- in front of each. Panel types are the public ones; bindings and live topics are the module's own, of the machine that the route parameter machineId names. Its cards and header actions together follow at most 8 distinct live topics, and its section at most 64: one for each series of metric samples, and one for module events. No text holds a control or format character.",
       "type": "object",
       "additionalProperties": false,
       "minProperties": 1,

@@ -29,6 +29,19 @@ const (
 	originPanelID = "_origin"
 )
 
+// Caps on the distinct live topics a module's panels follow, so that the core's
+// and every module's at their caps fit the live channel's subscriptions on any
+// section of a host page: TestModulesAtTheirLiveCapsFitOneConnection counts
+// them with the core's.
+const (
+	// maxOutsideLiveTopics caps those that a module's cards and header actions
+	// follow together: its cards show together on the Overview, and its header
+	// actions in every section.
+	maxOutsideLiveTopics = 8
+	// maxSectionLiveTopics caps those that its section follows.
+	maxSectionLiveTopics = 64
+)
+
 // ModulePanels are the panels of one module, checked and as the hub serves them
 // (HostScreen). Get them from Validator.ValidateModule; the zero value is of a
 // module without any. They never change, so they may be shared.
@@ -70,10 +83,38 @@ func checkModulePanels(parsed modulePanels, rules moduleRules) []error {
 	}
 	checkAll(parsed.Cards, true, checkCardPlace)
 	checkAll(parsed.HeaderActions, false, checkHeaderActionPlace)
+	if count := liveTopicCount(slices.Concat(parsed.Cards, parsed.HeaderActions)); count > maxOutsideLiveTopics {
+		problems = append(problems, fmt.Errorf("its cards and header actions follow %d live topics together, over the limit of %d", count, maxOutsideLiveTopics))
+	}
 	if parsed.Section != nil {
 		checkAll(parsed.Section.Panels, parsed.Section.HasRangePicker, checkSectionPlace)
+		if count := liveTopicCount(parsed.Section.Panels); count > maxSectionLiveTopics {
+			problems = append(problems, fmt.Errorf("its section follows %d live topics, over the limit of %d", count, maxSectionLiveTopics))
+		}
 	}
 	return problems
+}
+
+// liveTopicCount returns how many distinct live topics panels and the charts in
+// their details follow, as the UI subscribes to them on one machine's page: one
+// for each series of metric samples, and one for module events, whichever module
+// and event.
+func liveTopicCount(panels []panel) int {
+	topics := map[string]struct{}{}
+	for _, followed := range panels {
+		for _, part := range append([]panel{followed}, followed.Details...) {
+			if part.Live == nil {
+				continue
+			}
+			if len(part.Live.Series) == 0 {
+				topics[part.Live.Topic] = struct{}{}
+			}
+			for _, series := range part.Live.Series {
+				topics[part.Live.Topic+"/"+series] = struct{}{}
+			}
+		}
+	}
+	return len(topics)
 }
 
 // checkCardPlace returns why a panel of panelType can't be a card, or nil.

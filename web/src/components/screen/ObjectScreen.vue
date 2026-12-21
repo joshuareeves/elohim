@@ -6,6 +6,7 @@ import { useRoute } from "vue-router";
 import type { Screen, ScreenObject } from "../../api/screen.gen";
 import { resolveBinding } from "../../screens/bindings";
 import { NotFoundError, PanelLoadError, useScreenDataSources } from "../../screens/dataSources";
+import { moduleOfSection } from "../../screens/modulePanels";
 import { type OperationAnswer, operationKey, untilRefetch } from "../../screens/operationQueries";
 import { resolvePointer } from "../../screens/pointer";
 import { hasGivenUp } from "../../screens/queryClient";
@@ -16,9 +17,10 @@ import { providePageHold } from "../object/pageHold";
 import { useFocusHandover } from "../shared/focusHandover";
 import { useDocumentTitle } from "../shell/documentTitle";
 import PageFrame from "../shell/PageFrame.vue";
+import ModuleSectionGone from "./ModuleSectionGone.vue";
 import PanelCard from "./PanelCard.vue";
 import PanelHost from "./PanelHost.vue";
-import { provideObjectQuery } from "./screenObject";
+import { provideObjectQuery, providePageObject } from "./screenObject";
 import ScreenSection from "./ScreenSection.vue";
 import { listedSections, sectionShown } from "./sections";
 import StaleNotice from "./StaleNotice.vue";
@@ -35,7 +37,10 @@ import StaleNotice from "./StaleNotice.vue";
  * its sections gets the page's Save bar, and a panel that shows something only
  * once can hold the page to it (`registerPageHold`): a question before it's left,
  * and Save waiting. `object` is the screen's own, which the caller has checked is
- * there.
+ * there. Its header actions go in the header (`PanelHost`'s `actions` slot). A
+ * module's section that the page asks for and the screen doesn't have now
+ * (`ModuleSectionGone`) says so in its place, and the focus goes to that if it
+ * was in the section.
  */
 const properties = defineProps<{ screenId: string; screen: Screen; object: ScreenObject }>();
 
@@ -110,11 +115,14 @@ const staleReason = computed(() =>
   hasObject.value && query.isError.value ? reasonOf(query.error.value) : undefined,
 );
 
-const name = computed(() => {
-  const answer = query.data.value?.data;
-  const object = resolvePointer(answer, binding.value?.pointer ?? "");
-  return asText(resolvePointer(object, properties.object.namePointer));
-});
+const shownObject = computed(() =>
+  resolvePointer(query.data.value?.data, binding.value?.pointer ?? ""),
+);
+providePageObject(() => shownObject.value);
+
+const name = computed(() =>
+  asText(resolvePointer(shownObject.value, properties.object.namePointer)),
+);
 useDocumentTitle(() => (isUnknown.value ? undefined : name.value));
 
 const breadcrumbs = computed(() => [
@@ -142,6 +150,24 @@ function focusHeading() {
 }
 useFocusHandover(() => failure.value !== undefined, isRetryFocused, focusHeading);
 useFocusHandover(() => staleReason.value !== undefined, isRetryFocused, focusHeading);
+
+/**
+ * The module whose section the URL asks for and isn't on the screen now, if one
+ * is: the page keeps it as the current section (`keepsModuleSections`).
+ */
+const goneSectionModule = computed(() => {
+  const requested = route.query.section;
+  if (typeof requested !== "string") return undefined;
+  for (const section of properties.screen.sections) if (section.id === requested) return undefined;
+  return moduleOfSection(requested);
+});
+const sectionContent = useTemplateRef("sectionContent");
+const goneMessage = useTemplateRef("goneMessage");
+useFocusHandover(
+  () => goneSectionModule.value === undefined,
+  () => sectionContent.value?.contains(document.activeElement) === true,
+  () => goneMessage.value?.focus(),
+);
 
 // An object that's gone takes the page with it, and what had the focus there or
 // in a dialog.
@@ -186,6 +212,7 @@ useFocusHandover(
       :title="name ?? screen.title"
       :breadcrumbs="breadcrumbs"
       :sections="listedSections(screen)"
+      keeps-module-sections
       :dirty="edit?.isDirty() ?? false"
       :save-blocked-reason="pageHold?.saveBlockedReason() ?? edit?.saveBlockedReason()"
       :save-failure="edit?.saveFailure()"
@@ -209,14 +236,31 @@ useFocusHandover(
         />
       </template>
       <template #header>
-        <PanelHost :screen-id="screenId" :panel="object.header" />
+        <PanelHost :screen-id="screenId" :panel="object.header">
+          <template #actions>
+            <PanelHost
+              v-for="action in object.headerActions ?? []"
+              :key="action.id"
+              :screen-id="screenId"
+              :panel="action"
+            />
+          </template>
+        </PanelHost>
       </template>
       <template #default="{ currentSection }">
-        <ScreenSection
-          :key="currentSection"
-          :screen-id="screenId"
-          :section="sectionShown(screen, currentSection)"
-        />
+        <div ref="sectionContent" class="contents">
+          <ModuleSectionGone
+            v-if="goneSectionModule !== undefined"
+            ref="goneMessage"
+            :module-id="goneSectionModule"
+          />
+          <ScreenSection
+            v-else
+            :key="currentSection"
+            :screen-id="screenId"
+            :section="sectionShown(screen, currentSection)"
+          />
+        </div>
       </template>
     </ObjectPage>
   </div>

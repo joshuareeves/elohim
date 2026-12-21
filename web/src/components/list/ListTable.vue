@@ -24,6 +24,8 @@ import ListRowName from "./ListRowName.vue";
  * itself, so it needs no wide column. The `cell` slot shows a column's value
  * in place of its text. The element around the table has to scroll it and be
  * a size container (`@container`): a reason wraps within what that shows.
+ * A table of records (`isRecords`) has the time where the name is, no State
+ * column, and headers that don't sort.
  */
 defineProps<{
   columns: ListColumn[];
@@ -35,6 +37,7 @@ defineProps<{
   hasActions: boolean;
   /** Whether rows have a state, which things without health don't: without, there is no column for it. */
   hasState: boolean;
+  isRecords?: boolean;
 }>();
 
 defineEmits<{ sort: [columnKey: string]; rowAction: [row: TRow] }>();
@@ -62,7 +65,9 @@ useFocusThroughMoves();
   >
     <thead class="bg-inset text-secondary font-medium text-text-secondary">
       <tr>
+        <th v-if="isRecords" scope="col" class="px-3 py-3 font-medium">Time</th>
         <th
+          v-else
           scope="col"
           class="px-3 py-3 font-medium"
           :aria-sort="sortKey === NameColumnKey ? sortDirection : undefined"
@@ -97,9 +102,11 @@ useFocusThroughMoves();
           :key="column.key"
           scope="col"
           class="px-3 py-3 font-medium"
-          :aria-sort="sortKey === column.key ? sortDirection : undefined"
+          :aria-sort="!isRecords && sortKey === column.key ? sortDirection : undefined"
         >
+          <template v-if="isRecords">{{ column.label }}</template>
           <button
+            v-else
             type="button"
             class="font-medium hover:text-text"
             @click="$emit('sort', column.key)"
@@ -162,8 +169,10 @@ useFocusThroughMoves();
       <tr v-if="row.reason">
         <!-- Named by its headers: it would have those of every column it spans. -->
         <td
-          :colspan="columns.length + (hasActions ? 2 : 1)"
-          :headers="`${nameHeaderId(rowIndex)} ${stateHeaderId}`"
+          :colspan="columns.length + (hasState ? 1 : 0) + (hasActions ? 1 : 0)"
+          :headers="
+            hasState ? `${nameHeaderId(rowIndex)} ${stateHeaderId}` : nameHeaderId(rowIndex)
+          "
           class="px-3 pb-3"
         >
           <!-- Stays in view while the table scrolls sideways, and wraps where what is beside

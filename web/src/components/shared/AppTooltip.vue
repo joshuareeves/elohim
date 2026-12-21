@@ -13,6 +13,7 @@ import { ref, useTemplateRef } from "vue";
  * the element that should show it in the default slot (it must be focusable,
  * so keyboard users get the tooltip too). `text` is announced separately by
  * the caller where it carries meaning, since tooltips are not read reliably.
+ * It may be a module's, so nothing in it draws outside the tooltip.
  */
 const properties = defineProps<{
   text: string;
@@ -48,7 +49,7 @@ function setOpen(wantsOpen: boolean) {
         <TooltipContent
           :side="side ?? 'top'"
           :side-offset="6"
-          class="z-50 max-w-tooltip rounded-card border border-border bg-card px-3 py-1.5 text-secondary text-text shadow-floating"
+          class="z-50 max-w-tooltip overflow-hidden rounded-card border border-border bg-card px-3 py-1.5 text-secondary text-text shadow-floating wrap-anywhere"
         >
           {{ text }}
         </TooltipContent>

@@ -141,6 +141,20 @@ export function formatMoment(time: number): string {
   return momentFormat.format(time);
 }
 
+const momentToSecondFormat = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+
+/** A moment (Unix milliseconds) to the second, as for a record: "20 Dec 2026, 14:32:05". */
+export function formatMomentToSecond(time: number): string {
+  return momentToSecondFormat.format(time);
+}
+
 /**
  * The unit a metric series is in, from its name's suffix (the metrics naming
  * convention of docs/specs/m1/metrics-collection.md): `_ratio`, `_bytes`,

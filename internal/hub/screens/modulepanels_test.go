@@ -415,10 +415,10 @@ func formOptionsOf(test *testing.T, form diagnosticsPanel) formOptions {
 	return options
 }
 
-// diagnosticsSection returns the title, the group and the panels of the section
-// that diagnostics declares, as the hub serves it, and its capabilities by name.
-// It fails the test if the hub refuses the declaration or there is more in it.
-func diagnosticsSection(test *testing.T) (title, group string, panels []diagnosticsPanel, capabilities map[string]sdk.Capability) {
+// diagnosticsPanels returns the panels that diagnostics declares, as the hub
+// serves them, and its capabilities by name. It fails the test if the hub refuses
+// the declaration.
+func diagnosticsPanels(test *testing.T) (ModulePanels, map[string]sdk.Capability) {
 	test.Helper()
 	description, describeError := diagnostics.New(diagnostics.Options{})().Describe(test.Context())
 	if describeError != nil {
@@ -429,7 +429,7 @@ func diagnosticsSection(test *testing.T) (title, group string, panels []diagnost
 		test.Fatal(contractError)
 	}
 	scope := Module{ID: description.ID, Capabilities: map[string]Capability{}, Events: contract.Events}
-	capabilities = map[string]sdk.Capability{}
+	capabilities := map[string]sdk.Capability{}
 	for _, capability := range description.Capabilities {
 		scope.Capabilities[capability.Name] = Capability{ReadOnly: capability.ReadOnly}
 		capabilities[capability.Name] = capability
@@ -438,6 +438,15 @@ func diagnosticsSection(test *testing.T) (title, group string, panels []diagnost
 	if validateError != nil {
 		test.Fatalf("the declaration of diagnostics was rejected:\n%v", validateError)
 	}
+	return served, capabilities
+}
+
+// diagnosticsSection returns the title, the group and the panels of the section
+// that diagnostics declares, as the hub serves it, and its capabilities by name.
+// It fails the test if the hub refuses the declaration or there is more in it.
+func diagnosticsSection(test *testing.T) (title, group string, panels []diagnosticsPanel, capabilities map[string]sdk.Capability) {
+	test.Helper()
+	served, capabilities := diagnosticsPanels(test)
 	if len(served.cards) != 0 || len(served.headerActions) != 0 {
 		test.Errorf("%d cards and %d header actions, want only a section", len(served.cards), len(served.headerActions))
 	}

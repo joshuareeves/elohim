@@ -31,10 +31,11 @@ const (
 	// maxConnections caps the live connections served at once. Each open
 	// page holds one, and a home lab has a handful of people.
 	maxConnections = 256
-	// maxSubscriptions caps the topics one connection holds. A host page
-	// with every chart's detail open follows about 80 series; the Overview
-	// a few topics per host.
-	maxSubscriptions = 256
+	// MaxSubscriptions caps the topics one connection holds. The Overview
+	// follows a few topics per host. A host page follows those of its panels:
+	// package screens caps those of modules so that they and the core's fit,
+	// and counts them.
+	MaxSubscriptions = 256
 	// maxClientMessageSize caps a client's message, in bytes. A subscribe
 	// with the longest topic the schema allows is under 400.
 	maxClientMessageSize = 4 << 10
@@ -547,7 +548,7 @@ func (channel *Channel) handle(client *subscriber, request clientMessage) {
 			client.send(encode(refusedMessage{
 				Type:   refusedType,
 				Topic:  request.topic,
-				Reason: fmt.Sprintf("This connection already holds the most subscriptions it may (%d).", maxSubscriptions),
+				Reason: fmt.Sprintf("This connection already holds the most subscriptions it may (%d).", MaxSubscriptions),
 			}))
 			return
 		}
@@ -559,14 +560,14 @@ func (channel *Channel) handle(client *subscriber, request clientMessage) {
 }
 
 // subscribe adds topic to the client's subscriptions, and reports whether
-// the client holds it now: false if the client is at maxSubscriptions.
+// the client holds it now: false if the client is at MaxSubscriptions.
 func (channel *Channel) subscribe(client *subscriber, topic Topic) bool {
 	channel.mutex.Lock()
 	defer channel.mutex.Unlock()
 	if _, held := client.topics[topic]; held {
 		return true
 	}
-	if len(client.topics) >= maxSubscriptions {
+	if len(client.topics) >= MaxSubscriptions {
 		return false
 	}
 	client.topics[topic] = struct{}{}

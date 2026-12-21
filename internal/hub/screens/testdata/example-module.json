@@ -1,0 +1,31 @@
+{
+  "cards": [
+    {
+      "id": "last-backup",
+      "type": "stat",
+      "title": "Last backup",
+      "options": { "pointer": "/ageSeconds", "unit": "seconds" },
+      "binding": {
+        "kind": "capability",
+        "module": "backup",
+        "capability": "status",
+        "machine": { "route": "machineId" }
+      },
+      "layout": { "span": 6 }
+    }
+  ],
+  "headerActions": [
+    {
+      "id": "back-up-now",
+      "type": "headerAction",
+      "title": "Back up now",
+      "binding": {
+        "kind": "capability",
+        "module": "backup",
+        "capability": "run",
+        "machine": { "route": "machineId" }
+      },
+      "layout": { "span": 2 }
+    }
+  ]
+}

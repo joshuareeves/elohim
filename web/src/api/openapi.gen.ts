@@ -865,7 +865,7 @@ export interface components {
             code: components["schemas"]["CapabilityProblemCode"];
         };
         /**
-         * @description moduleFailed: the module returned an error or has failed. resultInvalid: its result doesn't match its schema. resultTooLarge: its result is over 256 KiB. agentRefused: the agent refused the call. connectionLost: the connection to the agent failed during the call.
+         * @description moduleFailed: the module returned an error or has failed. resultInvalid: its result doesn't match its schema, or a string in it holds a control, format or separator character other than a newline or a tab, or U+FFFD. resultTooLarge: its result is over 256 KiB. agentRefused: the agent refused the call. connectionLost: the connection to the agent failed during the call.
          * @enum {string}
          */
         CapabilityProblemCode: "moduleFailed" | "resultInvalid" | "resultTooLarge" | "agentRefused" | "connectionLost";

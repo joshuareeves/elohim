@@ -535,6 +535,20 @@ describe("ListPage", () => {
     expect(quiet?.get("th").attributes("rowspan")).toBeUndefined();
   });
 
+  // A list without a State column (zones, records) spans what it has.
+  it("spans a reason over the columns there are, without State", () => {
+    const list = mountList({ isWithoutHealth: true });
+    const [values, reason] = list.findAll("tbody")[0]?.findAll("tr") ?? [];
+    expect(values?.findAll("td")).toHaveLength(3);
+    const cell = reason?.get("td");
+    // Two columns and the action.
+    expect(cell?.attributes("colspan")).toBe("3");
+    const headerIds = cell?.attributes("headers")?.split(" ") ?? [];
+    expect(
+      headerIds.map((headerId) => document.getElementById(headerId)?.textContent.trim()),
+    ).toEqual([list.findAll("tbody")[0]?.get("th").text()]);
+  });
+
   it("has an action column only where a row of the list has an action", () => {
     expect(mountList().get("thead").text()).toContain("Action");
 

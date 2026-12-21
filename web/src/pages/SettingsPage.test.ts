@@ -201,6 +201,16 @@ describe("the sections (AC-3, AC-5)", () => {
     await goTo("/settings?section=developer-mode");
     expect(page.find("[role=switch]").exists()).toBe(true);
   });
+
+  // Only a host's page keeps a module's section that isn't there (AC-9's
+  // "The section being looked at goes away").
+  it("open the first for a module's section, which Settings never has", async () => {
+    hub.onRead = ({ operation }) =>
+      operation === "listZones" ? Promise.resolve({ zones: [] }) : undefined;
+    await open("diagnostics--section");
+    expect(page.get("nav [aria-current=page]").text()).toBe("Zones");
+    expect(page.find('[data-panel="zones"]').exists()).toBe(true);
+  });
 });
 
 describe("the form of Agent distribution (AC-3)", () => {

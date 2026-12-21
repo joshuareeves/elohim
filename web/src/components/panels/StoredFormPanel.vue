@@ -3,6 +3,7 @@ import { computed, nextTick, ref, shallowReactive, useTemplateRef, watch } from 
 
 import type { FieldChoices, Panel } from "../../api/screen.gen";
 import { ConflictError, PanelLoadError, RefusedFieldsError } from "../../screens/dataSources";
+import { placeRefusal } from "../../screens/fieldRefusals";
 import {
   areStoredAlike,
   fieldError,
@@ -116,19 +117,13 @@ const fieldList = useTemplateRef("fieldList");
 
 /** Puts what the hub refused at its fields, and the rest in the Save bar. */
 async function showRefusal({ fieldDetails }: RefusedFieldsError, sent: Map<string, unknown>) {
-  const unplaced = new Map(fieldDetails);
-  for (const field of fields.value) {
-    const detail = fieldDetails.get(`/${field.name}`);
-    if (detail === undefined) continue;
-    unplaced.delete(`/${field.name}`);
+  const fieldNames = fields.value.map((field) => field.name);
+  const { atFields, elsewhere } = placeRefusal(fieldDetails, fieldNames);
+  for (const [name, detail] of atFields)
     // What was changed since isn't what the hub refused.
-    if (typedValues.get(field.name) === sent.get(field.name)) refusals.set(field.name, detail);
-  }
-  if (unplaced.size > 0) {
-    const reasons: string[] = [];
-    for (const [pointer, detail] of unplaced) reasons.push(`${pointer}: ${detail}`);
-    saveFailure.value = `The hub refused ${reasons.join(" ")}`;
-  }
+    if (typedValues.get(name) === sent.get(name)) refusals.set(name, detail);
+
+  if (elsewhere.length > 0) saveFailure.value = `The hub refused ${elsewhere.join(" ")}`;
   await focusFirstError();
 }
 

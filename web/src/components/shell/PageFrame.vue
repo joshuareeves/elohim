@@ -2,17 +2,27 @@
 import { computed } from "vue";
 import { useRoute } from "vue-router";
 
+import { moduleOfSection } from "../../screens/modulePanels";
 import SectionList, { type Section } from "./SectionList.vue";
 
 /**
  * The common page layout: a title (20px, the page's one h1) and, for pages
  * with sections, the section list beside the content. The default slot
  * receives the current section's id (the first one when the URL names none
- * or an unknown one). Object pages fill `breadcrumbs` and replace the plain
+ * or an unknown one, but see `keepsModuleSections`). Object pages fill `breadcrumbs` and replace the plain
  * title with their own header through `heading`. In a narrow window the section
  * list stands above the content instead.
  */
-const properties = defineProps<{ title: string; sections?: Section[] }>();
+const properties = defineProps<{
+  title: string;
+  sections?: Section[];
+  /**
+   * Whether a module's section that the URL names and that isn't listed now
+   * stays the current one, with no entry marked, so that it comes back by
+   * itself: on a page whose screen has modules' sections.
+   */
+  keepsModuleSections?: boolean;
+}>();
 
 const route = useRoute();
 
@@ -20,6 +30,12 @@ const currentSection = computed(() => {
   const sections = properties.sections ?? [];
   const requested = route.query.section;
   for (const section of sections) if (section.id === requested) return section.id;
+  if (
+    properties.keepsModuleSections &&
+    typeof requested === "string" &&
+    moduleOfSection(requested) !== undefined
+  )
+    return requested;
 
   return sections[0]?.id ?? "";
 });

@@ -318,7 +318,9 @@ describe("a data panel bound to a capability", () => {
   });
 
   it("doesn't run again when the window regains focus or the network comes back", async () => {
-    const runCapability = vi.fn(() => Promise.resolve({ message: "hello" }));
+    const runCapability = vi.fn(() =>
+      Promise.resolve({ result: { message: "hello" }, durationMilliseconds: 5 }),
+    );
     const shown = await host(capabilityStat, testSources({ runCapability }));
     expect(shown.text()).toContain("hello");
     focusManager.setFocused(false);
@@ -376,7 +378,7 @@ const Echo = {
 // action would run its capability with no input, skipping the form.
 describe("Retry on a panel that runs a capability on demand", () => {
   it("never runs a form's capability", async () => {
-    const runCapability = vi.fn(() => Promise.resolve({}));
+    const runCapability = vi.fn(() => Promise.resolve({ result: {}, durationMilliseconds: 5 }));
     const form: Panel = { ...galleryPanel("connection-check"), binding: Echo };
     const shown = await host(form, testSources({ runCapability }));
     shown.getComponent(PanelCard).vm.$emit("retry");
@@ -385,7 +387,7 @@ describe("Retry on a panel that runs a capability on demand", () => {
   });
 
   it("never runs a header action's capability", async () => {
-    const runCapability = vi.fn(() => Promise.resolve({}));
+    const runCapability = vi.fn(() => Promise.resolve({ result: {}, durationMilliseconds: 5 }));
     const action: Panel = {
       id: "restart",
       type: "headerAction",
@@ -429,7 +431,7 @@ it("takes a capability's query options when its binding changes to one", async (
 
 // Fix round 2, W2: as on a panel's card, Retry is disabled when it can't help.
 it("disables a header action's Retry when the address lacks what it needs", async () => {
-  const fetchOperation = vi.fn(() => Promise.resolve({}));
+  const fetchOperation = vi.fn(() => Promise.resolve({ result: {}, durationMilliseconds: 5 }));
   const action: Panel = {
     id: "update",
     type: "headerAction",
@@ -453,9 +455,9 @@ it("lets a stale capability-bound panel load again from its notice", async () =>
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const runCapability = vi
     .fn<ScreenDataSources["runCapability"]>()
-    .mockResolvedValueOnce({ message: "first" })
+    .mockResolvedValueOnce({ result: { message: "first" }, durationMilliseconds: 5 })
     .mockRejectedValueOnce(new PanelLoadError("The agent is offline."))
-    .mockResolvedValueOnce({ message: "second" });
+    .mockResolvedValueOnce({ result: { message: "second" }, durationMilliseconds: 5 });
   const panel: Panel = {
     id: "echo",
     type: "stat",

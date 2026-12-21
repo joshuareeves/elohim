@@ -30,6 +30,8 @@ const properties = defineProps<{
   breadcrumbs?: Breadcrumb[];
   /** For objects with sub-pages (a host's Overview, Disks...): shows the section list; the default slot gets `currentSection`. */
   sections?: Section[];
+  /** As `PageFrame` has it. */
+  keepsModuleSections?: boolean;
   dirty: boolean;
   saveBlockedReason?: string;
   /** Why the last save failed, as a sentence. */
@@ -167,7 +169,13 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="page" class="flex min-h-full flex-col">
-    <PageFrame :title="title" :sections="sections" class="flex-1" @focusin="rememberFocus">
+    <PageFrame
+      :title="title"
+      :sections="sections"
+      :keeps-module-sections="keepsModuleSections"
+      class="flex-1"
+      @focusin="rememberFocus"
+    >
       <template v-if="breadcrumbs" #breadcrumbs>
         <BreadcrumbTrail :breadcrumbs="breadcrumbs" />
       </template>

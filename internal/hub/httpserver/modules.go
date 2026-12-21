@@ -48,7 +48,7 @@ var moduleRefusalDetails = map[modules.Refusal]string{
 // 502 problem.
 var callFailureDetails = map[modules.CallFailure]string{
 	modules.CallModuleFailed:   "The module failed.",
-	modules.CallResultInvalid:  "The module's result doesn't match its schema.",
+	modules.CallResultInvalid:  "The module's result doesn't match its schema, or has text that can't be shown.",
 	modules.CallResultTooLarge: "The module's result is too large.",
 	modules.CallAgentRefused:   "The machine's agent refused the call.",
 	modules.CallConnectionLost: "The connection to the machine's agent was lost during the call.",

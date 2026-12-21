@@ -805,7 +805,7 @@ type CapabilityInput = json.RawMessage
 
 // CapabilityProblem RFC 9457 problem details with status 502, and what failed as a code.
 type CapabilityProblem struct {
-	// Code moduleFailed: the module returned an error or has failed. resultInvalid: its result doesn't match its schema. resultTooLarge: its result is over 256 KiB. agentRefused: the agent refused the call. connectionLost: the connection to the agent failed during the call.
+	// Code moduleFailed: the module returned an error or has failed. resultInvalid: its result doesn't match its schema, or a string in it holds a control, format or separator character other than a newline or a tab, or U+FFFD. resultTooLarge: its result is over 256 KiB. agentRefused: the agent refused the call. connectionLost: the connection to the agent failed during the call.
 	Code   CapabilityProblemCode `json:"code"`
 	Detail string                `json:"detail"`
 	Status int                   `json:"status"`
@@ -813,7 +813,7 @@ type CapabilityProblem struct {
 	Type   string                `json:"type"`
 }
 
-// CapabilityProblemCode moduleFailed: the module returned an error or has failed. resultInvalid: its result doesn't match its schema. resultTooLarge: its result is over 256 KiB. agentRefused: the agent refused the call. connectionLost: the connection to the agent failed during the call.
+// CapabilityProblemCode moduleFailed: the module returned an error or has failed. resultInvalid: its result doesn't match its schema, or a string in it holds a control, format or separator character other than a newline or a tab, or U+FFFD. resultTooLarge: its result is over 256 KiB. agentRefused: the agent refused the call. connectionLost: the connection to the agent failed during the call.
 type CapabilityProblemCode string
 
 // CapabilityResult defines model for CapabilityResult.

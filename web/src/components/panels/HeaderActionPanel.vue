@@ -3,7 +3,13 @@ import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
 
 import type { Panel } from "../../api/screen.gen";
-import { PanelLoadError } from "../../screens/dataSources";
+import { formatRunDuration } from "../../screens/capabilityResults";
+import {
+  type CapabilityAnswer,
+  CapabilityRunError,
+  PanelLoadError,
+} from "../../screens/dataSources";
+import { moduleOriginNote } from "../../screens/modulePanels";
 import { optionsOf } from "../../screens/panelOptions";
 import { resolvePointer } from "../../screens/pointer";
 import { asText } from "../../screens/values";
@@ -13,21 +19,27 @@ import type { PanelStatus } from "../screen/PanelCard.vue";
 
 /**
  * The header action panel: a button in the page header, labelled with the
- * panel's title. It runs a capability (`run`, from its binding) or links to
- * another page (its `action` option). An action that doesn't apply is shown
- * disabled with the reason (style guide §5): the reason the data gives, or
- * that its data is still loading or failed to load; when it failed, a Retry
- * beside it loads it again (`retry`). A failed run says why beside the
- * button; pressing it again retries.
+ * panel's title. It runs a capability (`run`, from its binding) with an empty
+ * input, or links to another page (its `action` option). An action that doesn't
+ * apply is shown disabled with the reason (style guide §5): the reason the data
+ * gives, `runBlockedReason`, or that its data is still loading or failed to
+ * load; when it failed, a Retry beside it loads it again (`retry`). While it
+ * runs, and after, a status beside the button says how it went, "Done in 23 ms"
+ * or why it failed, until the next press, which is the only way it runs
+ * again. The title is cut there as on the button, so a module's can't draw
+ * over the header. A module's (`moduleId`) says whose it is in its tooltip.
  */
 const properties = defineProps<{
   panel: Panel & { type: "headerAction" };
   data: unknown;
   status: PanelStatus;
   errorReason?: string;
-  run?: (input: Record<string, unknown>) => Promise<unknown>;
+  run?: (input: Record<string, unknown>) => Promise<CapabilityAnswer>;
+  /** Why running it can't work now, such as a host that isn't up. */
+  runBlockedReason?: string;
   /** Why loading again can't help, as for a panel's Retry: it's disabled with it. */
   retryDisabledReason?: string;
+  moduleId?: string;
 }>();
 
 defineEmits<{ retry: [] }>();
@@ -35,18 +47,34 @@ defineEmits<{ retry: [] }>();
 const router = useRouter();
 const options = computed(() => optionsOf(properties.panel));
 const running = ref(false);
-const runError = ref<string>();
+/** How the last run went, until the next press: how long it took, or why it failed. */
+const outcome = ref<{ text: string; isFailure: boolean }>();
 
 const disabledReason = computed(() => {
   if (properties.status === "loading") return "Checking whether this applies…";
   if (properties.status === "error")
     return `Couldn't check whether this applies. ${properties.errorReason ?? ""}`;
   if (running.value) return "Running…";
+  if (properties.runBlockedReason !== undefined) return properties.runBlockedReason;
   const pointer = options.value.disabledReasonPointer;
   const reason =
     pointer === undefined ? undefined : asText(resolvePointer(properties.data, pointer));
   return reason === "" ? undefined : reason;
 });
+
+const note = computed(() =>
+  properties.moduleId === undefined ? undefined : moduleOriginNote(properties.moduleId),
+);
+
+function failureText(runFailure: unknown): string {
+  if (!(runFailure instanceof PanelLoadError)) {
+    // Not the hub's answer: a bug, for the console.
+    console.error(runFailure);
+    return "Something went wrong running it.";
+  }
+  const mayHaveRun = runFailure instanceof CapabilityRunError && runFailure.mayHaveRun;
+  return mayHaveRun ? `${runFailure.message} It may have run.` : runFailure.message;
+}
 
 async function act() {
   if (options.value.action) {
@@ -55,16 +83,15 @@ async function act() {
   }
   if (properties.run === undefined) return;
   running.value = true;
-  runError.value = undefined;
+  outcome.value = undefined;
   try {
-    await properties.run({});
+    const { durationMilliseconds } = await properties.run({});
+    outcome.value = {
+      text: `Done in ${formatRunDuration(durationMilliseconds)}`,
+      isFailure: false,
+    };
   } catch (runFailure) {
-    if (runFailure instanceof PanelLoadError) runError.value = runFailure.message;
-    else {
-      // Not the hub's answer: a bug, for the console.
-      console.error(runFailure);
-      runError.value = "Something went wrong running it.";
-    }
+    outcome.value = { text: failureText(runFailure), isFailure: true };
   } finally {
     running.value = false;
   }
@@ -72,12 +99,27 @@ async function act() {
 </script>
 
 <template>
-  <span class="inline-flex items-center gap-2">
-    <p v-if="runError" role="alert" class="flex items-center gap-1.5 text-secondary text-warning">
-      <IconGlyph name="alert" />
-      <span>Couldn't run {{ panel.title }}. {{ runError }}</span>
+  <span class="inline-flex max-w-full items-center gap-2">
+    <!-- Always there, so that a screen reader says how a run went. Empty, it's out of the layout. -->
+    <p
+      role="status"
+      class="flex min-w-0 items-center gap-1.5 text-secondary wrap-anywhere empty:sr-only"
+      :class="outcome?.isFailure ? 'text-warning' : 'text-text-secondary'"
+    >
+      <template v-if="running">Running…</template>
+      <template v-else-if="outcome?.isFailure"
+        ><IconGlyph name="alert" /><span
+          >Couldn't run
+          <span class="inline-block max-w-cell truncate align-bottom">{{
+            panel.title ?? "it"
+          }}</span>. {{ outcome.text }}</span
+        ></template
+      >
+      <span v-else-if="outcome">{{ outcome.text }}</span>
     </p>
-    <ActionButton :disabled-reason="disabledReason" @click="act">{{ panel.title }}</ActionButton>
+    <ActionButton :disabled-reason="disabledReason" :note="note" @click="act"
+      ><span class="max-w-cell truncate">{{ panel.title }}</span></ActionButton
+    >
     <ActionButton
       v-if="status === 'error'"
       :aria-label="`Retry checking ${panel.title}`"
