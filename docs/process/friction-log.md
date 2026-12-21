@@ -759,4 +759,4 @@ Review entries:
 - **Process slip:** the developer ran `git stash` in its own worktree and popped it at once; nothing was lost. Later briefs forbid it there too.
 - **Impact:** two fix rounds.
 - **Triage:** review later
-- **Action:** none yet. A pattern across tasks c, e and f: the last verification round finds only a name in a test, and the orchestrator renames it without another round.
+- **Action:** none yet. A pattern across tasks c, e and f: the last verification round finds only a name in a test, and the orchestrator renames it without another round. After the merge, main's check failed once in `TestRunUpdatesAnAgentOnRequest` (internal/hub, integration): the second update request got 409, likely because the test asks as soon as the list says "available", before the machine is up. It passed when rerun alone. Still open.
