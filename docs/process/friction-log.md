@@ -728,3 +728,11 @@ Review entries:
 - **Impact:** one fix round.
 - **Triage:** review later
 - **Action:** none yet. Three flaky tests of `internal/hub/agents` seen under load are being looked into on a branch of their own.
+
+### 2026-12-21: m1/settings-screens task d merged
+- **Spec:** m1/settings-screens, task d (ACs 3, 4 and 7)
+- **What happened:** built beside task c, then squashed and rebased onto it by the orchestrator, with two conflicts resolved. Full review: security 0, spec 0 blocking / 1 warning / 1 question (hub-skeleton AC 15 still read as live; marked superseded), quality 0 blocking / 4 warnings. Verification: clean. The developer listed seven cases of answers arriving late that the rulings didn't cover, now in the spec.
+- **Check time:** the orchestrator ran the gates of `task check` in four groups side by side (a script in its scratchpad, one Task process so the UI is built once): 3 min 18 s on a loaded machine.
+- **Impact:** one fix round.
+- **Triage:** tooling
+- **Action:** none yet. The script could become a task in the Taskfile if it keeps working.
