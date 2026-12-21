@@ -1,6 +1,6 @@
 # Spec m1/settings-screens
 
-**Status:** Agreed · **Milestone:** M1 · **Depends on:** [m1/host-screens](host-screens.md), [m1/release-manifest](release-manifest.md), [m1/install-bundles](install-bundles.md), [m1/module-sdk](module-sdk.md) · [M1 index](README.md)
+**Status:** In build · **Milestone:** M1 · **Depends on:** [m1/host-screens](host-screens.md), [m1/release-manifest](release-manifest.md), [m1/install-bundles](install-bundles.md), [m1/module-sdk](module-sdk.md) · [M1 index](README.md)
 
 The M1 settings and the modules UI: Settings → Fleet and Advanced, and the Modules section of a host's Settings, where modules are enabled and configured and capabilities run, including `diagnostics` in developer mode.
 
@@ -41,6 +41,15 @@ The M1 settings and the modules UI: Settings → Fleet and Advanced, and the Mod
   - f = module panels in the UI: running capabilities, the three placements, the events table, the Diagnostics section (ACs 9, 10), after c;
   - g = Host → Modules (AC 8), after b and f;
   - h = the end-to-end tests and screenshot baselines (AC 11).
+- **Settled before building task a (AC 1)** *(pre-build question pass, 2026-12-21)*:
+  - **A zone's name is unique without regard to case,** so there can't be a "DMZ" and a "dmz" that look alike in the filter. It's stored as typed, beside a lower-cased key made in Go, which is what's unique. Changing only the case of a zone's own name is a change and no conflict. Known limit: two Unicode spellings of the same letters count as different.
+  - **The shapes:** a zone has `id`, `name`, `exposed` and `machineCount`, in every answer that returns one. `name` is required on create; `exposed` is optional and off without it. `null` is refused for both. `POST` answers 201 and `PATCH` 200, each with the zone; `DELETE` answers 204, and 404 for a zone that's gone already. A duplicate name is a plain 409. The list is ordered by name, without regard to case. `GET /api/v1/zones/{id}` was missing from AC 1: a zone's page reads and saves through it like a host's.
+  - **A machine's entry has `zoneId`** and beside it `zone` with the `name` and `exposed` that a chip needs, both from the same read, both absent without a zone. Registration and `PATCH` take `zoneId`; absent and `null` both mean no zone at registration.
+  - **An unknown zone** is a 400 at `/zoneId`, "No zone has this ID.", also for a malformed ID. It's checked in the transaction, once that has the write lock and before a conflict of the address, so a zone deleted at the same moment never gives a 500. It may come alone, after the other fields are right; a value of the wrong type is named with the others.
+  - **Deleting goes through whatever the number of hosts is by then.** Nothing but a label is lost, and the audit log says who had it.
+  - **Audit:** `zone.created`, `zone.changed` (old and new of each changed field) and `zone.deleted`. Deleting also writes `machine.changed` for each host that loses its zone. In a machine's entry a zone is its ID and name at the time, or null. Renaming a zone writes nothing for its hosts. A change that changes nothing has no entry.
+  - **Live:** a machine's zone ID, name and exposed flag join what the hub compares every 2 seconds, so assigning, renaming, marking as exposed and deleting reach every open page through the topics that are there. No topic for zones: their list refetches after its own changes and every 15 seconds, and follows `fleet` for its counts.
+  - **Zones are a package of their own,** which uses the name check of `machines`.
 
 ## To settle before building
 
@@ -50,7 +59,7 @@ The M1 settings and the modules UI: Settings → Fleet and Advanced, and the Mod
 
 ### Hub
 
-1. Zones API: `GET` and `POST /api/v1/zones`, `PATCH` and `DELETE /api/v1/zones/{id}`. Names are validated and unique (409 on a duplicate); deleting unassigns the zone's hosts in the same transaction. A machine's zone is set at registration and by `PATCH /api/v1/machines/{id}` (a zone ID or null; 400 for an unknown zone). Every change is audited.
+1. Zones API: `GET` and `POST /api/v1/zones`, `GET`, `PATCH` and `DELETE /api/v1/zones/{id}`. Names are validated and unique (409 on a duplicate); deleting unassigns the zone's hosts in the same transaction. A machine's zone is set at registration and by `PATCH /api/v1/machines/{id}` (a zone ID or null; 400 for an unknown zone). Every change is audited.
 2. `GET /api/v1/screens/{id}` serves module screens built from each enabled module's `Describe`, checked by the runtime validator from `m1/ui-shell`. A module whose declaration is invalid gets no panels, and its state in the modules API carries the reason. Panels are placed where the module declares: a card on the host Overview, a header action, or its own section on the host page. A disabled module's panels aren't served.
 
 ### Settings

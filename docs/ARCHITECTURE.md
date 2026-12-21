@@ -186,7 +186,7 @@ flowchart LR
 
 **The primary threat is a compromised DMZ host.** These are internet-facing servers running third-party software. Network isolation is the first defense. The app adds rules for **its own channel into the DMZ**, which the firewall permits by design:
 
-1. **Every agent is treated as potentially hostile, regardless of zone.** Internal hosts get compromised too, e.g. via a device on a flat internal network. Zone is a display/grouping label and a connection-direction setting, **never a trust level**. All agent data is untrusted input: metrics, names, labels, logs and module output.
+1. **Every agent is treated as potentially hostile, regardless of zone.** Internal hosts get compromised too, e.g. via a device on a flat internal network. Zone is a display label, **never a trust level**. All agent data is untrusted input: metrics, names, labels, logs and module output.
    - Strict parsing and size limits.
    - **Output encoding everywhere in the UI.** A container named `<script>…` must never become stored XSS, the most realistic DMZ → hub path.
 2. **Agents only speak for themselves.** Identity comes from the mTLS certificate. An agent can't read other machines' data, enroll agents, or obtain certificates or secrets beyond its own.
@@ -685,7 +685,7 @@ The hub's DNS record is created manually (Elohim doesn't manage local DNS, §8).
 
 - Agents stream core metrics and module status.
 - The hub marks a machine **down** when its connection drops or heartbeats stop.
-- The dashboard shows the fleet grouped by zone; machine pages show history.
+- The dashboard shows the fleet; machine pages show history.
 
 ### 11.2 Alerting
 

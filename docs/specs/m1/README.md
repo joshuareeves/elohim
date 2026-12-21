@@ -17,7 +17,7 @@ The M1 scope is in [ARCHITECTURE.md §16](../../ARCHITECTURE.md#16-roadmap). How
 | 9 | [`m1/module-sdk`](module-sdk.md) | `Module` contract, agent enforces the enabled set, go-plugin gRPC adapter, protocol version negotiation, conformance suite | 3 | Done |
 | 10 | [`m1/ui-shell`](ui-shell.md) | UI shell, design tokens and bundled fonts, the style guide's shared components (list pattern, object page, banners, dialogs), catalog renderer and the panel types M1 needs, WebSocket live channel | 1 | Done |
 | 11 | [`m1/host-screens`](host-screens.md) | Overview landing page, Hosts (tiles and table), host page with history and grouped temperatures, Add host flow with the bundle shown once | 6, 7, 8, 10 | Done |
-| 12 | [`m1/settings-screens`](settings-screens.md) | Settings (distribution point, hub address, zones, release status, developer mode) and the host Modules section: enable, configure, run capabilities incl. diagnostics | 4, 6, 9, 11 | Agreed |
+| 12 | [`m1/settings-screens`](settings-screens.md) | Settings (distribution point, hub address, zones, release status, developer mode) and the host Modules section: enable, configure, run capabilities incl. diagnostics | 4, 6, 9, 11 | In build |
 
 Spec 4 needs only 2, so it can be built alongside 3. Once 3 is merged, 5, 7 and 9 touch mostly separate areas and can be built in parallel; 8 can start alongside 7 once the sample batch message in 7 is agreed. 6 needs 3 and 4, because bundles pin the agent to hashes from the signed release manifest. 10 needs only 1, so the UI foundation can start early, and the downsampling spike in 8 that its chart panel (AC 11) depended on is done (bucket merging). 11 and 12 come last.
 
