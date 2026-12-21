@@ -699,3 +699,17 @@ Review entries:
 - **Impact:** two fix rounds.
 - **Triage:** tooling
 - **Action:** done. Still open: tests that free a port and take it again (`TestHubExitsCleanlyOnSignals`, `leaveEnrolled`, `listenOn`), which another process can grab in between; rare, and only under load.
+
+### 2026-12-21: m1/settings-screens question passes, and task a merged
+- **Spec:** m1/settings-screens, task a (AC 1)
+- **What happened:** five question passes on Opus before any build (11, 12, 19, 17 and 17 questions, plus in-flight cases listed for the screens, the candidate from m1/host-screens). They found that the page couldn't have shown a module's panels per machine as the API stood, and that a save in one tab could turn a module back on that another had just turned off. Task a's full review: security 0, spec 0, quality 2 blocking (comments that rephrase a name, names in tests) / 3 warnings. Verification: clean.
+- **Impact:** one fix round.
+- **Triage:** review later
+- **Action:** none yet.
+
+### 2026-12-21: a module's schema could take the hub down
+- **Spec:** m1/settings-screens, task b; the fault is from m1/module-sdk task a
+- **What happened:** the developer, asked to measure the worst inputs within the limits, found that `required` had no limit on its length: 64 KiB of schema and of payload cost 7.6 GB of memory. The three reviewers and four rounds of m1/module-sdk task a, all about such limits, had missed it. Measuring also showed that the worst description of modules takes longer to check than its call may last, and was repeated at every heartbeat.
+- **Impact:** both fixed in task b, before its review.
+- **Triage:** review later
+- **Action:** ruled in the spec. Asking the developer for the measured worst case is what found it; the review of m1/module-sdk had asked only for limits.
