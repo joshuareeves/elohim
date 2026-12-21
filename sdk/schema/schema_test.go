@@ -136,6 +136,45 @@ func TestCompileLimitsRequiredNames(test *testing.T) {
 	mustCompile(test, `{"const": {"required": [`+namesOverLimit+`]}, "default": {"required": [`+namesOverLimit+`]}}`)
 }
 
+// Settled in m1/settings-screens, in task g's security review: a name in
+// properties or required, at any depth, has no character that can't be shown,
+// since what is wrong with a payload is said by those names. The error doesn't
+// repeat the character.
+func TestCompileRefusesNamesThatCannotBeShown(test *testing.T) {
+	for escaped, code := range map[string]string{
+		`\u202e`: "U+202E", `\u0000`: "U+0000", `\n`: "U+000A", `\u200b`: "U+200B",
+		`\u2028`: "U+2028", `\u2029`: "U+2029", `\ufffd`: "U+FFFD", `\ud800`: "U+FFFD",
+	} {
+		name := `"Sign in` + escaped + ` again"`
+		for document, place := range map[string]string{
+			`{"properties": {%s: true}}`:                                     `properties at "#"`,
+			`{"required": [%s]}`:                                             `required at "#"`,
+			`{"required": ["a", %s]}`:                                        `required at "#"`,
+			`{"items": {"properties": {%s: {"type": "string"}}}}`:            `properties at "#/items"`,
+			`{"additionalProperties": {"required": [%s]}}`:                   `required at "#/additionalProperties"`,
+			`{"properties": {"a": {"properties": {"b": {}, %s: {}}}}}`:       `properties at "#/properties/a"`,
+			`{"properties": {"a": {"items": {"required": [%s]}}}}`:           `required at "#/properties/a/items"`,
+			`{"properties": {%s: {"properties": {"a": {"minLength": -1}}}}}`: `properties at "#"`,
+		} {
+			_, compileError := Compile(fmt.Appendf(nil, document, name))
+			if compileError == nil {
+				test.Errorf("a schema with %s in %s was accepted", name, place)
+				continue
+			}
+			text := compileError.Error()
+			if !strings.Contains(text, " in "+place+" has the character "+code) {
+				test.Errorf("the error for %s in %s is %q", name, place, text)
+			}
+			if strings.ContainsFunc(text, sdk.IsForbiddenTextCharacter) {
+				test.Errorf("the error for %s repeats the character: %q", name, text)
+			}
+		}
+	}
+	// Any other name is a name, and a value isn't one.
+	mustCompile(test, `{"required": ["Größe (mm)"], "properties": {"Größe (mm)": true, "a/b~c": true, "": true}}`)
+	mustCompile(test, `{"const": {"a\u202e": 1}, "default": {"required": ["a\u202e"]}, "enum": ["a\u202e"]}`)
+}
+
 // AC-6: a pattern is at most 1 KiB, wherever it is: Go's regexp is linear in
 // the text but also in the pattern, so a 60 KB pattern took seconds on one
 // string.

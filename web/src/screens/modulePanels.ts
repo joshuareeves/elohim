@@ -5,8 +5,8 @@
 
 const ServedIdSeparator = "--";
 
-// A module's ID (api/screen.schema.json's ModuleID).
-const ModuleIdPattern = /^[a-z][a-z0-9_]{0,31}$/;
+/** A module's ID (api/screen.schema.json's ModuleID). */
+export const ModuleIdPattern = /^[a-z][a-z0-9_]{0,31}$/;
 
 // What the hub serves a module's one section under.
 const OwnSectionId = "section";

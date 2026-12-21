@@ -44,6 +44,7 @@ import HostBannersPanel from "../panels/HostBannersPanel.vue";
 import HostEnrollmentPanel from "../panels/HostEnrollmentPanel.vue";
 import HostHeaderPanel from "../panels/HostHeaderPanel.vue";
 import HostListPanel from "../panels/HostListPanel.vue";
+import HostModulesPanel from "../panels/HostModulesPanel.vue";
 import HostTokenPanel from "../panels/HostTokenPanel.vue";
 import ModuleOriginPanel from "../panels/ModuleOriginPanel.vue";
 import OverviewPanel from "../panels/OverviewPanel.vue";
@@ -505,10 +506,10 @@ const FramedTypes = new Set<PanelType>([
 ]);
 
 // A banner says what's wrong in its own words, the host list is what its page
-// is about, a host's header is the heading, the overview and the release
-// status are made of cards with theirs, and developer mode's switch says what it
-// is: none has a heading of its own. Nor have the zones, which are what their
-// section is about, and a zone's header.
+// is about, a host's header is the heading, the overview, the release status
+// and a host's modules are made of cards with theirs, and developer mode's
+// switch says what it is: none has a heading of its own. Nor have the zones,
+// which are what their section is about, and a zone's header.
 const UntitledTypes = new Set<PanelType>([
   "banner",
   "hostList",
@@ -520,6 +521,7 @@ const UntitledTypes = new Set<PanelType>([
   "developerMode",
   "zoneList",
   "zoneHeader",
+  "hostModules",
 ]);
 const shownTitle = computed(() =>
   UntitledTypes.has(properties.panel.type) && status.value !== "error"
@@ -654,6 +656,12 @@ function retry() {
     />
     <ZoneHeaderPanel v-else-if="isPanelOf(panel, 'zoneHeader')" :data="panelData" />
     <ZoneChipPanel v-else-if="isPanelOf(panel, 'zoneChip')" />
+    <HostModulesPanel
+      v-else-if="isPanelOf(panel, 'hostModules')"
+      :panel="panel"
+      :data="panelData"
+      :screen-id="screenId"
+    />
     <GroupedTemperaturesPanel
       v-else-if="isPanelOf(panel, 'groupedTemperatures')"
       v-model:is-expanded="areDetailsOpen"

@@ -97,7 +97,10 @@ const testEventQueueSize = 10
 const messagePattern = `^[^\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}\\x{FFFD}]*$`
 
 const (
-	configSchema = `{"type":"object","additionalProperties":false,"properties":{"note":{"type":"string","maxLength":64}}}`
+	// The note's title and description are what the form on the host's
+	// Modules shows (m1/settings-screens, "A schema that the form can't render").
+	configSchema = `{"type":"object","additionalProperties":false,"properties":{"note":{"type":"string","maxLength":64,` +
+		`"title":"Note","description":"Sent back with every echo, which shows that settings saved here reach the module."}}}`
 
 	echoInputSchema  = `{"type":"object","additionalProperties":false,"required":["text"],"properties":{"text":{"type":"string","maxLength":1024}}}`
 	echoOutputSchema = `{"type":"object","additionalProperties":false,"required":["text","note"],` +

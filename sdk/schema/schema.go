@@ -16,7 +16,9 @@
 // names, and a pattern is at most sdk.MaximumPatternSize bytes and compiles to
 // at most sdk.MaximumPatternInstructions instructions, which bounds what each
 // value checked against them costs. Patterns run on Go's linear-time regexp,
-// and nothing is ever loaded from a URL.
+// and nothing is ever loaded from a URL. Names in properties and required are
+// shown to users, so none has a character that sdk.IsForbiddenTextCharacter
+// refuses.
 package schema
 
 import (
@@ -101,10 +103,11 @@ type Schema struct {
 // Compile checks a schema from a module and compiles it. It refuses a schema
 // over sdk.MaximumSchemaSize bytes (before parsing it), nested deeper than
 // sdk.MaximumSchemaDepth, with a name twice in an object, whose root isn't
-// an object, that uses a keyword outside the subset, or that isn't a valid
-// draft 2020-12 schema (a pattern Go's regexp can't compile among them). The
-// error says why, in at most 4 KiB. It may quote the schema, so it's for the
-// caller only: return it, never log or audit it.
+// an object, that uses a keyword outside the subset, with a name in properties
+// or required that holds a character sdk.IsForbiddenTextCharacter refuses, or
+// that isn't a valid draft 2020-12 schema (a pattern Go's regexp can't compile
+// among them). The error says why, in at most 4 KiB. It may quote the schema, so
+// it's for the caller only: return it, never log or audit it.
 func Compile(document []byte) (*Schema, error) {
 	compiled, _, compileError := compile(document)
 	if compileError != nil {
@@ -191,6 +194,9 @@ func checkKeywords(node any, path []string) error {
 				return fmt.Errorf("properties at %q isn't an object", pointer(path))
 			}
 			for _, name := range sortedNames(properties) {
+				if nameError := checkShownName(name, keyword, path); nameError != nil {
+					return nameError
+				}
 				// Each sibling reuses the slice past path's length; a
 				// child's path is only read before it returns.
 				if propertyError := checkKeywords(properties[name], append(path, keyword, name)); propertyError != nil {
@@ -320,11 +326,39 @@ func checkEnum(value any, path []string) error {
 }
 
 // checkRequired refuses a required of more than sdk.MaximumRequiredNames
-// names, since every object checked costs a look for each. A value that isn't a
-// list of names is left to the compiler's metaschema check.
+// names, since every object checked costs a look for each, and one with a name
+// that checkShownName refuses. A value that isn't a list of names is left to the
+// compiler's metaschema check.
 func checkRequired(value any, path []string) error {
-	if names, isList := value.([]any); isList && len(names) > sdk.MaximumRequiredNames {
+	names, isList := value.([]any)
+	if !isList {
+		return nil
+	}
+	if len(names) > sdk.MaximumRequiredNames {
 		return fmt.Errorf("the required at %q has %d names, over the limit of %d", pointer(path), len(names), sdk.MaximumRequiredNames)
+	}
+	for _, requiredName := range names {
+		name, isString := requiredName.(string)
+		if !isString {
+			return nil
+		}
+		if nameError := checkShownName(name, "required", path); nameError != nil {
+			return nameError
+		}
+	}
+	return nil
+}
+
+// checkShownName refuses a name in the keyword (properties or required) of the
+// schema at path that holds a character sdk.IsForbiddenTextCharacter refuses:
+// what is wrong with a payload is said by the names of the schema. The error
+// gives the character's code, and the name in ASCII: %q alone would leave
+// U+FFFD as it is.
+func checkShownName(name, keyword string, path []string) error {
+	for _, character := range name {
+		if sdk.IsForbiddenTextCharacter(character) {
+			return fmt.Errorf("the name %+.64q in %s at %q has the character %U, which can't be shown", name, keyword, pointer(path), character)
+		}
 	}
 	return nil
 }

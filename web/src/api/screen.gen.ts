@@ -55,7 +55,7 @@ export type Panel = PanelTypeRules & {
  */
 export type PanelTypeRules = unknown;
 /**
- * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, hostEnrollment, hostToken, overview, releaseStatus, developerMode, zoneList, zoneHeader, zoneChip, groupedTemperatures, diskUsage and moduleOrigin are internal, for the core only.
+ * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, hostEnrollment, hostToken, overview, releaseStatus, developerMode, zoneList, zoneHeader, zoneChip, groupedTemperatures, diskUsage, moduleOrigin and hostModules are internal, for the core only.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "PanelType".
@@ -82,7 +82,8 @@ export type PanelType =
   | "zoneChip"
   | "groupedTemperatures"
   | "diskUsage"
-  | "moduleOrigin";
+  | "moduleOrigin"
+  | "hostModules";
 /**
  * Where the panel's data comes from, not how to fetch it: the panel's first value, and what's refetched after the live channel reconnects.
  *
@@ -1961,3 +1962,10 @@ export interface DiskUsageOptions {}
 export interface ModuleOriginOptions {
   module: ModuleID;
 }
+/**
+ * Internal. A card for each module of the host, in the order of their IDs: its state with the reason, whether it can run on the host, the switch that enables it and the form of its settings, from its config schema. The data is the API's list of the host's modules (listMachineModules). It takes no options.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "HostModulesOptions".
+ */
+export interface HostModulesOptions {}

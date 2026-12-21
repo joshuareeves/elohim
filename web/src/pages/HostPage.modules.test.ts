@@ -268,7 +268,7 @@ describe("AC-9 and AC-10: the Diagnostics section", () => {
   it("is in the Host group after the core's, with the module icon and whose it is", async () => {
     await open("server");
     const sectionList = page.get("nav[aria-label=Sections]");
-    expect(sectionList.text()).toContain("HostSettingsDiagnostics");
+    expect(sectionList.text()).toContain("HostSettingsModulesDiagnostics");
     const entry = sectionList.get(`a[href*="${DiagnosticsSection}"]`);
     expect(entry.find("[data-module-icon]").exists()).toBe(true);
     const description = document.getElementById(entry.attributes("aria-describedby") ?? "");

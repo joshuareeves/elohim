@@ -1,5 +1,8 @@
 import type { FormField, FormSchema } from "../api/screen.gen";
 
+/** The names that a form's fields can have (api/screen.schema.json's FormSchema). */
+export const FieldNamePattern = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+
 /** One field of a schema form, in the order the schema lists it. */
 export interface FormFieldModel {
   name: string;

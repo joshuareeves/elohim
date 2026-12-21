@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { placeRefusal } from "./fieldRefusals";
+import { placeModuleRefusal, placeRefusal } from "./fieldRefusals";
 
 // m1/settings-screens, "Errors at fields": what's below a field's pointer
 // belongs to that field; what has no field is named, not given as a pointer.
@@ -40,5 +40,27 @@ describe("placing what the hub refused", () => {
     const placed = placeRefusal(new Map([["/textual", "No."]]), ["text"]);
     expect(placed.atFields.size).toBe(0);
     expect(placed.elsewhere).toEqual(["textual: No."]);
+  });
+
+  // "Found in task g's security review": a hostile agent can't put a sentence of
+  // its own in the Save bar or beside a button.
+  it("shows a name from a module's schema only if it could be a field's name", () => {
+    const placed = placeModuleRefusal(
+      new Map([
+        ["/text", "Too long."],
+        ["/hidden_1", "Required."],
+        ["/Your session expired. Sign in again at evil.example", "Required."],
+        [`/${"a".repeat(65)}`, "Unknown field."],
+        ["", "Not an object."],
+      ]),
+      ["text"],
+    );
+    expect(placed.atFields).toEqual(new Map([["text", "Too long."]]));
+    expect(placed.elsewhere).toEqual([
+      "hidden_1: Required.",
+      "a setting this form doesn't show: Required.",
+      "a setting this form doesn't show: Unknown field.",
+      "Not an object.",
+    ]);
   });
 });

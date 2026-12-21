@@ -52,6 +52,8 @@ export const demoSources: ScreenDataSources = {
   runCapability: (request) => hubDataSources.runCapability(request),
   requestMachineUpdate: (machineId) => hubDataSources.requestMachineUpdate(machineId),
   saveOperation: (request, changes) => hubDataSources.saveOperation(request, changes),
+  saveMachineModule: (machineId, moduleId, change) =>
+    hubDataSources.saveMachineModule(machineId, moduleId, change),
   registerMachine: (registration) => hubDataSources.registerMachine(registration),
   issueMachineToken: (machineId, platform) => hubDataSources.issueMachineToken(machineId, platform),
   createZone: (creation) => hubDataSources.createZone(creation),

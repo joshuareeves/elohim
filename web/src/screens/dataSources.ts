@@ -124,6 +124,13 @@ export type ZoneCreation = components["schemas"]["ZoneCreation"];
 /** A platform that an agent is installed on, which decides the form of its bundle. */
 export type Platform = components["schemas"]["Platform"];
 
+/**
+ * What `saveMachineModule` changes of a module on a machine (the API's
+ * `MachineModuleChange`): what it leaves out stays as it's stored, and an empty
+ * one retries an enabled module.
+ */
+export type ModuleChange = components["schemas"]["MachineModuleChange"];
+
 /** A module capability to run on one machine with an input. */
 export interface CapabilityRequest {
   /** The panel asking; fixture sources answer by it. */
@@ -170,6 +177,15 @@ export interface ScreenDataSources {
    * shows, call it through `useOperationSave`.
    */
   saveOperation(request: OperationRequest, changes: Record<string, unknown>): Promise<unknown>;
+  /**
+   * Enables, disables, configures or retries a module on a machine, and returns
+   * the module as the hub has it then (a `MachineModule`, unchecked). Rejects with
+   * a `RefusedFieldsError` for settings that the hub refuses at their fields,
+   * whose pointers begin with /config; a `ConflictError` whose message says in
+   * words why the hub won't now (409, such as a host that isn't up); and a
+   * `NotFoundError` for a machine that the hub doesn't know.
+   */
+  saveMachineModule(machineId: string, moduleId: string, change: ModuleChange): Promise<unknown>;
   /**
    * Registers a machine, and gives its first token's bundle. Rejects like
    * `saveOperation` when it's the registration that the hub won't have.
@@ -479,6 +495,15 @@ function capabilityError(status: number, body: unknown): PanelLoadError {
   return new CapabilityRunError(failureReason(status, body), status >= 500);
 }
 
+/** Why the hub didn't change a module: a 409's code in words from the UI's table, else as `saveError` says. */
+function moduleSaveError(status: number, reason: string, body: unknown): PanelLoadError {
+  const code = isRecord(body) ? body.code : undefined;
+  if (status === ModuleConflictStatus && isCode(ModuleRefusalTexts, code))
+    return new ConflictError(ModuleRefusalTexts[code]);
+  if (status === NotFoundStatus) return new NotFoundError(reason);
+  return saveError(status, reason, body);
+}
+
 /** Reads what the hub answered to a capability's call, before anything shows it. */
 function checkedCapabilityAnswer(answer: unknown): CapabilityAnswer {
   const duration = isRecord(answer) ? answer.durationMilliseconds : undefined;
@@ -600,6 +625,17 @@ export function createHubDataSources(client: Client<paths>): ScreenDataSources {
             body: changes,
           }),
         saveError,
+      );
+    },
+    async saveMachineModule(machineId, moduleId, change) {
+      return call(
+        undefined,
+        () =>
+          client.PUT("/api/v1/machines/{id}/modules/{module}", {
+            params: { path: { id: machineId, module: moduleId } },
+            body: change,
+          }),
+        moduleSaveError,
       );
     },
     async registerMachine(registration) {

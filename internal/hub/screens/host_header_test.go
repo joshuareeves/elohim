@@ -115,6 +115,7 @@ func TestModulesCannotDeclareAnObjectsPage(test *testing.T) {
 		{"zoneHeader", `{"id": "header", "type": "zoneHeader", "binding": {"kind": "api", "operation": "getZone"}, "layout": {"span": 12}}`},
 		{"zoneChip", `{"id": "chip", "type": "zoneChip", "layout": {"span": 12}}`},
 		{"developerMode", `{"id": "developer-mode", "type": "developerMode", "binding": {"kind": "api", "operation": "getSettings"}, "layout": {"span": 12}}`},
+		{"hostModules", `{"id": "modules", "type": "hostModules", "binding": {"kind": "api", "operation": "listMachineModules", "parameters": {"id": {"route": "machineId"}}}, "layout": {"span": 12}}`},
 	}
 	for _, internalPanel := range internalPanels {
 		wantReason := fmt.Sprintf("uses panel type %q, which only core screens may use", internalPanel.panelType)

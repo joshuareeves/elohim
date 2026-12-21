@@ -14,7 +14,7 @@ import {
   PanelLoadError,
   RefusedFieldsError,
 } from "../../screens/dataSources";
-import { placeRefusal } from "../../screens/fieldRefusals";
+import { placeModuleRefusal } from "../../screens/fieldRefusals";
 import {
   fieldError,
   formFields,
@@ -123,7 +123,8 @@ function failed(runFailure: unknown, sent: Record<string, string | boolean>): Ou
   }
   if (runFailure instanceof RefusedFieldsError) {
     const fieldNames = fields.value.map((field) => field.name);
-    const { atFields, elsewhere } = placeRefusal(runFailure.fieldDetails, fieldNames);
+    // Only a module's capability is run, so what checks the input is a module's schema.
+    const { atFields, elsewhere } = placeModuleRefusal(runFailure.fieldDetails, fieldNames);
     for (const [name, detail] of atFields)
       if (values[name] === sent[name]) refusals.set(name, detail);
     const besides = elsewhere.length === 0 ? "" : ` The hub refused ${elsewhere.join(" ")}`;

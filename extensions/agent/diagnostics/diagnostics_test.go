@@ -109,6 +109,28 @@ func TestConformance(test *testing.T) {
 	})
 }
 
+// m1/settings-screens AC-8 (settled: "the note of diagnostics gets a title and
+// a description"): the form on a host's Modules shows them, not the field's name.
+func TestTheNoteHasATitleAndADescription(test *testing.T) {
+	description, describeError := New(testOptions("diagnostics"))().Describe(test.Context())
+	if describeError != nil {
+		test.Fatal(describeError)
+	}
+	var config struct {
+		Properties map[string]struct {
+			Title       string `json:"title"`
+			Description string `json:"description"`
+		} `json:"properties"`
+	}
+	if parseError := json.Unmarshal(description.ConfigSchema, &config); parseError != nil {
+		test.Fatal(parseError)
+	}
+	note := config.Properties["note"]
+	if note.Title != "Note" || note.Description == "" {
+		test.Errorf("the note's title is %q and its description %q", note.Title, note.Description)
+	}
+}
+
 // AC-14 (settled: the table): echo returns its text and the configured note;
 // round_trip a payload of the size asked for. Text past its size in bytes is
 // refused, though the schema counts characters.

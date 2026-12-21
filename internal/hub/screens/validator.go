@@ -94,6 +94,7 @@ var internalPanelTypes = map[string]struct{}{
 	"groupedTemperatures": {},
 	"diskUsage":           {},
 	moduleOriginPanelType: {},
+	"hostModules":         {},
 }
 
 // detailPanelType is the panel type of every chart in a panel's details.

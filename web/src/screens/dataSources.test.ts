@@ -541,3 +541,52 @@ describe("checkedMetricsSeries", () => {
     expect(Object.hasOwn(series?.labels ?? {}, "__proto__")).toBe(true);
   });
 });
+
+// m1/settings-screens AC-8: Host → Modules saves through PUT
+// /api/v1/machines/{id}/modules/{module}; a 400 is at its fields, and a 409 says
+// in the UI's words why the hub won't now.
+describe("changing a module on a machine", () => {
+  function problem(status: number, body: Record<string, unknown>): Response {
+    return json(
+      { type: "about:blank", title: "Refused", status, ...body },
+      status,
+      "application/problem+json",
+    );
+  }
+
+  it("puts the change to the machine's module, and gives what the hub has then", async () => {
+    const sources = sourcesAnswering(() => json({ id: "backup", enabled: true }));
+    await expect(
+      sources.saveMachineModule("m 1", "backup", { enabled: true, config: { note: "hi" } }),
+    ).resolves.toEqual({ id: "backup", enabled: true });
+    const sent = Requests[0];
+    expect(sent?.method).toBe("PUT");
+    expect(new URL(sent?.url ?? "").pathname).toBe("/api/v1/machines/m%201/modules/backup");
+    expect(await sent?.json()).toEqual({ enabled: true, config: { note: "hi" } });
+  });
+
+  it("says why the hub refused it: at the fields, in words for a 409, gone for a 404", async () => {
+    let answer = problem(400, { errors: [{ pointer: "/config/note", detail: "Required." }] });
+    const sources = sourcesAnswering(() => answer);
+    const refusal: unknown = await sources
+      .saveMachineModule("m", "backup", {})
+      .catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(RefusedFieldsError);
+    expect((refusal as RefusedFieldsError).fieldDetails).toEqual(
+      new Map([["/config/note", "Required."]]),
+    );
+
+    answer = problem(409, { code: "machineNotUp", detail: "<b>The hub's words</b>" });
+    await expect(sources.saveMachineModule("m", "backup", {})).rejects.toThrow(
+      new ConflictError(ModuleRefusalTexts.machineNotUp),
+    );
+    answer = problem(409, { code: "somethingNewer", detail: "Taken." });
+    await expect(sources.saveMachineModule("m", "backup", {})).rejects.toThrow(
+      new ConflictError("The hub answered 409 Refused: Taken."),
+    );
+    answer = problem(404, { detail: "No machine has this ID." });
+    await expect(sources.saveMachineModule("m", "backup", {})).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+  });
+});

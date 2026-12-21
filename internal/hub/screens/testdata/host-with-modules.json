@@ -716,6 +716,38 @@
           }
         }
       ]
+    },
+    {
+      "id": "modules",
+      "title": "Modules",
+      "group": "Host",
+      "panels": [
+        {
+          "id": "modules",
+          "type": "hostModules",
+          "title": "Modules",
+          "binding": {
+            "kind": "api",
+            "operation": "listMachineModules",
+            "parameters": {
+              "id": {
+                "route": "machineId"
+              }
+            },
+            "pointer": "/modules",
+            "refetchIntervalSeconds": 15
+          },
+          "live": {
+            "topic": "machineState",
+            "machine": {
+              "route": "machineId"
+            }
+          },
+          "layout": {
+            "span": 12
+          }
+        }
+      ]
     },{"group":"Host","id":"diagnostics--section","panels":[{"binding":{"kind":"api","operation":"listMachineModules","parameters":{"id":{"route":"machineId"}},"pointer":"/modules","refetchIntervalSeconds":15},"id":"diagnostics--_origin","layout":{"span":12},"live":{"machine":{"route":"machineId"},"topic":"machineState"},"options":{"module":"diagnostics"},"title":"This module","type":"moduleOrigin"},{"binding":{"capability":"echo","kind":"capability","machine":{"route":"machineId"},"module":"diagnostics"},"id":"diagnostics--echo","layout":{"span":6},"options":{"result":[{"label":"Text","pointer":"/text"},{"label":"Note","pointer":"/note"}],"schema":{"properties":{"text":{"description":"The module sends it back with the note from its settings.","maxLength":1024,"title":"Text","type":"string"}},"required":["text"],"type":"object"},"submitLabel":"Send"},"title":"Echo","type":"form"},{"binding":{"capability":"round_trip","kind":"capability","machine":{"route":"machineId"},"module":"diagnostics"},"id":"diagnostics--round-trip","layout":{"span":6},"options":{"result":[],"schema":{"properties":{"payloadBytes":{"default":1024,"description":"How much the module sends back, up to 16,384 bytes.","maximum":16384,"minimum":0,"title":"Payload size in bytes","type":"integer"}},"required":["payloadBytes"],"type":"object"},"submitLabel":"Measure"},"title":"Round trip","type":"form"},{"binding":{"capability":"self_test","kind":"capability","machine":{"route":"machineId"},"module":"diagnostics"},"id":"diagnostics--self-test","layout":{"span":6},"options":{"result":[{"label":"Result","pointer":"/succeeded","valueNames":[{"name":"Succeeded","value":true},{"name":"Failed","value":false}]},{"label":"Last stage","pointer":"/stage","valueNames":[{"name":"Finding the agent's program","value":"locateExecutable"},{"name":"Starting it","value":"start"},{"name":"Connecting to it","value":"handshake"},{"name":"Asking what it is","value":"describe"},{"name":"Running an echo","value":"echo"}]},{"label":"Reason","pointer":"/reason"}],"schema":{"properties":{},"type":"object"},"submitLabel":"Run self-test"},"title":"Out-of-process self-test","type":"form"},{"binding":{"capability":"emit_test_event","kind":"capability","machine":{"route":"machineId"},"module":"diagnostics"},"id":"diagnostics--send-test-event","layout":{"span":6},"options":{"result":[],"schema":{"properties":{"message":{"description":"One line, which appears in the list of test events.","maxLength":200,"title":"Message","type":"string"}},"required":["message"],"type":"object"},"submitLabel":"Send event"},"title":"Send a test event","type":"form"},{"binding":{"kind":"metrics","machine":{"route":"machineId"},"range":"1h","series":["diagnostics.heartbeat_count"]},"id":"diagnostics--heartbeat","layout":{"span":12},"live":{"machine":{"route":"machineId"},"series":["diagnostics.heartbeat_count"],"topic":"metricSamples"},"options":{"names":{"diagnostics.heartbeat_count":"Collections since the module started"}},"title":"Heartbeat","type":"chart"},{"binding":{"event":"test","kind":"moduleEvents","machine":{"route":"machineId"},"module":"diagnostics"},"id":"diagnostics--test-events","layout":{"span":12},"live":{"event":"test","machine":{"route":"machineId"},"module":"diagnostics","topic":"moduleEvents"},"options":{"columns":[{"label":"Message","pointer":"/summary"}],"emptyMessage":"No test events yet.","idPointer":"/id","itemName":"test events","timePointer":"/time"},"title":"Test events","type":"table"}],"title":"Diagnostics"}
   ]
 }

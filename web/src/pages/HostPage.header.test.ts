@@ -306,7 +306,7 @@ describe("the page", () => {
     const sections = page.get('nav[aria-label="Sections"]');
     const texts: string[] = [];
     for (const entry of sections.findAll("h2, a")) texts.push(entry.text());
-    expect(texts).toEqual(["System", "Overview", "Host", "Settings"]);
+    expect(texts).toEqual(["System", "Overview", "Host", "Settings", "Modules"]);
   });
 
   it("keeps header and banners in Settings", async () => {

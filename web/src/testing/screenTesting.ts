@@ -34,6 +34,7 @@ export function testSources(overrides: Partial<ScreenDataSources> = {}): ScreenD
     runCapability: unexpected("capability"),
     requestMachineUpdate: unexpected("update"),
     saveOperation: unexpected("answer to a save"),
+    saveMachineModule: unexpected("answer to a module's change"),
     registerMachine: unexpected("registration"),
     issueMachineToken: unexpected("token"),
     createZone: unexpected("new zone"),

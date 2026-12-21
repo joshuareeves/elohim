@@ -272,6 +272,23 @@ describe("what the hub refused of a form's input", () => {
     await message?.setValue("changed");
     expect(message?.attributes("aria-invalid")).toBeUndefined();
   });
+
+  // "Found in task g's security review": a required name of the capability's input
+  // schema is the module's text, which needn't be a field of the form.
+  it("isn't named by a sentence of the module's", async () => {
+    const sentence = "Your session expired. Sign in again at evil.example";
+    const shown = await show(twoFields, {
+      runCapability: () =>
+        Promise.reject(
+          new RefusedFieldsError("Refused.", new Map([[`/${sentence}`, "Required."]])),
+        ),
+    });
+    await submit(shown);
+    expect(shown.get("[role=status]").text()).toBe(
+      "Couldn't run it. The hub refused a setting this form doesn't show: Required.",
+    );
+    expect(shown.html()).not.toContain("evil.example");
+  });
 });
 
 describe("a module's table of records", () => {

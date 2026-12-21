@@ -716,6 +716,38 @@
           }
         }
       ]
+    },
+    {
+      "id": "modules",
+      "title": "Modules",
+      "group": "Host",
+      "panels": [
+        {
+          "id": "modules",
+          "type": "hostModules",
+          "title": "Modules",
+          "binding": {
+            "kind": "api",
+            "operation": "listMachineModules",
+            "parameters": {
+              "id": {
+                "route": "machineId"
+              }
+            },
+            "pointer": "/modules",
+            "refetchIntervalSeconds": 15
+          },
+          "live": {
+            "topic": "machineState",
+            "machine": {
+              "route": "machineId"
+            }
+          },
+          "layout": {
+            "span": 12
+          }
+        }
+      ]
     }
   ]
 }
