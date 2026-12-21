@@ -49,7 +49,7 @@ The hub process everything else in M1 builds on: configuration, logging, the dat
 
 13. The built SPA is embedded in the hub binary. `/` serves `index.html`; any path outside `/api/` that isn't an asset also serves `index.html` (so links into the app work). Hashed assets are served with a long-lived immutable cache header; `index.html` with `no-cache`.
 14. Every response (API and UI) carries `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'` (plus anything stricter the build allows), `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. The built UI runs under that CSP with no violations (no inline scripts or styles).
-15. The UI's placeholder page shows the hub version fetched from `GET /api/v1/version`, and a visible error state if the call fails.
+15. The UI's placeholder page shows the hub version fetched from `GET /api/v1/version`, and a visible error state if the call fails. *(Superseded by [m1/settings-screens](settings-screens.md): the placeholder is gone, and the hub's version stands in the release status under Settings → Agent distribution.)*
 16. In development, the Vite dev server proxies `/api` to the local hub (`127.0.0.1:8080`).
 
 ### Shutdown and build
