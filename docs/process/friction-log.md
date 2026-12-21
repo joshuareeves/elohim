@@ -667,3 +667,11 @@ Review entries:
 - **Impact:** one red `task check`. The first could be a real fault in the hub's shutdown; its cause isn't known.
 - **Triage:** open
 - **Action:** none yet; both need a fix outside this spec.
+
+### 2026-12-21: m1/module-sdk task d merged
+- **Spec:** m1/module-sdk, task d (ACs 4, 5 out of process, 14)
+- **What happened:** full review plus two verification rounds, both clean; the second covered the work that connects d to e and e's comment fix. The first `task check` after connecting them found a race three reviewers and an earlier green run had missed: a hung module's own time-out answer could arrive just before the agent's timer and hide the hang (11 of 144 stress runs). The Windows trial passed on the first run.
+- **Process slips by the orchestrator, both on the Windows trial:** the programs ran on the owner's PC itself, without offering Windows Sandbox as an alternative; and a failed lookup of the temp folder put the first copy in a new folder on `C:\` (nothing was run from there; removed at once).
+- **Impact:** one fix round, plus the race fix.
+- **Triage:** review later
+- **Action:** Windows trials use the sandbox unless they need the PC itself, and the request says which.
