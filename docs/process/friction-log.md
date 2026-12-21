@@ -752,3 +752,11 @@ Review entries:
 - **Impact:** one fix round.
 - **Triage:** review later
 - **Action:** done for `listenOn` and `leaveEnrolled` (a loopback address per process). Still open: `TestHubExitsCleanlyOnSignals` and its race for a free port, and timeouts under heavy load from parallel worktrees.
+
+### 2026-12-21: m1/settings-screens task f merged
+- **Spec:** m1/settings-screens, task f (ACs 9 and 10)
+- **What happened:** full review: security 0 blocking / 3 warnings / 1 question, which went to the owner (a module card's chip now says "Module" in visible words); spec 1 blocking (a failure line without the warning look) / 2 warnings / 2 questions (ruled into the spec); quality 2 blocking / 3 warnings, all in tests. The developer named four residual risks; the security review weighed them, three became rulings (a cap on a module's live topics, results with hidden characters refused, a header action's failure line clipped) and one a known limit. Rebasing onto the merged zones UI took three conflicts (both sides kept) and broke two tests that assumed the screens before zones. Verification round 1: spec and security found the same gap in the caps test; round 2: quality, two names in a test. **Deviation:** the orchestrator made that rename itself, as in tasks c and e.
+- **Process slip:** the developer ran `git stash` in its own worktree and popped it at once; nothing was lost. Later briefs forbid it there too.
+- **Impact:** two fix rounds.
+- **Triage:** review later
+- **Action:** none yet. A pattern across tasks c, e and f: the last verification round finds only a name in a test, and the orchestrator renames it without another round.
