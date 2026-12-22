@@ -820,3 +820,11 @@ Review entries:
 - **Impact:** two fix rounds; about 20 min of reruns.
 - **Triage:** lesson for the orchestrator
 - **Action:** its own check starts once the reviews are clean, and is never stopped halfway. Briefs say so to developers too.
+
+### 2026-12-22: m2/accounts-and-sessions task a merged
+- **Spec:** m2/accounts-and-sessions, task a (ACs 1, 3, 4, and parts of 2, 6, 7 and 15)
+- **What happened:** a question pass for tasks a to c before the build (17 questions, one for the owner: whether closing the browser signs out). Its most useful one: open pages send requests by themselves, so "24 hours after the last request" would never have signed a forgotten tab out. Full review: security clean, spec 0 blocking / 1 warning / 2 questions (one ruled blocking: the name of a failed setup's audit entry), quality 1 blocking (a name in a test). Verification round 1: all clean.
+- **Found by measuring:** asked for the worst case within the bound on hashing, the developer found that the bound holds, but that clients that cancel make the hub open database connections without a limit: gigabytes in seconds, already on `main`, with any read. It became task h of the same spec.
+- **Impact:** one fix round.
+- **Triage:** review later
+- **Action:** task h.
