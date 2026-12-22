@@ -8,7 +8,7 @@ The split below is a proposal until each spec is agreed.
 
 | # | Spec | Contents | Depends on | Status |
 |---|---|---|---|---|
-| 1 | [`m2/hub-tls`](hub-tls.md) | HTTPS from the first start with a self-signed certificate the hub makes itself, its fingerprint in the log, reachable by IP address, `elohim-hub tls reset` | M1 | Drafting |
+| 1 | [`m2/hub-tls`](hub-tls.md) | HTTPS from the first start with a self-signed certificate the hub makes itself, its fingerprint in the log, reachable by IP address, `elohim-hub tls reset` | M1 | In build |
 | 2 | [`m2/accounts-and-sessions`](accounts-and-sessions.md) | First admin with a setup token, sign-in with a password, sessions, login limits, roles and a permission check on every endpoint, users in the audit log | 1 | Drafting |
 | 3 | `m2/second-factor` | TOTP, one-time recovery codes, a way back in from the hub's host | 2 | Not started |
 | 4 | `m2/first-release` | Hub image, CI and release workflows, signing key, demo and fixture pages out of release builds, two pre-releases, the trials M1 put off. For a hub that stays running: a tested upgrade from the previous release and the way back, saving the master key off the machine, one command for a consistent backup and tested steps to restore it. Also checks that a hub in a container sees each visitor's own address and not Docker's, since login limits count by address | 1, 2, 3 | Not started |

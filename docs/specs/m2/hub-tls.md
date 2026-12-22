@@ -1,6 +1,6 @@
 # Spec m2/hub-tls
 
-**Status:** Drafting · **Milestone:** M2 · **Depends on:** M1 · [M2 index](README.md)
+**Status:** In build · **Milestone:** M2 · **Depends on:** M1 · [M2 index](README.md)
 
 The hub serves HTTPS and nothing else, from its first start, with a certificate it makes itself. It ends in a hub you open at `https://<address>`, where you compare the fingerprint your browser shows with the one in the hub's log, and a command that replaces the certificate.
 
@@ -8,14 +8,15 @@ The hub serves HTTPS and nothing else, from its first start, with a certificate 
 
 - **HTTPS only** (decided by the owner, 2026-12-21; [ARCHITECTURE §9.7](../../ARCHITECTURE.md#97-the-hubs-own-tls)). There is no setting for plain HTTP.
 
-*Proposed in this draft, until the spec is agreed:*
-
+- **Agreed by the owner on 2026-12-21,** with everything below.
 - **Scope:** the self-signed certificate only. Imported certificates, switching and the redirect from HTTP come with `m2/hub-tls-config`, because a redirect needs a hostname to send people to.
 - **A key of its own,** ECDSA P-256: browsers don't accept Ed25519 certificates. It is not the hub identity that agents pin, so replacing it never touches an agent. The private key is in the vault, with its algorithm recorded, like the other keys.
 - **The certificate is valid for 2 years, and the hub replaces it by itself** (decided by the owner, 2026-12-21), 30 days before it runs out and without a restart. Apple's systems reject a server certificate valid for more than 825 days, even one the user trusts. The cost: the fingerprint changes about every two years, and the browser's warning has to be accepted again.
 - **`elohim-hub tls reset` makes a new key and certificate,** used from the hub's next start. For now it is for a key that may have leaked; with `m2/hub-tls-config` it is also the way back from a certificate that was set up wrong.
 - **The default address becomes `127.0.0.1:8443`.** It stays on loopback until the hub has sign-in. Port 443 comes with the hub's image in `m2/first-release`.
 - **TLS 1.2 is the oldest version accepted,** with Go's defaults for the rest, which prefer TLS 1.3 and post-quantum key exchange ([ARCHITECTURE §9.6](../../ARCHITECTURE.md#96-cryptography-and-post-quantum-readiness)).
+
+- **Tasks,** in sequence: **a** the certificate, its key and their records (ACs 1–3, 10, and making the replacement of AC 4); **b** serving with it, the daily check, the logs, development and docs (ACs 4–8, 11, 12); **c** the reset command (AC 9).
 
 ## Acceptance criteria
 
