@@ -7,7 +7,6 @@ The hub serves HTTPS and nothing else, from its first start, with a certificate 
 ## Decisions
 
 - **HTTPS only** (decided by the owner, 2026-12-21; [ARCHITECTURE §9.7](../../ARCHITECTURE.md#97-the-hubs-own-tls)). There is no setting for plain HTTP.
-
 - **Agreed by the owner on 2026-12-21,** with everything below.
 - **Scope:** the self-signed certificate only. Imported certificates, switching and the redirect from HTTP come with `m2/hub-tls-config`, because a redirect needs a hostname to send people to.
 - **A key of its own,** ECDSA P-256: browsers don't accept Ed25519 certificates. It is not the hub identity that agents pin, so replacing it never touches an agent. The private key is in the vault, with its algorithm recorded, like the other keys.
@@ -15,8 +14,21 @@ The hub serves HTTPS and nothing else, from its first start, with a certificate 
 - **`elohim-hub tls reset` makes a new key and certificate,** used from the hub's next start. For now it is for a key that may have leaked; with `m2/hub-tls-config` it is also the way back from a certificate that was set up wrong.
 - **The default address becomes `127.0.0.1:8443`.** It stays on loopback until the hub has sign-in. Port 443 comes with the hub's image in `m2/first-release`.
 - **TLS 1.2 is the oldest version accepted,** with Go's defaults for the rest, which prefer TLS 1.3 and post-quantum key exchange ([ARCHITECTURE §9.6](../../ARCHITECTURE.md#96-cryptography-and-post-quantum-readiness)).
-
 - **Tasks,** in sequence: **a** the certificate, its key and their records (ACs 1–3, 10, and making the replacement of AC 4); **b** serving with it, the daily check, the logs, development and docs (ACs 4–8, 11, 12); **c** the reset command (AC 9).
+
+- **Settled before building task a (ACs 1–3, 10)** *(pre-build question pass, 2026-12-21)*:
+  - **What means "make a new one":** the key is missing from the vault, has an algorithm the hub doesn't know, can't be decrypted under the right master key, can't be decoded or is of another type; the certificate doesn't parse, doesn't match its key, has a bad self-signature, or has run out. The vault gets one sentinel error for a stored key that can't be used, and the hub replaces only on known errors. That a key's unknown algorithm stops the hub ([m1/vault-pki](../m1/vault-pki.md) AC 11) stays true for the agent CA and the hub identity, not for this key.
+  - **What still stops the hub:** a master key that doesn't fit, any database error, and a stop requested during the start, which stays a clean exit. A locked database must never cost a good certificate.
+  - **One current certificate,** which the table enforces with a single row. A replacement deletes the old key and record in the transaction that stores the new ones, and it deletes the key that the table names at that moment, not the one in memory: `tls reset` runs in another process. A leaked key must not stay in the vault. The transaction begins with a write.
+  - **At a start with 30 days or less left** (30 days exactly included) the hub replaces the certificate too, before it serves, with the same function as the daily check. Otherwise a hub that restarts every day would never get there.
+  - **Not yet valid:** the certificate is kept and used, with a warning that gives its start date and the hub's time. The usual cause is a clock that is behind.
+  - **If a replacement fails at the start:** a certificate that still matches its key and only has a date problem goes on being used, with an error in the log. Without any usable certificate the hub stops. A refused audit entry counts as a failed replacement, and nothing is stored.
+  - **The host name** is added as the system reports it. If it's missing or can't stand in a certificate, the certificate is for `localhost` only, with a warning. No IP addresses. A host name that changes later doesn't replace the certificate: in a container it can change with every update.
+  - **The fingerprint** is the SHA-256 of the DER certificate in uppercase hex with colons, from one method that the log, the audit entry and the reset all use.
+  - **Validity** starts 5 minutes before the creation and ends exactly 730 × 24 hours after that start. Not a CA, basic constraints present; digital signature as the only key usage, server authentication as the only extended one.
+  - **Audit:** `tls_certificate.created` when there was none, `tls_certificate.replaced` for ACs 3 and 4, `tls_certificate.reset` for the command; actor `system`; the target is the key's ID. The details hold the algorithm, the fingerprint and the expiry, and for the last two a fixed reason and the previous fingerprint, if it could be read. A failure is only logged.
+  - **Names:** algorithm `ecdsa-p256`, and the curve is checked, not just the key's type. "TLS certificate" in code, table and audit, since "hub certificate" already means the one that agents see.
+  - **Task a makes the certificate at the hub's start,** beside the CA and the identity, though the hub serves with it only from task b on.
 
 ## Acceptance criteria
 
