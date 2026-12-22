@@ -836,3 +836,11 @@ Review entries:
 - **Impact:** one fix round.
 - **Triage:** tooling candidate
 - **Action:** `stats` isn't in the word list of `.semgrep/naming.yml`, though `stat` is. Decide at the spec review.
+
+### 2026-12-22: m2/accounts-and-sessions task b merged
+- **Spec:** m2/accounts-and-sessions, task b (ACs 5, 7, 8, and parts of 2, 4, 6 and 15)
+- **What happened:** the brief asked for the worst case within the limits and for attempts to get round them. The developer found and fixed two weak spots in their own first version that way: a full queue answered a little faster for a username that doesn't exist, and the cap on counts could be used to get rid of one. Full review: security 2 warnings, spec 3 warnings, quality 2 blocking (errors dropped without a comment, an error without context) / 2 warnings. Verification round 1: security clean, spec 1 warning, quality 1 blocking (a slice without preallocation, in a new test). Round 2: clean.
+- **Taken to the owner:** many addresses can keep the queue for hashing full. Accepted, as was the like risk for connections.
+- **Impact:** two fix rounds, the second for one line in a test.
+- **Triage:** tooling candidate
+- **Action:** preallocation in Go could be checked by a linter (`prealloc` in golangci-lint). Decide at the spec review, with the word list for `stats`.
