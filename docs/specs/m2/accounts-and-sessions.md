@@ -61,6 +61,7 @@ The hub gets users. The first admin is created with a token from the hub's log, 
   - **Hashing:** argon2id with 64 MiB, 3 passes and 4 lanes (the second recommendation of RFC 9106), so about 128 MiB for two at once. Eight more may wait. Tests may use cheaper ones. Setup and password changes use the same two places.
   - **Usernames:** 1 to 64 ASCII letters, digits, `.`, `_` and `-`, unique without regard to case, shown as typed at setup. At sign-in, any other name is an unknown one.
   - **Passwords:** the length is in Unicode code points, nothing is trimmed, and they are normalized to NFC so that an accented letter is the same from every system. This makes `golang.org/x/text` a direct dependency. At sign-in, one that is too long is a wrong one, with the same work done.
+  - **Closing the browser doesn't sign out** (decided by the owner, 2026-12-22). The cookie has a `Max-Age` of 14 days, as long as a session can last, and the hub's two times decide.
   - **The cookie** is named with the `__Host-` prefix and has `Path=/`, since browsers share cookies between the ports of one name. Only signing out clears it, never a 401: a late answer to an old session must not delete a new one's cookie.
   - **A session has a random ID of its own,** beside the hash of its token. The audit log names that ID. Signing in ends the session that the request came with. Sessions that have run out are deleted.
   - **Who is signed in** is an operation of its own, with the user's ID, name and role; without a session it answers 401, like the rest.
@@ -68,6 +69,12 @@ The hub gets users. The first admin is created with a token from the hub's log, 
   - **`login allow`** follows the rules of [`tls reset`](hub-tls.md): it creates and migrates nothing, and refuses a database of another version. It doesn't need the master key. Flags may stand before or after the address. Running it again starts afresh. Any successful sign-in from the address ends it. Failures under it still count towards both limits. Every attempt that would have had to wait without it says so in its audit entry. Its actor is `system`.
 
 - **Settled before building task d (AC 18)** *(pre-build question pass, 2026-12-22)*:
+  - **The field** (decided by the owner, 2026-12-22) is a text field of several lines, labelled "Redirect servers", with one server per line, right after the release files URL. It waits for Save like the others.
+    - Left empty, it allows no other server. It never means the default, as an emptied field does elsewhere.
+    - The button "Use the default" under it fills in the default list, and Save stores it. While the field shows the default, the button is disabled, with the reason.
+    - Its hint says what the list is for, that empty allows no other, that install commands made earlier keep the old list, and to add only servers that one knows, since the hub and the hosts connect to them.
+    - The default stands in the screen's declaration, and a test compares it with the hub's.
+    - The style guide gets a line on fields that hold a list.
   - **Which messages name the field:** the banner in Settings, the failed update on a host's page, and both install scripts. The scripts stay ASCII, so they say "Settings, Agent distribution" without the arrow. The errors in the logs of the hub and the agent stay.
   - **The banner in Settings** for a refused redirect says that the hub's log names the server, that the right one, if it uses HTTPS, goes on the list, and that saving a changed list tries at once, as a changed URL does. It doesn't show the server's name: that would put text from the distribution point into the API. The explanation of "Verified" says that a changed list, too, isn't tried against a release that is already verified.
   - **The form gets the list field through an option of the core's stored forms,** beside `choices`. Modules don't get one, since the forms of the module contract have no lists. An empty list is a value, never "no value".
