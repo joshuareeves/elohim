@@ -1047,6 +1047,7 @@ The milestone order is **decided**. It was reordered so that passkeys get HTTPS 
 12. *(decided, see Resolved)*
 13. *(decided, see Resolved)*
 14. *(decided, see Resolved)*
+15. **Saving without a button** (raised by the owner, 2026-12-22): fields could save by themselves, for example when the user leaves one, instead of waiting for Save (style guide §5). The Save button stays for now; to be looked at after real use.
 
 **Resolved:**
 - *Panel catalog sufficiency (Q13):* **decided.** Mockup v1's Docker, Proxy, Services, Updates and Power screens are expressible with twelve public panel types (§8). Core screens are declared from the catalog too, using internal types where no module needs them yet; only the shell, sign-in, first-run setup and step-up are hand-built. How each type binds to data (including fleet-wide tables merged from every host) is settled in the milestone specs.
