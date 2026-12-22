@@ -812,3 +812,11 @@ Review entries:
 - **Improvement for next spec:** the developer checks every new name in the diff, tests included, against quality.md §1 before handing in. Unclear names came up in the reviews of m1/settings-screens, where several late rounds found nothing else, and again here in tasks b and c; asked to look, the developers found 15 to 20 more per task. Agreed with the user; `orchestration.md` step 3.4.
 - **CLAUDE.md:** no change.
 - **Left open:** from earlier reviews, `TestHubExitsCleanlyOnSignals` and its race for a free port, and the tooltips of the meter labels on host tiles (unchecked).
+
+### 2026-12-22: m2/accounts-and-sessions task d merged
+- **Spec:** m2/accounts-and-sessions, task d (AC 18)
+- **What happened:** a question pass before the build (10 questions, one topic for the owner: how the list is edited). Full review: security clean, spec 0 blocking / 2 warnings (one was notes that the orchestrator had asked for), quality 1 blocking (a doc comment) / 2 warnings. Two reviewers found the same gap in the validator. Verification round 1: security and spec clean, quality 1 blocking (a lookup in a loop) / 1 warning, both on the fix lines; the orchestrator ruled a simpler fix than the suggested one, which removed code. Round 2: clean.
+- **Orchestrator mistake:** it started its own check beside the reviews and twice stopped it halfway, when findings made it pointless. The integration tests' containers and 16 networks stayed behind and used up Docker's address ranges, so four checks of two developers failed. It had also not looked at what a stopped check leaves. Removed by ID.
+- **Impact:** two fix rounds; about 20 min of reruns.
+- **Triage:** lesson for the orchestrator
+- **Action:** its own check starts once the reviews are clean, and is never stopped halfway. Briefs say so to developers too.
