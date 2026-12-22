@@ -42,7 +42,8 @@ The hub gets users. The first admin is created with a token from the hub's log, 
   - **e** The setup and sign-in pages, the end of a session in the UI, the user in the app shell, and browser tests that sign in: ACs 2, 13 and 14.
   - **f** A permission for every operation, the live channel tied to its session, and users in the audit log: ACs 10, 11, 15 and 17, and the live channels of AC 6.
   - **g** What a role can't do in the UI, and the search of all output for secrets: ACs 12 and 16.
-  - **In sequence** except d: a, b, c, e, f, g.
+  - **h** A limit on open database connections: the part of AC 7 that says that attempts can't use up the hub's memory. Found while building task a, and built beside its review.
+  - **In sequence** except d and h: a, b, c, e, f, g.
 
 - **Settled before building tasks a to c (ACs 1–9, part of 15)** *(pre-build question pass, 2026-12-22)*:
   - **Use of a session** is a request with the header `Elohim-User-Present: true`, which the UI adds to every call when there was a key press, click, touch or scroll in the last minute. A request without it is answered but doesn't extend the session. Open pages send many requests by themselves, also from hidden tabs, and a forgotten mark then signs out too early, which gets noticed, instead of never. The hub writes the time of last use at most once a minute. A page that is only looked at for 24 hours signs out.
@@ -67,6 +68,11 @@ The hub gets users. The first admin is created with a token from the hub's log, 
   - **Who is signed in** is an operation of its own, with the user's ID, name and role; without a session it answers 401, like the rest.
   - **Audit:** every checked failure gets an entry. A refused attempt gets none, since the log is kept forever; instead, one entry says when a username, if it exists, or an address begins to wait. The hub's log follows the same rule. A failed sign-in has the actor `anonymous`, with the user as its target if there is one. Failed setups are recorded too. A sign-in whose entry can't be written fails.
   - **`login allow`** follows the rules of [`tls reset`](hub-tls.md): it creates and migrates nothing, and refuses a database of another version. It doesn't need the master key. Flags may stand before or after the address. Running it again starts afresh. Any successful sign-in from the address ends it. Failures under it still count towards both limits. Every attempt that would have had to wait without it says so in its audit entry. Its actor is `system`.
+
+- **Settled while building task a** *(2026-12-22)*:
+  - **A wrong or expired setup token** is a 400 at `/token`, like a wrong current password. A setup that is refused because there is a user isn't audited, or anyone could fill the log with it.
+  - **A successful setup** has one audit entry, `setup.completed`, with the new user as its actor and the session's ID.
+  - **Database connections are limited too** (task h). Each request that reads a database could open a connection of its own, without a limit, and clients that cancel made these pile up: 100 of them took the hub to several gigabytes in seconds, with or without passwords. Setup, signing in and the lookup of a session all read the database before anyone is signed in, so closing the API wouldn't end it.
 
 - **Settled before building task d (AC 18)** *(pre-build question pass, 2026-12-22)*:
   - **The field** (decided by the owner, 2026-12-22) is a text field of several lines, labelled "Redirect servers", with one server per line, right after the release files URL. It waits for Save like the others.
