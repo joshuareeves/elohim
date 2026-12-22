@@ -1,12 +1,12 @@
 # Spec m2/second-factor
 
-**Status:** Drafting · **Milestone:** M2 · **Depends on:** [m2/accounts-and-sessions](accounts-and-sessions.md) · [M2 index](README.md)
+**Status:** Agreed · **Milestone:** M2 · **Depends on:** [m2/accounts-and-sessions](accounts-and-sessions.md) · [M2 index](README.md)
 
 Signing in takes a second step: a code from an authenticator app, or a recovery code. It ends in a hub that a stolen password alone doesn't open, and that its owner can always get back into from the hub's host.
 
 ## Decisions
 
-**Decided by the owner on 2026-12-22,** unless a line says otherwise.
+**Agreed by the owner on 2026-12-22.**
 
 - **Who needs one:** Admins and Operators must have a second factor, Viewers may. The later step-up for terminals and secrets needs one anyway ([ARCHITECTURE §9.1](../../ARCHITECTURE.md#91-authentication-and-authorization)). With `m2/passkeys-and-step-up`, a passkey counts as the second factor. The login policy in `m2/access-screens` can then change the rule per role.
 - **What it doesn't stop:** a fake sign-in page that passes a code on at once. Passkeys do.
@@ -45,20 +45,17 @@ Signing in takes a second step: a code from an authenticator app, or a recovery 
   - `elohim-hub login reset-password <username>` prints a temporary password that is valid for one hour. The old one stops working at once. Signing in with it takes a code as usual, and then a new password.
   - Both work for every role, end all the user's sessions and unfinished sign-ins, and follow the rules of `login allow`: they work while the hub runs, create and migrate nothing, and don't need the master key. A username that doesn't exist gives an error that lists those that do.
   - The sign-in page has no "Forgot password?": the hub can't send email, and anyone on the network can read that page.
-
-**Proposed with this draft,** not discussed yet:
-
 - **One spec,** built in five tasks. A second factor without a way back in can't be released.
 - **`pquerna/otp`** makes and checks the codes. The hub takes only six digits and compares time steps itself, since a library that ignores spaces can let a used code through again. The app draws the QR code itself, so the content security policy stays as it is.
 - **A reload stays at the same step,** and shows the same QR code and key. A phone's browser may reload the page while its user is in the authenticator app.
 - **A wrong code's message** says that the code is wrong or was used already, and to check that the clocks of the phone and the hub are right. During a wait it also says that somebody else may know the password.
 - **The commands print a hint at `login allow`,** since whoever forgot a password has often failed five times by then, and a wait doesn't end with a reset.
-- **A page for users,** `docs/getting-back-in.md`: a wait, a forgotten password, a lost phone, both, and the hub's certificate, each with its command, in Docker too.
+- **A page for users** on getting back in comes with `m2/first-release`.
 - **Tasks,** in sequence:
   - **a** The second factor in the hub and the API: codes, recovery codes, their count, the unfinished sign-in, the account's operations. Nobody has to have one yet.
   - **b** The pages for it: the steps after the password and the account page.
   - **c** It becomes required, also at the first setup, and the update ends open sessions.
-  - **d** The two commands, the step for a new password, and the page for users.
+  - **d** The two commands, and the step for a new password.
   - **e** The search of all output for the new secrets.
 
 ## Acceptance criteria
@@ -87,15 +84,15 @@ Signing in takes a second step: a code from an authenticator app, or a recovery 
 
 12. `login reset-second-factor` and `login reset-password` work as decided while the hub runs, each without touching the other part.
 13. A temporary password works for one hour and leads only to choosing a new one, which has to follow the rules for passwords and be a different one. Once it has run out, it is like any wrong password.
-14. `docs/getting-back-in.md` covers each way to be locked out. A test ties its commands to the program's.
 
 ### Audit and secrets
 
-15. The audit log has an entry for: a right password that a step follows, a sign-in with the kind of code used, each wrong code, the start of a wait, each action in the table, and both commands. The commands' actor is `system`, with the user as the target.
-16. No log line, error, answer or audit entry holds an authenticator's secret, a code, a recovery code, a temporary password, the token of an unfinished sign-in, or a hash of these. The exceptions are the one answer or output that gives it to its user. In `elohim.db` the secret is only in its encrypted form. The search from [m2/accounts-and-sessions](accounts-and-sessions.md) AC 16 covers them.
+14. The audit log has an entry for: a right password that a step follows, a sign-in with the kind of code used, each wrong code, the start of a wait, each action in the table, and both commands. The commands' actor is `system`, with the user as the target.
+15. No log line, error, answer or audit entry holds an authenticator's secret, a code, a recovery code, a temporary password, the token of an unfinished sign-in, or a hash of these. The exceptions are the one answer or output that gives it to its user. In `elohim.db` the secret is only in its encrypted form. The search from [m2/accounts-and-sessions](accounts-and-sessions.md) AC 16 covers them.
 
 ## Out of scope
 
+- The page for users on getting back in (`m2/first-release`).
 - Passkeys, security keys and step-up (`m2/passkeys-and-step-up`).
 - The login policy, and what an admin can do for other users: creating them, resetting their second factor or password in the UI, and changing their role, which must end the sessions of a Viewer who becomes an Operator without a second factor (`m2/access-screens`).
 - A notice to a user that somebody tried codes with their password. The audit log has it.

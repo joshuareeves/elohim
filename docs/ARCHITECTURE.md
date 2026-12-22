@@ -427,6 +427,12 @@ Every integration and module sits behind a Go interface from day one. In v1 firs
 
 OIDC SSO comes later. Legacy Yubico OTP is not supported.
 
+**Second factor** (decided 2026-12-22, [m2/second-factor](specs/m2/second-factor.md)): Admins and Operators must have one, Viewers may. A passkey counts as one once passkeys exist.
+- **A session begins only after every step.** The right password alone gives an unfinished sign-in, which opens nothing but the missing steps: entering a code, choosing a new password after a reset, or setting up the second factor.
+- **A code works once.** Wrong codes have a count of their own per user, with waits up to an hour. **Accepted risk:** someone who has the password and guesses codes for a year gets in with a chance of 2 to 3%.
+- **Ten recovery codes,** shown once and stored as hashes. The authenticator's secret is in the vault.
+- **Changing the second factor** takes a code from it again.
+
 **Passkey hostname:** passkeys require HTTPS and a stable RP ID: the hub's configured hostname, e.g. `hub.<internal domain>`. Without hub TLS, passkeys are unavailable (§2.1). Passkeys are bound to that hostname, so **changing the hub's hostname requires re-registering passkeys** (password + TOTP or recovery codes bridge the change).
 
 **Sessions:**
@@ -451,9 +457,13 @@ Roles are built on a permission set, so custom roles can come later, and the dat
 
 **Agent channel:** mTLS with per-agent certificates from the agent CA. Agents also pin the hub's key. Authorization is per agent identity: an agent can only report about itself.
 
-**Login protection:** growing waits per username and per address; no account is ever locked. Every login and sensitive action goes to the audit log.
+**Login protection:** growing waits per username, per address and for wrong codes; no account is ever locked. Every login and sensitive action goes to the audit log.
 - **The way past a wait** is a command run on the hub host: `elohim-hub login allow <address>`, with the address that the sign-in page shows. For 2 minutes, sign-ins from that address don't wait, until one succeeds or five fail. The password is still needed.
 - It works while the hub runs, needs the hub's setting for the data folder, and runs as the hub's user or root, in a container with `docker exec`, like `tls reset` (§9.7).
+
+**The way back in** (decided 2026-12-22) is two commands of the same kind, one for each part that was lost, so that the other still protects the account. Both end the user's sessions.
+- `elohim-hub login reset-second-factor <username>` removes the authenticator and the recovery codes.
+- `elohim-hub login reset-password <username>` prints a temporary password, valid for one hour, which leads only to choosing a new one.
 
 ### 9.2 Secrets vault
 
@@ -790,7 +800,7 @@ See §9.4.
 - **Design:** the rules every screen follows (principles, color, navigation, lists, editing) are in [the UI style guide](design/ui-style-guide.md). What each screen shows is below.
 - **Screens (from mockup v1):**
   - **Setup and sign-in** show in place of the app, at whatever address was opened, while nobody is signed in (style guide §5).
-  - **Your account:** a page of its own at `/account`, reached from the user's menu at the bottom of the nav rail, which also has the name, the role and Sign out. It has the password change; the second factor, recovery codes, sessions and preferences go there when they come.
+  - **Your account:** a page of its own at `/account`, reached from the user's menu at the bottom of the nav rail, which also has the name, the role and Sign out. It has the password change, the second factor and the recovery codes; sessions and preferences go there when they come.
   - **Overview:** the landing page and the only dashboard.
     - Count cards (hosts, alerts, containers, certificates, updates), each linking to its section.
     - **Needs attention:** the problems, worst first, each with a link to fix it.
@@ -868,7 +878,7 @@ See §9.4.
 | ACME | `go-acme/lego` | Decided |
 | WebAuthn | `go-webauthn/webauthn` | Decided |
 | Password hashing | argon2id (`x/crypto/argon2`) | Decided |
-| TOTP | `pquerna/otp` | Proposed |
+| TOTP | `pquerna/otp` | Decided |
 | Host stats | Linux: read from `/proc` and `/sys` directly, because `gopsutil` covers too little of what the core collector needs (trip points, unique sensor names, filtering; `m1/metrics-collection`). Windows: system calls directly | Decided |
 | Docker | Official Docker Go SDK for the Docker module. The agent's own update uses the Engine API through the standard library, because the SDK would drop container settings it doesn't know (`m1/agent-update`) | Decided |
 | Proxy engine | Caddy (stock build) | Decided (with v1 scope) |
