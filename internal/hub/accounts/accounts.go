@@ -1,7 +1,7 @@
 // Package accounts is the hub's record of its users and their sessions (spec
 // m2/accounts-and-sessions): the setup token and the first admin, password
-// hashes, signing in and out with the limits on failed attempts, and which user
-// a session's token belongs to. It audits what it
+// hashes, signing in and out with the limits on failed attempts and the
+// allowances to skip them, and which user a session's token belongs to. It audits what it
 // changes. What a user may do is for its callers to decide, by the user's role.
 package accounts
 

@@ -275,7 +275,7 @@ func TestGivingUpHidesThatThePasswordWasRight(test *testing.T) {
 				return hash.isOf(testPassword)
 			},
 			complete: func(user User, hash passwordHash) error {
-				_, startError := store.startVerifiedSession(goneContext, user, hash, "", testSourceIP)
+				_, startError := store.startVerifiedSession(goneContext, user, hash, "", testSourceIP, false)
 				return startError
 			},
 		})
@@ -401,7 +401,7 @@ func TestASignInWithTheOldPasswordCannotOutliveTheChange(test *testing.T) {
 				if changeError := store.ChangePassword(testContext, changingSession, change, testSourceIP); changeError != nil {
 					return changeError
 				}
-				_, startError := store.startVerifiedSession(testContext, user, oldHash, "", testSourceIP)
+				_, startError := store.startVerifiedSession(testContext, user, oldHash, "", testSourceIP, false)
 				return startError
 			},
 		})

@@ -30,21 +30,38 @@ type Credentials struct {
 // It returns ErrWrongPassword for a wrong username or password, without saying
 // which, after the same work for both, a *WaitError if the username or the
 // address has to wait, and ErrHashingBusy. Failures are audited, those that a
-// *WaitError or ErrHashingBusy refused aren't.
+// *WaitError or ErrHashingBusy refused aren't. An allowance for the address
+// (AllowSignIns) skips the waits, but its failures count towards them as any
+// other.
 func (store *Store) SignIn(ctx context.Context, credentials Credentials, replacedSessionID, sourceIP string) (SignIn, error) {
-	attempt, waitError := store.limits.begin([]limitedKey{store.limits.username(credentials.Username), store.limits.address(sourceIP)})
-	if waitError != nil {
+	allowanceID, allowanceError := store.useAllowance(ctx, sourceIP)
+	if allowanceError != nil {
+		return SignIn{}, allowanceError
+	}
+	limitingKeys := []limitedKey{store.limits.username(credentials.Username), store.limits.address(sourceIP)}
+	attempt, waitError := store.limits.begin(limitingKeys)
+	hasSkippedWait := waitError != nil && allowanceID != ""
+	var skippedKeys []limitedKey
+	var failureDetails map[string]any
+	switch {
+	case hasSkippedWait:
+		attempt, skippedKeys = &countedAttempt{limits: store.limits}, limitingKeys
+		failureDetails = map[string]any{waitSkippedDetail: true}
+	case waitError != nil:
 		return SignIn{}, waitError
 	}
 	var signIn SignIn
 	attemptError := store.runAttempt(ctx, passwordAttempt{
 		countedAttempt: attempt, username: credentials.Username, sourceIP: sourceIP,
-		failureEntry:    audit.Entry{ActorType: audit.ActorAnonymous, Action: signInFailedAction, Result: audit.ResultFailure, SourceIP: sourceIP},
+		allowanceID: allowanceID, skippedKeys: skippedKeys,
+		failureEntry: audit.Entry{
+			ActorType: audit.ActorAnonymous, Action: signInFailedAction, Result: audit.ResultFailure, SourceIP: sourceIP, Details: failureDetails,
+		},
 		failureMessage:  "a sign-in failed",
 		isPasswordRight: func(hash passwordHash) bool { return hash.isOf(credentials.Password) },
 		complete: func(user User, hash passwordHash) error {
 			var startError error
-			signIn, startError = store.startVerifiedSession(ctx, user, hash, replacedSessionID, sourceIP)
+			signIn, startError = store.startVerifiedSession(ctx, user, hash, replacedSessionID, sourceIP, hasSkippedWait)
 			return startError
 		},
 	})
@@ -76,9 +93,10 @@ func (store *Store) userWithHash(ctx context.Context, username string) (User, pa
 // startVerifiedSession begins a session of the user, whose password was checked
 // against hash, and ends the one with replacedSessionID. It returns
 // errPasswordReplaced if the user has another hash by now, so that no sign-in with
-// the old password outlives a change of it.
+// the old password outlives a change of it. It ends the allowance of sourceIP, and
+// hasSkippedWait says for the audit entry that the sign-in needed that.
 func (store *Store) startVerifiedSession(
-	ctx context.Context, user User, hash passwordHash, replacedSessionID, sourceIP string,
+	ctx context.Context, user User, hash passwordHash, replacedSessionID, sourceIP string, hasSkippedWait bool,
 ) (SignIn, error) {
 	var signIn SignIn
 	startError := database.InTransaction(ctx, store.mainDatabase, func(transaction *sql.Tx) error {
@@ -99,9 +117,16 @@ func (store *Store) startVerifiedSession(
 		if _, deleteError := transaction.ExecContext(ctx, "DELETE FROM sessions WHERE id = ?", replacedSessionID); deleteError != nil {
 			return fmt.Errorf("ending the replaced session: %w", deleteError)
 		}
+		if endError := endAllowance(ctx, transaction, sourceIP); endError != nil {
+			return endError
+		}
 		entry := userEntry(signIn.Session, signInCompletedAction, sourceIP)
+		entry.Details = map[string]any{}
 		if replacedSessionID != "" {
-			entry.Details = map[string]any{"replacedSession": replacedSessionID}
+			entry.Details["replacedSession"] = replacedSessionID
+		}
+		if hasSkippedWait {
+			entry.Details[waitSkippedDetail] = true
 		}
 		return store.auditLog.Append(ctx, entry)
 	})

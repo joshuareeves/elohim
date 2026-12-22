@@ -2,8 +2,9 @@
 // the agent manager. Without a command it runs the hub; its configuration is
 // ELOHIM_* environment variables or the matching flags (elohim-hub -help), and
 // its logs are JSON lines on stdout. "elohim-hub tls reset" replaces the hub's
-// TLS certificate and its key, and writes plain text (elohim-hub tls reset
-// -help).
+// TLS certificate and its key, and "elohim-hub login allow" lets an address sign
+// in in spite of too many failed attempts. Both write plain text (elohim-hub tls
+// reset -help, elohim-hub login allow -help).
 package main
 
 import (
@@ -19,6 +20,7 @@ import (
 	"syscall"
 
 	"elohim/internal/hub"
+	"elohim/internal/hub/accounts"
 )
 
 const usage = `Usage:
@@ -29,9 +31,14 @@ const usage = `Usage:
       key may have leaked. Run it on the hub's machine, with the hub's settings
       for its data folder and its master key file. The hub may be running, but
       uses the new certificate only from its next start.
+  elohim-hub login allow <address> --data-dir <folder>
+      Let sign-ins from one IP address skip the wait after too many failed ones,
+      for a short time. The sign-in page shows the address to allow. Run it on
+      the hub's machine, while the hub runs, with the hub's setting for its data
+      folder.
 
-Every flag is also an ELOHIM_* variable: elohim-hub -help, or
-elohim-hub tls reset -help.
+Every flag is also an ELOHIM_* variable: elohim-hub -help,
+elohim-hub tls reset -help, or elohim-hub login allow -help.
 `
 
 // resetMessage is what a reset prints, with the new fingerprint for %s.
@@ -45,6 +52,14 @@ If the old certificate's key may have leaked, also remove the exception for the
 old certificate from every browser that stored one. The reset doesn't revoke
 the old certificate: a browser that accepted it goes on trusting it until it
 runs out.
+`
+
+// allowMessage is what "login allow" prints, with the address for %s, the minutes
+// that the allowance lasts and the failures that end it.
+const allowMessage = `Sign-ins from %s don't have to wait for the next %d minutes. That
+ends early with the first one that succeeds, or after %d that fail.
+
+The username and the password are still needed. To start afresh, run this again.
 `
 
 func main() {
@@ -67,6 +82,9 @@ func run(ctx context.Context, arguments []string, lookupEnvironment func(string)
 	}
 	if len(arguments) >= 2 && arguments[0] == "tls" && arguments[1] == "reset" {
 		return resetTLSCertificate(ctx, arguments[2:], lookupEnvironment, standardOutput, standardError)
+	}
+	if len(arguments) >= 2 && arguments[0] == "login" && arguments[1] == "allow" {
+		return allowSignIns(ctx, arguments[2:], lookupEnvironment, standardOutput, standardError)
 	}
 	writeStandardError(standardError, fmt.Sprintf("elohim-hub: unknown command %q\n\n%s", strings.Join(arguments, " "), usage))
 	return 2
@@ -114,6 +132,30 @@ func resetTLSCertificate(ctx context.Context, arguments []string, lookupEnvironm
 	if _, printError := fmt.Fprintf(standardOutput, resetMessage, fingerprint); printError != nil {
 		writeStandardError(standardError, fmt.Sprintf("elohim-hub tls reset: the hub has a new TLS certificate, with the fingerprint %s, but printing that failed: %v\n",
 			fingerprint, printError))
+		return 1
+	}
+	return 0
+}
+
+// allowSignIns is the command "login allow", with arguments after its name. It
+// returns the exit code: 0 once sign-ins from the address are allowed (or -help)
+// and 1 for an error. What allows nothing writes nothing to standardOutput.
+func allowSignIns(ctx context.Context, arguments []string, lookupEnvironment func(string) string, standardOutput, standardError io.Writer) int {
+	config, configError := hub.LoadLoginAllowConfig(arguments, lookupEnvironment, standardError)
+	if errors.Is(configError, flag.ErrHelp) {
+		return 0
+	}
+	if configError != nil {
+		writeStandardError(standardError, fmt.Sprintf("elohim-hub login allow: %v\n", configError))
+		return 1
+	}
+	if allowError := hub.AllowSignIns(ctx, config, slog.New(slog.NewTextHandler(standardError, nil))); allowError != nil {
+		writeStandardError(standardError, fmt.Sprintf("elohim-hub login allow: %v\nNo address was allowed.\n", allowError))
+		return 1
+	}
+	_, printError := fmt.Fprintf(standardOutput, allowMessage, config.Address, int(accounts.AllowanceLifetime.Minutes()), accounts.MaximumAllowanceFailures)
+	if printError != nil {
+		writeStandardError(standardError, fmt.Sprintf("elohim-hub login allow: sign-ins from %s are allowed, but printing that failed: %v\n", config.Address, printError))
 		return 1
 	}
 	return 0

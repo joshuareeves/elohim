@@ -37,6 +37,7 @@ type accountAPI struct {
 	mainDatabase  *sql.DB
 	auditDatabase *sql.DB
 	auditLog      *audit.Log
+	accountStore  *accounts.Store
 	current       time.Time
 	setupToken    string
 }
@@ -55,6 +56,7 @@ func newAccountAPI(test *testing.T) *accountAPI {
 		test.Fatal(issueError)
 	}
 	api.setupToken = setupToken
+	api.accountStore = accountStore
 	api.handler = newHandler(logger, operations{accounts: accountStore}, accountStore, fixtureUI, fixtureBoundAddress, nil)
 	return api
 }
@@ -555,6 +557,45 @@ func TestManySignInsAtOnce(test *testing.T) {
 	busyCount := statusCounts[http.StatusServiceUnavailable]
 	if busyCount == 0 || statusCounts[http.StatusBadRequest]+busyCount != signInCount {
 		test.Errorf("the statuses are %v, want only 400 and 503", statusCounts)
+	}
+}
+
+// AC-9: after "login allow" the allowed address signs in during a wait, however its
+// connection writes it. The answer to another address is the same, to the byte, as
+// without the allowance: nobody there learns of it.
+func TestAnAllowedAddressSignsInDuringAWait(test *testing.T) {
+	for allowedAddress, remoteHost := range map[string]string{
+		"192.0.2.7":   "[::ffff:192.0.2.7]",
+		"192.0.2.8":   "192.0.2.8",
+		"2001:db8::7": "[2001:db8::7]",
+		"fe80::7":     "[fe80::7%eth0]",
+	} {
+		test.Run(allowedAddress, func(test *testing.T) {
+			api := newAccountAPI(test)
+			api.signIn(test)
+			for range 5 {
+				checkProblem(test, api.sendFrom("198.51.100.1", http.MethodPost, sessionPath, signInBody("Admin", "wrong")), http.StatusBadRequest)
+			}
+			signInFrom := func(host, password string) *httptest.ResponseRecorder {
+				return api.sendFrom(host, http.MethodPost, sessionPath, signInBody("Admin", password))
+			}
+			checkWaitProblem(test, signInFrom(remoteHost, fixturePassword), 60, allowedAddress)
+			answerBefore := signInFrom("[2001:db8::8]", fixturePassword)
+
+			if allowError := api.accountStore.AllowSignIns(context.Background(), allowedAddress); allowError != nil {
+				test.Fatal(allowError)
+			}
+
+			answerAfter := signInFrom("[2001:db8::8]", fixturePassword)
+			checkWaitProblem(test, answerAfter, 60, "2001:db8::8")
+			if !reflect.DeepEqual(answerAfter.Header(), answerBefore.Header()) || answerAfter.Body.String() != answerBefore.Body.String() {
+				test.Errorf("another address gets\n%v %s\nwith the allowance and\n%v %s\nwithout", answerAfter.Header(), answerAfter.Body, answerBefore.Header(), answerBefore.Body)
+			}
+			if response := signInFrom(remoteHost, fixturePassword); response.Code != http.StatusCreated {
+				test.Errorf("the allowed address gets %d %s, want 201", response.Code, response.Body)
+			}
+			checkWaitProblem(test, signInFrom(remoteHost, fixturePassword), 60, allowedAddress)
+		})
 	}
 }
 

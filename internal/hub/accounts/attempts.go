@@ -23,11 +23,18 @@ var errPasswordReplaced = errors.New("the password was changed in the meantime")
 
 // passwordAttempt is an attempt to do something that takes a user's password.
 type passwordAttempt struct {
-	// It counts as a failure already.
+	// It counts as a failure already, but for skippedKeys.
 	*countedAttempt
 	// username is whose password it takes. It may be any text from a client.
 	username string
 	sourceIP string
+	// allowanceID is the allowance that the attempt counts for too, or "".
+	allowanceID string
+	// skippedKeys has what the attempt would have had to wait for without the
+	// allowance. It counts for them only once it has failed; until then the allowance
+	// limits it. If it counted at once and was taken back, others would see their wait
+	// get longer and then shorter again, and know that the username exists.
+	skippedKeys []limitedKey
 	// failureEntry is the audit entry for a wrong password, but for its target,
 	// and failureMessage what the log says then.
 	failureEntry   audit.Entry
@@ -53,7 +60,7 @@ func (store *Store) runAttempt(ctx context.Context, attempt passwordAttempt) err
 	// so anyone could time as many as they like to see whether a user exists.
 	leave, busyError := store.hashing.takePlace()
 	if busyError != nil {
-		attempt.takeBack()
+		store.takeBackAttempt(ctx, attempt)
 		return busyError
 	}
 	defer leave()
@@ -61,14 +68,14 @@ func (store *Store) runAttempt(ctx context.Context, attempt passwordAttempt) err
 	// audited if the user exists.
 	user, hash, readError := store.userWithHash(context.WithoutCancel(ctx), attempt.username)
 	if readError != nil {
-		attempt.takeBack()
+		store.takeBackAttempt(ctx, attempt)
 		return readError
 	}
 	isRight := false
 	if turnError := store.hashing.takeTurn(ctx, func() { isRight = attempt.isPasswordRight(hash) }); turnError != nil {
 		// The client gave up before its turn, so nobody knows whether it's a
 		// failure.
-		return errors.Join(turnError, store.recordStartedWaits(ctx, attempt.countedAttempt, user, attempt.sourceIP))
+		return errors.Join(turnError, store.recordGivenUp(ctx, attempt, user))
 	}
 	if isRight && user.ID != "" {
 		completeError := attempt.complete(user, hash)
@@ -78,21 +85,47 @@ func (store *Store) runAttempt(ctx context.Context, attempt passwordAttempt) err
 		}
 		if !errors.Is(completeError, errPasswordReplaced) {
 			if ctx.Err() != nil {
-				return errors.Join(completeError, store.recordStartedWaits(ctx, attempt.countedAttempt, user, attempt.sourceIP))
+				return errors.Join(completeError, store.recordGivenUp(ctx, attempt, user))
 			}
-			attempt.takeBack()
+			store.takeBackAttempt(ctx, attempt)
 			return completeError
 		}
+	}
+	if auditError := store.recordFailure(ctx, attempt, user); auditError != nil {
+		return auditError
+	}
+	return ErrWrongPassword
+}
+
+// recordFailure audits and logs the attempt as failed, with the waits that begin
+// with it, after counting it for its skippedKeys. user is the zero User if nobody has
+// the username.
+func (store *Store) recordFailure(ctx context.Context, attempt passwordAttempt, user User) error {
+	if len(attempt.skippedKeys) > 0 {
+		// There's no error: only keys that limit the attempt give one.
+		attempt.countedAttempt, _ = store.limits.begin(nil, attempt.skippedKeys...)
 	}
 	failureEntry := attempt.failureEntry
 	if user.ID != "" {
 		failureEntry.TargetType, failureEntry.TargetID, failureEntry.TargetName = "user", user.ID, user.Username
 	}
 	store.logger.Warn(attempt.failureMessage, "source_ip", attempt.sourceIP, "user_id", user.ID)
-	if auditError := store.recordStartedWaits(ctx, attempt.countedAttempt, user, attempt.sourceIP, failureEntry); auditError != nil {
-		return auditError
+	return store.recordStartedWaits(ctx, attempt.countedAttempt, user, attempt.sourceIP, failureEntry)
+}
+
+// recordGivenUp audits the waits that begin with an attempt whose client has gone,
+// and the attempt itself only if it counts for an allowance. Nothing else would say
+// what used that up.
+func (store *Store) recordGivenUp(ctx context.Context, attempt passwordAttempt, user User) error {
+	if attempt.allowanceID == "" {
+		return store.recordStartedWaits(ctx, attempt.countedAttempt, user, attempt.sourceIP)
 	}
-	return ErrWrongPassword
+	details := map[string]any{clientGoneDetail: true}
+	if len(attempt.skippedKeys) > 0 {
+		details[waitSkippedDetail] = true
+	}
+	attempt.failureEntry.Details = details
+	return store.recordFailure(ctx, attempt, user)
 }
 
 // recordStartedWaits audits failureEntries, and then the waits that begin with the

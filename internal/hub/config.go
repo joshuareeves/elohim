@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -127,6 +128,50 @@ func LoadTLSResetConfig(arguments []string, lookupEnvironment func(string) strin
 		return TLSResetConfig{}, pathsError
 	}
 	return TLSResetConfig{DataDirectory: absoluteDataDirectory, MasterKeyFile: absoluteMasterKeyFile}, nil
+}
+
+// LoginAllowConfig is what AllowSignIns needs.
+type LoginAllowConfig struct {
+	// DataDirectory is the hub's data folder. Always absolute.
+	DataDirectory string
+	// Address is the IP address to allow, in the form in which the hub records its
+	// callers' addresses.
+	Address string
+}
+
+// LoadLoginAllowConfig is LoadConfig for the command "login allow", with arguments
+// after its name: the address, and before or after it the flag for the hub's data
+// folder, the only setting it needs. It returns an error for anything that isn't
+// one IP address, such as a network or a host name.
+func LoadLoginAllowConfig(arguments []string, lookupEnvironment func(string) string, usageOutput io.Writer) (LoginAllowConfig, error) {
+	flags := flag.NewFlagSet("elohim-hub login allow <address>", flag.ContinueOnError)
+	flags.SetOutput(usageOutput)
+	dataDirectory := flags.String("data-dir", lookupEnvironment("ELOHIM_DATA_DIR"),
+		"the hub's data folder, which must exist (env ELOHIM_DATA_DIR, required)")
+	if parseError := flags.Parse(arguments); parseError != nil {
+		return LoginAllowConfig{}, parseError
+	}
+	if flags.NArg() == 0 {
+		return LoginAllowConfig{}, errors.New("no address given: name the IP address to allow, the one that the sign-in page shows")
+	}
+	// Parse stops at the address, so what follows it is parsed on its own.
+	typedAddress := flags.Arg(0)
+	if parseError := flags.Parse(flags.Args()[1:]); parseError != nil {
+		return LoginAllowConfig{}, parseError
+	}
+	if flags.NArg() > 0 {
+		return LoginAllowConfig{}, fmt.Errorf("unexpected argument %q: give one address", flags.Arg(0))
+	}
+	address, addressError := netip.ParseAddr(typedAddress)
+	if addressError != nil {
+		return LoginAllowConfig{}, fmt.Errorf("%q isn't an IP address, such as 192.0.2.7 or 2001:db8::7", typedAddress)
+	}
+	// It needs no master key, so that file's path isn't used.
+	absoluteDataDirectory, _, pathsError := absolutePaths(*dataDirectory, "")
+	if pathsError != nil {
+		return LoginAllowConfig{}, pathsError
+	}
+	return LoginAllowConfig{DataDirectory: absoluteDataDirectory, Address: address.Unmap().WithZone("").String()}, nil
 }
 
 // absolutePaths returns the settings for the data folder and the master key

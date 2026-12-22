@@ -452,6 +452,8 @@ Roles are built on a permission set, so custom roles can come later, and the dat
 **Agent channel:** mTLS with per-agent certificates from the agent CA. Agents also pin the hub's key. Authorization is per agent identity: an agent can only report about itself.
 
 **Login protection:** growing waits per username and per address; no account is ever locked. Every login and sensitive action goes to the audit log.
+- **The way past a wait** is a command run on the hub host: `elohim-hub login allow <address>`, with the address that the sign-in page shows. For 2 minutes, sign-ins from that address don't wait, until one succeeds or five fail. The password is still needed.
+- It works while the hub runs, needs the hub's setting for the data folder, and runs as the hub's user or root, in a container with `docker exec`, like `tls reset` (§9.7).
 
 ### 9.2 Secrets vault
 

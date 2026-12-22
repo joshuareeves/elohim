@@ -152,6 +152,12 @@ func TestEveryOperationNeedsOneConnectionAtATime(test *testing.T) {
 		send(http.MethodPost, sessionPath, signInBody("admin", "wrong"), http.StatusBadRequest)
 	}
 	send(http.MethodPost, sessionPath, signInBody("admin", newPassword), http.StatusTooManyRequests)
+	// newRequest's address.
+	if allowError := accountStore.AllowSignIns(context.Background(), "192.0.2.1"); allowError != nil {
+		test.Fatal(allowError)
+	}
+	send(http.MethodPost, sessionPath, signInBody("admin", "wrong"), http.StatusBadRequest)
+	send(http.MethodPost, sessionPath, signInBody("admin", newPassword), http.StatusCreated)
 }
 
 // AC-7: many more requests at once than there are connections, ones that write

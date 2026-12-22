@@ -153,8 +153,37 @@ func (store *testStore) addUser(test *testing.T, username string, role Role) Use
 
 // signIn signs in from testSourceIP and returns the error.
 func (store *testStore) signIn(username, password string) error {
-	_, signInError := store.SignIn(context.Background(), Credentials{Username: username, Password: password}, "", testSourceIP)
+	return store.signInFrom(testSourceIP, username, password)
+}
+
+func (store *testStore) signInFrom(sourceIP, username, password string) error {
+	_, signInError := store.SignIn(context.Background(), Credentials{Username: username, Password: password}, "", sourceIP)
 	return signInError
+}
+
+// allow gives the address an allowance.
+func (store *testStore) allow(test *testing.T, address string) {
+	test.Helper()
+	if allowError := store.AllowSignIns(context.Background(), address); allowError != nil {
+		test.Fatal(allowError)
+	}
+}
+
+// failUntilWait counts the failures that make the username wait for a minute, none
+// of them from an address.
+func (store *testStore) failUntilWait(test *testing.T, username string) {
+	test.Helper()
+	for range failuresUntilUsernameWait {
+		store.beginAttempt(test, store.limits.username(username))
+	}
+}
+
+// failFrom counts this many failures from the address, for no username.
+func (store *testStore) failFrom(test *testing.T, address string, failureCount int) {
+	test.Helper()
+	for range failureCount {
+		store.beginAttempt(test, store.limits.address(address))
+	}
 }
 
 // beginAttempt counts an attempt for the keys, which mustn't have to wait.

@@ -27,15 +27,27 @@ func takeConnection(test *testing.T, pool *sql.DB) (release func()) {
 	}
 }
 
-// waitForRequest waits until count requests in all have had to wait for a
-// connection of pool.
-func waitForRequest(test *testing.T, pool *sql.DB, count int64) {
+// takeConnectionsAtTurn takes the only connections of both databases once a
+// password gets its turn, which must happen while it has them, and returns what
+// gives them back.
+func (store *testStore) takeConnectionsAtTurn(test *testing.T, turns <-chan struct{}) (release func()) {
 	test.Helper()
-	for deadline := time.Now().Add(stepTimeout); pool.Stats().WaitCount < count; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			test.Fatalf("%d requests waited for a connection, want %d", pool.Stats().WaitCount, count)
+	for deadline := time.Now().Add(stepTimeout); time.Now().Before(deadline); {
+		releaseMain, releaseAudit := takeConnection(test, store.mainDatabase), takeConnection(test, store.auditDatabase)
+		select {
+		case <-turns:
+			return func() {
+				releaseMain()
+				releaseAudit()
+			}
+		case <-time.After(20 * time.Millisecond):
+			// What is read before the turn goes ahead meanwhile, one read at a time.
+			releaseMain()
+			releaseAudit()
 		}
 	}
+	test.Fatal("the password doesn't get to its turn without a connection")
+	return nil
 }
 
 // AC-7: signing in, changing the password and setup hold no database connection
@@ -45,6 +57,12 @@ func TestNoConnectionIsHeldWhileAPasswordIsHashed(test *testing.T) {
 	for name, prepare := range map[string]func(test *testing.T, store *testStore) (act func() error){
 		"signing in": func(test *testing.T, store *testStore) func() error {
 			store.signInFirstAdmin(test)
+			return func() error { return store.signIn("Admin", testPassword) }
+		},
+		"signing in with an allowance": func(test *testing.T, store *testStore) func() error {
+			store.signInFirstAdmin(test)
+			store.failUntilWait(test, "Admin")
+			store.allow(test, testSourceIP)
 			return func() error { return store.signIn("Admin", testPassword) }
 		},
 		"changing the password": func(test *testing.T, store *testStore) func() error {
@@ -68,28 +86,15 @@ func TestNoConnectionIsHeldWhileAPasswordIsHashed(test *testing.T) {
 			turns := make(chan struct{})
 			store.hashing.turns = turns
 
-			releaseMain := takeConnection(test, store.mainDatabase)
-			waitCountBefore := store.mainDatabase.Stats().WaitCount
 			results := make(chan error, 1)
 			go func() { results <- act() }()
-			// What it reads first goes ahead of the test, which then takes the
-			// connection back, and the audit log's, until the password is hashed.
-			waitForRequest(test, store.mainDatabase, waitCountBefore+1)
-			releaseMain()
-			releaseMain = takeConnection(test, store.mainDatabase)
-			releaseAudit := takeConnection(test, store.auditDatabase)
-			select {
-			case <-turns:
-			case <-time.After(stepTimeout):
-				test.Fatal("the password doesn't get to its turn without a connection")
-			}
+			releaseConnections := store.takeConnectionsAtTurn(test, turns)
 			select {
 			case turns <- struct{}{}:
 			case <-time.After(stepTimeout):
 				test.Fatal("the password isn't hashed without a connection")
 			}
-			releaseMain()
-			releaseAudit()
+			releaseConnections()
 			if actionError := nextResult(test, results); actionError != nil {
 				test.Errorf("it then gives %v, want success", actionError)
 			}

@@ -229,3 +229,64 @@ func TestLoadTLSResetConfig(test *testing.T) {
 		test.Errorf("-help gives %v and\n%s\nwant ErrHelp and the two settings", helpError, &usage)
 	}
 }
+
+// AC-9 of m2/accounts-and-sessions: "login allow" takes one IP address, in the form
+// in which the hub records its callers' addresses, with the flag before or after it,
+// and refuses anything else.
+func TestLoadLoginAllowConfig(test *testing.T) {
+	variables := map[string]string{
+		"ELOHIM_DATA_DIR": "/srv/elohim", "ELOHIM_MASTER_KEY_FILE": "/run/secrets/key", "ELOHIM_LISTEN": "nowhere", "ELOHIM_LOG_LEVEL": "loud",
+	}
+	for _, testCase := range []struct {
+		name      string
+		arguments []string
+		want      LoginAllowConfig
+	}{
+		{"IPv4", []string{"192.0.2.7"}, LoginAllowConfig{"/srv/elohim", "192.0.2.7"}},
+		{"IPv6 written out", []string{"2001:DB8:0:0:0:0:0:7"}, LoginAllowConfig{"/srv/elohim", "2001:db8::7"}},
+		{"IPv4 in IPv6 form", []string{"::ffff:192.0.2.7"}, LoginAllowConfig{"/srv/elohim", "192.0.2.7"}},
+		{"a zone", []string{"fe80::7%eth0"}, LoginAllowConfig{"/srv/elohim", "fe80::7"}},
+		{"the flag before the address", []string{"--data-dir", "/srv/flag/", "192.0.2.7"}, LoginAllowConfig{"/srv/flag", "192.0.2.7"}},
+		{"the flag after the address", []string{"192.0.2.7", "--data-dir=/srv/flag"}, LoginAllowConfig{"/srv/flag", "192.0.2.7"}},
+	} {
+		test.Run(testCase.name, func(test *testing.T) {
+			config, loadError := LoadLoginAllowConfig(testCase.arguments, environment(variables), io.Discard)
+			if loadError != nil || config != testCase.want {
+				test.Errorf("config %+v (%v), want %+v", config, loadError, testCase.want)
+			}
+		})
+	}
+
+	for _, address := range []string{
+		"", " ", "hub.example", "localhost", "192.0.2", "192.0.2.256", "192.0.2.7:443", "[2001:db8::7]", "192.0.2.0/24", "2001:db8::/64", "192.0.2.7 ", "192.0.2.7\n",
+	} {
+		if _, loadError := LoadLoginAllowConfig([]string{address}, environment(variables), io.Discard); loadError == nil ||
+			!strings.Contains(loadError.Error(), "isn't an IP address") {
+			test.Errorf("the address %q gives %v, want that it isn't an IP address", address, loadError)
+		}
+	}
+	for _, testCase := range []struct {
+		arguments []string
+		variables map[string]string
+		wantText  string
+	}{
+		{nil, variables, "no address given"},
+		{[]string{"192.0.2.7", "192.0.2.8"}, variables, `unexpected argument "192.0.2.8"`},
+		{[]string{"192.0.2.7", "--data-dir", "/srv/flag", "192.0.2.8"}, variables, `unexpected argument "192.0.2.8"`},
+		{[]string{"192.0.2.7", "--master-key-file", "/run/key"}, variables, "flag provided but not defined"},
+		{[]string{"192.0.2.7"}, nil, "ELOHIM_DATA_DIR (--data-dir) is required"},
+	} {
+		_, loadError := LoadLoginAllowConfig(testCase.arguments, environment(testCase.variables), io.Discard)
+		if loadError == nil || !strings.Contains(loadError.Error(), testCase.wantText) {
+			test.Errorf("%q gives %v, want %q", testCase.arguments, loadError, testCase.wantText)
+		}
+	}
+
+	for _, arguments := range [][]string{{"-help"}, {"192.0.2.7", "-help"}} {
+		var usage strings.Builder
+		_, helpError := LoadLoginAllowConfig(arguments, environment(nil), &usage)
+		if !errors.Is(helpError, flag.ErrHelp) || !strings.Contains(usage.String(), "login allow <address>") || !strings.Contains(usage.String(), "-data-dir") {
+			test.Errorf("%q gives %v and\n%s\nwant ErrHelp, the address and the setting", arguments, helpError, &usage)
+		}
+	}
+}

@@ -408,6 +408,9 @@ func loggedPin(test *testing.T, entries []map[string]any) string {
 // addNewerVersion gives a database a schema version that this hub doesn't know.
 const addNewerVersion = "INSERT INTO goose_db_version (version_id, is_applied) VALUES (99999, 1)"
 
+// forgetNewestVersion gives a database the schema version before its own.
+const forgetNewestVersion = "DELETE FROM goose_db_version WHERE version_id = (SELECT MAX(version_id) FROM goose_db_version)"
+
 // AC-9: each thing that is missing, open to others or of another version makes
 // the reset fail with a message on standard error that says what to do. It
 // prints nothing else, and changes nothing: it makes no file or folder, and the
@@ -435,7 +438,6 @@ func TestTLSResetRefusesWhatIsNotAStartedHubs(test *testing.T) {
 			}
 		}
 	}
-	const forgetNewestVersion = "DELETE FROM goose_db_version WHERE version_id = (SELECT MAX(version_id) FROM goose_db_version)"
 	cases := []struct {
 		name string
 		// prepare changes the copy of a good data folder that the reset is given.
@@ -488,7 +490,8 @@ func TestTLSResetRefusesWhatIsNotAStartedHubs(test *testing.T) {
 			dataDirectory := copyDataDirectory(test, startedDirectory)
 			testCase.prepare(test, dataDirectory)
 			// The folder above too: nothing may appear beside the data folder.
-			checkRefusal(test, dataDirectory, []string{filepath.Dir(dataDirectory), filepath.Dir(startedDirectory)}, testCase.arguments, testCase.wantTexts)
+			checkRefusal(test, dataDirectory, []string{filepath.Dir(dataDirectory), filepath.Dir(startedDirectory)},
+				append([]string{"tls", "reset"}, testCase.arguments...), testCase.wantTexts)
 		})
 	}
 }
@@ -533,8 +536,8 @@ func schemaOf(test *testing.T, path string) string {
 	return schema
 }
 
-// checkRefusal runs "tls reset" on dataDirectory, with further arguments, and
-// fails the test unless it fails, says wantTexts on standard error and nothing
+// checkRefusal runs the command in arguments on dataDirectory, and fails the test
+// unless it fails, says wantTexts on standard error and nothing
 // on standard output, and leaves everything in directories as it was.
 func checkRefusal(test *testing.T, dataDirectory string, directories, arguments, wantTexts []string) {
 	test.Helper()
@@ -543,15 +546,15 @@ func checkRefusal(test *testing.T, dataDirectory string, directories, arguments,
 		before = append(before, everythingIn(test, directory))
 	}
 
-	reset := startProcess(test, append([]string{"tls", "reset"}, arguments...), "ELOHIM_DATA_DIR="+dataDirectory)
-	if exitCode := reset.wait(test); exitCode == 0 {
+	command := startProcess(test, arguments, "ELOHIM_DATA_DIR="+dataDirectory)
+	if exitCode := command.wait(test); exitCode == 0 {
 		test.Error("exit code 0, want non-zero")
 	}
 
-	if reset.standardOutput.Len() != 0 {
-		test.Errorf("standard output %q, want nothing", reset.standardOutput)
+	if command.standardOutput.Len() != 0 {
+		test.Errorf("standard output %q, want nothing", command.standardOutput)
 	}
-	message := reset.standardError.String()
+	message := command.standardError.String()
 	for _, want := range wantTexts {
 		if !strings.Contains(message, want) {
 			test.Errorf("standard error %q, want it to say %q", message, want)
@@ -587,7 +590,7 @@ func TestTLSResetGivesUpOnALockedDatabase(test *testing.T) {
 				test.Fatal(lockError)
 			}
 
-			checkRefusal(test, dataDirectory, []string{dataDirectory}, nil, []string{"databases locked", "try again", "stop the hub first"})
+			checkRefusal(test, dataDirectory, []string{dataDirectory}, []string{"tls", "reset"}, []string{"databases locked", "try again", "stop the hub first"})
 		})
 	}
 }
@@ -602,6 +605,8 @@ func TestUnknownCommandsDoNothing(test *testing.T) {
 		{""}, {"serve"}, {"help"}, {"reset"}, {"tls"}, {"tls", "rest"}, {"tls", "--data-dir", dataDirectory}, {"tls", "", "reset"}, {"TLS", "reset"},
 		{"serve", "tls", "reset"}, {"tls", "reset", "now"}, {"tls", "reset", "--data-dir", dataDirectory, "now"}, {"tls", "reset", "--yes"},
 		{"tls", "reset", "--listen", "127.0.0.1:0"},
+		{"login"}, {"login", "192.0.2.7"}, {"allow", "192.0.2.7"}, {"login", "", "allow", "192.0.2.7"}, {"login", "allow"}, {"login", "allow", "nas"},
+		{"login", "allow", "192.0.2.7", "now"}, {"login", "allow", "192.0.2.7", "192.0.2.8"},
 	} {
 		test.Run(strings.Join(arguments, " "), func(test *testing.T) {
 			process := startProcess(test, arguments, "ELOHIM_DATA_DIR="+dataDirectory, "ELOHIM_LISTEN=127.0.0.1:0")
