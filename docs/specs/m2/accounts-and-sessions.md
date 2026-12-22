@@ -129,7 +129,7 @@ The hub gets users. The first admin is created with a token from the hub's log, 
   - **Loopback isn't exempt,** and there is no exception for a proxy, since the hub is never behind one (ARCHITECTURE §9.7).
   - **The live channel's cap of 256** stays one pool. m1/ui-shell planned one per session; the limit for each address replaces that, and from task f on only signed-in users have a live channel.
   - **No write timeout,** and no closing of old connections to make room: a request a minute holds a place just as well, and a flood would push out real users.
-  - **The log** gets a warning at most once a minute, the first at once, with how many were closed, which limit it was and the latest address. No audit entry.
+  - **The log** gets a warning at most once a minute, the first at once, with how many were closed since the last one, which limit it was, and the address with the most open connections, with their number. That is one to block; the latest address that was refused can be a victim's, since whoever holds every place is never refused. What is closed after a warning is counted in the next one, whenever that comes. No audit entry.
   - **An address** is counted by the function that task b has for the login limits.
 - **Settled before building task d (AC 18)** *(pre-build question pass, 2026-12-22)*:
   - **The field** (decided by the owner, 2026-12-22) is a text field of several lines, labelled "Redirect servers", with one server per line, right after the release files URL. It waits for Save like the others.
