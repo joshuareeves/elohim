@@ -43,6 +43,14 @@ The hub gets users. The first admin is created with a token from the hub's log, 
   - **g** What a role can't do in the UI, and the search of all output for secrets: ACs 12 and 16.
   - **In sequence** except d: a, b, c, e, f, g.
 
+- **Settled before building task d (AC 18)** *(pre-build question pass, 2026-12-22)*:
+  - **Which messages name the field:** the banner in Settings, the failed update on a host's page, and both install scripts. The scripts stay ASCII, so they say "Settings, Agent distribution" without the arrow. The errors in the logs of the hub and the agent stay.
+  - **The banner in Settings** for a refused redirect says that the hub's log names the server, that the right one, if it uses HTTPS, goes on the list, and that saving a changed list tries at once, as a changed URL does. It doesn't show the server's name: that would put text from the distribution point into the API. The explanation of "Verified" says that a changed list, too, isn't tried against a release that is already verified.
+  - **The form gets the list field through an option of the core's stored forms,** beside `choices`. Modules don't get one, since the forms of the module contract have no lists. An empty list is a value, never "no value".
+  - **The hub checks the entries, on Save.** Its error says which entry is wrong by its number and never quotes it. The page trims the lines and drops empty ones, and shows that cleaned list, so that the numbers fit.
+  - **[updating-agents.md](../../updating-agents.md):** the table of failures goes by what the host's page says instead of the API's codes, and a test ties the two together. The section on a download server of one's own stays, rewritten for the field.
+  - **`updateguide_test.go`** no longer runs a command. It checks that the guide has no `curl`, no API path and no `releaseRedirectServers`, and that it names the field as the screen does. AC 12 of [m2/hub-tls](hub-tls.md) is marked superseded in that part.
+
 ## Acceptance criteria
 
 ### First admin
