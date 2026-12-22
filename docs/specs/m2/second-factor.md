@@ -1,6 +1,6 @@
 # Spec m2/second-factor
 
-**Status:** Agreed · **Milestone:** M2 · **Depends on:** [m2/accounts-and-sessions](accounts-and-sessions.md) · [M2 index](README.md)
+**Status:** In build · **Milestone:** M2 · **Depends on:** [m2/accounts-and-sessions](accounts-and-sessions.md) · [M2 index](README.md)
 
 Signing in takes a second step: a code from an authenticator app, or a recovery code. It ends in a hub that a stolen password alone doesn't open, and that its owner can always get back into from the hub's host.
 
