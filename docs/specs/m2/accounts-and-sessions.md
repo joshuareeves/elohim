@@ -1,12 +1,12 @@
 # Spec m2/accounts-and-sessions
 
-**Status:** Drafting · **Milestone:** M2 · **Depends on:** [m2/hub-tls](hub-tls.md) · [M2 index](README.md)
+**Status:** Agreed · **Milestone:** M2 · **Depends on:** [m2/hub-tls](hub-tls.md) · [M2 index](README.md)
 
 The hub gets users. The first admin is created with a token from the hub's log, people sign in with a password, and every API operation checks a permission. It ends in a hub that shows nothing and does nothing for a caller who isn't signed in, and whose audit log names who did what.
 
 ## Decisions
 
-*Proposed in this draft until the spec is agreed, except where marked as decided.*
+**Agreed by the owner on 2026-12-21,** as one spec although it has more than 15 ACs: most of it only makes sense together, and tasks keep the diffs small.
 
 - **Scope:** accounts, passwords, sessions, roles and permissions. The second factor is the next spec, [m2/second-factor](README.md). Managing other users comes with `m2/access-screens`; until then the first admin is the only account a person can create, and tests cover the other roles.
 - **The first admin needs a setup token** ([ARCHITECTURE §9.7](../../ARCHITECTURE.md#97-the-hubs-own-tls)). While the hub has no users, it logs a new token at each start, valid for one hour. This includes a hub from M1, which keeps its data. `m2/first-run-setup` later builds the full flow around this step.
@@ -23,14 +23,14 @@ The hub gets users. The first admin is created with a token from the hub's log, 
 
 - **What each role is for** (decided by the owner, 2026-12-21): a Viewer sees everything and changes nothing. An Operator works with what is set up: the operations above now, and Docker containers, reverse proxies and their certificates when M4 and M5 bring them. An Admin decides what is set up: machines, modules and plugins, settings.
 - **Login limits slow guessing down, per username and per address** (decided by the owner, 2026-12-21). Five failures for one username, from any addresses, make that username wait one minute, doubling up to 15. An address gets at most 20 failures in 15 minutes over all usernames. A username that doesn't exist waits in the same way, so the wait gives nothing away. No account is locked until someone unlocks it. Sessions that are already open aren't affected.
-- **The way past a wait is a command on the hub's host** (the route decided by the owner, 2026-12-21; its details proposed): `elohim-hub login allow <address>`. Someone who fails on purpose can keep a username waiting, and this gets its owner in.
+- **The way past a wait is a command on the hub's host** (decided by the owner, 2026-12-21): `elohim-hub login allow <address>`. Someone who fails on purpose can keep a username waiting, and this gets its owner in.
   - For 2 minutes, sign-ins from that address skip both waits. That ends with the first successful sign-in, or after five failures. The password is still needed. The time is short because its user signs in right after the command, and can run it again.
   - It is a command of `elohim-hub`, like `tls reset` ([ARCHITECTURE §9.7](../../ARCHITECTURE.md#97-the-hubs-own-tls)), since `elohim` is a client of the API and would have to sign in first. It works on the hub's database while the hub runs, so it needs the same access to the data folder as the hub. Whoever has that already controls the hub.
   - The answer to a sign-in that has to wait names the caller's address as the hub sees it, which is the one to allow.
 - **The cookie is always `Secure`,** since the hub only serves HTTPS ([m2/hub-tls](hub-tls.md)).
 - **`releaseRedirectServers` becomes a field in Settings** (decided by the owner, 2026-12-21). So far only the API changes it, with a `curl` command that can't work once the API needs a session. Until API tokens exist, scripts can't use the API.
 - **The pages outside the app shell** (layout chosen by the owner from pictures, 2026-12-21): a strip on the left in the `rail` grey with the logo and the name, about two fifths of the width, and the form beside it on the `page` grey, at most 280px wide. Sign-in, setup and later the second factor all use it.
-  - *Proposed:* on a narrow screen the strip becomes a bar above the form.
+  - On a narrow screen the strip becomes a bar above the form.
   - Under the password, a sign-in that has to wait says for how long and which address the hub sees. It doesn't name the command that gets past the wait, since anyone on the network can read the page.
   - The style guide gets a section on this when the pages are built.
 
