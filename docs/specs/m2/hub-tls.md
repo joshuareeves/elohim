@@ -1,6 +1,6 @@
 # Spec m2/hub-tls
 
-**Status:** In build · **Milestone:** M2 · **Depends on:** M1 · [M2 index](README.md)
+**Status:** Done · **Milestone:** M2 · **Depends on:** M1 · [M2 index](README.md)
 
 The hub serves HTTPS and nothing else, from its first start, with a certificate it makes itself. It ends in a hub you open at `https://<address>`, where you compare the fingerprint your browser shows with the one in the hub's log, and a command that replaces the certificate.
 
