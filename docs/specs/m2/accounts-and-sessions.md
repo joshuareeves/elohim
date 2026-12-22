@@ -111,6 +111,15 @@ The hub gets users. The first admin is created with a token from the hub's log, 
   - **Every answer under `/api/` has `Cache-Control: no-store`,** so that nothing stays in a browser after signing out.
   - **The texts that say M1 has no authentication** go with the warning of AC 17, as does the one on a host's page that a module's settings can be set through the API. The check of `Host` stays as it is.
 
+- **Settled before building task i (AC 19)** *(pre-build question pass, 2026-12-22)*:
+  - **The limits** are constants: 100 connections for each address and 500 in total. A browser has one connection and one more for each tab's live channel, so two people with 40 tabs each behind one address need about 85. The total is more than four times the other, since one machine can have an IPv4 address and several IPv6 networks. If the hub's peak passes 512 MiB in the measurements, both go down, but not below 64 for each address.
+  - **A place is taken** when a connection is accepted and freed once, when it is closed, so an open live channel counts for as long as it lasts. A connection above a limit is closed at once and doesn't wait.
+  - **One connection** may have 32 requests at a time over HTTP/2, and 32 KiB of headers for each. The bodies of setup and sign-in are limited to 16 KiB.
+  - **Loopback isn't exempt,** and there is no exception for a proxy, since the hub is never behind one (ARCHITECTURE §9.7).
+  - **The live channel's cap of 256** stays one pool. m1/ui-shell planned one per session; the limit for each address replaces that, and from task f on only signed-in users have a live channel.
+  - **No write timeout,** and no closing of old connections to make room: a request a minute holds a place just as well, and a flood would push out real users.
+  - **The log** gets a warning at most once a minute, the first at once, with how many were closed, which limit it was and the latest address. No audit entry.
+  - **An address** is counted by the function that task b has for the login limits.
 - **Settled before building task d (AC 18)** *(pre-build question pass, 2026-12-22)*:
   - **The field** (decided by the owner, 2026-12-22) is a text field of several lines, labelled "Redirect servers", with one server per line, right after the release files URL. It waits for Save like the others.
     - Left empty, it allows no other server. It never means the default, as an emptied field does elsewhere.
@@ -166,7 +175,7 @@ The hub gets users. The first admin is created with a token from the hub's log, 
 
 ### Connections
 
-19. The hub has a limit on open connections, in total and for each address (IPv6 per /64, as for sign-ins). One above a limit is closed before the TLS handshake, so clients without a session can't use up the hub's memory by opening and dropping connections, and one address can't take every connection. *(Added 2026-12-22, from the measurements of task h.)*
+19. The hub has a limit on open connections, in total and for each address (IPv6 per /64, as for sign-ins). One above a limit is closed before the TLS handshake. What one connection can make the hub hold is limited too. So clients without a session can't use up the hub's memory, and one address can't take every connection. *(Added 2026-12-22, from the measurements of task h.)*
 
 ## Out of scope
 
