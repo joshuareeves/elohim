@@ -113,6 +113,7 @@ The hub gets users. The first admin is created with a token from the hub's log, 
   - **Every answer under `/api/` has `Cache-Control: no-store`,** so that nothing stays in a browser after signing out.
   - **The texts that say M1 has no authentication** go with the warning of AC 17, as does the one on a host's page that a module's settings can be set through the API. The check of `Host` stays as it is.
 
+  - **The size of a body** follows from the table too: 16 KiB for a public route, 1 MiB for the others, in place of task i's list of paths. A test sends a body without a session to every route that isn't public and checks that it's refused before anything of it is read.
   - **The test that runs every operation with one database connection** (task h) fails for a route in the table that it never called. Until then, each task adds its own operations to it.
 - **Settled while building task c (AC 9)** *(2026-12-22)*:
   - **An attempt that skips a wait** counts for the username and the address only once it has failed or was given up, not from before the hashing. Otherwise a caller at another address sees the wait get longer and shorter again, which says that the username exists and that its owner has just signed in. The allowance's own five count from before the hashing, so no more than five guesses get through at once.
