@@ -30,6 +30,18 @@ The hub serves HTTPS and nothing else, from its first start, with a certificate 
   - **Names:** algorithm `ecdsa-p256`, and the curve is checked, not just the key's type. "TLS certificate" in code, table and audit, since "hub certificate" already means the one that agents see.
   - **Task a makes the certificate at the hub's start,** beside the CA and the identity, though the hub serves with it only from task b on.
 
+- **Settled before building tasks b and c (ACs 4–9, 11)** *(pre-build question pass, 2026-12-21)*:
+  - **The check of `Host` stays exactly as it is.** On loopback, the machine's host name is refused as in M1; reaching the hub by host name is for one that listens on a network address.
+  - **The daily check** runs at every start, before serving, and then every 24 hours. It looks at the certificate in use. When that one is due, the hub first looks at the stored one: if it's another, usable one with more than 30 days left, from a `tls reset` without a restart, the hub switches to it. Otherwise it makes a new one. So a fingerprint that the command printed is never skipped. Looking and replacing are one transaction, which begins with a write.
+  - **Resumed TLS sessions don't get the certificate again,** so a browser may see a new one up to 7 days later. That's fine; after a reset the restart ends them.
+  - **The address to open** is a new field, `url`, in the log line of the start; the field `address` stays as it is. On every interface it's `https://<host name>:<port>`, and the message says that the machine's IP addresses work too. Port 443 is left out. The line comes once the port is open.
+  - **An HTTP request to the HTTPS port** gets Go's own answer (400, "Client sent an HTTP request to an HTTPS server."). What M1 promises for each request (headers, problem details, a log line) starts after the TLS handshake.
+  - **Timeouts over HTTP/2** are those of Go's server, without settings of our own. The 10 s for the header cover the TLS handshake and HTTP/1.1; a silent HTTP/2 client is dropped after about 45 s. The tests for AC 8 run over both protocols and check which one was used, since a Go client with its own TLS settings quietly falls back to HTTP/1.1.
+  - **Checking certificates in tests** (AC 11): the hub has no setting that turns it off. Only the tests and the dev server do, and they talk only to hubs on loopback. Playwright can't limit it to an address, but its run has no other network. At least one Go test really verifies, with the hub's certificate as the only root.
+  - **The command** is `elohim-hub tls reset`, with only the settings for the data folder and the master key file, as flags or variables. An unknown command is an error and never starts the hub. Plain text on standard output, errors on standard error with a non-zero exit, no question asked. It prints the new fingerprint and: "The hub uses it from its next start. If it is running, restart it."
+  - **The reset only changes a hub that has started before.** It never creates a folder, a database or a master key, and never migrates. It refuses, and changes nothing, when one of them is missing, when the folder or the key file is open to others, when the key doesn't fit, when the databases' version isn't its own (an older one: start this version of the hub once first), or when a database stays locked. A mistyped folder must not look like a success. A stored certificate that can't be read doesn't stop it.
+  - **To try in a container while building task c:** a reset run by root for a hub that runs as another user must leave no files that the hub can't open.
+
 ## Acceptance criteria
 
 ### Certificate
@@ -48,7 +60,7 @@ The hub serves HTTPS and nothing else, from its first start, with a certificate 
 
 ### Reset
 
-9. `elohim-hub tls reset` replaces the key and the certificate, prints the new fingerprint and says that the hub has to be restarted. It works while the hub runs, which goes on with the old one until then. The agents' connections aren't affected.
+9. `elohim-hub tls reset` replaces the key and the certificate, prints the new fingerprint and says that the hub has to be restarted. It works while the hub runs, which goes on with the old one until its restart or its next replacement. The agents' connections aren't affected.
 10. Making, replacing and resetting the certificate are in the audit log, with the fingerprint.
 
 ### Development and docs

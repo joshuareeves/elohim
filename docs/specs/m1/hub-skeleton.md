@@ -7,7 +7,7 @@ The hub process everything else in M1 builds on: configuration, logging, the dat
 ## Decisions
 
 - **Configuration is bootstrap-only, from environment variables with matching command-line flags.** No config file. It covers only what the hub needs before it can open its database. Everything else is a setting stored in the database and edited in the UI. Flags override environment variables. Later specs add their own bootstrap values the same way (e.g. the master key path in `m1/vault-pki`).
-- **The listen address defaults to `127.0.0.1:8080`, plain HTTP.** M1 has no sign-in, so an unauthenticated hub isn't reachable from the network by accident. TLS and the 443 default come in M2.
+- **The listen address defaults to `127.0.0.1:8080`, plain HTTP.** M1 has no sign-in, so an unauthenticated hub isn't reachable from the network by accident. TLS and the 443 default come in M2. *(Superseded by [m2/hub-tls](../m2/hub-tls.md): HTTPS only, on `127.0.0.1:8443`.)*
 - **Main database migrations are forward-only** ([ARCHITECTURE §10.1](../../ARCHITECTURE.md#101-database)): no down migrations, a snapshot before applying new migrations, and a refusal to start on a schema newer than the hub knows. This spec creates only `elohim.db`; `audit.db` arrives with the first audit entries (`m1/vault-pki`).
 - **This spec ships no product tables.** Migration behavior is tested with fixture migrations. The first real tables come with the specs that need them.
 - **Logging** is `log/slog`, JSON to stdout.

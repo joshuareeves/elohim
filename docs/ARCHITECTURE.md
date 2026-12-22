@@ -584,7 +584,7 @@ Agent forwarding is disabled. Windows hosts get PowerShell over OpenSSH.
 **The hub answers only to its own name** (decided 2026-12-21). Once a hostname is configured, a request for any other name gets a short error and no sign-in page. `localhost` and any IP address still work; any address, because a hub in a container doesn't know its machine's.
 - This is mostly order, not a defense: whoever reaches the port can use the IP address. What it adds is that nobody signs in under a name that other apps on the machine use too, since browsers share cookies between the ports of one name.
 
-**Port:** configurable, default 443.
+**Port:** configurable, default 443 (8443 on loopback until the hub is packaged, `m2/first-release`).
 
 **Recommended topology: don't run a proxy on the hub's host.**
 - **Defense in depth:** the internal proxy parses traffic from every internal client, while the hub holds the crown jewels. Keeping them apart means a proxy compromise isn't a hub compromise.
