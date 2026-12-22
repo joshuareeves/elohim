@@ -42,8 +42,8 @@ func (configError *InvalidConfigError) Error() string {
 // Save stores change for the module moduleID, which must have passed
 // sdk.CheckModuleID, on the machine, and has the dialer send the machine's agent
 // the new set and publish on the machine's topic that its modules changed. It
-// returns the module as List has it then. sourceIP is the caller's address, for
-// the audit entries ("" if unknown).
+// returns the module as List has it then. caller is whose request it is, for the
+// audit entries.
 //
 // Every save raises the module's revision, also that of an enabled module with
 // nothing changed, or with an empty change, which is how a user has the agent
@@ -57,7 +57,7 @@ func (configError *InvalidConfigError) Error() string {
 // *RefusedError if the change isn't possible now, and an *InvalidConfigError.
 // The audit entries, which say that a config changed but not what is in it, are
 // appended before the change is committed.
-func (registry *Registry) Save(ctx context.Context, machineID, moduleID string, change Change, sourceIP string) (Module, error) {
+func (registry *Registry) Save(ctx context.Context, machineID, moduleID string, change Change, caller audit.Caller) (Module, error) {
 	isUp := registry.dialer.Connections()[machineID].Status == machines.ConnectionUp
 	index := registry.indexedReport(machineID)
 	var saved storedModule
@@ -102,7 +102,7 @@ func (registry *Registry) Save(ctx context.Context, machineID, moduleID string, 
 		}
 		hasSaved = true
 		for _, action := range actionsOf(current, saved, hasConfigChange) {
-			if auditError := registry.auditLog.Append(ctx, moduleEntry(action, machineID, facts.displayName, moduleID, sourceIP)); auditError != nil {
+			if auditError := registry.auditLog.Append(ctx, moduleEntry(action, machineID, facts.displayName, moduleID).By(caller)); auditError != nil {
 				return auditError
 			}
 		}
@@ -182,16 +182,14 @@ func actionsOf(current, saved storedModule, hasConfigChange bool) []string {
 }
 
 // moduleEntry returns the audit entry of an action that succeeded on a module of
-// the machine, by whoever called the API from sourceIP.
-func moduleEntry(action, machineID, machineName, moduleID, sourceIP string) audit.Entry {
+// the machine, without its actor.
+func moduleEntry(action, machineID, machineName, moduleID string) audit.Entry {
 	return audit.Entry{
-		ActorType:  audit.ActorAnonymous,
 		Action:     action,
 		TargetType: "machine",
 		TargetID:   machineID,
 		TargetName: machineName,
 		Result:     audit.ResultSuccess,
-		SourceIP:   sourceIP,
 		Details:    map[string]any{"module": moduleID},
 	}
 }
@@ -200,15 +198,15 @@ func moduleEntry(action, machineID, machineName, moduleID, sourceIP string) audi
 // has it enabled, keeping its config, as part of transaction, which turns
 // developer mode off (settings.Store.Update calls it). Each is audited. It
 // returns the IDs of those machines: call SendModules for each once the
-// transaction is committed. sourceIP is that of whoever changes the setting.
-func (registry *Registry) DisableDeveloperModules(ctx context.Context, transaction *sql.Tx, sourceIP string) ([]string, error) {
+// transaction is committed. caller is whoever changes the setting.
+func (registry *Registry) DisableDeveloperModules(ctx context.Context, transaction *sql.Tx, caller audit.Caller) ([]string, error) {
 	disabled, disableError := disableOnEveryMachine(ctx, transaction)
 	if disableError != nil {
 		return nil, fmt.Errorf("disabling the module %s: %w", developerModuleID, disableError)
 	}
 	machineIDs := make([]string, 0, len(disabled))
 	for _, machine := range disabled {
-		entry := moduleEntry(actionDisabled, machine.id, machine.displayName, developerModuleID, sourceIP)
+		entry := moduleEntry(actionDisabled, machine.id, machine.displayName, developerModuleID).By(caller)
 		entry.Details["reason"] = string(RefusalDeveloperModeOff)
 		if auditError := registry.auditLog.Append(ctx, entry); auditError != nil {
 			return nil, auditError

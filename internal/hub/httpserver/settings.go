@@ -29,7 +29,7 @@ func (operations operations) UpdateSettings(ctx context.Context, request UpdateS
 	if problem != nil {
 		return UpdateSettings400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse(*problem)}, nil
 	}
-	values, updateError := operations.settings.Update(ctx, update, operations.modules, sourceIP(ctx))
+	values, updateError := operations.settings.Update(ctx, update, operations.modules, requestCaller(ctx))
 	if invalid, isInvalid := errors.AsType[*settings.InvalidUpdateError](updateError); isInvalid {
 		fieldErrors := make([]FieldError, 0, len(invalid.Fields))
 		for _, field := range invalid.Fields {

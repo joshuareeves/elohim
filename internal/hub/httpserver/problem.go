@@ -44,6 +44,11 @@ func newFieldsProblem(fieldErrors []FieldError) Problem {
 	return problem
 }
 
+// writeNoSessionProblem sends the 401 for a request that needs a session and has none.
+func writeNoSessionProblem(writer http.ResponseWriter) {
+	writeProblem(writer, http.StatusUnauthorized, "Nobody is signed in, or the session has ended.")
+}
+
 // writeProblem sends an RFC 9457 problem details response. detail is shown to
 // API clients, so it must never carry internal error text.
 func writeProblem(writer http.ResponseWriter, status int, detail string) {
@@ -80,8 +85,12 @@ func (handlers problemErrorHandlers) respondToRequestError(writer http.ResponseW
 // internal error text stays in the log, never in the response. Two errors
 // aren't failures of the hub: a client that gave up on its request, as charts
 // do whenever their range changes, and a metric that took too long to read,
-// which is a 503.
+// which is a 503. Nor is a *missingPermissionError, which is a 403.
 func (handlers problemErrorHandlers) respondToServerError(writer http.ResponseWriter, request *http.Request, serverError error) {
+	if missing, isMissing := errors.AsType[*missingPermissionError](serverError); isMissing {
+		refuseWithoutPermission(handlers.logger, writer, request, missing.permission)
+		return
+	}
 	logger := handlers.logger.With("method", request.Method, "path", request.URL.Path, "error", serverError)
 	switch {
 	// The request's own context decides, not the error: an operation can
@@ -99,12 +108,17 @@ func (handlers problemErrorHandlers) respondToServerError(writer http.ResponseWr
 }
 
 // problemsForUnmatchedRoutes serves routes, replacing the plain-text 404 and
-// 405 that http.ServeMux sends when no route matches with problem details.
+// 405 that http.ServeMux sends when no route matches with problem details, or with
+// a 401 for a request without a session: which routes there are is for users only.
 // Responses from matched routes pass through untouched.
 func problemsForUnmatchedRoutes(routes *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if _, pattern := routes.Handler(request); pattern != "" {
 			routes.ServeHTTP(writer, request)
+			return
+		}
+		if _, isSignedIn := requestSession(request.Context()); !isSignedIn {
+			writeNoSessionProblem(writer)
 			return
 		}
 		routes.ServeHTTP(&unmatchedRouteWriter{ResponseWriter: writer}, request)

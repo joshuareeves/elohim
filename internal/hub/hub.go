@@ -205,7 +205,7 @@ func run(
 	machineRegistry := machines.NewRegistry(mainDatabase, auditLog, time.Now, agentDialer, metricsStore, logger)
 	moduleRegistry := modules.NewRegistry(mainDatabase, auditLog, agentDialer, logger)
 	zoneRegistry := zones.NewRegistry(mainDatabase, auditLog, machineRegistry)
-	accountStore := accounts.NewStore(mainDatabase, auditLog, time.Now, logger)
+	accountStore := accounts.NewStore(mainDatabase, auditLog, time.Now, logger, liveChannel.EndSessions)
 	setupToken, setupTokenError := accountStore.IssueSetupToken(ctx)
 	if setupTokenError != nil {
 		return unlessInterrupted(ctx, logger, setupTokenError)
@@ -243,7 +243,6 @@ func run(
 	if listenError != nil {
 		return unlessInterrupted(ctx, logger, fmt.Errorf("listening on ELOHIM_LISTEN %s: %w", config.ListenAddress, listenError))
 	}
-	warnIfReachableFromNetwork(logger, listener.Addr())
 	boundAddress := listener.Addr().(*net.TCPAddr) // what a "tcp" listener has
 	hubURL := addressToOpen(boundAddress, os.Hostname)
 	if setupToken != "" {
@@ -454,17 +453,6 @@ func unlessInterrupted(ctx context.Context, logger *slog.Logger, startupError er
 	}
 	logger.Info("startup interrupted by a shutdown signal", "error", startupError)
 	return nil
-}
-
-// warnIfReachableFromNetwork logs a warning unless the hub is bound to a
-// loopback address. It checks the bound address rather than the configured
-// one, so a hostname is judged by what it actually resolved to.
-func warnIfReachableFromNetwork(logger *slog.Logger, boundAddress net.Addr) {
-	if address, isTCP := boundAddress.(*net.TCPAddr); isTCP && address.IP.IsLoopback() {
-		return
-	}
-	logger.Warn("listening on a non-loopback address, but the M1 hub has no authentication: anyone who can reach it can use it",
-		"address", boundAddress.String())
 }
 
 // serveUntilDone serves HTTPS on listener until ctx is cancelled, then shuts

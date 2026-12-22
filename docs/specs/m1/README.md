@@ -2,7 +2,7 @@
 
 The M1 scope is in [ARCHITECTURE.md §16](../../ARCHITECTURE.md#16-roadmap). How specs are sized and run is in [orchestration.md](../../process/orchestration.md).
 
-**M1 has no authentication** (that's M2), so the M1 hub is for development only and is never deployed.
+While M1 was built the hub had no sign-in, so that hub was for development only and never deployed. Sign-in came with [m2/accounts-and-sessions](../m2/accounts-and-sessions.md).
 
 | # | Spec | Contents | Depends on | Status |
 |---|---|---|---|---|

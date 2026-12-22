@@ -141,8 +141,8 @@ const (
 	startedOnEveryInterfaceMessage = "hub started; the machine's IP addresses work in the URL too"
 )
 
-// startHub runs the hub in the background on listenAddress and waits until
-// it's serving. stop cancels it and returns Run's result.
+// startHub runs the hub in the background on listenAddress, waits until it's
+// serving, and signs the test in. stop cancels it and returns Run's result.
 func startHub(test *testing.T, dataDirectory, listenAddress string) runningHub {
 	test.Helper()
 	return startHubWithConfig(test, testConfig(dataDirectory, listenAddress))
@@ -151,14 +151,23 @@ func startHub(test *testing.T, dataDirectory, listenAddress string) runningHub {
 // startHubWithConfig is startHub for a test that needs a setting of its own.
 func startHubWithConfig(test *testing.T, config Config) runningHub {
 	test.Helper()
-	return startHubRunning(test, func(ctx context.Context, logger *slog.Logger) error {
+	return startHubRunning(test, config.DataDirectory, func(ctx context.Context, logger *slog.Logger) error {
 		return Run(ctx, config, logger)
 	})
 }
 
 // startHubRunning is startHub for a test that runs the hub its own way,
 // through runHub, which logs to logger and returns when ctx is cancelled.
-func startHubRunning(test *testing.T, runHub func(ctx context.Context, logger *slog.Logger) error) runningHub {
+func startHubRunning(test *testing.T, dataDirectory string, runHub func(ctx context.Context, logger *slog.Logger) error) runningHub {
+	test.Helper()
+	hub := startHubSignedOut(test, runHub)
+	signIn(test, hub, dataDirectory)
+	return hub
+}
+
+// startHubSignedOut is startHubRunning for a test of how users come in: the test
+// has no session, and the hub gets no user.
+func startHubSignedOut(test *testing.T, runHub func(ctx context.Context, logger *slog.Logger) error) runningHub {
 	test.Helper()
 	logs := &lockedBuffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -199,12 +208,23 @@ func startHubRunning(test *testing.T, runHub func(ctx context.Context, logger *s
 	return runningHub{}
 }
 
+// portOf returns the port in the address of a hub.
+func portOf(test *testing.T, address string) string {
+	test.Helper()
+	_, port, splitError := net.SplitHostPort(address)
+	if splitError != nil {
+		test.Fatal(splitError)
+	}
+	return port
+}
+
 func get(test *testing.T, url string) (int, string) {
 	test.Helper()
 	request, requestError := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
 	if requestError != nil {
 		test.Fatal(requestError)
 	}
+	setSession(request)
 	response, getError := hubClient.Do(request)
 	if getError != nil {
 		test.Fatal(getError)
@@ -234,9 +254,6 @@ func TestRunServesTheAPIAndUIThenShutsDownCleanly(test *testing.T) {
 	}
 	if !strings.HasPrefix(hub.address, "127.0.0.1:") {
 		test.Errorf("listening on %q, want the configured 127.0.0.1", hub.address)
-	}
-	if _, warned := findLogEntry(test, hub.logs.String(), networkWarning); warned {
-		test.Error("warned about a non-loopback address while on loopback")
 	}
 
 	status, body := get(test, fmt.Sprintf("https://%s/api/v1/version", hub.address))
@@ -304,59 +321,26 @@ func TestRunRefusesANewerSchema(test *testing.T) {
 	}
 }
 
-const networkWarning = "listening on a non-loopback address, but the M1 hub has no authentication: anyone who can reach it can use it"
-
-// AC-3: listening on a non-loopback address works, and logs the warning.
+// AC-3: listening on a non-loopback address works. m2/accounts-and-sessions
+// AC-17: nothing warns that it has no sign-in, since it has one.
 // The port is random and the hub is stopped straight away. m2/hub-tls AC-5: the
 // address to open is the machine's host name, and the message says that its IP
 // addresses work too.
-func TestRunOnANetworkAddressWarns(test *testing.T) {
+func TestRunOnANetworkAddress(test *testing.T) {
 	hub := startHub(test, ownerOnlyDirectory(test), "0.0.0.0:0")
-	warning, warned := findLogEntry(test, hub.logs.String(), networkWarning)
 	url := loggedField(test, hub.logs.String(), startedOnEveryInterfaceMessage, "url")
 	if stopError := hub.stop(); stopError != nil {
 		test.Fatalf("Run returned %v, want nil", stopError)
 	}
-	if !warned || warning["level"] != "WARN" || warning["address"] != hub.address {
-		test.Errorf("warning %v (found: %v), want a WARN line with the address %s", warning, warned, hub.address)
+	if logs := hub.logs.String(); strings.Contains(logs, "authentication") || strings.Contains(logs, "anyone who can reach it") {
+		test.Errorf("the hub still says that anyone can use it:\n%s", logs)
 	}
 	hostName, hostNameError := os.Hostname()
 	if hostNameError != nil {
 		test.Fatal(hostNameError)
 	}
-	_, port, splitError := net.SplitHostPort(hub.address)
-	if splitError != nil {
-		test.Fatal(splitError)
-	}
-	if want := fmt.Sprintf("https://%s:%s", hostName, port); url != want {
+	if want := fmt.Sprintf("https://%s:%s", hostName, portOf(test, hub.address)); url != want {
 		test.Errorf("logged the url %s, want %s", url, want)
-	}
-}
-
-// AC-3: the warning depends only on whether the bound address is loopback.
-func TestWarnIfReachableFromNetwork(test *testing.T) {
-	cases := []struct {
-		address  net.Addr
-		wantWarn bool
-	}{
-		{&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8443}, false},
-		{&net.TCPAddr{IP: net.IPv6loopback, Port: 8443}, false},
-		{&net.TCPAddr{IP: net.IPv4zero, Port: 8443}, true},
-		{&net.TCPAddr{IP: net.IPv6unspecified, Port: 8443}, true},
-		{&net.TCPAddr{IP: net.IPv4(192, 168, 1, 20), Port: 8443}, true},
-	}
-	for _, testCase := range cases {
-		test.Run(testCase.address.String(), func(test *testing.T) {
-			var logs bytes.Buffer
-			warnIfReachableFromNetwork(slog.New(slog.NewJSONHandler(&logs, nil)), testCase.address)
-			entry, warned := findLogEntry(test, logs.String(), networkWarning)
-			if warned != testCase.wantWarn {
-				test.Fatalf("warned = %v, want %v", warned, testCase.wantWarn)
-			}
-			if warned && (entry["level"] != "WARN" || entry["address"] != testCase.address.String()) {
-				test.Errorf("warning %v, want level WARN with the address", entry)
-			}
-		})
 	}
 }
 

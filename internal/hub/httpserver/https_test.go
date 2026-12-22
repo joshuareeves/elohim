@@ -14,6 +14,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"elohim/internal/hub/accounts"
+	"elohim/internal/hub/accounts/accountstest"
+	"elohim/internal/hub/audit"
 )
 
 // Tests for spec m2/hub-tls; AC numbers refer to it.
@@ -23,6 +27,8 @@ type httpsServer struct {
 	address string
 	// roots has the server's certificate.
 	roots *x509.CertPool
+	// sessionToken is of an admin's session.
+	sessionToken string
 }
 
 // startHTTPSServer serves New's server on loopback until the test ends, with
@@ -38,9 +44,11 @@ func startHTTPSServer(test *testing.T, adjust func(server *http.Server)) httpsSe
 	if listenError != nil {
 		test.Fatal(listenError)
 	}
+	mainDatabase, auditDatabase := migratedDatabases(test)
+	accountStore := accounts.NewStore(mainDatabase, audit.New(auditDatabase), time.Now, slog.New(slog.DiscardHandler), func([]string) {})
 	server := New(slog.New(slog.DiscardHandler), func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 		return &certificateSource.TLS.Certificates[0], nil
-	}, fixtureUI, listener.Addr(), nil, nil, nil, nil, nil, nil, "", nil, nil, nil)
+	}, fixtureUI, listener.Addr(), nil, nil, accountStore, nil, nil, nil, "", nil, nil, nil)
 	adjust(server)
 	serveResult := make(chan error, 1)
 	go func() { serveResult <- server.ServeTLS(listener, "", "") }()
@@ -52,7 +60,13 @@ func startHTTPSServer(test *testing.T, adjust func(server *http.Server)) httpsSe
 			test.Errorf("the server ended with %v, want it closed", serveError)
 		}
 	})
-	return httpsServer{address: listener.Addr().String(), roots: roots}
+	accountstest.AddUser(test, mainDatabase, "maple", accounts.RoleAdmin)
+	credentials := accounts.Credentials{Username: "maple", Password: accountstest.Password}
+	signIn, signInError := accountStore.SignIn(context.Background(), credentials, "", "127.0.0.1")
+	if signInError != nil {
+		test.Fatal(signInError)
+	}
+	return httpsServer{address: listener.Addr().String(), roots: roots, sessionToken: signIn.Token}
 }
 
 // send sends request over HTTP/1.1 or HTTP/2, on a connection of its own, and
@@ -77,13 +91,14 @@ func (server httpsServer) send(test *testing.T, request *http.Request, protocolM
 	return readRefusal(test, response)
 }
 
-// newRequest returns a request to server for method and path.
+// newRequest returns a request to server for method and path, of a signed-in admin.
 func (server httpsServer) newRequest(ctx context.Context, test *testing.T, method, path string, body io.Reader) *http.Request {
 	test.Helper()
 	request, requestError := http.NewRequestWithContext(ctx, method, fmt.Sprintf("https://%s%s", server.address, path), body)
 	if requestError != nil {
 		test.Fatal(requestError)
 	}
+	setSessionToken(request, server.sessionToken)
 	return request
 }
 

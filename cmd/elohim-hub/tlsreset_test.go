@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"elohim/internal/agent"
+	"elohim/internal/hub/accounts/accountstest"
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
 )
@@ -228,15 +229,21 @@ type listedMachine struct {
 	LastSeenAt int64  `json:"lastSeenAt"`
 }
 
-// callAPI sends a request to the hub at address and decodes the answer, whose
-// status must be wantStatus, into answer.
-func callAPI(test *testing.T, address, method, path, body string, wantStatus int, answer any) {
+// signedInHub is a running hub and an admin's session with it.
+type signedInHub struct {
+	address, sessionToken string
+}
+
+// callAPI sends a request to the hub and decodes the answer, whose status must be
+// wantStatus, into answer.
+func (hub signedInHub) callAPI(test *testing.T, method, path, body string, wantStatus int, answer any) {
 	test.Helper()
-	request, requestError := http.NewRequestWithContext(context.Background(), method, fmt.Sprintf("https://%s%s", address, path), strings.NewReader(body))
+	request, requestError := http.NewRequestWithContext(context.Background(), method, fmt.Sprintf("https://%s%s", hub.address, path), strings.NewReader(body))
 	if requestError != nil {
 		test.Fatal(requestError)
 	}
 	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Cookie", fmt.Sprintf("__Host-elohim-session=%s", hub.sessionToken))
 	response, sendError := hubClient.Do(request)
 	if sendError != nil {
 		test.Fatal(sendError)
@@ -247,30 +254,30 @@ func callAPI(test *testing.T, address, method, path, body string, wantStatus int
 	}
 }
 
-// registerMachine registers a machine at a loopback port with the hub at
-// address, and returns the pin and the token for its agent.
-func registerMachine(test *testing.T, address string, port uint16) (pin, token string) {
+// registerMachine registers a machine at a loopback port with the hub, and returns
+// the pin and the token for its agent.
+func (hub signedInHub) registerMachine(test *testing.T, port uint16) (pin, token string) {
 	test.Helper()
 	var registered struct {
 		Pin   string `json:"pin"`
 		Token string `json:"token"`
 	}
-	callAPI(test, address, http.MethodPost, "/api/v1/machines",
+	hub.callAPI(test, http.MethodPost, "/api/v1/machines",
 		fmt.Sprintf(`{"address": "127.0.0.1", "port": %d, "displayName": "Agent on %d", "platform": "docker"}`, port, port),
 		http.StatusCreated, &registered)
 	return registered.Pin, registered.Token
 }
 
-// waitUntilSeen waits until the hub at address lists a machine as up whose
-// agent answered after the time given.
-func waitUntilSeen(test *testing.T, address string, after time.Time) {
+// waitUntilSeen waits until the hub lists a machine as up whose agent answered
+// after the time given.
+func (hub signedInHub) waitUntilSeen(test *testing.T, after time.Time) {
 	test.Helper()
 	var answer struct {
 		Machines []listedMachine `json:"machines"`
 	}
 	// Longer than two of the hub's heartbeats.
 	for deadline := time.Now().Add(40 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		callAPI(test, address, http.MethodGet, "/api/v1/machines", "", http.StatusOK, &answer)
+		hub.callAPI(test, http.MethodGet, "/api/v1/machines", "", http.StatusOK, &answer)
 		for _, machine := range answer.Machines {
 			if machine.State == "up" && machine.LastSeenAt > after.UnixMilli() {
 				return
@@ -281,11 +288,11 @@ func waitUntilSeen(test *testing.T, address string, after time.Time) {
 }
 
 // startAgent runs an agent on a loopback port until the test ends, enrolled
-// with the hub at address, and returns its state folder.
-func startAgent(test *testing.T, address string) string {
+// with the hub, and returns its state folder.
+func (hub signedInHub) startAgent(test *testing.T) string {
 	test.Helper()
 	listenAddress := freeLoopbackAddress(test)
-	pin, tokenText := registerMachine(test, address, netip.MustParseAddrPort(listenAddress).Port())
+	pin, tokenText := hub.registerMachine(test, netip.MustParseAddrPort(listenAddress).Port())
 	token, tokenError := agent.ParseToken(tokenText)
 	if tokenError != nil {
 		test.Fatal(tokenError)
@@ -331,8 +338,9 @@ func TestTLSResetBesideARunningHub(test *testing.T) {
 	address := freeLoopbackAddress(test)
 	firstRun := startHubProcess(test, "ELOHIM_DATA_DIR="+dataDirectory, "ELOHIM_LISTEN="+address)
 	waitUntilServing(test, firstRun, address)
-	agentStateDirectory := startAgent(test, address)
-	waitUntilSeen(test, address, time.Time{})
+	hub := signedInHub{address: address, sessionToken: accountstest.AddAdminSession(test, filepath.Join(dataDirectory, "elohim.db"))}
+	agentStateDirectory := hub.startAgent(test)
+	hub.waitUntilSeen(test, time.Time{})
 	oldFingerprint := servedFingerprint(test, address)
 
 	reset := startProcess(test, []string{"tls", "reset", "--data-dir", dataDirectory})
@@ -359,8 +367,8 @@ func TestTLSResetBesideARunningHub(test *testing.T) {
 	if fingerprint := servedFingerprint(test, address); fingerprint != oldFingerprint {
 		test.Errorf("the running hub serves %s after the reset, want the old certificate %s", fingerprint, oldFingerprint)
 	}
-	registerMachine(test, address, 1) // writes to elohim.db and audit.db
-	waitUntilSeen(test, address, resetAt)
+	hub.registerMachine(test, 1) // writes to elohim.db and audit.db
+	hub.waitUntilSeen(test, resetAt)
 	firstRun.stop(test)
 
 	secondRun := startHubProcess(test, "ELOHIM_DATA_DIR="+dataDirectory, "ELOHIM_LISTEN="+address)
@@ -368,7 +376,7 @@ func TestTLSResetBesideARunningHub(test *testing.T) {
 	if fingerprint := servedFingerprint(test, address); fingerprint != newFingerprint {
 		test.Errorf("after a restart the hub serves %s, want the certificate of the reset %s", fingerprint, newFingerprint)
 	}
-	waitUntilSeen(test, address, resetAt)
+	hub.waitUntilSeen(test, resetAt)
 	secondRun.stop(test)
 
 	firstLog, secondLog := logLines(test, firstRun.standardOutput.String()), logLines(test, secondRun.standardOutput.String())

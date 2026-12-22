@@ -25,6 +25,7 @@ func TestRunRegistersAndListsMachines(test *testing.T) {
 		test.Fatal(requestError)
 	}
 	request.Header.Set("Content-Type", "application/json")
+	setSession(request)
 	response, postError := hubClient.Do(request)
 	if postError != nil {
 		test.Fatal(postError)

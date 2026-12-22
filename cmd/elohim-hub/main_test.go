@@ -146,7 +146,7 @@ func waitUntilServing(test *testing.T, process *hubProcess, address string) {
 	test.Helper()
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
-		request, requestError := http.NewRequestWithContext(context.Background(), http.MethodGet, fmt.Sprintf("https://%s/api/v1/version", address), nil)
+		request, requestError := http.NewRequestWithContext(context.Background(), http.MethodGet, fmt.Sprintf("https://%s/api/v1/setup", address), nil)
 		if requestError != nil {
 			test.Fatal(requestError)
 		}

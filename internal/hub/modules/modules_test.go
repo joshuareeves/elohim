@@ -28,8 +28,10 @@ import (
 // to its Decision "Settled before building tasks e and f", unless they name
 // m1/settings-screens.
 
+// testCaller is whose requests these tests carry out.
+var testCaller = audit.Caller{UserID: "mapleid", Username: "maple", SessionID: "maplesessionid", SourceIP: "192.0.2.7"}
+
 const (
-	testSourceIP = "192.0.2.7"
 	// firstMachineID and secondMachineID are registered on every test registry.
 	firstMachineID  = "aaaaaaaaaaaaaaaaaaaaaaaaaa"
 	secondMachineID = "bbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -160,7 +162,7 @@ func (registry testRegistry) changeReport(machineID string, change func(report *
 func (registry testRegistry) setDeveloperMode(test *testing.T, isDeveloperMode bool) {
 	test.Helper()
 	store := settings.NewStore(registry.mainDatabase, registry.auditLog, nil)
-	if _, updateError := store.Update(context.Background(), settings.Update{DeveloperMode: &isDeveloperMode}, registry.Registry, testSourceIP); updateError != nil {
+	if _, updateError := store.Update(context.Background(), settings.Update{DeveloperMode: &isDeveloperMode}, registry.Registry, testCaller); updateError != nil {
 		test.Fatal(updateError)
 	}
 }
@@ -170,7 +172,7 @@ func (registry testRegistry) save(machineID, moduleID string, isEnabled bool, co
 	if config != "" {
 		change.Config = json.RawMessage(config)
 	}
-	return registry.Save(context.Background(), machineID, moduleID, change, testSourceIP)
+	return registry.Save(context.Background(), machineID, moduleID, change, testCaller)
 }
 
 func (registry testRegistry) mustSave(test *testing.T, machineID, moduleID string, isEnabled bool, config string) Module {
@@ -216,8 +218,9 @@ func (registry testRegistry) audited(test *testing.T, skipped int) []string {
 	}
 	texts := make([]string, 0, len(records))
 	for _, record := range records {
-		if record.ActorType != audit.ActorAnonymous || record.SourceIP != testSourceIP {
-			test.Errorf("audit entry %+v, want the anonymous caller from %s", record, testSourceIP)
+		if record.ActorType != audit.ActorUser || record.ActorID != testCaller.UserID || record.ActorName != testCaller.Username ||
+			record.SessionID != testCaller.SessionID || record.SourceIP != testCaller.SourceIP {
+			test.Errorf("audit entry %+v, want it by %+v", record, testCaller)
 		}
 		if strings.HasPrefix(record.Action, "module.") && (record.TargetType != "machine" || record.TargetName != fmt.Sprintf("Host %c", record.TargetID[0])) {
 			test.Errorf("audit entry %+v, want the machine as its target, by ID and name", record)
@@ -468,7 +471,7 @@ func TestASaveKeepsWhatItDoesNotSay(test *testing.T) {
 		if config != "" {
 			change.Config = json.RawMessage(config)
 		}
-		saved, saveError := registry.Save(context.Background(), firstMachineID, "docker", change, testSourceIP)
+		saved, saveError := registry.Save(context.Background(), firstMachineID, "docker", change, testCaller)
 		if saveError != nil {
 			test.Fatal(saveError)
 		}
@@ -880,7 +883,7 @@ func TestDiagnosticsIsOfferedOnlyInDeveloperMode(test *testing.T) {
 	if refusal := refusalOf(registry.save(firstMachineID, "diagnostics", false, `{"note":"hi"}`)); refusal != "developerModeOff" {
 		test.Errorf("configuring it gives %q, want developerModeOff", refusal)
 	}
-	_, runError := registry.RunCapability(context.Background(), firstMachineID, "diagnostics", "look", json.RawMessage(`{}`), testSourceIP)
+	_, runError := registry.RunCapability(context.Background(), firstMachineID, "diagnostics", "look", json.RawMessage(`{}`), testCaller, true)
 	if refused, isRefused := errors.AsType[*RefusedError](runError); !isRefused || refused.Refusal != RefusalDeveloperModeOff || registry.dialer.runCount != 0 {
 		test.Errorf("running it gives %v, want developerModeOff before any call", runError)
 	}
@@ -959,7 +962,7 @@ func TestDeveloperModeStaysOnIfDisablingCannotBeAudited(test *testing.T) {
 		test.Fatal(triggerError)
 	}
 	store := settings.NewStore(registry.mainDatabase, registry.auditLog, nil)
-	if _, updateError := store.Update(context.Background(), settings.Update{DeveloperMode: new(false)}, registry.Registry, testSourceIP); updateError == nil {
+	if _, updateError := store.Update(context.Background(), settings.Update{DeveloperMode: new(false)}, registry.Registry, testCaller); updateError == nil {
 		test.Error("developer mode was turned off without an audit entry for the disabled module")
 	}
 	checkEqual(test, "sent", registry.settingsToSend(test, firstMachineID), []string{`diagnostics 1 {}`})

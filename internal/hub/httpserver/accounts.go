@@ -73,13 +73,9 @@ func (operations operations) CompleteSetup(ctx context.Context, request Complete
 	}, nil
 }
 
-// GetSignedInUser answers with the user of the request's session, or 401 if it
-// has none, or one that has ended.
+// GetSignedInUser answers with the user of the request's session.
 func (operations) GetSignedInUser(ctx context.Context, _ GetSignedInUserRequestObject) (GetSignedInUserResponseObject, error) {
-	session, isSignedIn := requestSession(ctx)
-	if !isSignedIn {
-		return GetSignedInUser401ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse(newNoSessionProblem())}, nil
-	}
+	session, _ := requestSession(ctx) // the route needs one, as do those of the operations below
 	return GetSignedInUser200JSONResponse(signedInUser(session.User)), nil
 }
 
@@ -116,10 +112,7 @@ func (operations operations) SignIn(ctx context.Context, request SignInRequestOb
 
 // SignOut ends the request's session and answers 204, which deletes the cookie.
 func (operations operations) SignOut(ctx context.Context, _ SignOutRequestObject) (SignOutResponseObject, error) {
-	session, isSignedIn := requestSession(ctx)
-	if !isSignedIn {
-		return SignOut401ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse(newNoSessionProblem())}, nil
-	}
+	session, _ := requestSession(ctx)
 	if signOutError := operations.accounts.SignOut(ctx, session, sourceIP(ctx)); signOutError != nil {
 		return nil, signOutError
 	}
@@ -130,10 +123,7 @@ func (operations operations) SignOut(ctx context.Context, _ SignOutRequestObject
 // password. A wrong current one is a 400 at its field, never a 401, which would
 // mean that the session is over.
 func (operations operations) ChangePassword(ctx context.Context, request ChangePasswordRequestObject) (ChangePasswordResponseObject, error) {
-	session, isSignedIn := requestSession(ctx)
-	if !isSignedIn {
-		return ChangePassword401ApplicationProblemPlusJSONResponse(newNoSessionProblem()), nil
-	}
+	session, _ := requestSession(ctx)
 	texts, problem := decodeTexts(*request.Body, currentPasswordField, newPasswordField)
 	if problem != nil {
 		return ChangePassword400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse(*problem)}, nil
@@ -165,11 +155,6 @@ func refusePasswordChange(fieldName, detail string) ChangePasswordResponseObject
 	}
 }
 
-// newNoSessionProblem returns the 401 problem for a request without a session.
-func newNoSessionProblem() Problem {
-	return newProblem(http.StatusUnauthorized, "Nobody is signed in, or the session has ended.")
-}
-
 // newWaitResponse returns the 429 for an attempt that came during a wait.
 // callerAddress is the address to name in it, or "" for none.
 func newWaitResponse(waitError *accounts.WaitError, callerAddress string) TooManyFailuresApplicationProblemPlusJSONResponse {
@@ -185,7 +170,11 @@ func newWaitResponse(waitError *accounts.WaitError, callerAddress string) TooMan
 }
 
 func signedInUser(user accounts.User) SignedInUser {
-	return SignedInUser{Id: user.ID, Username: user.Username, Role: Role(user.Role)}
+	permissions := rolePermissions[user.Role]
+	if permissions == nil {
+		permissions = []Permission{} // a role that the hub doesn't know; nil would be null in the answer
+	}
+	return SignedInUser{Id: user.ID, Username: user.Username, Role: Role(user.Role), Permissions: permissions}
 }
 
 // newHashingBusyResponse returns the 503 for a password that the hub had no

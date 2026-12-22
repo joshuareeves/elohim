@@ -144,13 +144,12 @@ func scanZone(row storedRow) (Zone, error) {
 	return zone, scanError
 }
 
-// Create stores a new zone and returns it. sourceIP is the caller's address,
-// for the audit entry ("" if unknown), which is appended before the zone is
-// committed.
+// Create stores a new zone and returns it. caller is whose request it is, for the
+// audit entry, which is appended before the zone is committed.
 //
 // It returns an *InvalidNameError for a name that breaks the rules, and an
 // error wrapping ErrNameTaken if there is a zone with the name.
-func (registry *Registry) Create(ctx context.Context, creation Creation, sourceIP string) (Zone, error) {
+func (registry *Registry) Create(ctx context.Context, creation Creation, caller audit.Caller) (Zone, error) {
 	if detail := CheckName(creation.Name); detail != "" {
 		return Zone{}, &InvalidNameError{Detail: detail}
 	}
@@ -172,7 +171,7 @@ func (registry *Registry) Create(ctx context.Context, creation Creation, sourceI
 		if insertedRows == 0 {
 			return ErrNameTaken
 		}
-		return registry.auditLog.Append(ctx, zoneEntry("zone.created", zone, sourceIP, map[string]any{"exposed": zone.IsExposed}))
+		return registry.auditLog.Append(ctx, zoneEntry("zone.created", zone, map[string]any{"exposed": zone.IsExposed}).By(caller))
 	})
 	if createError != nil {
 		return Zone{}, fmt.Errorf("creating a zone: %w", createError)
@@ -181,8 +180,7 @@ func (registry *Registry) Create(ctx context.Context, creation Creation, sourceI
 }
 
 // Change makes change to the zone, all of it or nothing, and returns the zone
-// as it is then. sourceIP is the caller's address, for the audit entry ("" if
-// unknown).
+// as it is then. caller is whose request it is, for the audit entry.
 //
 // It returns an *InvalidNameError for a name that breaks the rules, an error
 // wrapping ErrNotFound if no zone has this ID, and one wrapping ErrNameTaken if
@@ -190,7 +188,7 @@ func (registry *Registry) Create(ctx context.Context, creation Creation, sourceI
 // the name the zone had, appended before the change is committed, and none is
 // written for its machines; a change to what the zone has already writes
 // nothing.
-func (registry *Registry) Change(ctx context.Context, zoneID string, change Change, sourceIP string) (Zone, error) {
+func (registry *Registry) Change(ctx context.Context, zoneID string, change Change, caller audit.Caller) (Zone, error) {
 	if change.Name != nil {
 		if detail := CheckName(*change.Name); detail != "" {
 			return Zone{}, &InvalidNameError{Detail: detail}
@@ -229,7 +227,7 @@ func (registry *Registry) Change(ctx context.Context, zoneID string, change Chan
 		if updateError != nil {
 			return fmt.Errorf("storing the change: %w", updateError)
 		}
-		return registry.auditLog.Append(ctx, zoneEntry("zone.changed", current, sourceIP, differences))
+		return registry.auditLog.Append(ctx, zoneEntry("zone.changed", current, differences).By(caller))
 	})
 	if changeError != nil {
 		return Zone{}, fmt.Errorf("changing a zone: %w", changeError)
@@ -238,23 +236,22 @@ func (registry *Registry) Change(ctx context.Context, zoneID string, change Chan
 }
 
 // Delete deletes the zone, however many machines are in it by now: they have no
-// zone then. sourceIP is the caller's address, for the audit entries ("" if
-// unknown): one for the zone and one for each of those machines, appended before
-// the change is committed. It returns an error wrapping ErrNotFound if no zone
-// has this ID.
-func (registry *Registry) Delete(ctx context.Context, zoneID, sourceIP string) error {
+// zone then. caller is whose request it is, for the audit entries: one for the zone
+// and one for each of those machines, appended before the change is committed. It
+// returns an error wrapping ErrNotFound if no zone has this ID.
+func (registry *Registry) Delete(ctx context.Context, zoneID string, caller audit.Caller) error {
 	deleteError := database.InTransaction(ctx, registry.mainDatabase, func(transaction *sql.Tx) error {
 		zone, readError := lockZone(ctx, transaction, zoneID)
 		if readError != nil {
 			return readError
 		}
-		if clearError := registry.machines.ClearZone(ctx, transaction, zone.ID, zone.Name, sourceIP); clearError != nil {
+		if clearError := registry.machines.ClearZone(ctx, transaction, zone.ID, zone.Name, caller); clearError != nil {
 			return clearError
 		}
 		if _, removeError := transaction.ExecContext(ctx, "DELETE FROM zones WHERE id = ?", zoneID); removeError != nil {
 			return fmt.Errorf("removing the zone: %w", removeError)
 		}
-		return registry.auditLog.Append(ctx, zoneEntry("zone.deleted", zone, sourceIP, map[string]any{"exposed": zone.IsExposed}))
+		return registry.auditLog.Append(ctx, zoneEntry("zone.deleted", zone, map[string]any{"exposed": zone.IsExposed}).By(caller))
 	})
 	if deleteError != nil {
 		return fmt.Errorf("deleting a zone: %w", deleteError)
@@ -276,17 +273,15 @@ func lockZone(ctx context.Context, transaction *sql.Tx, zoneID string) (Zone, er
 	return zone, readError
 }
 
-// zoneEntry returns the audit entry of an action that succeeded on the zone, by
-// whoever called the API from sourceIP. zone has the name it had before.
-func zoneEntry(action string, zone Zone, sourceIP string, details map[string]any) audit.Entry {
+// zoneEntry returns the audit entry of an action that succeeded on the zone,
+// without its actor. zone has the name it had before.
+func zoneEntry(action string, zone Zone, details map[string]any) audit.Entry {
 	return audit.Entry{
-		ActorType:  audit.ActorAnonymous,
 		Action:     action,
 		TargetType: "zone",
 		TargetID:   zone.ID,
 		TargetName: zone.Name,
 		Result:     audit.ResultSuccess,
-		SourceIP:   sourceIP,
 		Details:    details,
 	}
 }

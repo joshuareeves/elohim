@@ -21,6 +21,9 @@ import (
 
 const testSourceIP = "192.0.2.7"
 
+// testCaller is whose requests these tests carry out.
+var testCaller = audit.Caller{UserID: "mapleid", Username: "maple", SessionID: "maplesessionid", SourceIP: testSourceIP}
+
 // sleepingDialer is a machines.Dialer for a registry that only registers.
 type sleepingDialer struct{ machines.Dialer }
 
@@ -67,7 +70,7 @@ func openDatabase(test *testing.T, path string) *sql.DB {
 
 func (registry testRegistry) mustCreate(test *testing.T, name string, isExposed bool) Zone {
 	test.Helper()
-	zone, createError := registry.Create(context.Background(), Creation{Name: name, IsExposed: isExposed}, testSourceIP)
+	zone, createError := registry.Create(context.Background(), Creation{Name: name, IsExposed: isExposed}, testCaller)
 	if createError != nil {
 		test.Fatalf("Create(%q): %v", name, createError)
 	}
@@ -76,7 +79,7 @@ func (registry testRegistry) mustCreate(test *testing.T, name string, isExposed 
 
 func (registry testRegistry) mustChange(test *testing.T, zoneID string, change Change) Zone {
 	test.Helper()
-	zone, changeError := registry.Change(context.Background(), zoneID, change, testSourceIP)
+	zone, changeError := registry.Change(context.Background(), zoneID, change, testCaller)
 	if changeError != nil {
 		test.Fatal(changeError)
 	}
@@ -88,7 +91,7 @@ func (registry testRegistry) mustRegister(test *testing.T, name, zoneID string) 
 	test.Helper()
 	issued, registerError := registry.machineRegistry.Register(context.Background(), machines.Registration{
 		Address: name, Port: 7475, DisplayName: name, Platform: machines.PlatformLinux, ZoneID: &zoneID,
-	}, testSourceIP)
+	}, testCaller)
 	if registerError != nil {
 		test.Fatal(registerError)
 	}
@@ -121,11 +124,11 @@ func TestNamesAreUniqueWithoutRegardToCase(test *testing.T) {
 	officeZone := registry.mustCreate(test, "BÜRO dmz", false)
 	labZone := registry.mustCreate(test, "Lab", false)
 	for _, takenName := range []string{"BÜRO dmz", "büro DMZ", "Büro Dmz"} {
-		if _, createError := registry.Create(context.Background(), Creation{Name: takenName}, testSourceIP); !errors.Is(createError, ErrNameTaken) {
+		if _, createError := registry.Create(context.Background(), Creation{Name: takenName}, testCaller); !errors.Is(createError, ErrNameTaken) {
 			test.Errorf("creating %q beside %q returned %v, want ErrNameTaken", takenName, officeZone.Name, createError)
 		}
 		change := Change{Name: &takenName, IsExposed: new(true)}
-		if _, changeError := registry.Change(context.Background(), labZone.ID, change, testSourceIP); !errors.Is(changeError, ErrNameTaken) {
+		if _, changeError := registry.Change(context.Background(), labZone.ID, change, testCaller); !errors.Is(changeError, ErrNameTaken) {
 			test.Errorf("renaming Lab to %q returned %v, want ErrNameTaken", takenName, changeError)
 		}
 	}
@@ -141,7 +144,7 @@ func TestNamesAreUniqueWithoutRegardToCase(test *testing.T) {
 	// The key moved with the name: the old one is free, the new one is taken.
 	registry.mustChange(test, labZone.ID, Change{Name: new("Attic")})
 	registry.mustCreate(test, "LAB", false)
-	if _, createError := registry.Create(context.Background(), Creation{Name: "attic"}, testSourceIP); !errors.Is(createError, ErrNameTaken) {
+	if _, createError := registry.Create(context.Background(), Creation{Name: "attic"}, testCaller); !errors.Is(createError, ErrNameTaken) {
 		test.Errorf("creating attic beside Attic returned %v, want ErrNameTaken", createError)
 	}
 }
@@ -172,10 +175,10 @@ func TestNamesFollowTheRulesOfDisplayNames(test *testing.T) {
 	zone := registry.mustCreate(test, strings.Repeat("ü", 64), false)
 	for _, invalidName := range []string{"", " DMZ", "DMZ\u00a0", "DMZ\u202e", "D\nMZ", "DMZ\ufffd", "DMZ\xff", strings.Repeat("ü", 65)} {
 		wantDetail := machines.CheckDisplayName(invalidName)
-		_, createError := registry.Create(context.Background(), Creation{Name: invalidName}, testSourceIP)
-		_, changeError := registry.Change(context.Background(), zone.ID, Change{Name: &invalidName}, testSourceIP)
+		_, createError := registry.Create(context.Background(), Creation{Name: invalidName}, testCaller)
+		_, changeError := registry.Change(context.Background(), zone.ID, Change{Name: &invalidName}, testCaller)
 		// What is invalid is said before that there is no such zone.
-		_, unknownError := registry.Change(context.Background(), "nozone", Change{Name: &invalidName}, testSourceIP)
+		_, unknownError := registry.Change(context.Background(), "nozone", Change{Name: &invalidName}, testCaller)
 		for _, refusal := range []error{createError, changeError, unknownError} {
 			invalid, isInvalid := errors.AsType[*InvalidNameError](refusal)
 			if !isInvalid || invalid.Detail == "" || invalid.Detail != wantDetail {
@@ -207,19 +210,19 @@ func TestZonesAreAudited(test *testing.T) {
 			test.Errorf("after a change to nothing new the zone is %+v", unchangedZone)
 		}
 	}
-	if deleteError := registry.Delete(context.Background(), zone.ID, testSourceIP); deleteError != nil {
+	if deleteError := registry.Delete(context.Background(), zone.ID, testCaller); deleteError != nil {
 		test.Fatal(deleteError)
 	}
-	if deleteError := registry.Delete(context.Background(), zone.ID, testSourceIP); !errors.Is(deleteError, ErrNotFound) {
+	if deleteError := registry.Delete(context.Background(), zone.ID, testCaller); !errors.Is(deleteError, ErrNotFound) {
 		test.Errorf("deleting it again returned %v, want ErrNotFound", deleteError)
 	}
 
 	oldAndNew := func(oldValue, newValue any) map[string]any { return map[string]any{"old": oldValue, "new": newValue} }
 	wantZoneEntry := func(action, targetID, targetName string, details map[string]any) audit.Entry {
 		return audit.Entry{
-			ActorType: audit.ActorAnonymous, Action: action, TargetType: "zone", TargetID: targetID, TargetName: targetName,
-			Result: audit.ResultSuccess, SourceIP: testSourceIP, Details: details,
-		}
+			Action: action, TargetType: "zone", TargetID: targetID, TargetName: targetName,
+			Result: audit.ResultSuccess, Details: details,
+		}.By(testCaller)
 	}
 	wantMachineEntry := func(machineID, name string) audit.Entry {
 		entry := wantZoneEntry("machine.changed", machineID, name, map[string]any{
@@ -271,9 +274,9 @@ func TestUnauditedChangesArentMade(test *testing.T) {
 	}
 	checkRefusals := func(when string) {
 		test.Helper()
-		_, createError := registry.Create(context.Background(), Creation{Name: "Lab"}, testSourceIP)
-		_, changeError := registry.Change(context.Background(), zone.ID, Change{Name: new("Lab")}, testSourceIP)
-		deleteError := registry.Delete(context.Background(), zone.ID, testSourceIP)
+		_, createError := registry.Create(context.Background(), Creation{Name: "Lab"}, testCaller)
+		_, changeError := registry.Change(context.Background(), zone.ID, Change{Name: new("Lab")}, testCaller)
+		deleteError := registry.Delete(context.Background(), zone.ID, testCaller)
 		if createError == nil || changeError == nil || deleteError == nil {
 			test.Errorf("%s: creating returned %v, changing %v and deleting %v, want an error of each", when, createError, changeError, deleteError)
 		}

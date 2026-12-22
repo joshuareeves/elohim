@@ -11,9 +11,19 @@ import { createSession, sessionKey, type SignedInUser, type TabSession } from ".
 import type { UserPresence } from "../session/userPresence";
 
 /** Whom the fake hub signs in, at setup too. */
-export const Maple: SignedInUser = { id: "mapleid", username: "maple", role: "admin" };
+export const Maple: SignedInUser = {
+  id: "mapleid",
+  username: "maple",
+  role: "admin",
+  permissions: ["read", "ownAccount", "operateMachines", "manageMachines", "manageHub"],
+};
 /** Somebody else, for a test in which another user takes the browser over. */
-export const Birch: SignedInUser = { id: "birchid", username: "birch", role: "viewer" };
+export const Birch: SignedInUser = {
+  id: "birchid",
+  username: "birch",
+  role: "viewer",
+  permissions: ["read", "ownAccount"],
+};
 
 /** A request as the fake hub got it. */
 interface ReceivedRequest {

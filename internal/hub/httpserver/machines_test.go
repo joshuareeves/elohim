@@ -662,10 +662,10 @@ func TestMachineOperationsAreAuditedWithTheRemoteAddress(test *testing.T) {
 	wanted := []struct{ action, sourceIP string }{{"machine.registered", "192.0.2.44"}, {"machine.token_issued", "192.0.2.45"}}
 	for recordIndex, want := range wanted {
 		record := records[recordIndex]
-		if record.Action != want.action || record.SourceIP != want.sourceIP || record.ActorType != audit.ActorAnonymous ||
+		if record.Action != want.action || !isByFixtureUser(record.Entry, want.sourceIP) ||
 			record.TargetType != "machine" || record.TargetID != registered.MachineID || record.TargetName != "NAS" ||
 			record.Result != audit.ResultSuccess {
-			test.Errorf("entry %d is %+v, want %s on the machine from %s by the anonymous actor", recordIndex, record, want.action, want.sourceIP)
+			test.Errorf("entry %d is %+v, want %s on the machine from %s by the request's user", recordIndex, record, want.action, want.sourceIP)
 		}
 	}
 	encoded, encodeError := json.Marshal(records)

@@ -102,10 +102,13 @@ func (writer errorLogWriter) Write(line []byte) (int, error) {
 // is refused; the rest of the TLS settings are Go's defaults, which prefer
 // TLS 1.3 and post-quantum key exchange.
 //
-// Every response carries the security headers, the number of a connection's
-// requests, their headers and their bodies are limited, state-changing
-// cross-origin API requests are refused, a panicking handler gets a 500 problem,
-// and every request is logged to logger.
+// Under /api/, whoever has no session gets a 401 for everything that
+// routePermissions doesn't have as public, and whoever's role doesn't have a route's
+// permission a 403. Before that, state-changing cross-origin API requests are
+// refused, and so is a path that isn't in its plain form, the UI's too. The number
+// of a connection's requests, their headers and their bodies are limited. Every
+// response carries the security headers, a panicking handler gets a 500 problem, and
+// every request is logged to logger.
 // The caller calls ServeTLS with the listener, without certificate files, and
 // owns Shutdown, and closes liveChannel after it: Shutdown doesn't wait for
 // live connections. Handlers that hijack a connection for long-lived use must
@@ -139,10 +142,10 @@ func New(
 // newHandler is New's routing and middleware, with the API implementation
 // passed in so tests can exercise error paths the real operations never take.
 func newHandler(
-	logger *slog.Logger, api StrictServerInterface, accountStore *accounts.Store, uiFiles fs.FS, boundAddress net.Addr, liveChannel *live.Channel,
+	logger *slog.Logger, api StrictServerInterface, sessions sessionStore, uiFiles fs.FS, boundAddress net.Addr, liveChannel *live.Channel,
 ) http.Handler {
 	errorHandlers := problemErrorHandlers{logger: logger}
-	apiRoutes := http.NewServeMux()
+	apiRoutes := guardedRoutes{mux: http.NewServeMux(), logger: logger}
 	HandlerWithOptions(
 		NewStrictHandlerWithOptions(api, []StrictMiddlewareFunc{refuseUnclearQueries}, StrictHTTPServerOptions{
 			RequestErrorHandlerFunc:  errorHandlers.respondToRequestError,
@@ -150,9 +153,9 @@ func newHandler(
 		}),
 		StdHTTPServerOptions{BaseRouter: apiRoutes, ErrorHandlerFunc: errorHandlers.respondToRequestError},
 	)
-	apiRoutes.Handle("GET "+liveChannelPath, serveLiveChannel(liveChannel))
+	apiRoutes.handleLiveChannel(serveLiveChannel(liveChannel, sessions))
 
-	apiHandler := refuseCrossOriginRequests(rememberSourceIP(rememberSession(accountStore, errorHandlers, problemsForUnmatchedRoutes(apiRoutes))))
+	apiHandler := refuseCrossOriginRequests(rememberSourceIP(rememberSession(sessions, errorHandlers, problemsForUnmatchedRoutes(apiRoutes.mux))))
 	routes := http.NewServeMux()
 	routes.Handle("/api/", apiHandler)
 	// Without this one, the mux redirects to /api/: see refuseUncleanPaths.
@@ -163,5 +166,5 @@ func newHandler(
 		setSecurityHeaders(
 			recoverPanics(logger,
 				requireLocalHost(boundAddress,
-					limitRequestBodies(refuseUncleanPaths(routes))))))
+					limitRequestBodies(apiRoutes, refuseUncleanPaths(routes))))))
 }

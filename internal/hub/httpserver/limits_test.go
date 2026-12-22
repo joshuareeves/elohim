@@ -29,7 +29,7 @@ func TestBodiesOfSetupAndSignInHaveASmallerLimit(test *testing.T) {
 				send := func(bodyBytes int) *httptest.ResponseRecorder {
 					emptyBody := `{"unknown": ""}`
 					body := fmt.Sprintf(`{"unknown": "%s"}`, strings.Repeat("a", bodyBytes-len(emptyBody)))
-					request := newRequest(http.MethodPost, path, strings.NewReader(body))
+					request := newRequestWithoutSession(http.MethodPost, path, strings.NewReader(body))
 					request.Header.Set("Content-Type", "application/json")
 					if !isDeclared {
 						request.ContentLength = -1
@@ -76,7 +76,7 @@ func TestHeadersAreLimited(test *testing.T) {
 				defer transport.CloseIdleConnections()
 				client := &http.Client{Transport: transport}
 				// The first answer tells an HTTP/2 client the hub's limit.
-				if status, sendError := getSetup(test, client, server, nil); status != http.StatusOK {
+				if status, sendError := getSetup(test, client, server, http.Header{}); status != http.StatusOK {
 					test.Fatalf("without more headers: %d, %v", status, sendError)
 				}
 				header := http.Header{}
@@ -109,16 +109,14 @@ func (setupOperations) GetSetup(context.Context, GetSetupRequestObject) (GetSetu
 	return GetSetup200JSONResponse{IsNeeded: true}, nil
 }
 
-// getSetup asks with header whether setup is needed, and returns the answer's
-// status.
+// getSetup asks with these headers alone, so without a session, whether setup is
+// needed, and returns the answer's status.
 func getSetup(test *testing.T, client *http.Client, server httpsServer, header http.Header) (int, error) {
 	test.Helper()
 	timeoutContext, cancel := context.WithTimeout(context.Background(), liveTestTimeout)
 	defer cancel()
 	request := server.newRequest(timeoutContext, test, http.MethodGet, "/api/v1/setup", nil)
-	if header != nil {
-		request.Header = header
-	}
+	request.Header = header
 	response, sendError := client.Do(request)
 	if sendError != nil {
 		return 0, sendError
@@ -316,14 +314,30 @@ func TestFilesAreSentInSmallPieces(test *testing.T) {
 // slash after it); both copy the query into the Location.
 func TestAnswersDoNotRepeatTheQuery(test *testing.T) {
 	query := strings.Repeat("&", 10_000)
-	// The mux's paths get a 404 instead of a redirect.
-	for _, path := range []string{"/api", "//hosts", "/hosts/../assets", "/hosts/./", "/api/v1//setup", "/api/v1/../v1/setup"} {
-		test.Run(path, func(test *testing.T) {
-			response, _ := serve(operations{}, newRequest(http.MethodGet, "https://127.0.0.1"+path+"?"+query, nil))
-			checkProblem(test, response, http.StatusNotFound)
-			if location := response.Header().Get("Location"); location != "" || response.Body.Len() > 1024 {
-				test.Errorf("the answer has a location of %d bytes and a body of %d, want none and at most 1 KiB", len(location), response.Body.Len())
+	// The mux's paths get a refusal instead of a redirect, whoever asks.
+	for _, testCase := range []struct {
+		path                            string
+		wantStatus, wantAnonymousStatus int
+	}{
+		{"/api", 404, 401},
+		{"//hosts", 404, 404},
+		{"/hosts/../assets", 404, 404},
+		{"/hosts/./", 404, 404},
+		{"/api/v1//setup", 404, 404},
+		{"/api/v1/../v1/setup", 404, 404},
+	} {
+		test.Run(testCase.path, func(test *testing.T) {
+			target := "https://127.0.0.1" + testCase.path + "?" + query
+			check := func(request *http.Request, wantStatus int) {
+				test.Helper()
+				response, _ := serve(operations{}, request)
+				checkProblem(test, response, wantStatus)
+				if location := response.Header().Get("Location"); location != "" || response.Body.Len() > 1024 {
+					test.Errorf("the answer has a location of %d bytes and a body of %d, want none and at most 1 KiB", len(location), response.Body.Len())
+				}
 			}
+			check(newRequest(http.MethodGet, target, nil), testCase.wantStatus)
+			check(newRequestWithoutSession(http.MethodGet, target, nil), testCase.wantAnonymousStatus)
 		})
 	}
 	// The file server still redirects these, but without the query.

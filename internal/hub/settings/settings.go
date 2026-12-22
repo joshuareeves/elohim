@@ -128,8 +128,9 @@ type Update struct {
 // offers (modules.Registry).
 type DeveloperModules interface {
 	// DisableDeveloperModules disables them on every machine in transaction,
-	// audits that, and returns the machines on which one was enabled.
-	DisableDeveloperModules(ctx context.Context, transaction *sql.Tx, sourceIP string) (machineIDs []string, disableError error)
+	// audits that as caller's doing, and returns the machines on which one was
+	// enabled.
+	DisableDeveloperModules(ctx context.Context, transaction *sql.Tx, caller audit.Caller) (machineIDs []string, disableError error)
 	// SendModules has the machine's agent sent its set of modules again, and
 	// publishes on the machine's topic that its modules changed. It never
 	// blocks.
@@ -230,7 +231,7 @@ func scanValues(row *sql.Row) (Values, error) {
 // Update validates every change in update and applies them together, or,
 // if any is invalid, none of them. It returns the settings after the update,
 // as Get would.
-// sourceIP is the caller's address, for the audit entries ("" if unknown).
+// caller is whose request it is, for the audit entries.
 // Turning developer mode off disables developerModules on every machine in the
 // same transaction, and then has their agents told and the change published on
 // the machines' topics. developerModules is used for nothing else and may be nil:
@@ -243,7 +244,7 @@ func scanValues(row *sql.Row) (Values, error) {
 // *InvalidUpdateError naming each invalid value. The order of the retention
 // settings is judged as it would be after the update, once each value is
 // acceptable by itself.
-func (store *Store) Update(ctx context.Context, update Update, developerModules DeveloperModules, sourceIP string) (Values, error) {
+func (store *Store) Update(ctx context.Context, update Update, developerModules DeveloperModules, caller audit.Caller) (Values, error) {
 	normalized, invalidError := update.normalize()
 	if invalidError != nil {
 		return Values{}, invalidError
@@ -294,13 +295,13 @@ func (store *Store) Update(ctx context.Context, update Update, developerModules 
 			return fmt.Errorf("storing the settings: %w", writeError)
 		}
 		for _, change := range changes {
-			if auditError := store.auditChange(ctx, change, sourceIP); auditError != nil {
+			if auditError := store.auditChange(ctx, change, caller); auditError != nil {
 				return auditError
 			}
 		}
 		if isDeveloperModeEnding {
 			var disableError error
-			if changedMachineIDs, disableError = developerModules.DisableDeveloperModules(ctx, transaction, sourceIP); disableError != nil {
+			if changedMachineIDs, disableError = developerModules.DisableDeveloperModules(ctx, transaction, caller); disableError != nil {
 				return disableError
 			}
 		}
@@ -399,17 +400,15 @@ func changesBetween(currentValues, updatedValues Values) []valueChange {
 }
 
 // auditChange appends the setting.changed entry for change.
-func (store *Store) auditChange(ctx context.Context, change valueChange, sourceIP string) error {
+func (store *Store) auditChange(ctx context.Context, change valueChange, caller audit.Caller) error {
 	return store.auditLog.Append(ctx, audit.Entry{
-		ActorType:  audit.ActorAnonymous,
 		Action:     "setting.changed",
 		TargetType: "setting",
 		TargetID:   string(change.name),
 		TargetName: string(change.name),
 		Result:     audit.ResultSuccess,
-		SourceIP:   sourceIP,
 		Details:    map[string]any{"old": change.oldValue, "new": change.newValue},
-	})
+	}.By(caller))
 }
 
 // nullUnlessSet returns value, or nil for a setting with no value, which

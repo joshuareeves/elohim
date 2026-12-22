@@ -355,7 +355,8 @@ describe("AC-8: a card for each module", () => {
   });
 
   // Settled: "A schema that the form can't render".
-  it("says that settings it can't show as a form can be set through the API, and the switch still works", async () => {
+  // m2/accounts-and-sessions AC-17: without a word about the API, which needs a session.
+  it("says that it can't show settings as a form, and the switch still works", async () => {
     hub.modules.server = [
       diagnostics({
         configSchema: { type: "object", properties: { nested: { type: "object" } } },
@@ -363,7 +364,7 @@ describe("AC-8: a card for each module", () => {
     ];
     const saveMachineModule = await open();
     expect(card("diagnostics").get("[data-module-form-missing]").text()).toBe(
-      "Elohim can't show these settings as a form. They can be set through the API.",
+      "Elohim can't show these settings as a form.",
     );
     expect(card("diagnostics").find("input").exists()).toBe(false);
     await switchModule("diagnostics");

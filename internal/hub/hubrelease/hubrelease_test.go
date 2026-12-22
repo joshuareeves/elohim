@@ -32,6 +32,9 @@ const (
 	signaturePath      = "/releases/v0.3.0/manifest.json.minisig"
 )
 
+// testCaller is whose requests change the settings in these tests.
+var testCaller = audit.Caller{UserID: "mapleid", Username: "maple", SessionID: "maplesessionid", SourceIP: "192.0.2.7"}
+
 var testFetchTime = time.Date(2026, 12, 17, 9, 30, 0, 0, time.UTC)
 
 // servedFile is what the distribution point answers for one path.
@@ -214,7 +217,7 @@ func (harness *harness) setReleaseFilesURL(test *testing.T, releaseFilesURL stri
 	test.Helper()
 	_, updateError := harness.settings.Update(context.Background(), settings.Update{
 		ReleaseFilesURL: &settings.Change{Value: releaseFilesURL},
-	}, nil, "192.0.2.7")
+	}, nil, testCaller)
 	if updateError != nil {
 		test.Fatal(updateError)
 	}
@@ -227,7 +230,7 @@ func (harness *harness) setReleaseFilesURLQuietly(test *testing.T, releaseFilesU
 	quietSettings := settings.NewStore(harness.mainDatabase, harness.auditLog, nil)
 	_, updateError := quietSettings.Update(context.Background(), settings.Update{
 		ReleaseFilesURL: &settings.Change{Value: releaseFilesURL},
-	}, nil, "192.0.2.7")
+	}, nil, testCaller)
 	if updateError != nil {
 		test.Fatal(updateError)
 	}
@@ -726,7 +729,7 @@ func (harness *harness) setRedirectServers(test *testing.T, servers ...string) {
 	test.Helper()
 	_, updateError := harness.settings.Update(context.Background(), settings.Update{
 		ReleaseRedirectServers: &settings.ServersChange{Servers: servers},
-	}, nil, "192.0.2.7")
+	}, nil, testCaller)
 	if updateError != nil {
 		test.Fatal(updateError)
 	}

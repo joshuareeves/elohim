@@ -20,6 +20,9 @@ import (
 
 const testSourceIP = "192.0.2.7"
 
+// testCaller is whose requests these tests carry out.
+var testCaller = audit.Caller{UserID: "mapleid", Username: "maple", SessionID: "maplesessionid", SourceIP: testSourceIP}
+
 // testStore is a store over a migrated elohim.db and audit.db in a fresh
 // directory, with the channel it signals.
 type testStore struct {
@@ -74,7 +77,7 @@ func (store testStore) mustGet(test *testing.T) Values {
 
 func (store testStore) mustUpdate(test *testing.T, update Update) Values {
 	test.Helper()
-	values, updateError := store.Update(context.Background(), update, nil, testSourceIP)
+	values, updateError := store.Update(context.Background(), update, nil, testCaller)
 	if updateError != nil {
 		test.Fatal(updateError)
 	}
@@ -112,7 +115,7 @@ func TestDeveloperModeIsNotTurnedOffWithoutItsModules(test *testing.T) {
 	before := store.mustUpdate(test, Update{HubAddress: set("192.0.2.1")})
 	auditedBefore := len(store.auditRecords(test))
 
-	_, updateError := store.Update(context.Background(), Update{DeveloperMode: new(false), HubAddress: set("192.0.2.2")}, nil, testSourceIP)
+	_, updateError := store.Update(context.Background(), Update{DeveloperMode: new(false), HubAddress: set("192.0.2.2")}, nil, testCaller)
 	if updateError == nil {
 		test.Error("developer mode was turned off without its modules, want an error")
 	}
@@ -183,7 +186,7 @@ func TestUpdateStoresAndAuditsTheHubAddress(test *testing.T) {
 	if updated := store.mustUpdate(test, Update{HubAddress: set("2001:DB8::1")}); !reflect.DeepEqual(updated, want) || !reflect.DeepEqual(store.mustGet(test), want) {
 		test.Errorf("Update returned %+v and Get %+v, want %+v", updated, store.mustGet(test), want)
 	}
-	_, updateError := store.Update(context.Background(), Update{HubAddress: set("hub.example.com")}, nil, testSourceIP)
+	_, updateError := store.Update(context.Background(), Update{HubAddress: set("hub.example.com")}, nil, testCaller)
 	invalid, isInvalid := errors.AsType[*InvalidUpdateError](updateError)
 	if !isInvalid || len(invalid.Fields) != 1 || invalid.Fields[0].Name != NameHubAddress || !reflect.DeepEqual(store.mustGet(test), want) {
 		test.Errorf("Update to a name returned %v and left %+v, want the hub address refused and unchanged", updateError, store.mustGet(test))
@@ -241,7 +244,7 @@ func TestUpdateWithAnInvalidValueChangesNothing(test *testing.T) {
 	_, updateError := store.Update(context.Background(), Update{
 		ReleaseFilesURL:      set("http://example.com/other"),
 		AgentImageRepository: set("owner/elohim-agent:latest"),
-	}, nil, testSourceIP)
+	}, nil, testCaller)
 	invalid, isInvalid := errors.AsType[*InvalidUpdateError](updateError)
 	if !isInvalid {
 		test.Fatalf("Update returned %v, want an *InvalidUpdateError", updateError)
@@ -261,7 +264,7 @@ func TestUpdateWithAnInvalidValueChangesNothing(test *testing.T) {
 	_, mixedError := store.Update(context.Background(), Update{
 		ReleaseFilesURL:      set("https://example.com/other"),
 		AgentImageRepository: set("not a repository"),
-	}, nil, testSourceIP)
+	}, nil, testCaller)
 	if _, isInvalid := errors.AsType[*InvalidUpdateError](mixedError); !isInvalid {
 		test.Fatalf("Update returned %v, want an *InvalidUpdateError", mixedError)
 	}
@@ -297,9 +300,10 @@ func TestUpdateAuditsEachChangedSetting(test *testing.T) {
 	records := store.auditRecords(test)
 	got := make([]audited, 0, len(records))
 	for _, record := range records {
-		if record.Action != "setting.changed" || record.ActorType != audit.ActorAnonymous || record.SourceIP != testSourceIP ||
+		if record.Action != "setting.changed" || record.ActorType != audit.ActorUser || record.ActorID != testCaller.UserID ||
+			record.SessionID != testCaller.SessionID || record.SourceIP != testSourceIP ||
 			record.TargetType != "setting" || record.Result != audit.ResultSuccess {
-			test.Errorf("audit record %+v, want setting.changed by an anonymous caller from %s", record, testSourceIP)
+			test.Errorf("audit record %+v, want setting.changed by %+v", record, testCaller)
 		}
 		got = append(got, audited{target: record.TargetID, oldValue: record.Details["old"], newValue: record.Details["new"]})
 	}
@@ -364,7 +368,7 @@ func TestRedirectServerRules(test *testing.T) {
 		"more than 10 with repetitions":  {slices.Repeat([]string{"assets.example.com"}, 11), tooManyDetail},
 		"a wrong one after a repetition": {[]string{"assets.example.com", "assets.example.com", "*.example.com", "a b"}, "Entry 3 isn't a server."},
 	} {
-		_, updateError := store.Update(context.Background(), Update{ReleaseRedirectServers: setServers(testCase.refused...)}, nil, testSourceIP)
+		_, updateError := store.Update(context.Background(), Update{ReleaseRedirectServers: setServers(testCase.refused...)}, nil, testCaller)
 		if names := invalidNames(test, updateError); !slices.Equal(names, []Name{NameReleaseRedirectServers}) {
 			test.Errorf("%s: refused %v, want the redirect servers", name, names)
 			continue

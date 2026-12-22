@@ -317,8 +317,8 @@ func NewRegistry(
 }
 
 // Register validates registration, stores the machine with a new ID and
-// returns its first enrollment token, valid for 15 minutes. sourceIP is the
-// caller's address, for the audit entry ("" if unknown).
+// returns its first enrollment token, valid for 15 minutes. caller is whose
+// request it is, for the audit entry.
 //
 // It returns an *InvalidInputError for input that breaks the rules, an error
 // wrapping one if no zone has the zone's ID, and one wrapping ErrAddressTaken
@@ -326,7 +326,7 @@ func NewRegistry(
 // is appended before the machine is committed, so a machine is never stored
 // unaudited. Once it is committed the dialer is woken, and starts dialing the
 // machine.
-func (registry *Registry) Register(ctx context.Context, registration Registration, sourceIP string) (IssuedToken, error) {
+func (registry *Registry) Register(ctx context.Context, registration Registration, caller audit.Caller) (IssuedToken, error) {
 	normalized, invalidError := registration.normalize()
 	if invalidError != nil {
 		return IssuedToken{}, invalidError
@@ -375,18 +375,16 @@ func (registry *Registry) Register(ctx context.Context, registration Registratio
 			return ErrAddressTaken
 		}
 		return registry.auditLog.Append(ctx, audit.Entry{
-			ActorType:  audit.ActorAnonymous,
 			Action:     "machine.registered",
 			TargetType: "machine",
 			TargetID:   issued.MachineID,
 			TargetName: normalized.DisplayName,
 			Result:     audit.ResultSuccess,
-			SourceIP:   sourceIP,
 			Details: map[string]any{
 				"address": normalized.Address, "port": normalized.Port, "platform": string(normalized.Platform),
 				auditedZone: zone.orNull(), "tokenExpiresAt": issued.ExpiresAt.UnixMilli(),
 			},
-		})
+		}.By(caller))
 	})
 	if registerError != nil {
 		return IssuedToken{}, fmt.Errorf("registering a machine: %w", registerError)
@@ -402,15 +400,15 @@ func (registry *Registry) Register(ctx context.Context, registration Registratio
 // holds the old token from one that holds a wrong one. Nothing else about the
 // machine changes: an enrolled machine keeps its certificate until an agent
 // enrolls with the new token. platform is what that agent will be installed
-// on, and replaces the one the machine had. sourceIP is the caller's address,
-// for the audit entry ("" if unknown). Once the token is committed the dialer
-// is woken, so a machine it had stopped dialing is dialed again.
+// on, and replaces the one the machine had. caller is whose request it is, for
+// the audit entry. Once the token is committed the dialer is woken, so a machine
+// it had stopped dialing is dialed again.
 //
 // It returns an *InvalidInputError for an unknown platform, and an error
 // wrapping ErrNotFound if no machine has this ID. The audit entry, which says
 // whether a still-usable token was replaced, is appended before the new token
 // is committed.
-func (registry *Registry) IssueToken(ctx context.Context, machineID string, platform Platform, sourceIP string) (IssuedToken, error) {
+func (registry *Registry) IssueToken(ctx context.Context, machineID string, platform Platform, caller audit.Caller) (IssuedToken, error) {
 	if detail := checkPlatform(platform); detail != "" {
 		return IssuedToken{}, &InvalidInputError{Fields: []InvalidField{{Field: FieldPlatform, Detail: detail}}}
 	}
@@ -450,18 +448,16 @@ func (registry *Registry) IssueToken(ctx context.Context, machineID string, plat
 			return fmt.Errorf("replacing the token: %w", updateError)
 		}
 		return registry.auditLog.Append(ctx, audit.Entry{
-			ActorType:  audit.ActorAnonymous,
 			Action:     "machine.token_issued",
 			TargetType: "machine",
 			TargetID:   machineID,
 			TargetName: displayName,
 			Result:     audit.ResultSuccess,
-			SourceIP:   sourceIP,
 			Details: map[string]any{
 				"address": address, "port": issued.Port, "platform": string(platform), "tokenExpiresAt": issued.ExpiresAt.UnixMilli(),
 				"replacedUsableToken": !replacedUsedAt.Valid && replacedExpiresAt > now.UnixMilli(),
 			},
-		})
+		}.By(caller))
 	})
 	if issueError != nil {
 		return IssuedToken{}, fmt.Errorf("issuing a token: %w", issueError)

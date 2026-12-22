@@ -45,7 +45,7 @@ func (operations operations) CreateZone(ctx context.Context, request CreateZoneR
 	if problem != nil {
 		return CreateZone400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse(*problem)}, nil
 	}
-	created, createError := operations.zones.Create(ctx, creation, sourceIP(ctx))
+	created, createError := operations.zones.Create(ctx, creation, requestCaller(ctx))
 	if invalid, isInvalid := errors.AsType[*zones.InvalidNameError](createError); isInvalid {
 		return CreateZone400ApplicationProblemPlusJSONResponse{
 			ProblemApplicationProblemPlusJSONResponse(newFieldsProblem([]FieldError{zoneNameError(invalid.Detail)})),
@@ -83,7 +83,7 @@ func (operations operations) ChangeZone(ctx context.Context, request ChangeZoneR
 	if problem != nil {
 		return ChangeZone400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse(*problem)}, nil
 	}
-	changed, changeError := operations.zones.Change(ctx, request.Id, change, sourceIP(ctx))
+	changed, changeError := operations.zones.Change(ctx, request.Id, change, requestCaller(ctx))
 	if invalid, isInvalid := errors.AsType[*zones.InvalidNameError](changeError); isInvalid {
 		return ChangeZone400ApplicationProblemPlusJSONResponse{
 			ProblemApplicationProblemPlusJSONResponse(newFieldsProblem([]FieldError{zoneNameError(invalid.Detail)})),
@@ -104,7 +104,7 @@ func (operations operations) ChangeZone(ctx context.Context, request ChangeZoneR
 // DeleteZone answers 204 however many machines were in the zone: they have none
 // then. An ID that no zone has, or has any more, is a 404.
 func (operations operations) DeleteZone(ctx context.Context, request DeleteZoneRequestObject) (DeleteZoneResponseObject, error) {
-	deleteError := operations.zones.Delete(ctx, request.Id, sourceIP(ctx))
+	deleteError := operations.zones.Delete(ctx, request.Id, requestCaller(ctx))
 	if errors.Is(deleteError, zones.ErrNotFound) {
 		return DeleteZone404ApplicationProblemPlusJSONResponse{
 			ProblemApplicationProblemPlusJSONResponse(newProblem(http.StatusNotFound, noZoneDetail)),

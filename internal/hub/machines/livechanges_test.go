@@ -262,7 +262,7 @@ func TestTokenStateIsPublished(test *testing.T) {
 		watched.publisher.take()
 
 		watched.change(func() {
-			if _, issueError := registry.IssueToken(context.Background(), upID, PlatformLinux, testSourceIP); issueError != nil {
+			if _, issueError := registry.IssueToken(context.Background(), upID, PlatformLinux, testCaller); issueError != nil {
 				test.Fatal(issueError)
 			}
 			// Kept fresh, so that only the token is different.

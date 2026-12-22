@@ -9,10 +9,12 @@ info:
   title: Elohim hub API
   version: "1"
   description: >-
-    M1 endpoints are unauthenticated: the M1 hub listens on localhost and is
-    never deployed (docs/specs/m1/hub-skeleton.md). A session is a cookie,
-    which setup and signing in set. It ends 24 hours after its last use, 14
-    days after sign-in at the latest, at sign-out, and when its user changes
+    Every operation needs a session, or answers 401, but for three: whether
+    setup is needed, setup, and signing in. A session's user needs the
+    operation's permission too, or gets a 403 (Permission says which it is).
+    Both come before anything of the request's body is read. A session is a
+    cookie, which setup and signing in set. It ends 24 hours after its last use,
+    14 days after sign-in at the latest, at sign-out, and when its user changes
     their password in another session. Only a request with the header
     "Elohim-User-Present: true" counts as use: a client sends it when its user
     did something within the last minute.
@@ -536,8 +538,11 @@ paths:
         seconds for the result and never calls twice. 429 while 4 other calls
         wait for the machine, 504 when the time is over, and 502 when the
         call failed otherwise. A 502 and a 504 don't say that nothing
-        happened: the module may have done some or all of it. A call of a
-        capability that isn't read-only is audited, without its input and
+        happened: the module may have done some or all of it. Only a
+        capability that the module declares as read-only runs for a user
+        without the permission operateMachines; any other, one that it doesn't
+        declare included, is a 403, once the form of the body is checked. A call
+        of a capability that isn't read-only is audited, without its input and
         result.
       parameters:
         - name: id
@@ -1041,12 +1046,19 @@ components:
           type: string
     SignedInUser:
       type: object
-      required: [id, username, role]
+      required: [id, username, role, permissions]
       properties:
         id: { type: string }
         username: { type: string }
         role:
           $ref: "#/components/schemas/Role"
+        permissions:
+          description: >-
+            What the user may do now. Go by these, not by the role: which role
+            has which permission can change.
+          type: array
+          items:
+            $ref: "#/components/schemas/Permission"
     Role:
       description: >-
         What a user may do. viewer: see everything and change nothing.
@@ -1054,6 +1066,15 @@ components:
         admin: also decide what is set up.
       type: string
       enum: [viewer, operator, admin]
+    Permission:
+      description: >-
+        What an operation needs of its user. read: every GET, the live channel
+        and read-only capabilities. ownAccount: sign out and change one's own
+        password. operateMachines: run a module's other capabilities and update
+        an agent. manageMachines: add a machine, issue its token, change it,
+        and enable and configure its modules. manageHub: zones and settings.
+      type: string
+      enum: [read, ownAccount, operateMachines, manageMachines, manageHub]
     MachineRegistration:
       type: object
       additionalProperties: false

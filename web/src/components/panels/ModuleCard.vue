@@ -184,7 +184,7 @@ useFocusHandover(
       />
     </fieldset>
     <p v-else-if="card.form?.kind === 'unrenderable'" class="text-text-2" data-module-form-missing>
-      Elohim can't show these settings as a form. They can be set through the API.
+      Elohim can't show these settings as a form.
     </p>
   </section>
 </template>

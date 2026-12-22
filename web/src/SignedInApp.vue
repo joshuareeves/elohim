@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { VUE_QUERY_CLIENT } from "@tanstack/vue-query";
-import { onMounted, onUnmounted, provide, watch } from "vue";
+import { onMounted, onUnmounted, provide } from "vue";
 
 import AppShell from "./components/shell/AppShell.vue";
 import { focusHeading } from "./components/shell/headingFocus";
@@ -26,12 +26,8 @@ const queryClient = createAppQueryClient();
 provide(VUE_QUERY_CLIENT, queryClient);
 queryClient.mount();
 
-const live = createLiveChannel(liveChannelUrl(window.location));
+const live = createLiveChannel(liveChannelUrl(window.location), () => session.check());
 provide(liveChannelKey, live);
-// A drop may be the end of the session: the browser doesn't say why.
-watch(live.state, (state) => {
-  if (state === "reconnecting") void session.check();
-});
 
 let stopFocusing: (() => void) | undefined;
 onMounted(() => {

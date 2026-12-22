@@ -34,6 +34,7 @@ func TestSignInBeginsASession(test *testing.T) {
 	}
 	store.checkSession(test, firstSignIn.Token, false, store.current, false)
 	store.checkSession(test, secondSignIn.Token, false, store.current, true)
+	store.checkReported(test, firstSignIn.Session.ID)
 	wantFirstEntry := audit.Entry{
 		ActorType: audit.ActorUser, ActorID: user.ID, ActorName: "Olga", Action: "sign_in.completed",
 		TargetType: "user", TargetID: user.ID, TargetName: "Olga",
@@ -427,6 +428,8 @@ func TestSignOutEndsTheSession(test *testing.T) {
 			test.Errorf("signing out gives %v", signOutError)
 		}
 	}
+	reportedIDs := []string{signIn.Session.ID, signIn.Session.ID}
+	store.checkReported(test, reportedIDs...)
 	store.checkSession(test, signIn.Token, true, store.current, false)
 	store.checkSession(test, otherSignIn.Token, true, store.current, true)
 	want := []audit.Entry{{
@@ -443,6 +446,7 @@ func TestSignOutEndsTheSession(test *testing.T) {
 		test.Error("signing out succeeded without its audit entry")
 	}
 	store.checkSession(test, otherSignIn.Token, true, store.current, true)
+	store.checkReported(test, reportedIDs...)
 }
 
 // usernameWaitEntry is the audit entry for a wait of the user's username.

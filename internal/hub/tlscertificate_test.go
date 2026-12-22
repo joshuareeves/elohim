@@ -69,7 +69,7 @@ func (clock *checkClock) waitForChecks(test *testing.T) {
 // milliseconds, by clock.
 func startHubWithClock(test *testing.T, dataDirectory string, clock *checkClock) runningHub {
 	test.Helper()
-	return startHubRunning(test, func(ctx context.Context, logger *slog.Logger) error {
+	return startHubRunning(test, dataDirectory, func(ctx context.Context, logger *slog.Logger) error {
 		return run(ctx, testConfig(dataDirectory, "127.0.0.1:0"), logger, releaseSource{buildVersion: "dev", httpClient: &http.Client{}},
 			certificateSchedule{interval: testCertificateCheckInterval, now: clock.now})
 	})
@@ -90,6 +90,7 @@ func servedTo(test *testing.T, client *http.Client, address string) *hubkeys.TLS
 	if requestError != nil {
 		test.Fatal(requestError)
 	}
+	setSession(request)
 	response, sendError := client.Do(request)
 	if sendError != nil {
 		test.Fatal(sendError)

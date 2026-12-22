@@ -29,6 +29,10 @@ const (
 	CallAborted CallFailure = "aborted"
 )
 
+// ErrNotReadOnly is returned by RunCapability for a capability that isn't
+// read-only and a caller who may run only those.
+var ErrNotReadOnly = errors.New("the caller may run only capabilities that are read-only")
+
 // CallFailedError is returned by RunCapability for a call that was sent to the
 // agent and failed. The module may have done some or all of it.
 type CallFailedError struct {
@@ -79,8 +83,14 @@ func failureOf(callError error) CallFailure {
 // returns its result, which is the module's: never log it. The module must be
 // enabled and its agent have applied its latest settings. A call of a capability
 // that isn't read-only is audited once it ends, with its outcome but not its
-// input or result; one refused before it's sent isn't. sourceIP is the caller's
-// address, for the audit entry ("" if unknown).
+// input or result; one refused before it's sent isn't. caller is whose request it
+// is, for the audit entry.
+//
+// Without mayOperate, which says that the caller may work with machines, only a
+// capability that the module declares as read-only runs. For any other, one that
+// it doesn't declare included, it returns ErrNotReadOnly, before it looks at
+// anything else. The word is the agent's: a hostile one can mislabel only what
+// runs on its own machine.
 //
 // It returns an error wrapping machines.ErrNotFound if no machine has this ID, a
 // *RefusedError for a call that isn't possible now, agents.ErrInputInvalid and
@@ -88,8 +98,17 @@ func failureOf(callError error) CallFailure {
 // *CallFailedError for a call that failed, and ctx's error if it ended first.
 // Any other error means that the call may have run and couldn't be audited.
 func (registry *Registry) RunCapability(
-	ctx context.Context, machineID, moduleID, capabilityName string, input json.RawMessage, sourceIP string,
+	ctx context.Context, machineID, moduleID, capabilityName string, input json.RawMessage, caller audit.Caller, mayOperate bool,
 ) (agents.CapabilityResult, error) {
+	index := registry.indexedReport(machineID)
+	isReadOnly := index.isReadOnly(moduleID, capabilityName)
+	if !isReadOnly && !mayOperate {
+		return agents.CapabilityResult{}, ErrNotReadOnly
+	}
+	// The entry comes only after the call.
+	if callerError := caller.Check(); callerError != nil {
+		return agents.CapabilityResult{}, fmt.Errorf("running a capability: %w", callerError)
+	}
 	facts, machineError := readMachine(ctx, registry.mainDatabase, machineID)
 	if machineError != nil {
 		return agents.CapabilityResult{}, fmt.Errorf("running a capability: %w", machineError)
@@ -98,7 +117,6 @@ func (registry *Registry) RunCapability(
 	if readError != nil {
 		return agents.CapabilityResult{}, readError
 	}
-	index := registry.indexedReport(machineID)
 	isUp := registry.dialer.Connections()[machineID].Status == machines.ConnectionUp
 	if refusal := index.checkCall(moduleID, storedModules[moduleID], facts, isUp); refusal != "" {
 		return agents.CapabilityResult{}, &RefusedError{Refusal: refusal}
@@ -110,8 +128,8 @@ func (registry *Registry) RunCapability(
 	}
 	// A capability that the module had not declared yet when the report was
 	// read counts as one that isn't read-only.
-	if !index.modules[moduleID].Contract.Capabilities[capabilityName].ReadOnly {
-		entry := moduleEntry(actionCapabilityRun, machineID, facts.displayName, moduleID, sourceIP)
+	if !isReadOnly {
+		entry := moduleEntry(actionCapabilityRun, machineID, facts.displayName, moduleID).By(caller)
 		entry.Details["capability"] = capabilityName
 		if callError != nil {
 			entry.Result, entry.Details["failure"] = audit.ResultFailure, string(failureOf(callError))
@@ -133,6 +151,13 @@ func (registry *Registry) RunCapability(
 		return agents.CapabilityResult{}, &CallFailedError{Failure: failure}
 	}
 	return agents.CapabilityResult{}, callError
+}
+
+// isReadOnly says whether the agent reports the module, and the module declares
+// this capability as read-only.
+func (index reportIndex) isReadOnly(moduleID, capabilityName string) bool {
+	module, isReported := index.modules[moduleID]
+	return isReported && module.Contract.Capabilities[capabilityName].ReadOnly
 }
 
 // checkCall returns why the capabilities of the module moduleID, with what is

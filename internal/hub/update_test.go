@@ -27,6 +27,7 @@ func requestUpdate(test *testing.T, address, machineID string) int {
 	if requestError != nil {
 		test.Fatal(requestError)
 	}
+	setSession(request)
 	response, postError := hubClient.Do(request)
 	if postError != nil {
 		test.Fatal(postError)
@@ -73,7 +74,7 @@ func TestRunUpdatesAnAgentOnRequest(test *testing.T) {
 	trustedKeys := []release.TrustedKey{signer.TrustedKey(test)}
 	dataDirectory := ownerOnlyDirectory(test)
 	source := releaseSource{buildVersion: "v0.3.0", trustedKeys: trustedKeys, httpClient: distributionPoint.Client()}
-	hub := startHubRunning(test, func(ctx context.Context, logger *slog.Logger) error {
+	hub := startHubRunning(test, dataDirectory, func(ctx context.Context, logger *slog.Logger) error {
 		return run(ctx, testConfig(dataDirectory, "127.0.0.1:0"), logger, source, dailyCertificateSchedule())
 	})
 	releaseFilesURL := fmt.Sprintf("%s/releases", distributionPoint.URL)

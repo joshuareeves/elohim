@@ -83,14 +83,14 @@ func TestRetentionSettingsHaveBounds(test *testing.T) {
 			for _, hours := range []int{24, testCase.maximum} {
 				store := newTestStore(test)
 				store.mustUpdate(test, widest)
-				if _, updateError := store.Update(context.Background(), testCase.update(hours), nil, testSourceIP); updateError != nil {
+				if _, updateError := store.Update(context.Background(), testCase.update(hours), nil, testCaller); updateError != nil {
 					test.Errorf("%d hours refused: %v", hours, updateError)
 				}
 			}
 			for _, hours := range []int{-24, 0, 23, testCase.maximum + 1} {
 				store := newTestStore(test)
 				before := store.mustUpdate(test, widest)
-				_, updateError := store.Update(context.Background(), testCase.update(hours), nil, testSourceIP)
+				_, updateError := store.Update(context.Background(), testCase.update(hours), nil, testCaller)
 				if names := invalidNames(test, updateError); !reflect.DeepEqual(names, []Name{name}) {
 					test.Errorf("%d hours: invalid fields %v, want %s", hours, names, name)
 				}
@@ -143,7 +143,7 @@ func TestRetentionTiersStayInOrder(test *testing.T) {
 			// A valid change to another setting, refused along with the rest.
 			testCase.update.AgentImageRepository = set("ghcr.io/owner/elohim-agent")
 
-			_, updateError := store.Update(context.Background(), testCase.update, nil, testSourceIP)
+			_, updateError := store.Update(context.Background(), testCase.update, nil, testCaller)
 
 			if names := invalidNames(test, updateError); !reflect.DeepEqual(names, testCase.want) {
 				test.Errorf("invalid fields %v, want %v", names, testCase.want)
@@ -162,7 +162,7 @@ func TestRetentionChangesAreAudited(test *testing.T) {
 	store := newTestStore(test)
 	store.mustUpdate(test, Update{MetricsRawRetentionHours: setHours(24)})
 	store.mustUpdate(test, Update{MetricsRawRetentionHours: setHours(48), MetricsTenMinuteRetentionHours: setHours(8760)})
-	_, updateError := store.Update(context.Background(), Update{MetricsOneMinuteRetentionHours: setHours(47)}, nil, testSourceIP)
+	_, updateError := store.Update(context.Background(), Update{MetricsOneMinuteRetentionHours: setHours(47)}, nil, testCaller)
 	if len(invalidNames(test, updateError)) != 1 {
 		test.Error("an age below the raw one was accepted")
 	}
@@ -196,7 +196,7 @@ func TestRetentionBoundsAreReportedWithOtherInvalidFields(test *testing.T) {
 	store := newTestStore(test)
 	_, updateError := store.Update(context.Background(), Update{
 		AgentImageRepository: set("not a repository"), MetricsTenMinuteRetentionHours: setHours(23), MetricsRawRetentionHours: setHours(169),
-	}, nil, testSourceIP)
+	}, nil, testCaller)
 	want := []Name{NameAgentImageRepository, NameMetricsRawRetentionHours, NameMetricsTenMinuteRetentionHours}
 	if names := invalidNames(test, updateError); !reflect.DeepEqual(names, want) {
 		test.Errorf("invalid fields %v, want %v", names, want)

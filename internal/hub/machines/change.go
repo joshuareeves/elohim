@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
 )
 
@@ -124,8 +125,7 @@ func (fields changeableFields) differences(updated changeableFields) map[string]
 }
 
 // Change makes change to the machine, all of it or, if any field is invalid,
-// nothing. sourceIP is the caller's address, for the audit entry ("" if
-// unknown).
+// nothing. caller is whose request it is, for the audit entry.
 //
 // Once a new address or port is committed the dialer is woken: it ends the
 // connection it holds and dials there.
@@ -137,7 +137,7 @@ func (fields changeableFields) differences(updated changeableFields) map[string]
 // recorded in one audit entry under the name the machine had, appended before
 // the change is committed; a change to what the machine has already writes
 // nothing.
-func (registry *Registry) Change(ctx context.Context, machineID string, change Change, sourceIP string) error {
+func (registry *Registry) Change(ctx context.Context, machineID string, change Change, caller audit.Caller) error {
 	if invalidFields := change.InvalidFields(); len(invalidFields) > 0 {
 		return &InvalidInputError{Fields: invalidFields}
 	}
@@ -195,7 +195,7 @@ func (registry *Registry) Change(ctx context.Context, machineID string, change C
 		if updateError != nil {
 			return fmt.Errorf("storing the change: %w", updateError)
 		}
-		return registry.auditLog.Append(ctx, changedEntry(machineID, current.displayName, sourceIP, differences))
+		return registry.auditLog.Append(ctx, changedEntry(machineID, current.displayName, differences).By(caller))
 	})
 	if changeError != nil {
 		return fmt.Errorf("changing a machine: %w", changeError)

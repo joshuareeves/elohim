@@ -51,7 +51,7 @@ func TestRegisterAssignsTheLeastUsedChipColor(test *testing.T) {
 	first := registry.mustRegister(test, "host.example", 7001, "first")
 	violet := ChipColor("violet")
 	chosen, registerError := registry.Register(context.Background(),
-		Registration{Address: "host.example", Port: 7002, DisplayName: "chosen", Platform: PlatformDocker, ChipColor: &violet}, testSourceIP)
+		Registration{Address: "host.example", Port: 7002, DisplayName: "chosen", Platform: PlatformDocker, ChipColor: &violet}, testCaller)
 	if registerError != nil {
 		test.Fatal(registerError)
 	}
@@ -67,7 +67,7 @@ func TestRegisterAssignsTheLeastUsedChipColor(test *testing.T) {
 
 	for _, unknownColor := range []ChipColor{"", "Aqua", "red"} {
 		_, unknownError := registry.Register(context.Background(),
-			Registration{Address: "host.example", Port: 7004, DisplayName: "x", Platform: PlatformDocker, ChipColor: &unknownColor}, testSourceIP)
+			Registration{Address: "host.example", Port: 7004, DisplayName: "x", Platform: PlatformDocker, ChipColor: &unknownColor}, testCaller)
 		invalid, isInvalid := errors.AsType[*InvalidInputError](unknownError)
 		if !isInvalid || len(invalid.Fields) != 1 || invalid.Fields[0].Field != FieldChipColor {
 			test.Errorf("Register with the color %q returned %v, want an *InvalidInputError naming it", unknownColor, unknownError)
@@ -85,7 +85,7 @@ func TestRegistrationsAtOnceGetDifferentChipColors(test *testing.T) {
 	for portOffset := range len(chipColors) {
 		registrations.Go(func() {
 			_, registerError := registry.Register(context.Background(),
-				Registration{Address: "host.example", Port: 7000 + portOffset, DisplayName: "host", Platform: PlatformDocker}, testSourceIP)
+				Registration{Address: "host.example", Port: 7000 + portOffset, DisplayName: "host", Platform: PlatformDocker}, testCaller)
 			if registerError != nil {
 				test.Error(registerError)
 			}

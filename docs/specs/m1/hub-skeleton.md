@@ -17,7 +17,7 @@ The hub process everything else in M1 builds on: configuration, logging, the dat
 
 ### Exception to the security checklist
 
-**API endpoints are unauthenticated in this spec.** Permission checks ([security.md](../../standards/security.md)) need users and roles, which arrive in M2. The localhost default is the mitigation; the M1 hub is never deployed. Every other checklist item applies.
+**API endpoints are unauthenticated in this spec.** Permission checks ([security.md](../../standards/security.md)) need users and roles, which arrive in M2. The localhost default is the mitigation; the M1 hub is never deployed. Every other checklist item applies. *(Superseded by [m2/accounts-and-sessions](../m2/accounts-and-sessions.md): every endpoint but setup and signing in needs a session and a permission.)*
 
 ## Acceptance criteria
 
@@ -25,7 +25,7 @@ The hub process everything else in M1 builds on: configuration, logging, the dat
 
 1. The hub reads `ELOHIM_DATA_DIR`, `ELOHIM_LISTEN` (host:port) and `ELOHIM_LOG_LEVEL` (`debug`, `info`, `warn`, `error`; default `info`), with matching flags `--data-dir`, `--listen`, `--log-level`. A flag overrides its environment variable.
 2. `ELOHIM_DATA_DIR` is required. The hub creates the directory if it's missing, with mode `0700`. An existing data directory that group or others can access stops the hub with an error naming the setting and the mode it needs; the hub never changes the mode of a directory it didn't create. A missing data directory setting, an invalid log level or an unparsable listen address stops the hub with a non-zero exit and an error naming the setting.
-3. With no `ELOHIM_LISTEN`, the hub listens on `127.0.0.1:8080`. Listening on a non-loopback address works, but logs a warning that the M1 hub has no authentication.
+3. With no `ELOHIM_LISTEN`, the hub listens on `127.0.0.1:8080`. Listening on a non-loopback address works, but logs a warning that the M1 hub has no authentication. *(The warning is gone since [m2/accounts-and-sessions](../m2/accounts-and-sessions.md): the hub has sign-in.)*
 
 ### Logging
 

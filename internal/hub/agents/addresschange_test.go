@@ -38,7 +38,7 @@ const movedHostname = "moved.example"
 func (hub *testHub) move(test *testing.T, machineID, address string, port int) {
 	test.Helper()
 	change := machines.Change{Address: &address, Port: &port}
-	if changeError := hub.registry.Change(context.Background(), machineID, change, testSourceIP); changeError != nil {
+	if changeError := hub.registry.Change(context.Background(), machineID, change, testCaller); changeError != nil {
 		test.Fatal(changeError)
 	}
 }
@@ -61,7 +61,7 @@ func (hub *testHub) moveDuringCall(test *testing.T, machineID string) func() {
 	var moveOnce sync.Once
 	return func() {
 		moveOnce.Do(func() {
-			changeError := hub.registry.Change(context.Background(), machineID, machines.Change{Address: new(movedHostname)}, testSourceIP)
+			changeError := hub.registry.Change(context.Background(), machineID, machines.Change{Address: new(movedHostname)}, testCaller)
 			if changeError != nil {
 				test.Error(changeError)
 				return
@@ -696,7 +696,7 @@ func TestRefusalAtTheOldAddressLeavesTheToken(test *testing.T) {
 	var moveOnce sync.Once
 	wrongAgent.begin = func() (*agentprotocol.BeginEnrollmentResponse, error) {
 		moveOnce.Do(func() {
-			changeError := hub.registry.Change(context.Background(), issued.MachineID, machines.Change{Port: &newPort}, testSourceIP)
+			changeError := hub.registry.Change(context.Background(), issued.MachineID, machines.Change{Port: &newPort}, testCaller)
 			if changeError != nil {
 				test.Error(changeError)
 			}

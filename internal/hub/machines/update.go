@@ -73,22 +73,20 @@ func (refusedError *UpdateRefusedError) Error() string {
 // RequestUpdate records that the machine's agent is to be updated to offer,
 // the hub's current release, or nil if it has no verified one, and has the
 // dialer tell the agent. What becomes of it shows in the machine's
-// UpdateStatus: the agent may still refuse. sourceIP is the caller's address,
-// for the audit entry ("" if unknown).
+// UpdateStatus: the agent may still refuse. caller is whose request it is, for the
+// audit entry.
 //
 // It returns an error wrapping ErrNotFound if no machine has this ID, and one
 // wrapping an *UpdateRefusedError, which is audited as a failure, if the
 // machine can't be updated now. Of several requests at once one is recorded
 // and the others are refused: the checks and the change are one transaction.
-func (registry *Registry) RequestUpdate(ctx context.Context, machineID string, offer *UpdateOffer, sourceIP string) error {
+func (registry *Registry) RequestUpdate(ctx context.Context, machineID string, offer *UpdateOffer, caller audit.Caller) error {
 	// Before the row, as in List: a machine that is up has its report stored.
 	// Only an enrolled machine is ever ConnectionUp, so that is StateUp.
 	connection := registry.dialer.Connections()[machineID]
 	// As precise as it's stored.
 	now := registry.now().Truncate(time.Millisecond)
-	entry := audit.Entry{
-		ActorType: audit.ActorAnonymous, Action: "machine.update_requested", TargetType: "machine", TargetID: machineID, SourceIP: sourceIP,
-	}
+	entry := audit.Entry{Action: "machine.update_requested", TargetType: "machine", TargetID: machineID}.By(caller)
 	var order UpdateOrder
 	requestError := database.InTransaction(ctx, registry.mainDatabase, func(transaction *sql.Tx) error {
 		// The first statement is a write that changes nothing, so the

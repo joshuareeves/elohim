@@ -120,10 +120,13 @@ func TestAppendWithoutDetailsStoresAnEmptyObject(test *testing.T) {
 func TestAppendRefusesInvalidEntries(test *testing.T) {
 	auditLog, _ := openTestLog(test)
 	cases := map[string]Entry{
-		"unknown actor type": {ActorType: "robot", Action: "x.done", Result: ResultSuccess},
-		"unknown result":     {ActorType: ActorSystem, Action: "x.done", Result: "maybe"},
-		"missing action":     {ActorType: ActorSystem, Result: ResultSuccess},
-		"unencodable detail": {ActorType: ActorSystem, Action: "x.done", Result: ResultSuccess, Details: map[string]any{"channel": make(chan int)}},
+		"unknown actor type":         {ActorType: "robot", Action: "x.done", Result: ResultSuccess},
+		"unknown result":             {ActorType: ActorSystem, Action: "x.done", Result: "maybe"},
+		"missing action":             {ActorType: ActorSystem, Result: ResultSuccess},
+		"a user without an ID":       {ActorType: ActorUser, SessionID: "session-9", Action: "x.done", Result: ResultSuccess},
+		"a user without a session":   {ActorType: ActorUser, ActorID: "user-7", Action: "x.done", Result: ResultSuccess},
+		"the entry of a zero caller": Entry{Action: "x.done", Result: ResultSuccess}.By(Caller{}),
+		"unencodable detail":         {ActorType: ActorSystem, Action: "x.done", Result: ResultSuccess, Details: map[string]any{"channel": make(chan int)}},
 	}
 	for name, entry := range cases {
 		test.Run(name, func(test *testing.T) {
@@ -134,6 +137,20 @@ func TestAppendRefusesInvalidEntries(test *testing.T) {
 	}
 	if records, readError := auditLog.Read(context.Background(), 0, 10); readError != nil || len(records) != 0 {
 		test.Errorf("%d records after refused appends (%v), want none", len(records), readError)
+	}
+}
+
+// m2/accounts-and-sessions AC-10: the entry of a caller has the user, the session
+// and the address, and keeps the rest.
+func TestTheCallerIsTheActorOfAnEntry(test *testing.T) {
+	caller := Caller{UserID: "user-7", Username: "maple", SessionID: "session-9", SourceIP: "192.0.2.7"}
+	entry := Entry{Action: "x.done", TargetID: "x-1", Result: ResultSuccess}.By(caller)
+	want := Entry{
+		ActorType: ActorUser, ActorID: "user-7", ActorName: "maple", Action: "x.done", TargetID: "x-1",
+		Result: ResultSuccess, SourceIP: "192.0.2.7", SessionID: "session-9",
+	}
+	if !reflect.DeepEqual(entry, want) {
+		test.Errorf("the entry is %+v, want %+v", entry, want)
 	}
 }
 

@@ -76,6 +76,43 @@ func TestSessionsEndWhenTooOld(test *testing.T) {
 	store.checkSession(test, token, true, signInTime.Add(14*24*time.Hour), false)
 }
 
+// AC-6: a session looked up by its ID is open for as long as its token finds it, and
+// looking it up is no use of it.
+func TestASessionIsOpenUntilItEnds(test *testing.T) {
+	testContext := context.Background()
+	store := newTestStore(test)
+	signIn := store.signInFirstAdmin(test)
+	signInTime := store.current
+	checkOpen := func(sessionID string, age time.Duration, want bool) {
+		test.Helper()
+		store.current = signInTime.Add(age)
+		if isOpen, lookupError := store.IsSessionOpen(testContext, sessionID); lookupError != nil || isOpen != want {
+			test.Errorf("after %v the session %q is open: %v (%v), want %v", age, sessionID, isOpen, lookupError, want)
+		}
+	}
+	checkOpen(signIn.Token, 0, false)
+	checkOpen("", 0, false)
+	checkOpen(signIn.Session.ID, 23*time.Hour, true)
+	checkOpen(signIn.Session.ID, 24*time.Hour-time.Millisecond, true)
+	checkOpen(signIn.Session.ID, 24*time.Hour, false)
+	for age := 12 * time.Hour; age < 14*24*time.Hour; age += 12 * time.Hour {
+		store.checkSession(test, signIn.Token, true, signInTime.Add(age), true)
+	}
+	checkOpen(signIn.Session.ID, 14*24*time.Hour-time.Millisecond, true)
+	checkOpen(signIn.Session.ID, 14*24*time.Hour, false)
+
+	store.current = signInTime
+	if signOutError := store.SignOut(testContext, signIn.Session, testSourceIP); signOutError != nil {
+		test.Fatal(signOutError)
+	}
+	checkOpen(signIn.Session.ID, 0, false)
+	givenUpContext, giveUp := context.WithCancel(testContext)
+	giveUp()
+	if _, lookupError := store.IsSessionOpen(givenUpContext, signIn.Session.ID); !errors.Is(lookupError, context.Canceled) {
+		test.Errorf("a lookup that is given up gives %v, want its error", lookupError)
+	}
+}
+
 // AC-6: the time of last use is written at most once a minute.
 func TestTheLastUseIsWrittenAtMostOnceAMinute(test *testing.T) {
 	store := newTestStore(test)

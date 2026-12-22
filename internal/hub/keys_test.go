@@ -28,7 +28,7 @@ const masterKeyWarning = "generated a new master key: back up the key file off-h
 // startAndStop runs the hub until it serves, stops it, and returns its logs.
 func startAndStop(test *testing.T, dataDirectory string) string {
 	test.Helper()
-	hub := startHub(test, dataDirectory, "127.0.0.1:0")
+	hub := startHubWithoutUsers(test, dataDirectory)
 	if stopError := hub.stop(); stopError != nil {
 		test.Fatalf("Run returned %v, want nil", stopError)
 	}

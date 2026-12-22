@@ -95,7 +95,7 @@ func (registry testRegistry) updateRecords(test *testing.T) []audit.Record {
 // mustRequest requests an update to releaseVersion and returns its order.
 func (registry testRegistry) mustRequest(test *testing.T, machineID, releaseVersion string) UpdateOrder {
 	test.Helper()
-	if requestError := registry.RequestUpdate(context.Background(), machineID, testOffer(releaseVersion), testSourceIP); requestError != nil {
+	if requestError := registry.RequestUpdate(context.Background(), machineID, testOffer(releaseVersion), testCaller); requestError != nil {
 		test.Fatal(requestError)
 	}
 	orders := registry.dialer.orders.of(machineID)
@@ -124,8 +124,8 @@ func TestRequestUpdateRecordsTheUpdate(test *testing.T) {
 		}
 		records := registry.updateRecords(test)
 		wantDetails := map[string]any{"updateId": order.ID, "targetVersion": "0.3.0"}
-		if len(records) != 1 || records[0].Action != "machine.update_requested" || records[0].ActorType != audit.ActorAnonymous ||
-			records[0].Result != audit.ResultSuccess || records[0].SourceIP != testSourceIP || records[0].TargetID != machineID ||
+		if len(records) != 1 || records[0].Action != "machine.update_requested" || records[0].ActorType != audit.ActorUser ||
+			records[0].Result != audit.ResultSuccess || records[0].ActorID != testCaller.UserID || records[0].SessionID != testCaller.SessionID || records[0].SourceIP != testSourceIP || records[0].TargetID != machineID ||
 			records[0].TargetName != "nas" || !reflect.DeepEqual(records[0].Details, wantDetails) {
 			test.Errorf("%s: audited %+v, want one request with %v", agentVersion, records, wantDetails)
 		}
@@ -171,7 +171,7 @@ func TestRequestUpdateRefusals(test *testing.T) {
 			machineID := registry.registerUp(test, machineName, "v0.2.0")
 			testCase.prepare(test, registry, machineID)
 
-			requestError := registry.RequestUpdate(context.Background(), machineID, testCase.offer, testSourceIP)
+			requestError := registry.RequestUpdate(context.Background(), machineID, testCase.offer, testCaller)
 			refused, isRefused := errors.AsType[*UpdateRefusedError](requestError)
 			if !isRefused || refused.Refusal != testCase.want {
 				test.Fatalf("RequestUpdate returned %v, want the refusal %s", requestError, testCase.want)
@@ -197,7 +197,7 @@ func TestRequestUpdateRefusals(test *testing.T) {
 // AC-3: a machine that isn't registered is ErrNotFound, and isn't audited.
 func TestRequestUpdateOfAnUnknownMachine(test *testing.T) {
 	registry := newTestRegistry(test)
-	requestError := registry.RequestUpdate(context.Background(), strings.Repeat("a", 26), testOffer("0.3.0"), testSourceIP)
+	requestError := registry.RequestUpdate(context.Background(), strings.Repeat("a", 26), testOffer("0.3.0"), testCaller)
 	if !errors.Is(requestError, ErrNotFound) {
 		test.Errorf("RequestUpdate returned %v, want ErrNotFound", requestError)
 	}
@@ -215,7 +215,7 @@ func TestOneOfManyRequestsAtOnceWins(test *testing.T) {
 	outcomes := make(chan error, requestCount)
 	for range requestCount {
 		go func() {
-			outcomes <- registry.RequestUpdate(context.Background(), machineID, testOffer("0.3.0"), testSourceIP)
+			outcomes <- registry.RequestUpdate(context.Background(), machineID, testOffer("0.3.0"), testCaller)
 		}()
 	}
 	acceptedCount := 0
@@ -245,7 +245,7 @@ func TestRequestUpdateAfterAnUpdateThatTimedOut(test *testing.T) {
 	machineID := registry.registerUp(test, "nas", "v0.2.0")
 	first := registry.mustRequest(test, machineID, "0.3.0")
 	registry.clock.advance(UpdateTimeout - time.Millisecond)
-	requestError := registry.RequestUpdate(context.Background(), machineID, testOffer("0.3.0"), testSourceIP)
+	requestError := registry.RequestUpdate(context.Background(), machineID, testOffer("0.3.0"), testCaller)
 	if refused, isRefused := errors.AsType[*UpdateRefusedError](requestError); !isRefused || refused.Refusal != RefusalUpdateInProgress {
 		test.Fatalf("just before 10 minutes RequestUpdate returned %v, want it refused for the update in progress", requestError)
 	}

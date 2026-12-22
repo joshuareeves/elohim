@@ -1,5 +1,5 @@
 import type { Client } from "openapi-fetch";
-import { inject, type InjectionKey, readonly, type Ref, shallowRef } from "vue";
+import { inject, type InjectionKey, type Ref, shallowReadonly, shallowRef } from "vue";
 
 import type { components, paths } from "../api/openapi.gen";
 import {
@@ -239,7 +239,7 @@ export function createSession(
   });
 
   return {
-    view: readonly(view),
+    view: shallowReadonly(view),
     check,
     async signIn(username, password) {
       const answer = await answerTo(AttemptTimeoutMilliseconds, (signal) =>

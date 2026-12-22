@@ -133,6 +133,9 @@ func (store *Store) startVerifiedSession(
 	if startError != nil {
 		return SignIn{}, fmt.Errorf("signing a user in: %w", startError)
 	}
+	if replacedSessionID != "" {
+		store.reportEnded([]string{replacedSessionID})
+	}
 	return signIn, nil
 }
 
@@ -156,6 +159,7 @@ func (store *Store) SignOut(ctx context.Context, session Session, sourceIP strin
 	if signOutError != nil {
 		return fmt.Errorf("signing a user out: %w", signOutError)
 	}
+	store.reportEnded([]string{session.ID})
 	return nil
 }
 

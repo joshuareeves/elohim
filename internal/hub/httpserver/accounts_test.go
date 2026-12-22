@@ -50,7 +50,7 @@ func newAccountAPI(test *testing.T) *accountAPI {
 		current: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC),
 	}
 	logger := slog.New(slog.DiscardHandler)
-	accountStore := accounts.NewStore(api.mainDatabase, api.auditLog, func() time.Time { return api.current }, logger)
+	accountStore := accounts.NewStore(api.mainDatabase, api.auditLog, func() time.Time { return api.current }, logger, func([]string) {})
 	setupToken, issueError := accountStore.IssueSetupToken(context.Background())
 	if issueError != nil {
 		test.Fatal(issueError)
@@ -63,7 +63,7 @@ func newAccountAPI(test *testing.T) *accountAPI {
 
 // sendFrom serves a request without a cookie from the address.
 func (api *accountAPI) sendFrom(address, method, path, body string) *httptest.ResponseRecorder {
-	request := newRequest(method, path, strings.NewReader(body))
+	request := newRequestWithoutSession(method, path, strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	request.RemoteAddr = address + ":51000"
 	response := httptest.NewRecorder()
@@ -74,11 +74,11 @@ func (api *accountAPI) sendFrom(address, method, path, body string) *httptest.Re
 // send serves a request from 192.0.2.44, with sessionToken in its cookie unless
 // it's "". isUserPresent sets the header that makes it use of the session.
 func (api *accountAPI) send(method, path, body, sessionToken string, isUserPresent bool) *httptest.ResponseRecorder {
-	request := newRequest(method, path, strings.NewReader(body))
+	request := newRequestWithoutSession(method, path, strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	request.RemoteAddr = "192.0.2.44:51000"
 	if sessionToken != "" {
-		request.Header.Set("Cookie", fmt.Sprintf("other=1; __Host-elohim-session=%s", sessionToken))
+		setSessionToken(request, sessionToken)
 	}
 	if isUserPresent {
 		request.Header.Set("Elohim-User-Present", "true")
@@ -119,7 +119,11 @@ func TestSetupSignsTheFirstAdminIn(test *testing.T) {
 	response := api.send(http.MethodPost, setupPath, setupBody(api.setupToken, "Admin", fixturePassword), "", false)
 	user := jsonFields(test, response, http.StatusCreated)
 	userID, _ := user["id"].(string)
-	if want := map[string]any{"id": userID, "username": "Admin", "role": "admin"}; userID == "" || !reflect.DeepEqual(user, want) {
+	want := map[string]any{
+		"id": userID, "username": "Admin", "role": "admin",
+		"permissions": []any{"read", "ownAccount", "operateMachines", "manageMachines", "manageHub"},
+	}
+	if userID == "" || !reflect.DeepEqual(user, want) {
 		test.Errorf("setup answers %v, want Admin as an admin", user)
 	}
 	cookieHeaders := response.Header().Values("Set-Cookie")
@@ -608,7 +612,7 @@ func TestAccountOperationsRefuseOtherOrigins(test *testing.T) {
 		{http.MethodDelete, sessionPath, ""},
 		{http.MethodPut, accountChangePath, passwordChangeBody(fixturePassword, "another long password")},
 	} {
-		request := newRequest(testCase.method, testCase.path, strings.NewReader(testCase.body))
+		request := newRequestWithoutSession(testCase.method, testCase.path, strings.NewReader(testCase.body))
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("Cookie", fmt.Sprintf("__Host-elohim-session=%s", sessionToken))
 		request.Header.Set("Sec-Fetch-Site", "cross-site")

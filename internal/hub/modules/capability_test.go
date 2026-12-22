@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"elohim/internal/hub/agents"
+	"elohim/internal/hub/audit"
 	"elohim/internal/hub/machines"
 )
 
@@ -35,7 +36,7 @@ func newRunningModule(test *testing.T) testRegistry {
 const auditedSetup = 2
 
 func (registry testRegistry) run(ctx context.Context, capability string) (agents.CapabilityResult, error) {
-	return registry.RunCapability(ctx, firstMachineID, "docker", capability, json.RawMessage(`{"input":"typed"}`), testSourceIP)
+	return registry.RunCapability(ctx, firstMachineID, "docker", capability, json.RawMessage(`{"input":"typed"}`), testCaller, true)
 }
 
 // AC-10: a call reaches the dialer with its input and returns its answer. A call
@@ -55,6 +56,63 @@ func TestCapabilityCallsAreAudited(test *testing.T) {
 	checkEqual(test, "audited", registry.audited(test, auditedSetup), []string{
 		`module.capability.run Host a success {"capability":"act","module":"docker"}`,
 	})
+}
+
+// m2/accounts-and-sessions AC-10, Decisions: a caller who may not operate machines
+// runs only what the module declares as read-only. Anything else is refused before it
+// is sent or looked at, also a capability, module or machine that doesn't exist, and
+// isn't audited.
+func TestOnlyReadOnlyCapabilitiesRunForWhoMayNotOperate(test *testing.T) {
+	registry := newRunningModule(test)
+	var callCount int
+	registry.dialer.run = func(context.Context, json.RawMessage) (agents.CapabilityResult, error) {
+		callCount++
+		return agents.CapabilityResult{Result: json.RawMessage(`{}`)}, nil
+	}
+	const unknownID = "cccccccccccccccccccccccccc"
+	for _, refused := range []struct{ machineID, moduleID, capability string }{
+		{firstMachineID, "docker", "act"}, {firstMachineID, "docker", "undeclared"}, {firstMachineID, "docker", ""},
+		{firstMachineID, "docker", "LOOK"}, {firstMachineID, "unknown", "look"}, {secondMachineID, "docker", "look"},
+		{unknownID, "docker", "look"},
+	} {
+		_, runError := registry.RunCapability(context.Background(), refused.machineID, refused.moduleID, refused.capability,
+			json.RawMessage(`{}`), testCaller, false)
+		if !errors.Is(runError, ErrNotReadOnly) {
+			test.Errorf("%+v gives %v, want ErrNotReadOnly", refused, runError)
+		}
+	}
+	if callCount != 0 {
+		test.Errorf("%d refused calls were sent", callCount)
+	}
+	_, runError := registry.RunCapability(context.Background(), firstMachineID, "docker", "look", json.RawMessage(`{}`), testCaller, false)
+	if runError != nil || callCount != 1 {
+		test.Errorf("the read-only capability gives %v after %d calls, want it to run", runError, callCount)
+	}
+	checkEqual(test, "audited", registry.audited(test, auditedSetup), []string{})
+}
+
+// A call of a module that the agent doesn't report is refused with the reason, for
+// a caller who may operate machines.
+func TestACallOfAnUnreportedModuleIsRefused(test *testing.T) {
+	registry := newRunningModule(test)
+	_, runError := registry.RunCapability(context.Background(), firstMachineID, "unknown", "look", json.RawMessage(`{}`), testCaller, true)
+	if _, isRefused := errors.AsType[*RefusedError](runError); !isRefused {
+		test.Errorf("%v, want a *RefusedError", runError)
+	}
+}
+
+// m2/accounts-and-sessions AC-10: without a caller nothing is sent, since the call
+// could be audited only after it.
+func TestACallWithoutACallerIsNotSent(test *testing.T) {
+	registry := newRunningModule(test)
+	registry.dialer.run = func(context.Context, json.RawMessage) (agents.CapabilityResult, error) {
+		test.Error("the call was sent")
+		return agents.CapabilityResult{}, nil
+	}
+	_, runError := registry.RunCapability(context.Background(), firstMachineID, "docker", "act", json.RawMessage(`{}`), audit.Caller{}, true)
+	if runError == nil {
+		test.Error("a call without a caller succeeds")
+	}
 }
 
 // AC-10, settled: each failure of a call that was sent has its code, for the
@@ -217,7 +275,7 @@ func TestAnUnknownMachineIsNotFound(test *testing.T) {
 	const unknownID = "cccccccccccccccccccccccccc"
 	_, listError := registry.List(context.Background(), unknownID)
 	_, saveError := registry.save(unknownID, "docker", false, "")
-	_, runError := registry.RunCapability(context.Background(), unknownID, "docker", "act", json.RawMessage(`{}`), testSourceIP)
+	_, runError := registry.RunCapability(context.Background(), unknownID, "docker", "act", json.RawMessage(`{}`), testCaller, true)
 	for _, failure := range []error{listError, saveError, runError} {
 		if !errors.Is(failure, machines.ErrNotFound) {
 			test.Errorf("%v, want machines.ErrNotFound", failure)

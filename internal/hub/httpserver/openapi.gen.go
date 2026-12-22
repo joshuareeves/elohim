@@ -504,6 +504,33 @@ func (e ModuleProblemCode) Valid() bool {
 	}
 }
 
+// Defines values for Permission.
+const (
+	ManageHub       Permission = "manageHub"
+	ManageMachines  Permission = "manageMachines"
+	OperateMachines Permission = "operateMachines"
+	OwnAccount      Permission = "ownAccount"
+	Read            Permission = "read"
+)
+
+// Valid indicates whether the value is a known member of the Permission enum.
+func (e Permission) Valid() bool {
+	switch e {
+	case ManageHub:
+		return true
+	case ManageMachines:
+		return true
+	case OperateMachines:
+		return true
+	case OwnAccount:
+		return true
+	case Read:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Platform.
 const (
 	PlatformDocker  Platform = "docker"
@@ -1420,6 +1447,9 @@ type Overview struct {
 // PasswordChange defines model for PasswordChange.
 type PasswordChange = json.RawMessage
 
+// Permission What an operation needs of its user. read: every GET, the live channel and read-only capabilities. ownAccount: sign out and change one's own password. operateMachines: run a module's other capabilities and update an agent. manageMachines: add a machine, issue its token, change it, and enable and configure its modules. manageHub: zones and settings.
+type Permission string
+
 // Platform What the agent is installed on, which decides the form of the install bundle. docker: a compose.yaml for a Docker host with systemd. linux: a shell command for any other Linux machine with systemd. windows: a PowerShell command for a Windows machine.
 type Platform string
 
@@ -1547,6 +1577,9 @@ type SignInRequest = json.RawMessage
 // SignedInUser defines model for SignedInUser.
 type SignedInUser struct {
 	Id string `json:"id"`
+
+	// Permissions What the user may do now. Go by these, not by the role: which role has which permission can change.
+	Permissions []Permission `json:"permissions"`
 
 	// Role What a user may do. viewer: see everything and change nothing. operator: also work with the machines and modules that are set up. admin: also decide what is set up.
 	Role     Role   `json:"role"`

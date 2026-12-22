@@ -59,16 +59,16 @@ func readChosenZone(ctx context.Context, transaction *sql.Tx, zoneID string) (na
 
 // ClearZone takes every machine out of the zone, as part of transaction, which
 // deletes it (zones.Registry.Delete calls it). Each of those machines gets its
-// own audit entry, with zoneName as the zone's name. sourceIP is that of whoever
-// deletes the zone.
-func (registry *Registry) ClearZone(ctx context.Context, transaction *sql.Tx, zoneID, zoneName, sourceIP string) error {
+// own audit entry, with zoneName as the zone's name. caller is whoever deletes the
+// zone.
+func (registry *Registry) ClearZone(ctx context.Context, transaction *sql.Tx, zoneID, zoneName string, caller audit.Caller) error {
 	cleared, clearError := clearStoredZone(ctx, transaction, zoneID)
 	if clearError != nil {
 		return fmt.Errorf("taking the machines out of a zone: %w", clearError)
 	}
 	differences := map[string]any{auditedZone: oldAndNew(namedZone{ID: zoneID, Name: zoneName}, nil)}
 	for _, machine := range cleared {
-		if auditError := registry.auditLog.Append(ctx, changedEntry(machine.id, machine.displayName, sourceIP, differences)); auditError != nil {
+		if auditError := registry.auditLog.Append(ctx, changedEntry(machine.id, machine.displayName, differences).By(caller)); auditError != nil {
 			return auditError
 		}
 	}
@@ -111,18 +111,16 @@ func oldAndNew(oldValue, newValue any) map[string]any {
 	return map[string]any{"old": oldValue, "new": newValue}
 }
 
-// changedEntry returns the audit entry of a change to the machine, by whoever
-// called the API from sourceIP. machineName is the name the machine had, and
-// differences has each field that changed, as oldAndNew gives it.
-func changedEntry(machineID, machineName, sourceIP string, differences map[string]any) audit.Entry {
+// changedEntry returns the audit entry of a change to the machine, without its
+// actor. machineName is the name the machine had, and differences has each field
+// that changed, as oldAndNew gives it.
+func changedEntry(machineID, machineName string, differences map[string]any) audit.Entry {
 	return audit.Entry{
-		ActorType:  audit.ActorAnonymous,
 		Action:     "machine.changed",
 		TargetType: "machine",
 		TargetID:   machineID,
 		TargetName: machineName,
 		Result:     audit.ResultSuccess,
-		SourceIP:   sourceIP,
 		Details:    differences,
 	}
 }

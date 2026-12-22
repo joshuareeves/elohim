@@ -18,6 +18,7 @@ func TestLoginAllowByRootLeavesTheHubsUserItsFiles(test *testing.T) {
 		return hub.container.Run(test, containertest.Command{Arguments: []string{hubProgram, "login", "allow", "192.0.2.7"}, User: user})
 	}
 	processID := hub.start(test)
+	hub.setUp(test)
 
 	if result := allow("root"); result.ExitCode != 0 {
 		test.Errorf("beside the running hub: exit code %d, want 0:\n%s", result.ExitCode, result.Output)

@@ -75,6 +75,21 @@ func (store *Store) Session(ctx context.Context, token string, isUse bool) (Sess
 	return session, nil
 }
 
+// IsSessionOpen says whether the session with this ID, the ID of a Session, still
+// hasn't ended. Use it for what outlives a request, such as a live channel, which
+// has no reason to keep the token. It never counts as use of the session.
+func (store *Store) IsSessionOpen(ctx context.Context, sessionID string) (bool, error) {
+	now := store.now()
+	var isOpen bool
+	readError := store.mainDatabase.QueryRowContext(ctx,
+		"SELECT EXISTS (SELECT 1 FROM sessions WHERE id = ? AND last_used_at > ? AND created_at > ?)",
+		sessionID, now.Add(-sessionIdleTime).UnixMilli(), now.Add(-SessionMaximumAge).UnixMilli()).Scan(&isOpen)
+	if readError != nil {
+		return false, fmt.Errorf("looking a session up: %w", readError)
+	}
+	return isOpen, nil
+}
+
 // startSession stores a new session of the user, in the transaction that has
 // verified them, and deletes every session that has run out: this is where they
 // would otherwise add up.

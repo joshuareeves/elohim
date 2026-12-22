@@ -46,11 +46,16 @@ func newTestChannel(test *testing.T, logger *slog.Logger) *Channel {
 	return channel
 }
 
+// openSession is a session that never ends.
+var openSession = Session{ID: "open", IsOpen: func(context.Context) (bool, error) { return true, nil }}
+
 // serveChannel serves channel over HTTP and returns its WebSocket URL. The
 // channel is closed, and the server stopped, when the test ends.
 func serveChannel(test *testing.T, channel *Channel) string {
 	test.Helper()
-	return serveChannelWith(test, channel, channel.Serve)
+	return serveChannelWith(test, channel, func(writer http.ResponseWriter, request *http.Request) {
+		channel.Serve(writer, request, openSession)
+	})
 }
 
 // serveChannelWith is serveChannel with the handler, which calls channel.Serve,
@@ -837,7 +842,7 @@ func dialHeld(test *testing.T, channel *Channel, heldFrame byte) (*websocket.Con
 		letGo: sync.OnceFunc(func() { close(letGoSignal) }),
 	}
 	client := dial(test, serveChannelWith(test, channel, func(writer http.ResponseWriter, request *http.Request) {
-		channel.Serve(heldConnectionWriter{ResponseWriter: writer, held: held}, request)
+		channel.Serve(heldConnectionWriter{ResponseWriter: writer, held: held}, request, openSession)
 	}))
 	// The connection can't end before.
 	test.Cleanup(held.letGo)

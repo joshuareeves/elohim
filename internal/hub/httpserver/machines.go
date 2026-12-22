@@ -62,7 +62,7 @@ func (operations operations) RegisterMachine(ctx context.Context, request Regist
 	if settingsError != nil {
 		return nil, settingsError
 	}
-	issued, registerError := operations.machines.Register(ctx, registration, sourceIP(ctx))
+	issued, registerError := operations.machines.Register(ctx, registration, requestCaller(ctx))
 	if invalid, isInvalid := errors.AsType[*machines.InvalidInputError](registerError); isInvalid {
 		return RegisterMachine400ApplicationProblemPlusJSONResponse{
 			ProblemApplicationProblemPlusJSONResponse(newInvalidInputProblem(invalid)),
@@ -93,7 +93,7 @@ func (operations operations) IssueMachineToken(ctx context.Context, request Issu
 	if settingsError != nil {
 		return nil, settingsError
 	}
-	issued, issueError := operations.machines.IssueToken(ctx, request.Id, platform, sourceIP(ctx))
+	issued, issueError := operations.machines.IssueToken(ctx, request.Id, platform, requestCaller(ctx))
 	if invalid, isInvalid := errors.AsType[*machines.InvalidInputError](issueError); isInvalid {
 		return IssueMachineToken400ApplicationProblemPlusJSONResponse{
 			ProblemApplicationProblemPlusJSONResponse(newInvalidInputProblem(invalid)),
@@ -170,7 +170,7 @@ func (operations operations) ChangeMachine(ctx context.Context, request ChangeMa
 	if problem != nil {
 		return ChangeMachine400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse(*problem)}, nil
 	}
-	changeError := operations.machines.Change(ctx, request.Id, change, sourceIP(ctx))
+	changeError := operations.machines.Change(ctx, request.Id, change, requestCaller(ctx))
 	if invalid, isInvalid := errors.AsType[*machines.InvalidInputError](changeError); isInvalid {
 		return ChangeMachine400ApplicationProblemPlusJSONResponse{
 			ProblemApplicationProblemPlusJSONResponse(newInvalidInputProblem(invalid)),
@@ -319,7 +319,7 @@ func (operations operations) RequestMachineUpdate(ctx context.Context, request R
 			ReleaseRedirectServers: currentSettings.ReleaseRedirectServers,
 		}
 	}
-	requestError := operations.machines.RequestUpdate(ctx, request.Id, offer, sourceIP(ctx))
+	requestError := operations.machines.RequestUpdate(ctx, request.Id, offer, requestCaller(ctx))
 	if errors.Is(requestError, machines.ErrNotFound) {
 		return RequestMachineUpdate404ApplicationProblemPlusJSONResponse{
 			ProblemApplicationProblemPlusJSONResponse(newProblem(http.StatusNotFound, "No machine has this ID.")),

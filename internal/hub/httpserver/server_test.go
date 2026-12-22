@@ -295,9 +295,9 @@ func (panickingOperations) DeleteZone(context.Context, DeleteZoneRequestObject) 
 // fixtureBoundAddress is where the handler under test believes it listens.
 var fixtureBoundAddress = &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8443}
 
-// newRequest builds a request as a browser on the hub's own address would
-// send it.
-func newRequest(method, target string, body io.Reader) *http.Request {
+// newRequestWithoutSession builds a request as a browser on the hub's own address
+// would send it while nobody is signed in.
+func newRequestWithoutSession(method, target string, body io.Reader) *http.Request {
 	request := httptest.NewRequestWithContext(context.Background(), method, target, body)
 	request.Host = fixtureBoundAddress.String()
 	return request
@@ -314,7 +314,7 @@ func serveBoundTo(boundAddress net.Addr, api StrictServerInterface, request *htt
 	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	recorder := httptest.NewRecorder()
 	// No test served this way reaches the live channel (live_test.go).
-	newHandler(logger, api, nil, fixtureUI, boundAddress, nil).ServeHTTP(recorder, request)
+	newHandler(logger, api, fixtureSessions{}, fixtureUI, boundAddress, nil).ServeHTTP(recorder, request)
 	return recorder, logs.String()
 }
 
@@ -471,8 +471,7 @@ func TestLoopbackHubAcceptsItsBoundAddressAsHost(test *testing.T) {
 	}
 }
 
-// AC-19: a hub bound to a network address doesn't check Host (M2 brings
-// authentication).
+// AC-19: a hub bound to a network address doesn't check Host.
 func TestNetworkBoundHubAcceptsAnyHostHeader(test *testing.T) {
 	request := newRequest(http.MethodGet, "/api/v1/version", nil)
 	request.Host = "hub.home.example:8443"
@@ -519,7 +518,7 @@ func TestOversizedBodiesAreRefusedWith413(test *testing.T) {
 // the API turns that read error into 413.
 func TestUndeclaredOversizedBodiesFailWhenRead(test *testing.T) {
 	var readError error
-	reader := limitRequestBodies(http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
+	reader := limitRequestBodies(guardedRoutes{mux: http.NewServeMux()}, http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
 		_, readError = io.ReadAll(request.Body)
 	}))
 	request := newRequest(http.MethodPost, "/api/v1/anything", bytes.NewReader(make([]byte, maxRequestBodyBytes+1)))

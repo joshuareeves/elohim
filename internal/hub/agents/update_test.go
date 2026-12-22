@@ -117,7 +117,7 @@ func testUpdateOffer() *machines.UpdateOffer {
 // requestUpdate requests an update of the machine and returns its ID.
 func (hub *testHub) requestUpdate(test *testing.T, machineID string, offer *machines.UpdateOffer) string {
 	test.Helper()
-	if requestError := hub.registry.RequestUpdate(context.Background(), machineID, offer, testSourceIP); requestError != nil {
+	if requestError := hub.registry.RequestUpdate(context.Background(), machineID, offer, testCaller); requestError != nil {
 		test.Fatal(requestError)
 	}
 	requested := hub.auditRecords(test, "machine.update_requested")

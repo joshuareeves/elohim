@@ -15,8 +15,8 @@ import (
 	"strings"
 )
 
-// defaultListenAddress is loopback-only: the M1 hub has no sign-in, so it must not
-// be reachable from the network by accident.
+// defaultListenAddress is loopback-only, so that a hub isn't reachable from the
+// network until whoever runs it says so.
 const defaultListenAddress = "127.0.0.1:8443"
 
 // logLevels are the accepted log level names. slog's own parser also takes

@@ -100,7 +100,7 @@ func (operations operations) SaveMachineModule(ctx context.Context, request Save
 	if problem != nil {
 		return SaveMachineModule400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse(*problem)}, nil
 	}
-	saved, saveError := operations.modules.Save(ctx, request.Id, request.Module, change, sourceIP(ctx))
+	saved, saveError := operations.modules.Save(ctx, request.Id, request.Module, change, requestCaller(ctx))
 	if errors.Is(saveError, machines.ErrNotFound) {
 		return SaveMachineModule404ApplicationProblemPlusJSONResponse(newProblem(http.StatusNotFound, noMachineDetail)), nil
 	}
@@ -135,9 +135,14 @@ func (operations operations) RunModuleCapability(ctx context.Context, request Ru
 			ProblemApplicationProblemPlusJSONResponse(newProblem(http.StatusBadRequest, invalidDetail)),
 		}, nil
 	}
-	answer, runError := operations.modules.RunCapability(ctx, request.Id, request.Module, request.Name, *request.Body, sourceIP(ctx))
+	session, _ := requestSession(ctx) // the route needs one
+	answer, runError := operations.modules.RunCapability(ctx, request.Id, request.Module, request.Name, *request.Body,
+		requestCaller(ctx), mayUse(session.User, OperateMachines))
 	if runError == nil {
 		return RunModuleCapability200JSONResponse{Result: answer.Result, DurationMilliseconds: answer.Duration.Milliseconds()}, nil
+	}
+	if errors.Is(runError, modules.ErrNotReadOnly) {
+		return nil, &missingPermissionError{permission: OperateMachines}
 	}
 	if errors.Is(runError, machines.ErrNotFound) {
 		return RunModuleCapability404ApplicationProblemPlusJSONResponse(newProblem(http.StatusNotFound, noMachineDetail)), nil

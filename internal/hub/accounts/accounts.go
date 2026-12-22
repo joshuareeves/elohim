@@ -24,8 +24,15 @@ const tokenBytes = 32
 // Role is a fixed set of permissions that a user has.
 type Role string
 
-// RoleAdmin is the role of the first user, who decides what is set up.
-const RoleAdmin Role = "admin"
+// The roles. What each may do is in the API's table of permissions.
+const (
+	// RoleViewer is for someone who sees everything and changes nothing.
+	RoleViewer Role = "viewer"
+	// RoleOperator is for someone who works with what is set up.
+	RoleOperator Role = "operator"
+	// RoleAdmin is the role of the first user, who decides what is set up.
+	RoleAdmin Role = "admin"
+)
 
 // User is a user as they were when their session was looked up or began.
 type User struct {
@@ -42,6 +49,8 @@ type Store struct {
 	auditLog     *audit.Log
 	now          func() time.Time
 	logger       *slog.Logger
+	// reportEnded is told of the sessions that end by an action.
+	reportEnded func(sessionIDs []string)
 	// hashing is where every password is hashed, whatever for.
 	hashing *hashingQueue
 	// limits makes whoever fails too often wait.
@@ -55,8 +64,18 @@ type Store struct {
 // NewStore returns the users and sessions stored in mainDatabase, which must
 // already be migrated, auditing to auditLog. now is the clock that tokens and
 // sessions run out by. Setup is refused until IssueSetupToken has been called.
-func NewStore(mainDatabase *sql.DB, auditLog *audit.Log, now func() time.Time, logger *slog.Logger) *Store {
-	return &Store{mainDatabase: mainDatabase, auditLog: auditLog, now: now, logger: logger, hashing: newHashingQueue(), limits: newLoginLimits(now)}
+//
+// reportEnded is called with the IDs of the sessions that an action has ended, once
+// that is stored and before the action returns, so that whatever lives as long as a
+// session can end with it. It must not block. It isn't called for sessions that run
+// out, nor for those that another process ends: IsSessionOpen finds those.
+func NewStore(
+	mainDatabase *sql.DB, auditLog *audit.Log, now func() time.Time, logger *slog.Logger, reportEnded func(sessionIDs []string),
+) *Store {
+	return &Store{
+		mainDatabase: mainDatabase, auditLog: auditLog, now: now, logger: logger, reportEnded: reportEnded,
+		hashing: newHashingQueue(), limits: newLoginLimits(now),
+	}
 }
 
 // newToken returns a new random token as text. Only its hash (hashToken) may be

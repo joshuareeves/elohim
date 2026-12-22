@@ -3,6 +3,7 @@ package accounts
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"elohim/internal/hub/audit"
@@ -65,6 +66,7 @@ func (store *Store) ChangePassword(ctx context.Context, session Session, change 
 // sessions. It returns errPasswordReplaced if currentHash, which the current
 // password was checked against, is no longer the user's.
 func (store *Store) replacePassword(ctx context.Context, session Session, currentHash, newHash passwordHash, sourceIP string) error {
+	var endedSessionIDs []string
 	replaceError := database.InTransaction(ctx, store.mainDatabase, func(transaction *sql.Tx) error {
 		updateResult, updateError := transaction.ExecContext(ctx, `
 			UPDATE users SET password_hash = ?, password_salt = ?, password_memory_kibibytes = ?, password_passes = ?, password_lanes = ?
@@ -80,7 +82,8 @@ func (store *Store) replacePassword(ctx context.Context, session Session, curren
 		if updatedRows == 0 {
 			return errPasswordReplaced
 		}
-		if _, deleteError := transaction.ExecContext(ctx, "DELETE FROM sessions WHERE user_id = ? AND id <> ?", session.User.ID, session.ID); deleteError != nil {
+		var deleteError error
+		if endedSessionIDs, deleteError = deleteOtherSessions(ctx, transaction, session); deleteError != nil {
 			return fmt.Errorf("ending the user's other sessions: %w", deleteError)
 		}
 		return store.auditLog.Append(ctx, userEntry(session, passwordChangedAction, sourceIP))
@@ -88,5 +91,28 @@ func (store *Store) replacePassword(ctx context.Context, session Session, curren
 	if replaceError != nil {
 		return fmt.Errorf("changing a password: %w", replaceError)
 	}
+	store.reportEnded(endedSessionIDs)
 	return nil
+}
+
+// deleteOtherSessions deletes the sessions of the session's user but that one, and
+// returns their IDs.
+func deleteOtherSessions(ctx context.Context, transaction *sql.Tx, session Session) (_ []string, deleteError error) {
+	rows, queryError := transaction.QueryContext(ctx,
+		"DELETE FROM sessions WHERE user_id = ? AND id <> ? RETURNING id", session.User.ID, session.ID)
+	if queryError != nil {
+		return nil, queryError
+	}
+	defer func() {
+		deleteError = errors.Join(deleteError, rows.Close())
+	}()
+	var sessionIDs []string
+	for rows.Next() {
+		var sessionID string
+		if scanError := rows.Scan(&sessionID); scanError != nil {
+			return nil, scanError
+		}
+		sessionIDs = append(sessionIDs, sessionID)
+	}
+	return sessionIDs, rows.Err()
 }

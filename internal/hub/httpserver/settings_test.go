@@ -141,7 +141,7 @@ func TestTheHubAddressCanBeSetAndCleared(test *testing.T) {
 }
 
 // AC-7: each changed setting is audited with its old and new values, as the
-// anonymous caller from the request's source address.
+// request's user from its source address.
 func TestSettingsChangesAreAudited(test *testing.T) {
 	api := newSettingsAPI(test)
 	api.patch(`{"releaseFilesUrl": "https://example.com/releases"}`)
@@ -154,9 +154,9 @@ func TestSettingsChangesAreAudited(test *testing.T) {
 	}
 	got := make([]string, 0, len(records))
 	for _, record := range records {
-		if record.Action != "setting.changed" || record.ActorType != audit.ActorAnonymous || record.SourceIP != "192.0.2.44" ||
+		if record.Action != "setting.changed" || !isByFixtureUser(record.Entry, "192.0.2.44") ||
 			record.TargetType != "setting" {
-			test.Errorf("audit entry %+v, want setting.changed by the anonymous caller from 192.0.2.44", record)
+			test.Errorf("audit entry %+v, want setting.changed by the request's user from 192.0.2.44", record)
 		}
 		got = append(got, fmt.Sprint(record.TargetID, " ", record.Details["old"], " ", record.Details["new"]))
 	}

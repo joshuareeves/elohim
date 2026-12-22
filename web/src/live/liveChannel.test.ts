@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
 import type { ClientMessage, Topic } from "../api/live.gen";
 import { type ClosableLiveChannel, createLiveChannel, liveChannelUrl } from "./liveChannel";
@@ -58,6 +58,8 @@ const CpuTopic: Topic = { kind: "metricSamples", machineId: "nas", series: "core
 const NasState: Topic = { kind: "machineState", machineId: "nas" };
 
 let channel: ClosableLiveChannel;
+/** Asks who is signed in. */
+let checkSession: Mock<() => Promise<void>>;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -65,7 +67,8 @@ beforeEach(() => {
   // The longest of each backoff range, so delays are exact.
   vi.spyOn(Math, "random").mockReturnValue(1);
   FakeWebSocket.opened = [];
-  channel = createLiveChannel("ws://hub.test/api/v1/live");
+  checkSession = vi.fn(() => Promise.resolve());
+  channel = createLiveChannel("ws://hub.test/api/v1/live", checkSession);
 });
 
 afterEach(() => {
@@ -183,7 +186,7 @@ describe("subscribe acknowledgments", () => {
     expect(subscribed).toHaveBeenCalledOnce();
   });
 
-  it("leaves a reconnect's refetch to onResubscribed, so a panel refetches once", () => {
+  it("leaves a reconnect's refetch to onResubscribed, so a panel refetches once", async () => {
     const subscribed = vi.fn();
     const resubscribed = vi.fn();
     channel.onResubscribed(resubscribed);
@@ -192,7 +195,7 @@ describe("subscribe acknowledgments", () => {
     first.open();
     first.acknowledgeSubscribes();
     first.drop();
-    vi.advanceTimersByTime(1_000);
+    await vi.advanceTimersByTimeAsync(1_000);
     const second = latestSocket();
     second.open();
     second.acknowledgeSubscribes();
@@ -219,7 +222,7 @@ describe("reconnecting", () => {
     expect(resubscribed).not.toHaveBeenCalled();
   });
 
-  it("after a drop, reconnects, subscribes again, and then has the panels refetch", () => {
+  it("after a drop, reconnects, subscribes again, and then has the panels refetch", async () => {
     const resubscribed = vi.fn();
     channel.onResubscribed(resubscribed);
     channel.follow(CpuTopic, vi.fn());
@@ -230,9 +233,9 @@ describe("reconnecting", () => {
 
     first.drop();
     expect(channel.state.value).toBe("reconnecting");
-    vi.advanceTimersByTime(999);
+    await vi.advanceTimersByTimeAsync(999);
     expect(FakeWebSocket.opened).toHaveLength(1);
-    vi.advanceTimersByTime(1);
+    await vi.advanceTimersByTimeAsync(1);
     const second = latestSocket();
     expect(second).not.toBe(first);
     second.open();
@@ -257,7 +260,7 @@ describe("reconnecting", () => {
     expect(channel.state.value).toBe("live");
   });
 
-  it("backs off twice as long after each failed attempt, up to 30 s, and starts over once live", () => {
+  it("backs off twice as long after each failed attempt, up to 30 s, and starts over once live", async () => {
     channel.follow(CpuTopic, vi.fn());
     latestSocket().drop();
     const delays: number[] = [];
@@ -265,7 +268,7 @@ describe("reconnecting", () => {
       const before = FakeWebSocket.opened.length;
       let waited = 0;
       while (FakeWebSocket.opened.length === before) {
-        vi.advanceTimersByTime(250);
+        await vi.advanceTimersByTimeAsync(250);
         waited += 250;
       }
       delays.push(waited);
@@ -275,29 +278,29 @@ describe("reconnecting", () => {
     expect(delays).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]);
 
     // Live only briefly: still the longest wait.
-    vi.advanceTimersByTime(30_000);
+    await vi.advanceTimersByTimeAsync(30_000);
     const brief = latestSocket();
     brief.open();
     brief.acknowledgeSubscribes();
     brief.drop();
-    vi.advanceTimersByTime(29_999);
+    await vi.advanceTimersByTimeAsync(29_999);
     expect(latestSocket()).toBe(brief);
-    vi.advanceTimersByTime(1);
+    await vi.advanceTimersByTimeAsync(1);
 
     // Live longer than that wait: the next starts over at 1 s.
     const lasting = latestSocket();
     expect(lasting).not.toBe(brief);
     lasting.open();
     lasting.acknowledgeSubscribes();
-    vi.advanceTimersByTime(30_001);
+    await vi.advanceTimersByTimeAsync(30_001);
     lasting.drop();
-    vi.advanceTimersByTime(1_000);
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(latestSocket()).not.toBe(lasting);
   });
 
   // Fix round 1, W3: a hub that accepts and drops every connection at once
   // isn't retried every second.
-  it("keeps backing off while each connection drops as soon as it's live", () => {
+  it("keeps backing off while each connection drops as soon as it's live", async () => {
     channel.follow(CpuTopic, vi.fn());
     const delays: number[] = [];
     for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -308,7 +311,7 @@ describe("reconnecting", () => {
       socket.drop();
       let waited = 0;
       while (latestSocket() === socket) {
-        vi.advanceTimersByTime(250);
+        await vi.advanceTimersByTimeAsync(250);
         waited += 250;
       }
       delays.push(waited);
@@ -317,21 +320,21 @@ describe("reconnecting", () => {
   });
 
   // Fix round 1, W7: an open socket the hub doesn't answer on is dead.
-  it("drops and replaces a socket that leaves a subscribe unanswered for 10 s", () => {
+  it("drops and replaces a socket that leaves a subscribe unanswered for 10 s", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const resubscribed = vi.fn();
     channel.onResubscribed(resubscribed);
     channel.follow(CpuTopic, vi.fn());
     const silent = latestSocket();
     silent.open();
-    vi.advanceTimersByTime(9_999);
+    await vi.advanceTimersByTimeAsync(9_999);
     expect(silent.readyState).toBe(FakeWebSocket.OPEN);
-    vi.advanceTimersByTime(1);
+    await vi.advanceTimersByTimeAsync(1);
     expect(silent.readyState).toBe(FakeWebSocket.CLOSED);
     expect(channel.state.value).toBe("reconnecting");
     expect(warn).toHaveBeenCalledOnce();
 
-    vi.advanceTimersByTime(1_000);
+    await vi.advanceTimersByTimeAsync(1_000);
     const next = latestSocket();
     expect(next).not.toBe(silent);
     next.open();
@@ -341,40 +344,40 @@ describe("reconnecting", () => {
 
     // A follow on the open socket is held to the same wait.
     channel.follow(NasState, vi.fn());
-    vi.advanceTimersByTime(10_000);
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(next.readyState).toBe(FakeWebSocket.CLOSED);
   });
 
-  it("keeps a socket that answers in time", () => {
+  it("keeps a socket that answers in time", async () => {
     channel.follow(CpuTopic, vi.fn());
     channel.follow(NasState, vi.fn());
     const socket = latestSocket();
     socket.open();
-    vi.advanceTimersByTime(9_000);
+    await vi.advanceTimersByTimeAsync(9_000);
     socket.receive({ type: "subscribed", topic: CpuTopic });
-    vi.advanceTimersByTime(9_000);
+    await vi.advanceTimersByTimeAsync(9_000);
     socket.receive({ type: "subscribed", topic: NasState });
-    vi.advanceTimersByTime(60_000);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(socket.readyState).toBe(FakeWebSocket.OPEN);
     expect(FakeWebSocket.opened).toHaveLength(1);
   });
 
-  it("waits a random part of each delay, at least half, so tabs don't retry together", () => {
+  it("waits a random part of each delay, at least half, so tabs don't retry together", async () => {
     vi.spyOn(Math, "random").mockReturnValue(0);
     channel.follow(CpuTopic, vi.fn());
     latestSocket().drop();
-    vi.advanceTimersByTime(499);
+    await vi.advanceTimersByTimeAsync(499);
     expect(FakeWebSocket.opened).toHaveLength(1);
-    vi.advanceTimersByTime(1);
+    await vi.advanceTimersByTimeAsync(1);
     expect(FakeWebSocket.opened).toHaveLength(2);
   });
 
-  it("refetches after the first attempt fails, since the panels loaded without the channel", () => {
+  it("refetches after the first attempt fails, since the panels loaded without the channel", async () => {
     const resubscribed = vi.fn();
     channel.onResubscribed(resubscribed);
     channel.follow(CpuTopic, vi.fn());
     latestSocket().drop();
-    vi.advanceTimersByTime(1_000);
+    await vi.advanceTimersByTimeAsync(1_000);
     const socket = latestSocket();
     socket.open();
     socket.acknowledgeSubscribes();
@@ -382,17 +385,58 @@ describe("reconnecting", () => {
   });
 
   // Fix round 1, W10.
-  it("ignores what a socket it has replaced still delivers", () => {
+  it("ignores what a socket it has replaced still delivers", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const listener = vi.fn();
     channel.follow(CpuTopic, listener);
     const silent = latestSocket();
     silent.open();
-    vi.advanceTimersByTime(10_000);
+    await vi.advanceTimersByTimeAsync(10_000);
     silent.receive({ type: "event", topic: CpuTopic, data: { samples: [] } });
     silent.receive({ type: "subscribed", topic: CpuTopic });
     expect(listener).not.toHaveBeenCalled();
     expect(channel.state.value).toBe("reconnecting");
+  });
+
+  // m2/accounts-and-sessions, Decisions: the end of the session looks like any other
+  // drop, and like a refused handshake.
+  it("asks who is signed in after each drop and failed attempt, and reconnects only after the answer", async () => {
+    let answer = () => {};
+    checkSession.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    channel.follow(CpuTopic, vi.fn());
+    latestSocket().open();
+    expect(checkSession).not.toHaveBeenCalled();
+    latestSocket().drop();
+    expect(checkSession).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(60_000);
+    channel.follow(NasState, vi.fn());
+    expect(FakeWebSocket.opened).toHaveLength(1);
+    answer();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(FakeWebSocket.opened).toHaveLength(2);
+
+    latestSocket().drop();
+    expect(checkSession).toHaveBeenCalledTimes(2);
+    // The session has ended, so the app closes the channel before the answer is passed on.
+    channel.close();
+    answer();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(FakeWebSocket.opened).toHaveLength(2);
+  });
+
+  it("reconnects also when asking who is signed in fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    checkSession.mockRejectedValueOnce(new Error("no answer"));
+    channel.follow(CpuTopic, vi.fn());
+    latestSocket().drop();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(FakeWebSocket.opened).toHaveLength(2);
+    expect(warn).toHaveBeenCalledOnce();
   });
 
   it("follows nothing once closed", () => {
@@ -403,12 +447,12 @@ describe("reconnecting", () => {
     stop();
   });
 
-  it("stops reconnecting once closed", () => {
+  it("stops reconnecting once closed", async () => {
     channel.follow(CpuTopic, vi.fn());
     const socket = latestSocket();
     channel.close();
     socket.drop();
-    vi.advanceTimersByTime(60_000);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(FakeWebSocket.opened).toHaveLength(1);
   });
 });

@@ -1,0 +1,139 @@
+package httpserver
+
+import (
+	"fmt"
+	"log/slog"
+	"net/http"
+	"slices"
+
+	"elohim/internal/hub/accounts"
+)
+
+// publicAccess is in routePermissions for a route that answers without a session
+// too. It isn't a permission of the API, and no role has it.
+const publicAccess Permission = "public"
+
+// routePermissions has what each route needs of whoever sends the request, by the
+// pattern that it's registered with. It's the only place that says so: a route that
+// isn't in it refuses everyone, so a new one is added here. A public one also gets
+// the small limit on bodies (limitRequestBodies). A HEAD request goes by its GET.
+var routePermissions = map[string]Permission{
+	"GET /api/v1/setup":    publicAccess,
+	"POST /api/v1/setup":   publicAccess,
+	"POST /api/v1/session": publicAccess,
+
+	liveChannelRoute:                             Read,
+	"GET /api/v1/version":                        Read,
+	"GET /api/v1/session":                        Read,
+	"GET /api/v1/screens/{id}":                   Read,
+	"GET /api/v1/machines":                       Read,
+	"GET /api/v1/machines/{id}":                  Read,
+	"GET /api/v1/machines/{id}/metrics":          Read,
+	"GET /api/v1/machines/{id}/modules":          Read,
+	"GET /api/v1/machines/{id}/events":           Read,
+	"GET /api/v1/modules/{module}":               Read,
+	"GET /api/v1/metrics/latest":                 Read,
+	"GET /api/v1/metrics/thresholds":             Read,
+	"GET /api/v1/overview":                       Read,
+	"GET /api/v1/zones":                          Read,
+	"GET /api/v1/zones/{id}":                     Read,
+	"GET /api/v1/settings":                       Read,
+	"GET /api/v1/release":                        Read,
+	"GET /api/v1/demo":                           Read,
+	"DELETE /api/v1/session":                     OwnAccount,
+	"PUT /api/v1/account/password":               OwnAccount,
+	"POST /api/v1/machines/{id}/update":          OperateMachines,
+	"POST /api/v1/machines":                      ManageMachines,
+	"PATCH /api/v1/machines/{id}":                ManageMachines,
+	"POST /api/v1/machines/{id}/token":           ManageMachines,
+	"PUT /api/v1/machines/{id}/modules/{module}": ManageMachines,
+	"POST /api/v1/zones":                         ManageHub,
+	"PATCH /api/v1/zones/{id}":                   ManageHub,
+	"DELETE /api/v1/zones/{id}":                  ManageHub,
+	"PATCH /api/v1/settings":                     ManageHub,
+
+	// Enough for a read-only capability, which panels run by themselves to show
+	// data. The module registry refuses any other to a user without OperateMachines.
+	"POST /api/v1/machines/{id}/modules/{module}/capabilities/{name}": Read,
+}
+
+// rolePermissions has the permissions of each role, in the order in which the API
+// lists them. A role that isn't in it has none.
+var rolePermissions = map[accounts.Role][]Permission{
+	accounts.RoleViewer:   {Read, OwnAccount},
+	accounts.RoleOperator: {Read, OwnAccount, OperateMachines},
+	accounts.RoleAdmin:    {Read, OwnAccount, OperateMachines, ManageMachines, ManageHub},
+}
+
+// mayUse says whether the user has the permission.
+func mayUse(user accounts.User, permission Permission) bool {
+	return slices.Contains(rolePermissions[user.Role], permission)
+}
+
+// guardedRoutes are the API's routes. A handler gets among them only through guard,
+// so none is reached by a request that hasn't passed the check of its route.
+type guardedRoutes struct {
+	mux    *http.ServeMux
+	logger *slog.Logger
+}
+
+// HandleFunc registers handler for the pattern, behind the check of that route. The
+// generated code registers the operations with it.
+func (routes guardedRoutes) HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request)) {
+	routes.mux.Handle(pattern, routes.guard(pattern, http.HandlerFunc(handler)))
+}
+
+func (routes guardedRoutes) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	routes.mux.ServeHTTP(writer, request)
+}
+
+// isPublic says whether the request is for a route that answers without a session.
+func (routes guardedRoutes) isPublic(request *http.Request) bool {
+	_, route := routes.mux.Handler(request) // "" if no route matches
+	return routePermissions[route] == publicAccess
+}
+
+// guard returns handler behind the check of the route in routePermissions: a request
+// without a session gets a 401, and one whose user doesn't have the route's
+// permission a 403. Neither reaches handler, so nothing of its body is read.
+func (routes guardedRoutes) guard(route string, handler http.Handler) http.Handler {
+	permission, isListed := routePermissions[route]
+	if permission == publicAccess {
+		return handler
+	}
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		session, isSignedIn := requestSession(request.Context())
+		switch {
+		case !isSignedIn:
+			writeNoSessionProblem(writer)
+		case !isListed:
+			routes.logger.Error("a route isn't in the table of permissions, so it refuses everyone", "route", route)
+			writeProblem(writer, http.StatusForbidden, "Nobody may do this: the hub doesn't know which permission it needs.")
+		case !mayUse(session.User, permission):
+			refuseWithoutPermission(routes.logger, writer, request, permission)
+		default:
+			handler.ServeHTTP(writer, request)
+		}
+	})
+}
+
+// missingPermissionError is what an operation returns if its user turns out not to
+// have the permission that this request needs beyond that of its route. The answer is
+// the 403 that the route's own check gives.
+type missingPermissionError struct {
+	permission Permission
+}
+
+func (permissionError *missingPermissionError) Error() string {
+	return fmt.Sprintf("the user doesn't have the permission %s", permissionError.permission)
+}
+
+// refuseWithoutPermission answers with a 403 for a user without the permission, and
+// logs who tried what. It isn't audited: nothing happened.
+func refuseWithoutPermission(logger *slog.Logger, writer http.ResponseWriter, request *http.Request, permission Permission) {
+	session, _ := requestSession(request.Context()) // there is one, or the answer would be a 401
+	logger.Warn("refused a request: its user doesn't have the permission",
+		"user_id", session.User.ID, "username", session.User.Username, "session_id", session.ID,
+		"source_ip", sourceIP(request.Context()), "route", request.Pattern, "permission", string(permission))
+	writeProblem(writer, http.StatusForbidden, "Your role doesn't allow this.")
+}

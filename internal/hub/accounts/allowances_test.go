@@ -393,7 +393,7 @@ func TestARestartKeepsTheAllowanceAsItWas(test *testing.T) {
 	store.checkFailedFrom(test, "before the restart", testSourceIP, "someone", 3)
 	store.current = store.current.Add(time.Minute)
 
-	store.Store = NewStore(store.mainDatabase, store.auditLog, store.now, store.logger)
+	store.Store = NewStore(store.mainDatabase, store.auditLog, store.now, store.logger, store.reportEnded)
 
 	store.failFrom(test, testSourceIP, 20)
 	store.checkFailedFrom(test, "after the restart", testSourceIP, "someone", 2)

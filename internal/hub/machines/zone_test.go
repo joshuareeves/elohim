@@ -26,7 +26,7 @@ func (registry testRegistry) addZone(test *testing.T, zoneID, name string) {
 func (registry testRegistry) clearZone(test *testing.T, zoneID, name string) {
 	test.Helper()
 	clearError := database.InTransaction(context.Background(), registry.mainDatabase, func(transaction *sql.Tx) error {
-		if clearError := registry.ClearZone(context.Background(), transaction, zoneID, name, "192.0.2.9"); clearError != nil {
+		if clearError := registry.ClearZone(context.Background(), transaction, zoneID, name, callerFrom("192.0.2.9")); clearError != nil {
 			return clearError
 		}
 		_, deleteError := transaction.ExecContext(context.Background(), "DELETE FROM zones WHERE id = ?", zoneID)
@@ -47,7 +47,7 @@ func TestTheZoneOfAMachineIsStoredAndAudited(test *testing.T) {
 	registry.addZone(test, "labid", "Lab")
 	issuedToken, registerError := registry.Register(context.Background(), Registration{
 		Address: "nas.example.com", Port: 7475, DisplayName: "NAS", Platform: PlatformDocker, ZoneID: new("dmzid"),
-	}, testSourceIP)
+	}, testCaller)
 	if registerError != nil {
 		test.Fatal(registerError)
 	}
@@ -96,20 +96,25 @@ func TestTheZoneOfAMachineIsStoredAndAudited(test *testing.T) {
 		return map[string]any{"zone": map[string]any{"old": oldZone, "new": newZone}}
 	}
 	wantedEntries := []audit.Entry{
-		{TargetID: issuedToken.MachineID, TargetName: "NAS", SourceIP: testSourceIP, Details: map[string]any{
+		{TargetID: issuedToken.MachineID, TargetName: "NAS", Details: map[string]any{
 			"displayName": map[string]any{"old": "NAS", "new": "Storage"},
 		}},
-		{TargetID: issuedToken.MachineID, TargetName: "Storage", SourceIP: testSourceIP, Details: zoneChange(auditedDMZ, auditedLab)},
-		{TargetID: issuedToken.MachineID, TargetName: "Storage", SourceIP: testSourceIP, Details: zoneChange(auditedLab, nil)},
-		{TargetID: issuedToken.MachineID, TargetName: "Storage", SourceIP: testSourceIP, Details: zoneChange(nil, auditedPerimeter)},
-		{TargetID: otherMachineID, TargetName: "Pi", SourceIP: testSourceIP, Details: zoneChange(nil, auditedLab)},
+		{TargetID: issuedToken.MachineID, TargetName: "Storage", Details: zoneChange(auditedDMZ, auditedLab)},
+		{TargetID: issuedToken.MachineID, TargetName: "Storage", Details: zoneChange(auditedLab, nil)},
+		{TargetID: issuedToken.MachineID, TargetName: "Storage", Details: zoneChange(nil, auditedPerimeter)},
+		{TargetID: otherMachineID, TargetName: "Pi", Details: zoneChange(nil, auditedLab)},
 		{TargetID: issuedToken.MachineID, TargetName: "Storage", SourceIP: "192.0.2.9", Details: zoneChange(auditedPerimeter, nil)},
 	}
 	if len(records) != 2+len(wantedEntries) {
 		test.Fatalf("%d audit entries, want those of 2 registrations and %d changes: %+v", len(records), len(wantedEntries), records)
 	}
 	for recordIndex, want := range wantedEntries {
-		want.ActorType, want.Action, want.TargetType, want.Result = audit.ActorAnonymous, "machine.changed", "machine", audit.ResultSuccess
+		want.Action, want.TargetType, want.Result = "machine.changed", "machine", audit.ResultSuccess
+		caller := testCaller
+		if want.SourceIP != "" {
+			caller.SourceIP = want.SourceIP
+		}
+		want = want.By(caller)
 		if got := records[2+recordIndex].Entry; !reflect.DeepEqual(got, want) {
 			test.Errorf("entry %d is %+v, want %+v", recordIndex, got, want)
 		}
@@ -137,14 +142,14 @@ func TestAnUnknownZoneIsRefused(test *testing.T) {
 	} {
 		changeError := registry.Change(context.Background(), machineID, Change{
 			Address: &testCase.address, DisplayName: &testCase.displayName, Zone: &ZoneChange{ID: testCase.zoneID},
-		}, testSourceIP)
+		}, testCaller)
 		registrationWithoutColor := Registration{
 			Address: testCase.address, Port: 7475, DisplayName: testCase.displayName, Platform: PlatformDocker, ZoneID: &testCase.zoneID,
 		}
 		registrationWithColor := registrationWithoutColor
 		registrationWithColor.ChipColor = new(ChipColor("teal"))
-		_, registerError := registry.Register(context.Background(), registrationWithoutColor, testSourceIP)
-		_, coloredError := registry.Register(context.Background(), registrationWithColor, testSourceIP)
+		_, registerError := registry.Register(context.Background(), registrationWithoutColor, testCaller)
+		_, coloredError := registry.Register(context.Background(), registrationWithColor, testCaller)
 		for _, refusal := range []error{changeError, registerError, coloredError} {
 			invalid, isInvalid := errors.AsType[*InvalidInputError](refusal)
 			if !isInvalid || len(invalid.Fields) != 1 || invalid.Fields[0].Field != testCase.wantField {

@@ -17,7 +17,7 @@ import (
 // mustChange makes change and returns the machine after it.
 func (registry testRegistry) mustChange(test *testing.T, machineID string, change Change) Machine {
 	test.Helper()
-	if changeError := registry.Change(context.Background(), machineID, change, testSourceIP); changeError != nil {
+	if changeError := registry.Change(context.Background(), machineID, change, testCaller); changeError != nil {
 		test.Fatal(changeError)
 	}
 	machine, getError := registry.Get(context.Background(), machineID, "")
@@ -83,9 +83,9 @@ func TestChangeIsStoredAndAudited(test *testing.T) {
 	}
 	for recordIndex, want := range wanted {
 		wantEntry := audit.Entry{
-			ActorType: audit.ActorAnonymous, Action: "machine.changed", TargetType: "machine", TargetID: machineID, TargetName: want.name,
-			Result: audit.ResultSuccess, SourceIP: testSourceIP, Details: want.details,
-		}
+			Action: "machine.changed", TargetType: "machine", TargetID: machineID, TargetName: want.name,
+			Result: audit.ResultSuccess, Details: want.details,
+		}.By(testCaller)
 		if got := records[recordIndex].Entry; !reflect.DeepEqual(got, wantEntry) {
 			test.Errorf("entry %d is %+v, want %+v", recordIndex, got, wantEntry)
 		}
@@ -119,7 +119,7 @@ func TestRefusedChangesChangeNothing(test *testing.T) {
 			[]Field{FieldAddress, FieldPort, FieldDisplayName, FieldChipColor, FieldIconOverride},
 		},
 	} {
-		changeError := registry.Change(context.Background(), machineID, testCase.change, testSourceIP)
+		changeError := registry.Change(context.Background(), machineID, testCase.change, testCaller)
 		invalid, isInvalid := errors.AsType[*InvalidInputError](changeError)
 		if !isInvalid {
 			test.Errorf("%s: Change returned %v, want an *InvalidInputError", name, changeError)
@@ -134,12 +134,12 @@ func TestRefusedChangesChangeNothing(test *testing.T) {
 		}
 	}
 	takenAddress := Change{Address: new("Taken.example.com"), DisplayName: new("Other")}
-	if changeError := registry.Change(context.Background(), machineID, takenAddress, testSourceIP); !errors.Is(changeError, ErrAddressTaken) {
+	if changeError := registry.Change(context.Background(), machineID, takenAddress, testCaller); !errors.Is(changeError, ErrAddressTaken) {
 		test.Errorf("a change to another machine's address returned %v, want ErrAddressTaken", changeError)
 	}
 	rename := Change{Address: new("other.example.com"), DisplayName: new("Other")}
 	for _, unknownID := range []string{strings.Repeat("a", 26), "", "nas"} {
-		if changeError := registry.Change(context.Background(), unknownID, rename, testSourceIP); !errors.Is(changeError, ErrNotFound) {
+		if changeError := registry.Change(context.Background(), unknownID, rename, testCaller); !errors.Is(changeError, ErrNotFound) {
 			test.Errorf("Change of %q returned %v, want ErrNotFound", unknownID, changeError)
 		}
 	}
@@ -149,7 +149,7 @@ func TestRefusedChangesChangeNothing(test *testing.T) {
 	if closeError := registry.auditDatabase.Close(); closeError != nil {
 		test.Fatal(closeError)
 	}
-	if changeError := registry.Change(context.Background(), machineID, rename, testSourceIP); changeError == nil {
+	if changeError := registry.Change(context.Background(), machineID, rename, testCaller); changeError == nil {
 		test.Error("a change that can't be audited succeeded")
 	}
 	if len(registry.dialer.wokenMachineIDs) != 2 {
@@ -252,7 +252,7 @@ func TestStatusAtAnotherAddressCountsForNothing(test *testing.T) {
 			}
 		}
 		registry.dialer.connections[machineID] = ConnectionUp
-		requestError := registry.RequestUpdate(context.Background(), machineID, testOffer("0.3.0"), testSourceIP)
+		requestError := registry.RequestUpdate(context.Background(), machineID, testOffer("0.3.0"), testCaller)
 		if refused, isRefused := errors.AsType[*UpdateRefusedError](requestError); !isRefused || refused.Refusal != RefusalNotUp {
 			test.Errorf("up at %s: the update's request returned %v, want it refused since the machine isn't up", name, requestError)
 		}

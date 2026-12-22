@@ -26,8 +26,9 @@ const (
 	ActorUser ActorType = "user"
 	// ActorSystem is the hub acting on its own, e.g. at first start.
 	ActorSystem ActorType = "system"
-	// ActorAnonymous is whoever called the API while it has no users (M1):
-	// the entry has no actor ID or name, only the source IP.
+	// ActorAnonymous is whoever fails to sign in or to set the hub up, and in
+	// entries from M1, which had no users, whoever called the API: the entry has
+	// no actor ID or name, only the source IP.
 	ActorAnonymous ActorType = "anonymous"
 )
 
@@ -67,6 +68,35 @@ type Entry struct {
 	Details    map[string]any
 }
 
+// Caller is the user whose request an operation carries out. Whatever audits what
+// it does for a request takes one as a parameter of its own, so that nobody can
+// forget to say whose request it is.
+type Caller struct {
+	UserID    string
+	Username  string
+	SessionID string
+	// SourceIP is the address that the request came from, or "" if it isn't known.
+	SourceIP string
+}
+
+// Check returns an error for a Caller without a user or a session, such as the
+// zero one. By's entries are checked by Append, so only an operation that does
+// something before it appends its entry calls this itself.
+func (caller Caller) Check() error {
+	if caller.UserID == "" || caller.SessionID == "" {
+		return errors.New("the caller has no user or no session")
+	}
+	return nil
+}
+
+// By returns entry with caller as its actor: what a user's request changes
+// directly. What follows from it later is the hub's own doing (ActorSystem).
+func (entry Entry) By(caller Caller) Entry {
+	entry.ActorType, entry.ActorID, entry.ActorName = ActorUser, caller.UserID, caller.Username
+	entry.SessionID, entry.SourceIP = caller.SessionID, caller.SourceIP
+	return entry
+}
+
 // Record is an entry as stored: its ID, the time it was appended (UTC), and
 // the entry itself. Details is never nil.
 type Record struct {
@@ -94,8 +124,8 @@ func New(auditDatabase *sql.DB) *Log {
 // creates something durable is audited before it becomes durable (e.g.
 // before its transaction commits), and fails if Append does: a failure in
 // between then over-reports, never under-reports. It returns an error for an
-// unknown actor type or result, a missing action, details that can't be
-// encoded as JSON, or a failed write.
+// unknown actor type or result, a user as the actor without their ID or session,
+// a missing action, details that can't be encoded as JSON, or a failed write.
 func (log *Log) Append(ctx context.Context, entry Entry) error {
 	return appendEntry(ctx, log.auditDatabase, entry)
 }
@@ -128,6 +158,11 @@ type statementExecutor interface {
 func appendEntry(ctx context.Context, executor statementExecutor, entry Entry) error {
 	if _, known := actorTypes[entry.ActorType]; !known {
 		return fmt.Errorf("audit entry for %q: unknown actor type %q", entry.Action, entry.ActorType)
+	}
+	if entry.ActorType == ActorUser {
+		if callerError := (Caller{UserID: entry.ActorID, SessionID: entry.SessionID}).Check(); callerError != nil {
+			return fmt.Errorf("audit entry for %q: %w", entry.Action, callerError)
+		}
 	}
 	if _, known := results[entry.Result]; !known {
 		return fmt.Errorf("audit entry for %q: unknown result %q", entry.Action, entry.Result)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -28,6 +29,8 @@ type testStore struct {
 	current       time.Time
 	auditDatabase *sql.DB
 	logs          *bytes.Buffer
+	// reportedSessionIDs are the sessions that the store has reported as ended.
+	reportedSessionIDs []string
 }
 
 func newTestStore(test *testing.T) *testStore {
@@ -44,8 +47,34 @@ func newTestStore(test *testing.T) *testStore {
 		test.Fatal(migrateAuditError)
 	}
 	store := &testStore{current: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC), auditDatabase: auditDatabase, logs: &bytes.Buffer{}}
-	store.Store = NewStore(mainDatabase, audit.New(auditDatabase), func() time.Time { return store.current }, slog.New(slog.NewJSONHandler(store.logs, nil)))
+	store.Store = NewStore(mainDatabase, audit.New(auditDatabase), func() time.Time { return store.current }, slog.New(slog.NewJSONHandler(store.logs, nil)),
+		func(sessionIDs []string) { store.recordEnded(test, sessionIDs) })
 	return store
+}
+
+// recordEnded keeps the IDs of the sessions that the store reports as ended, which
+// must be stored by then.
+func (store *testStore) recordEnded(test *testing.T, sessionIDs []string) {
+	test.Helper()
+	// Only so that a report from inside a transaction, which has the connection, fails.
+	lookupContext, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, sessionID := range sessionIDs {
+		if isOpen, lookupError := store.IsSessionOpen(lookupContext, sessionID); lookupError != nil || isOpen {
+			test.Errorf("the session %s is reported as ended, but is open: %v (%v)", sessionID, isOpen, lookupError)
+		}
+	}
+	store.reportedSessionIDs = append(store.reportedSessionIDs, sessionIDs...)
+}
+
+// checkReported checks which sessions the store has reported as ended, in any order.
+func (store *testStore) checkReported(test *testing.T, want ...string) {
+	test.Helper()
+	got := slices.Sorted(slices.Values(store.reportedSessionIDs))
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		test.Errorf("reported as ended are %q, want %q", got, want)
+	}
 }
 
 // openDatabase opens a database with a single connection, so that a store that

@@ -31,6 +31,7 @@ func TestAUserChangesTheirPassword(test *testing.T) {
 	store.checkSession(test, secondSignIn.Token, true, store.current, false)
 	store.checkSession(test, thirdSignIn.Token, true, store.current, false)
 	store.checkSession(test, otherUsersSignIn.Token, true, store.current, true)
+	store.checkReported(test, secondSignIn.Session.ID, thirdSignIn.Session.ID)
 	want := []audit.Entry{{
 		ActorType: audit.ActorUser, ActorID: user.ID, ActorName: "Olga", Action: "password.changed",
 		TargetType: "user", TargetID: user.ID, TargetName: "Olga",
@@ -176,6 +177,7 @@ func TestAnUnauditedPasswordChangeFails(test *testing.T) {
 		test.Errorf("a change without its audit entry gives %v, want the error of the audit log", changeError)
 	}
 	store.checkSession(test, otherSignIn.Token, true, store.current, true)
+	store.checkReported(test)
 	if _, storedHash, readError := store.userWithHash(context.Background(), "Olga"); readError != nil || !storedHash.isOf(testPassword) {
 		test.Errorf("the stored hash is no longer the old password's (%v)", readError)
 	}

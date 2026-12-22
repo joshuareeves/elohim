@@ -263,7 +263,7 @@ export interface paths {
         put?: never;
         /**
          * Run a capability of a module on a machine, and return its result.
-         * @description The body is the capability's input: a JSON object of at most 32 KiB that matches the capability's input schema, or 400 with a problem that points at its first 8 wrong fields. The hub waits 30 seconds for the result and never calls twice. 429 while 4 other calls wait for the machine, 504 when the time is over, and 502 when the call failed otherwise. A 502 and a 504 don't say that nothing happened: the module may have done some or all of it. A call of a capability that isn't read-only is audited, without its input and result.
+         * @description The body is the capability's input: a JSON object of at most 32 KiB that matches the capability's input schema, or 400 with a problem that points at its first 8 wrong fields. The hub waits 30 seconds for the result and never calls twice. 429 while 4 other calls wait for the machine, 504 when the time is over, and 502 when the call failed otherwise. A 502 and a 504 don't say that nothing happened: the module may have done some or all of it. Only a capability that the module declares as read-only runs for a user without the permission operateMachines; any other, one that it doesn't declare included, is a 403, once the form of the body is checked. A call of a capability that isn't read-only is audited, without its input and result.
          */
         post: operations["runModuleCapability"];
         delete?: never;
@@ -530,12 +530,19 @@ export interface components {
             id: string;
             username: string;
             role: components["schemas"]["Role"];
+            /** @description What the user may do now. Go by these, not by the role: which role has which permission can change. */
+            permissions: components["schemas"]["Permission"][];
         };
         /**
          * @description What a user may do. viewer: see everything and change nothing. operator: also work with the machines and modules that are set up. admin: also decide what is set up.
          * @enum {string}
          */
         Role: "viewer" | "operator" | "admin";
+        /**
+         * @description What an operation needs of its user. read: every GET, the live channel and read-only capabilities. ownAccount: sign out and change one's own password. operateMachines: run a module's other capabilities and update an agent. manageMachines: add a machine, issue its token, change it, and enable and configure its modules. manageHub: zones and settings.
+         * @enum {string}
+         */
+        Permission: "read" | "ownAccount" | "operateMachines" | "manageMachines" | "manageHub";
         MachineRegistration: {
             /** @description An RFC 1123 hostname (ASCII, so Punycode for international names; no trailing dot) or an IP literal without a zone. Stored lower-cased, an IP in its canonical form. */
             address: string;

@@ -1,11 +1,9 @@
 package httpserver
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"elohim/internal/hub/accounts"
 	"elohim/internal/hub/agents"
 )
 
@@ -53,28 +50,26 @@ func waitForWaiting(test *testing.T, pool *sql.DB, count int64) {
 	test.Fatalf("%d requests waited for a connection, want %d", pool.Stats().WaitCount, count)
 }
 
-// AC-7: no operation needs a second connection of a database while it holds one:
+// AC-7, AC-10: no operation in the table of permissions needs a second connection of a database while it holds one:
 // each succeeds with a single one. One that did need two would wait for others
 // that do as well, forever, once all connections are taken.
 func TestEveryOperationNeedsOneConnectionAtATime(test *testing.T) {
-	api := newModuleAPI(test)
-	updatableID := api.registerWithAgent(test, "v0.2.0")
-	api.useRelease(test, false)
-	api.setReleaseFilesURL(test)
-	api.setAgentImageRepository(test, "ghcr.io/owner/elohim-agent")
+	api := newWholeAPI(test)
 	_, insertError := api.mainDatabase.ExecContext(context.Background(),
 		"INSERT INTO machine_modules (machine_id, module_id, enabled, config, revision) VALUES (?, 'diagnostics', 1, '{}', 1)", api.machineID)
 	if insertError != nil {
 		test.Fatal(insertError)
 	}
-	accountStore := accounts.NewStore(api.mainDatabase, api.auditLog, func() time.Time { return api.current }, slog.New(slog.DiscardHandler))
-	setupToken, issueError := accountStore.IssueSetupToken(context.Background())
+	setupToken, issueError := api.accountStore.IssueSetupToken(context.Background())
 	if issueError != nil {
 		test.Fatal(issueError)
 	}
-	api.operations.accounts = accountStore
-	var logs bytes.Buffer
-	handler := newHandler(slog.New(slog.NewJSONHandler(&logs, nil)), api.operations, accountStore, fixtureUI, fixtureBoundAddress, nil)
+	// Which routes the test hasn't been through yet, by the patterns of the table.
+	routes, uncalledRoutes := http.NewServeMux(), map[string]bool{}
+	for route := range routePermissions {
+		routes.Handle(route, http.NotFoundHandler())
+		uncalledRoutes[route] = true
+	}
 	api.mainDatabase.SetMaxOpenConns(1)
 	api.auditDatabase.SetMaxOpenConns(1)
 
@@ -84,17 +79,19 @@ func TestEveryOperationNeedsOneConnectionAtATime(test *testing.T) {
 		// Only so that a request that waits for itself fails.
 		timeoutContext, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		request := newRequest(method, path, strings.NewReader(body)).WithContext(timeoutContext)
+		request := newRequestWithoutSession(method, path, strings.NewReader(body)).WithContext(timeoutContext)
 		request.Header.Set("Content-Type", "application/json")
 		if sessionToken != "" {
-			request.Header.Set("Cookie", fmt.Sprintf("%s=%s", sessionCookieName, sessionToken))
+			setSessionToken(request, sessionToken)
 			request.Header.Set(userPresentHeader, userPresentValue)
 		}
-		logs.Reset()
+		_, route := routes.Handler(request)
+		delete(uncalledRoutes, route)
+		api.logs.Reset()
 		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, request)
+		api.handler.ServeHTTP(response, request)
 		if response.Code != wantStatus {
-			test.Errorf("%s %s answers %d, want %d; logged %s", method, path, response.Code, wantStatus, logs.String())
+			test.Errorf("%s %s answers %d, want %d; logged %s", method, path, response.Code, wantStatus, api.logs.String())
 		}
 		return response
 	}
@@ -121,10 +118,10 @@ func TestEveryOperationNeedsOneConnectionAtATime(test *testing.T) {
 	send(http.MethodPost, "/api/v1/machines",
 		fmt.Sprintf(`{"address": "pi", "displayName": "Pi", "platform": "linux", "zoneId": "%s"}`, zoneID), http.StatusCreated)
 	send(http.MethodPost, nasPath+"/token", `{"platform": "docker"}`, http.StatusOK)
-	send(http.MethodPost, updatePath(updatableID), "", http.StatusAccepted)
+	send(http.MethodPost, updatePath(api.updatableID), "", http.StatusAccepted)
 	send(http.MethodPost, updatePath(api.machineID), "", http.StatusConflict) // refused, which is audited too
 	send(http.MethodPut, api.path("modules/docker"), `{"enabled": true, "config": {"note": "a"}}`, http.StatusOK)
-	api.dialer.report.Statuses = []agents.ModuleStatus{{ID: "docker", State: agents.ModuleStateRunning, Revision: 1}}
+	api.dialer.report.Statuses = []agents.ModuleStatus{{ID: "docker", State: agents.ModuleStateRunning, Revision: 2}}
 	send(http.MethodPost, api.path("modules/docker/capabilities/restart"), `{}`, http.StatusOK)
 	send(http.MethodPatch, "/api/v1/settings", `{"developerMode": true, "hubAddress": "192.0.2.10"}`, http.StatusOK)
 	send(http.MethodPatch, "/api/v1/settings", `{"developerMode": false}`, http.StatusOK)
@@ -132,7 +129,7 @@ func TestEveryOperationNeedsOneConnectionAtATime(test *testing.T) {
 		"/api/v1/machines", nasPath, api.path("modules"), api.path("events"), "/api/v1/screens/host?machine=" + api.machineID,
 		"/api/v1/modules/docker", "/api/v1/overview", "/api/v1/metrics/latest?name=core.load_average",
 		metricAPI{machineAPI: api.machineAPI, machineID: api.machineID}.historyPath(""),
-		zonesPath, zonePath(zoneID), "/api/v1/settings", "/api/v1/release",
+		zonesPath, zonePath(zoneID), "/api/v1/settings", "/api/v1/release", "/api/v1/version", "/api/v1/demo", "/api/v1/metrics/thresholds",
 	} {
 		send(http.MethodGet, path, "", http.StatusOK)
 	}
@@ -146,18 +143,29 @@ func TestEveryOperationNeedsOneConnectionAtATime(test *testing.T) {
 	sessionToken = cookies[0].Value
 	send(http.MethodPut, accountChangePath, passwordChangeBody("wrong", newPassword), http.StatusBadRequest)
 	send(http.MethodPut, accountChangePath, passwordChangeBody(fixturePassword, newPassword), http.StatusNoContent)
+	hub := api.serveLive(test)
+	connection, answer := dialLiveAs(test, hub, "https://"+hub.address, sessionToken)
+	if connection == nil {
+		test.Fatalf("the live channel answers %d %s", answer.status, answer.body)
+	}
+	delete(uncalledRoutes, liveChannelRoute)
+	checkLiveRoundTrip(test, hub, connection)
 	send(http.MethodDelete, sessionPath, "", http.StatusNoContent)
+	checkLiveEnd(test, connection)
 	sessionToken = ""
 	for range 4 { // the username's second to fifth failures, the last of which begins a wait
 		send(http.MethodPost, sessionPath, signInBody("admin", "wrong"), http.StatusBadRequest)
 	}
 	send(http.MethodPost, sessionPath, signInBody("admin", newPassword), http.StatusTooManyRequests)
 	// newRequest's address.
-	if allowError := accountStore.AllowSignIns(context.Background(), "192.0.2.1"); allowError != nil {
+	if allowError := api.accountStore.AllowSignIns(context.Background(), "192.0.2.1"); allowError != nil {
 		test.Fatal(allowError)
 	}
 	send(http.MethodPost, sessionPath, signInBody("admin", "wrong"), http.StatusBadRequest)
 	send(http.MethodPost, sessionPath, signInBody("admin", newPassword), http.StatusCreated)
+	for route := range uncalledRoutes {
+		test.Errorf("nothing was sent to %s", route)
+	}
 }
 
 // AC-7: many more requests at once than there are connections, ones that write

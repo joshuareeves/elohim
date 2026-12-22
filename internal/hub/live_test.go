@@ -26,8 +26,20 @@ func dialLive(ctx context.Context, test *testing.T, address string) *websocket.C
 // dialLiveWith is dialLive with a client of the test's own.
 func dialLiveWith(ctx context.Context, test *testing.T, client *http.Client, address string) *websocket.Conn {
 	test.Helper()
+	sessionToken, isSignedIn := sessionTokens.Load(portOf(test, address))
+	if !isSignedIn {
+		test.Fatalf("the test isn't signed in to %s", address)
+	}
+	return dialLiveAs(ctx, test, client, address, sessionToken.(string))
+}
+
+// dialLiveAs is dialLiveWith for the session with the token.
+func dialLiveAs(ctx context.Context, test *testing.T, client *http.Client, address, sessionToken string) *websocket.Conn {
+	test.Helper()
 	connection, response, dialError := websocket.Dial(ctx, fmt.Sprintf("wss://%s/api/v1/live", address), &websocket.DialOptions{
-		HTTPClient: client, HTTPHeader: http.Header{"Origin": {fmt.Sprintf("https://%s", address)}},
+		HTTPClient: client, HTTPHeader: http.Header{
+			"Origin": {fmt.Sprintf("https://%s", address)}, "Cookie": {fmt.Sprintf("%s=%s", sessionCookie, sessionToken)},
+		},
 	})
 	if response != nil && response.Body != nil {
 		// Set only for a refused handshake: an accepted one hands the
@@ -186,7 +198,7 @@ func TestRunClosesTheLiveChannelAfterTheDialer(test *testing.T) {
 	config := testConfig(ownerOnlyDirectory(test), "127.0.0.1:0")
 	// The message is the dialer's, at the end of an attempt: holding what logs it
 	// keeps the dialer from ending.
-	hub := startHubRunning(test, func(ctx context.Context, logger *slog.Logger) error {
+	hub := startHubRunning(test, config.DataDirectory, func(ctx context.Context, logger *slog.Logger) error {
 		return Run(ctx, config, slog.New(holdingHandler{Handler: logger.Handler(), message: "the agent wasn't reached", hold: holdOnce}))
 	})
 	exchangeContext, cancelExchange := context.WithTimeout(context.Background(), 30*time.Second)

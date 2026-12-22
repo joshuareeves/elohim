@@ -85,7 +85,10 @@ func newModuleAPI(test *testing.T) moduleAPI {
 	api.machineID = api.register(test, `{"address": "nas", "displayName": "NAS", "platform": "docker"}`).MachineID
 	description := sdk.Description{
 		ID: "docker", Title: "Docker", Version: "1.2", ConfigSchema: json.RawMessage(dockerConfigSchema),
-		Capabilities: []sdk.Capability{{Name: "restart", InputSchema: json.RawMessage(`{"type":"object"}`), OutputSchema: json.RawMessage(`{}`)}},
+		Capabilities: []sdk.Capability{
+			{Name: "restart", InputSchema: json.RawMessage(`{"type":"object"}`), OutputSchema: json.RawMessage(`{}`)},
+			{Name: "look", ReadOnly: true, InputSchema: json.RawMessage(`{"type":"object"}`), OutputSchema: json.RawMessage(`{}`)},
+		},
 	}
 	contract, checkError := schema.CheckDescription(description)
 	if checkError != nil {

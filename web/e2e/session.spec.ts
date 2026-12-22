@@ -160,6 +160,9 @@ test("signing in goes on to the address that was opened, never to another site (
       "/hosts#https://evil.example",
     ];
     for (const path of paths) {
+      // Leaves the page first: without its cookie, the live channel of a page
+      // that is still open is refused, which Firefox logs as an error.
+      await page.goto("about:blank");
       await page.context().clearCookies();
       await page.goto(`${hubOrigin}${path}`);
       await expect(heading(page, "Sign in")).toBeVisible();

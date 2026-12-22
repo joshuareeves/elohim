@@ -60,6 +60,7 @@ func patchSettings(test *testing.T, address, change string) (int, string) {
 		test.Fatal(requestError)
 	}
 	request.Header.Set("Content-Type", "application/json")
+	setSession(request)
 	response, patchError := hubClient.Do(request)
 	if patchError != nil {
 		test.Fatal(patchError)
@@ -122,7 +123,7 @@ func TestRunVerifiesItsReleaseAndLoadsItBeforeServingOnRestart(test *testing.T) 
 		buildVersion: "v0.3.0", trustedKeys: []release.TrustedKey{signer.TrustedKey(test)}, httpClient: distributionPoint.Client(),
 	}
 	startReleaseHub := func() runningHub {
-		return startHubRunning(test, func(ctx context.Context, logger *slog.Logger) error {
+		return startHubRunning(test, dataDirectory, func(ctx context.Context, logger *slog.Logger) error {
 			return run(ctx, testConfig(dataDirectory, "127.0.0.1:0"), logger, source, dailyCertificateSchedule())
 		})
 	}

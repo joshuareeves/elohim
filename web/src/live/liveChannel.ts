@@ -56,10 +56,16 @@ export interface ClosableLiveChannel extends LiveChannel {
   close(): void;
 }
 
-// Reconnecting waits 1 s, then twice as long after each failure, up to 30 s,
+// After each drop or failed attempt the channel asks who is signed in, and
+// reconnects only once that is settled: the hub closes the socket with code 4401
+// when the session has ended (api/live.schema.json), and refuses the handshake
+// without one, which the browser doesn't tell apart from any other failure. If the
+// session has ended, its owner closes the channel meanwhile.
+//
+// Then it waits 1 s, and twice as long after each failure, up to 30 s,
 // each wait cut by up to half at random so tabs don't all retry at once.
-// Every failure counts alike: the browser doesn't say why a handshake
-// failed, and a 503 can mean the hub is full or shutting down. A connection
+// Every failure counts alike: a 503 can mean the hub is full or shutting down.
+// A connection
 // counts as a success, and starts the waits over, only once it has stayed
 // live longer than the next wait would be: a hub that accepts and then drops
 // every connection is retried ever more slowly too.
@@ -87,13 +93,19 @@ interface Followed {
 
 /**
  * Creates a live channel to `url`. The socket opens when the first topic is
- * followed and stays open; when it drops (or can't open) it reconnects with
- * backoff, subscribes again to every topic followed, and then tells the
+ * followed and stays open; when it drops (or can't open) it calls
+ * `checkSession`, which resolves once the hub has said who is signed in or can't
+ * be asked, and closes the channel if the session has ended. If it rejects, that
+ * is logged and the channel reconnects all the same. It reconnects with backoff,
+ * subscribes again to every topic followed, and then tells the
  * `onResubscribed` listeners. A socket that leaves a subscribe unanswered
  * for 10 s is dropped and replaced the same way. The app makes one for each
  * session in a tab (`useLiveChannel`).
  */
-export function createLiveChannel(url: string): ClosableLiveChannel {
+export function createLiveChannel(
+  url: string,
+  checkSession: () => Promise<void>,
+): ClosableLiveChannel {
   const followed = new Map<string, Followed>();
   const resubscribedListeners = new Set<() => void>();
   const state = ref<LiveState>("connecting");
@@ -143,7 +155,14 @@ export function createLiveChannel(url: string): ClosableLiveChannel {
     state.value = "reconnecting";
     const delay = reconnectDelay(failedAttempts) * (0.5 + Math.random() / 2);
     failedAttempts += 1;
-    reconnectTimer = setTimeout(connect, delay);
+    void checkSession()
+      .catch((checkError: unknown) => {
+        // Nothing says that the session has ended, so it reconnects all the same.
+        console.warn("Asking who is signed in failed; the live channel reconnects.", checkError);
+      })
+      .then(() => {
+        if (!closed) reconnectTimer = setTimeout(connect, delay);
+      });
   }
 
   // Forgets the socket (closed, or about to be) and reconnects.
@@ -207,7 +226,6 @@ export function createLiveChannel(url: string): ClosableLiveChannel {
   }
 
   function connect() {
-    reconnectTimer = undefined;
     const opening = new WebSocket(url);
     socket = opening;
     // Each listener ignores a socket already replaced (or closed for good).
@@ -237,7 +255,8 @@ export function createLiveChannel(url: string): ClosableLiveChannel {
         followed.set(key, entry);
         followedCount.value = followed.size;
         subscribe(topic);
-        if (socket === undefined && reconnectTimer === undefined) connect();
+        // After a drop it reconnects in its own time.
+        if (socket === undefined && state.value === "connecting") connect();
       }
       const follower = { listener, onSubscribed };
       entry.followers.add(follower);
@@ -262,7 +281,6 @@ export function createLiveChannel(url: string): ClosableLiveChannel {
     close() {
       closed = true;
       clearTimeout(reconnectTimer);
-      reconnectTimer = undefined;
       clearTimeout(answerTimer);
       answerTimer = undefined;
       const closingSocket = socket;

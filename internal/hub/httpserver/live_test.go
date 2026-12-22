@@ -40,8 +40,13 @@ func startLiveHub(test *testing.T, readTimeout time.Duration) liveHub {
 	if newError != nil {
 		test.Fatal(newError)
 	}
-	server := httptest.NewUnstartedServer(nil)
-	server.Config.Handler = newHandler(logger, operations{}, nil, fixtureUI, server.Listener.Addr(), channel)
+	return serveLiveHub(test, newHandler(logger, operations{}, fixtureSessions{}, fixtureUI, fixtureBoundAddress, channel), channel, readTimeout)
+}
+
+// serveLiveHub is startLiveHub for a handler that has channel as its live channel.
+func serveLiveHub(test *testing.T, handler http.Handler, channel *live.Channel, readTimeout time.Duration) liveHub {
+	test.Helper()
+	server := httptest.NewUnstartedServer(handler)
 	server.Config.ReadTimeout = readTimeout
 	// As the hub has it. A WebSocket's handshake needs HTTP/1.1 all the same.
 	server.EnableHTTP2 = true
@@ -79,9 +84,18 @@ func readRefusal(test *testing.T, response *http.Response) refusal {
 // test ends), or else the hub's answer.
 func dialLive(test *testing.T, hub liveHub, origin string) (*websocket.Conn, refusal) {
 	test.Helper()
+	return dialLiveAs(test, hub, origin, fixtureSessionToken)
+}
+
+// dialLiveAs is dialLive with the session's cookie, or none for "".
+func dialLiveAs(test *testing.T, hub liveHub, origin, sessionToken string) (*websocket.Conn, refusal) {
+	test.Helper()
 	dialContext, cancelDial := context.WithTimeout(context.Background(), liveTestTimeout)
 	defer cancelDial()
 	header := http.Header{}
+	if sessionToken != "" {
+		header.Set("Cookie", fmt.Sprintf("%s=%s", sessionCookieName, sessionToken))
+	}
 	if origin != "" {
 		header.Set("Origin", origin)
 	}
@@ -218,6 +232,7 @@ func TestLiveChannelHandshakeErrorsAreProblems(test *testing.T) {
 				test.Fatal(requestError)
 			}
 			request.Header.Set("Origin", origin)
+			setSessionToken(request, fixtureSessionToken)
 			for name, value := range testCase.header {
 				request.Header.Set(name, value)
 			}

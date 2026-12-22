@@ -36,7 +36,7 @@ func addAdmin(test *testing.T, dataDirectory string) {
 	if openAuditError != nil {
 		test.Fatal(errors.Join(openAuditError, mainDatabase.Close()))
 	}
-	store := accounts.NewStore(mainDatabase, audit.New(auditDatabase), time.Now, slog.New(slog.DiscardHandler))
+	store := accounts.NewStore(mainDatabase, audit.New(auditDatabase), time.Now, slog.New(slog.DiscardHandler), func([]string) {})
 	setupToken, issueError := store.IssueSetupToken(context.Background())
 	_, setupError := store.CompleteSetup(context.Background(), accounts.Setup{Token: setupToken, Username: "admin", Password: adminPassword}, "")
 	if addError := errors.Join(issueError, setupError, mainDatabase.Close(), auditDatabase.Close()); addError != nil {

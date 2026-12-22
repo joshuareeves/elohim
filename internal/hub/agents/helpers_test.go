@@ -58,7 +58,8 @@ const testTimeout = 20 * time.Second
 // these tests, whatever wait it chose.
 const testRedialDelay = 2 * time.Millisecond
 
-const testSourceIP = "192.0.2.7"
+// testCaller is whose requests these tests carry out.
+var testCaller = audit.Caller{UserID: "mapleid", Username: "maple", SessionID: "maplesessionid", SourceIP: "192.0.2.7"}
 
 // loopbackAddress is where the agents of these tests listen: on Linux this test
 // process's own address in 127.0.0.0/8, by its process ID. The tests free
@@ -457,7 +458,7 @@ func openDatabase(test *testing.T, path string) *sql.DB {
 func (hub *testHub) register(test *testing.T, address string, port int) machines.IssuedToken {
 	test.Helper()
 	issued, registerError := hub.registry.Register(context.Background(),
-		machines.Registration{Address: address, Port: port, DisplayName: "Test machine", Platform: machines.PlatformDocker}, testSourceIP)
+		machines.Registration{Address: address, Port: port, DisplayName: "Test machine", Platform: machines.PlatformDocker}, testCaller)
 	if registerError != nil {
 		test.Fatal(registerError)
 	}
@@ -467,7 +468,7 @@ func (hub *testHub) register(test *testing.T, address string, port int) machines
 // issueToken gives the machine a new token.
 func (hub *testHub) issueToken(test *testing.T, machineID string) machines.IssuedToken {
 	test.Helper()
-	issued, issueError := hub.registry.IssueToken(context.Background(), machineID, machines.PlatformDocker, testSourceIP)
+	issued, issueError := hub.registry.IssueToken(context.Background(), machineID, machines.PlatformDocker, testCaller)
 	if issueError != nil {
 		test.Fatal(issueError)
 	}

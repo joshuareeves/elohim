@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"elohim/internal/hub/accounts/accountstest"
 	"elohim/internal/shared/release"
 	"elohim/internal/shared/release/releasetest"
 )
@@ -59,15 +60,18 @@ func TestHubForBrowserTests(test *testing.T) {
 	}
 	signalContext, stopSignals := signal.NotifyContext(test.Context(), syscall.SIGTERM, syscall.SIGINT)
 	defer stopSignals()
-	hub := startHubRunning(test, func(ctx context.Context, logger *slog.Logger) error {
+	hub := startHubSignedOut(test, func(ctx context.Context, logger *slog.Logger) error {
 		return run(ctx, config, logger, source, dailyCertificateSchedule())
 	})
 	if startMode == browserTestHubWithRelease {
+		// As an admin that is gone again before the browser sets the hub up.
+		signIn(test, hub, config.DataDirectory)
 		change := fmt.Sprintf(`{"releaseFilesUrl": "%s/releases", "agentImageRepository": "registry.example.com/elohim-agent"}`, distributionPoint.URL)
 		if status, body := patchSettings(test, hub.address, change); status != http.StatusOK {
 			test.Fatalf("PATCH /api/v1/settings = %d %s, want 200", status, body)
 		}
 		waitForReleaseStatus(test, hub.address, `"status":"verified"`, time.Minute)
+		accountstest.RemoveUsers(test, mainDatabasePath(config.DataDirectory))
 	}
 	slog.New(slog.NewJSONHandler(os.Stdout, nil)).Info("hub ready for the browser tests",
 		"address", hub.address, "setup_token", loggedField(test, hub.logs.String(), noUsersMessage, "setup_token"),

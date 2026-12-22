@@ -7,12 +7,16 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/coder/websocket"
 )
 
 const noUsersMessage = "the hub has no users yet: create the first admin with this setup token, which the next start of the hub replaces"
@@ -24,7 +28,7 @@ const noUsersMessage = "the hub has no users yet: create the first admin with th
 func TestRunSetsUpTheFirstAdmin(test *testing.T) {
 	dataDirectory := ownerOnlyDirectory(test)
 	firstToken := loggedSetupToken(test, dataDirectory)
-	hub := startHub(test, dataDirectory, "127.0.0.1:0")
+	hub := startHubWithoutUsers(test, dataDirectory)
 	secondToken := loggedField(test, hub.logs.String(), noUsersMessage, "setup_token")
 	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(secondToken) || firstToken == secondToken {
 		test.Errorf("two starts logged the tokens %q and %q, want different ones of 32 bytes in hex", firstToken, secondToken)
@@ -42,7 +46,7 @@ func TestRunSetsUpTheFirstAdmin(test *testing.T) {
 	}
 	stoppedLogs := stopAndReadLogs(test, hub)
 
-	restartedHub := startHub(test, dataDirectory, "127.0.0.1:0")
+	restartedHub := startHubWithoutUsers(test, dataDirectory)
 	if _, isLogged := findLogEntry(test, restartedHub.logs.String(), noUsersMessage); isLogged {
 		test.Error("a start with a user logged a setup token")
 	}
@@ -76,7 +80,7 @@ func TestRunSetsUpTheFirstAdmin(test *testing.T) {
 func TestRunSignsUsersInAndOut(test *testing.T) {
 	const newPassword = "another long password"
 	dataDirectory := ownerOnlyDirectory(test)
-	hub := startHub(test, dataDirectory, "127.0.0.1:0")
+	hub := startHubWithoutUsers(test, dataDirectory)
 	setupToken := loggedField(test, hub.logs.String(), noUsersMessage, "setup_token")
 	_, setupCookies, _ := sendSetup(test, hub.address, setupToken)
 	if len(setupCookies) != 1 {
@@ -88,6 +92,18 @@ func TestRunSignsUsersInAndOut(test *testing.T) {
 	if status != http.StatusCreated || len(signInCookies) != 1 {
 		test.Fatalf("signing in answers %d %s with %d cookies, want 201 with one", status, body, len(signInCookies))
 	}
+	// AC-6: the hub closes the live channels of the sessions that end.
+	liveContext, cancelLive := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancelLive()
+	firstChannel := dialLiveAs(liveContext, test, hubClient, hub.address, setupCookies[0].Value)
+	secondChannel := dialLiveAs(liveContext, test, hubClient, hub.address, signInCookies[0].Value)
+	checkEnded := func(connection *websocket.Conn) {
+		test.Helper()
+		if _, _, readError := connection.Read(liveContext); websocket.CloseStatus(readError) != 4401 {
+			test.Errorf("a live channel whose session ended gives %v, want it closed with 4401", readError)
+		}
+	}
+	checkSubscribes(liveContext, test, secondChannel)
 	changeBody := fmt.Sprintf(`{"currentPassword": "correct horse battery", "newPassword": %q}`, newPassword)
 	for _, step := range []struct {
 		name, method, path, body string
@@ -107,6 +123,13 @@ func TestRunSignsUsersInAndOut(test *testing.T) {
 	} {
 		if status, _, body := sendAccountRequest(test, hub.address, step.method, step.path, step.body, step.cookie); status != step.wantStatus {
 			test.Errorf("%s answers %d %s, want %d", step.name, status, body, step.wantStatus)
+		}
+		switch step.name {
+		case "changing the password":
+			checkEnded(firstChannel)
+			checkSubscribes(liveContext, test, secondChannel)
+		case "signing out":
+			checkEnded(secondChannel)
 		}
 	}
 	status, _, body = sendAccountRequest(test, hub.address, http.MethodPost, "/api/v1/session",
@@ -148,10 +171,18 @@ func sendAccountRequest(test *testing.T, address, method, path, requestBody stri
 	return sendRequest(test, request)
 }
 
+// startHubWithoutUsers starts a hub that the test isn't signed in to.
+func startHubWithoutUsers(test *testing.T, dataDirectory string) runningHub {
+	test.Helper()
+	return startHubSignedOut(test, func(ctx context.Context, logger *slog.Logger) error {
+		return Run(ctx, testConfig(dataDirectory, "127.0.0.1:0"), logger)
+	})
+}
+
 // loggedSetupToken starts a hub, stops it, and returns the token it logged.
 func loggedSetupToken(test *testing.T, dataDirectory string) string {
 	test.Helper()
-	return loggedField(test, stopAndReadLogs(test, startHub(test, dataDirectory, "127.0.0.1:0")), noUsersMessage, "setup_token")
+	return loggedField(test, stopAndReadLogs(test, startHubWithoutUsers(test, dataDirectory)), noUsersMessage, "setup_token")
 }
 
 func stopAndReadLogs(test *testing.T, hub runningHub) string {

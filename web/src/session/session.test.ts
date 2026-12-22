@@ -70,6 +70,15 @@ describe("the start (AC-2, AC-13)", () => {
     expect(hub.requests.map(({ operation }) => operation)).toEqual([AskOperation]);
   });
 
+  it("leaves out a permission that it doesn't know, as from a hub updated since", async () => {
+    const hub = createSessionHub(Birch);
+    hub.answers.set(AskOperation, () =>
+      jsonAnswer(200, { ...Birch, permissions: ["read", "toString", "newOne", "ownAccount"] }),
+    );
+    const { session } = await start(hub);
+    expect(session.view.value).toMatchObject({ kind: "signedIn", user: Birch });
+  });
+
   it("asks whether setup is needed only once nobody is", async () => {
     const hub = createSessionHub();
     const { session } = await start(hub);
@@ -95,6 +104,16 @@ describe("the start (AC-2, AC-13)", () => {
     [
       "the answer makes no sense",
       () => jsonAnswer(200, { id: 1 }),
+      "The hub answered in a shape the UI can't read.",
+    ],
+    [
+      "a permission of the user isn't a text",
+      () => jsonAnswer(200, { ...Maple, permissions: ["read", 7] }),
+      "The hub answered in a shape the UI can't read.",
+    ],
+    [
+      "the user's permissions are missing",
+      () => jsonAnswer(200, { ...Maple, permissions: undefined }),
       "The hub answered in a shape the UI can't read.",
     ],
     ["the answer isn't JSON", () => new Response("<p>"), "Couldn't reach the hub."],

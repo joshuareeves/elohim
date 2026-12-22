@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"strings"
@@ -12,20 +13,37 @@ import (
 // in api/openapi.yaml: its messages are api/live.schema.json.
 const liveChannelPath = "/api/v1/live"
 
-// serveLiveChannel serves the live channel's WebSocket, accepting it only
-// from a page of the hub's own origin. http.CrossOriginProtection lets every
-// GET through, the WebSocket handshake included, so without this check any
-// site the user visits could open the channel from the user's browser
-// (cross-site WebSocket hijacking), which matters once M2 adds cookies.
-// requireLocalHost runs first: on loopback, the Host the Origin is compared
-// with already names the hub.
-func serveLiveChannel(channel *live.Channel) http.Handler {
-	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+// liveChannelRoute is the live channel's route in routePermissions.
+const liveChannelRoute = "GET " + liveChannelPath
+
+// handleLiveChannel registers handler for the live channel, behind the check of its
+// route, and before that accepts requests only from a page of the hub's own origin.
+// http.CrossOriginProtection lets every GET through, the WebSocket handshake
+// included, so without this check any site the user visits could open the channel
+// from the user's browser, with the user's cookie (cross-site WebSocket hijacking).
+// requireLocalHost runs first: on loopback, the Host the Origin is compared with
+// already names the hub.
+func (routes guardedRoutes) handleLiveChannel(handler http.Handler) {
+	guarded := routes.guard(liveChannelRoute, handler)
+	routes.mux.HandleFunc(liveChannelRoute, func(writer http.ResponseWriter, request *http.Request) {
 		if !isOwnOrigin(request) {
 			writeProblem(writer, http.StatusForbidden, "The live channel accepts connections only from the hub's own pages.")
 			return
 		}
-		channel.Serve(&handshakeProblemWriter{ResponseWriter: writer}, request)
+		guarded.ServeHTTP(writer, request)
+	})
+}
+
+// serveLiveChannel serves the live channel's WebSocket, tied to the request's
+// session. Which role its user has isn't looked at again while it lasts: every role
+// may read.
+func serveLiveChannel(channel *live.Channel, sessions sessionStore) http.Handler {
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		session, _ := requestSession(request.Context()) // guard has seen to it that there is one
+		channel.Serve(&handshakeProblemWriter{ResponseWriter: writer}, request, live.Session{
+			ID:     session.ID,
+			IsOpen: func(ctx context.Context) (bool, error) { return sessions.IsSessionOpen(ctx, session.ID) },
+		})
 	})
 }
 

@@ -27,9 +27,8 @@ type releaseReporter interface {
 	BuildVersion() string
 }
 
-// operations implements the API operations of api/openapi.yaml. M1 endpoints
-// are unauthenticated (docs/specs/m1/hub-skeleton.md); permission checks
-// arrive with users and roles in M2.
+// operations implements the API operations of api/openapi.yaml. Whether the
+// request's user may ask for one is checked before it's called (guardedRoutes).
 type operations struct {
 	// accounts is the store behind setup, sessions and passwords.
 	accounts *accounts.Store

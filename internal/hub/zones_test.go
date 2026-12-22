@@ -25,6 +25,7 @@ func TestRunManagesZones(test *testing.T) {
 			test.Fatal(requestError)
 		}
 		request.Header.Set("Content-Type", "application/json")
+		setSession(request)
 		response, sendError := hubClient.Do(request)
 		if sendError != nil {
 			test.Fatal(sendError)

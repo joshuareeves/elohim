@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -26,7 +27,12 @@ const (
 	containedDataDirectory = "/srv/elohim"
 	containedHubAddress    = "127.0.0.1:8443"
 	containedStartTimeout  = time.Minute
+	// containedCookieJar is where curl keeps the session of setUp.
+	containedCookieJar = "/tmp/cookies.txt"
 )
+
+// setupTokenPattern finds a setup token in the hub's log.
+var setupTokenPattern = regexp.MustCompile(`"setup_token":"([0-9a-f]+)"`)
 
 // containedHub is a container with the hub's program and a data folder that
 // belongs to hubUser. Its processes have only each other to talk to.
@@ -74,7 +80,7 @@ func (hub containedHub) start(test *testing.T) string {
 	}
 	containertest.WaitUntil(test, containedStartTimeout, "the hub to serve", func() (progress string, isMet bool) {
 		answer := hub.container.Run(test, containertest.Command{
-			Arguments: []string{"curl", "--silent", "--show-error", "--insecure", "--fail", fmt.Sprintf("https://%s/api/v1/version", containedHubAddress)},
+			Arguments: []string{"curl", "--silent", "--show-error", "--insecure", "--fail", fmt.Sprintf("https://%s/api/v1/setup", containedHubAddress)},
 		})
 		if answer.ExitCode == 0 {
 			return "", true
@@ -127,11 +133,27 @@ func (hub containedHub) checkOwner(test *testing.T) {
 	}
 }
 
-// checkWrites fails the test unless the running hub can write to elohim.db and
-// audit.db: registering a machine does both.
+// setUp creates the first admin of the running hub with the setup token in its log,
+// and keeps the session's cookie for checkWrites.
+func (hub containedHub) setUp(test *testing.T) {
+	test.Helper()
+	log := hub.container.MustRun(test, "cat", "/tmp/hub.log")
+	tokens := setupTokenPattern.FindAllStringSubmatch(log, -1)
+	if len(tokens) == 0 {
+		test.Fatalf("the hub's log has no setup token:\n%s", log)
+	}
+	hub.container.MustRun(test, "curl", "--silent", "--show-error", "--insecure", "--fail", "--header", "Content-Type: application/json",
+		"--cookie-jar", containedCookieJar,
+		"--data", fmt.Sprintf(`{"token": %q, "username": "admin", "password": %q}`, tokens[len(tokens)-1][1], adminPassword),
+		fmt.Sprintf("https://%s/api/v1/setup", containedHubAddress))
+}
+
+// checkWrites fails the test unless the running hub, which setUp has set up, can
+// write to elohim.db and audit.db: registering a machine does both.
 func (hub containedHub) checkWrites(test *testing.T, port int) {
 	test.Helper()
 	hub.container.MustRun(test, "curl", "--silent", "--show-error", "--insecure", "--fail", "--header", "Content-Type: application/json",
+		"--cookie", containedCookieJar,
 		"--data", fmt.Sprintf(`{"address": "127.0.0.1", "port": %d, "displayName": "Machine %d", "platform": "docker"}`, port, port),
 		fmt.Sprintf("https://%s/api/v1/machines", containedHubAddress))
 }
@@ -156,6 +178,7 @@ func TestTLSResetByRootLeavesTheHubsUserItsFiles(test *testing.T) {
 			if currentFingerprint := hub.servedFingerprint(test); currentFingerprint != fingerprint {
 				test.Errorf("the hub serves %s, want the certificate of the reset %s", currentFingerprint, fingerprint)
 			}
+			hub.setUp(test)
 			hub.checkWrites(test, 1)
 		})
 	}
@@ -172,6 +195,7 @@ func TestTLSResetByRootLeavesTheHubsUserItsFiles(test *testing.T) {
 		if currentFingerprint := hub.servedFingerprint(test); currentFingerprint != oldFingerprint {
 			test.Errorf("the running hub serves %s, want still %s", currentFingerprint, oldFingerprint)
 		}
+		hub.setUp(test)
 		hub.checkWrites(test, 1)
 		hub.end(test, processID, "TERM")
 		hub.start(test)
@@ -201,6 +225,7 @@ func TestTLSResetByRootLeavesTheHubsUserItsFiles(test *testing.T) {
 
 		hub.checkOwner(test)
 		hub.start(test)
+		hub.setUp(test)
 		hub.checkWrites(test, 1)
 	})
 

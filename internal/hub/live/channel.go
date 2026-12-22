@@ -52,8 +52,12 @@ const (
 	// hold its slot.
 	pingInterval = 30 * time.Second
 	pingTimeout  = pingInterval
+	// sessionCheckInterval is how often a connection's session is looked up, for
+	// one that runs out or that another process ends: nothing tells the channel.
+	sessionCheckInterval = 30 * time.Second
 	// slowCloseTimeout bounds closing the connection of a client that's too
-	// slow, so that it's gone at once also if it doesn't take the close message.
+	// slow, or whose session has ended, so that it's gone at once also if it
+	// doesn't take the close message.
 	slowCloseTimeout = time.Second
 )
 
@@ -107,6 +111,11 @@ const (
 	unknownTopicRefusal = "The hub serves no such topic: it doesn't match the live channel's Topic schema."
 )
 
+// sessionEndedStatus is the close code of a connection whose session has ended, as
+// live.schema.json has it. Codes from 4000 are for applications, and the last digits
+// are those of the 401 that the API answers then.
+const sessionEndedStatus websocket.StatusCode = 4401
+
 // closeReason is why the hub ends a connection: the close code and text the
 // client receives. It's an error so it can be the cause a connection's
 // context is cancelled with, alone or wrapped with what led to it.
@@ -125,6 +134,7 @@ var (
 	tooSlowReason        = &closeReason{websocket.StatusPolicyViolation, "Too slow: this connection's queue of events is full."}
 	invalidMessageReason = &closeReason{websocket.StatusPolicyViolation, "A message doesn't match the live channel's schema."}
 	binaryMessageReason  = &closeReason{websocket.StatusUnsupportedData, "Messages are JSON text, not binary."}
+	sessionEndedReason   = &closeReason{sessionEndedStatus, "The session has ended."}
 	shuttingDownReason   = &closeReason{websocket.StatusGoingAway, "The hub is shutting down."}
 	internalErrorReason  = &closeReason{websocket.StatusInternalError, "The hub hit an internal error."}
 )
@@ -137,12 +147,13 @@ type Channel struct {
 	logger         *slog.Logger
 	envelopeSchema *jsonschema.Schema
 	topicSchema    *jsonschema.Schema
-	// maxConnections, pingInterval, pingTimeout and slowCloseTimeout are the
-	// package constants; tests change them.
-	maxConnections   int
-	pingInterval     time.Duration
-	pingTimeout      time.Duration
-	slowCloseTimeout time.Duration
+	// maxConnections, pingInterval, pingTimeout, sessionCheckInterval and
+	// slowCloseTimeout are the package constants; tests change them.
+	maxConnections       int
+	pingInterval         time.Duration
+	pingTimeout          time.Duration
+	sessionCheckInterval time.Duration
+	slowCloseTimeout     time.Duration
 	// closing is closed by Close, which ends every connection.
 	closing chan struct{}
 	// abandoning is closed when Close's context ends, which drops the
@@ -152,15 +163,27 @@ type Channel struct {
 	// connections counts the connections being served, for Close to wait on.
 	connections sync.WaitGroup
 
-	// mutex guards subscribers, connectionCount, closed, and every client's
-	// topics.
+	// mutex guards subscribers, sessionClients, connectionCount, closed, and every
+	// client's topics.
 	mutex sync.Mutex
 	// subscribers holds each topic's subscribed clients.
 	subscribers map[Topic]map[*subscriber]struct{}
+	// sessionClients holds each session's connected clients, by its ID.
+	sessionClients map[string]map[*subscriber]struct{}
 	// connectionCount is how many connections are being served.
 	connectionCount int
 	// closed is set by Close: no connection is accepted after it.
 	closed bool
+}
+
+// Session is the session that a connection belongs to, and ends with.
+type Session struct {
+	// ID is what EndSessions knows the session by.
+	ID string
+	// IsOpen looks up whether the session hasn't ended yet. It must not count as
+	// use of the session: a page that is only left open would keep it from going
+	// idle.
+	IsOpen func(ctx context.Context) (bool, error)
 }
 
 // subscriber is one connected client's subscription state.
@@ -199,16 +222,18 @@ func NewChannel(logger *slog.Logger) (*Channel, error) {
 		return nil, fmt.Errorf("compiling the live channel schema's topic: %w", compileTopicError)
 	}
 	return &Channel{
-		logger:           logger,
-		envelopeSchema:   envelopeSchema,
-		topicSchema:      topicSchema,
-		maxConnections:   maxConnections,
-		pingInterval:     pingInterval,
-		pingTimeout:      pingTimeout,
-		slowCloseTimeout: slowCloseTimeout,
-		closing:          make(chan struct{}),
-		abandoning:       make(chan struct{}),
-		subscribers:      map[Topic]map[*subscriber]struct{}{},
+		logger:               logger,
+		envelopeSchema:       envelopeSchema,
+		topicSchema:          topicSchema,
+		maxConnections:       maxConnections,
+		pingInterval:         pingInterval,
+		pingTimeout:          pingTimeout,
+		sessionCheckInterval: sessionCheckInterval,
+		slowCloseTimeout:     slowCloseTimeout,
+		closing:              make(chan struct{}),
+		abandoning:           make(chan struct{}),
+		subscribers:          map[Topic]map[*subscriber]struct{}{},
+		sessionClients:       map[string]map[*subscriber]struct{}{},
 	}, nil
 }
 
@@ -262,13 +287,28 @@ func (channel *Channel) recipientsOf(topic Topic) ([]*subscriber, error) {
 	return recipients, nil
 }
 
+// EndSessions disconnects every client of the sessions with these IDs, telling
+// each that its session has ended. Call it once a session is recorded as ended:
+// nothing published after it returns reaches those clients. It doesn't wait for
+// their connections to close. A client that connects at the same moment is found by
+// its own look at the session.
+func (channel *Channel) EndSessions(sessionIDs []string) {
+	channel.mutex.Lock()
+	defer channel.mutex.Unlock()
+	for _, sessionID := range sessionIDs {
+		for client := range channel.sessionClients[sessionID] {
+			client.disconnect(sessionEndedReason)
+		}
+	}
+}
+
 // Serve takes over request's connection as a live-channel WebSocket and
-// serves it until the client leaves, is disconnected, or the channel closes.
-// It returns only then. The caller checks the request's Origin first; Serve
-// checks the WebSocket handshake, and writes a plain HTTP error for one it
-// refuses: 503 once the channel is closed or while it serves
+// serves it until the client leaves, is disconnected, its session ends, or the
+// channel closes. It returns only then. The caller has checked the request's Origin
+// and session; Serve checks the WebSocket handshake, and writes a plain HTTP error
+// for one it refuses: 503 once the channel is closed or while it serves
 // maxConnections connections.
-func (channel *Channel) Serve(writer http.ResponseWriter, request *http.Request) {
+func (channel *Channel) Serve(writer http.ResponseWriter, request *http.Request, session Session) {
 	if !channel.admit() {
 		http.Error(writer, "The live channel isn't taking connections now.", http.StatusServiceUnavailable)
 		return
@@ -285,7 +325,7 @@ func (channel *Channel) Serve(writer http.ResponseWriter, request *http.Request)
 		return
 	}
 	connection.SetReadLimit(maxClientMessageSize)
-	channel.serveConnection(request.Context(), connection, takeover.taken)
+	channel.serveConnection(request.Context(), connection, takeover.taken, session)
 }
 
 // admit counts a new connection in, and reports whether it may be served:
@@ -333,12 +373,12 @@ func (channel *Channel) Close(ctx context.Context) {
 }
 
 // serveConnection runs one connection: a goroutine reads the client's
-// messages and another pings it, while this one writes the client's queue,
-// until any of them ends the connection, or ctx (the request's) ends, or the
-// channel closes. Then it logs why, closes the connection with the reason,
+// messages, another pings it and a third looks its session up, while this one
+// writes the client's queue, until any of them ends the connection, or ctx (the
+// request's) ends, or the session is ended, or the channel closes. Then it logs why, closes the connection with the reason,
 // and drops the client's subscriptions. underlying is the network
 // connection beneath connection, which Close drops when its context ends.
-func (channel *Channel) serveConnection(ctx context.Context, connection *websocket.Conn, underlying net.Conn) {
+func (channel *Channel) serveConnection(ctx context.Context, connection *websocket.Conn, underlying net.Conn, session Session) {
 	connectionContext, disconnect := context.WithCancelCause(ctx)
 	defer disconnect(nil)
 	// Reads, writes and pings don't end with connectionContext: cancelling one
@@ -354,6 +394,8 @@ func (channel *Channel) serveConnection(ctx context.Context, connection *websock
 		cutWrite:   cutWrite,
 	}
 	defer channel.unsubscribeAll(client)
+	channel.register(session.ID, client)
+	defer channel.unregister(session.ID, client)
 
 	// The workers all end by the time serveConnection returns: the reader
 	// and pinger once the connection is closed, the watcher once closed is.
@@ -367,8 +409,17 @@ func (channel *Channel) serveConnection(ctx context.Context, connection *websock
 	workers.Go(func() {
 		// Closing the connection ends the read.
 		readGuarded(disconnect, func() error {
+			// Once more after the client is registered: a session that ended
+			// between the caller's check and that is in neither. Nothing is sent
+			// before a message is read.
+			if sessionError := checkSession(connectionContext, session); sessionError != nil {
+				return sessionError
+			}
 			return channel.readMessages(callContext, connection, client)
 		})
+	})
+	workers.Go(func() {
+		disconnect(channel.checkSessionUntilDone(connectionContext, session))
 	})
 	workers.Go(func() {
 		disconnect(channel.pingUntilDone(connectionContext, writeContext, connection))
@@ -389,9 +440,62 @@ func (channel *Channel) serveConnection(ctx context.Context, connection *websock
 	_ = connection.Close(status, text)
 }
 
+// register makes the client one that EndSessions finds by the session's ID.
+func (channel *Channel) register(sessionID string, client *subscriber) {
+	channel.mutex.Lock()
+	defer channel.mutex.Unlock()
+	clients, found := channel.sessionClients[sessionID]
+	if !found {
+		clients = map[*subscriber]struct{}{}
+		channel.sessionClients[sessionID] = clients
+	}
+	clients[client] = struct{}{}
+}
+
+// unregister undoes register, for a client whose connection has ended.
+func (channel *Channel) unregister(sessionID string, client *subscriber) {
+	channel.mutex.Lock()
+	defer channel.mutex.Unlock()
+	clients := channel.sessionClients[sessionID]
+	delete(clients, client)
+	if len(clients) == 0 {
+		delete(channel.sessionClients, sessionID)
+	}
+}
+
+// checkSessionUntilDone looks the session up every sessionCheckInterval until ctx
+// ends, and returns why it stopped: what checkSession returned, or ctx's end.
+func (channel *Channel) checkSessionUntilDone(ctx context.Context, session Session) error {
+	ticker := time.NewTicker(channel.sessionCheckInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-ticker.C:
+		}
+		if sessionError := checkSession(ctx, session); sessionError != nil {
+			return sessionError
+		}
+	}
+}
+
+// checkSession returns why the connection has to end, or nil if its session is
+// still open. A session that can't be looked up counts as one that isn't.
+func checkSession(ctx context.Context, session Session) error {
+	isOpen, lookupError := session.IsOpen(ctx)
+	if lookupError != nil {
+		return fmt.Errorf("%w (looking up its session: %w)", internalErrorReason, lookupError)
+	}
+	if !isOpen {
+		return sessionEndedReason
+	}
+	return nil
+}
+
 // watchClosing disconnects the client when the channel closes. Then, if
 // Close's context ends before the connection has closed, or slowCloseTimeout
-// passes for a client that's too slow, it drops the network connection rather
+// passes for a client that's too slow or whose session has ended, it drops the network connection rather
 // than wait on the peer: the WebSocket's own close can't be cut short once it
 // has started, and neither can the answer to a client's ping, which it waits for.
 func (channel *Channel) watchClosing(ctx context.Context, closed <-chan struct{}, underlying net.Conn, disconnect context.CancelCauseFunc) {
@@ -400,8 +504,8 @@ func (channel *Channel) watchClosing(ctx context.Context, closed <-chan struct{}
 		disconnect(shuttingDownReason)
 	case <-ctx.Done():
 	}
-	var slowCloseEnd <-chan time.Time // never, but for a client that's too slow
-	if errors.Is(context.Cause(ctx), tooSlowReason) {
+	var slowCloseEnd <-chan time.Time // never, but for the two that mustn't take their time
+	if cause := context.Cause(ctx); errors.Is(cause, tooSlowReason) || errors.Is(cause, sessionEndedReason) {
 		slowCloseEnd = time.After(channel.slowCloseTimeout)
 	}
 	select {
@@ -623,11 +727,14 @@ func (subscriber *subscriber) send(message []byte) {
 // or a write fails, which disconnects the client. A write under way when ctx
 // ends is finished, within writeContext; no other is begun.
 func writeMessages(ctx, writeContext context.Context, connection *websocket.Conn, client *subscriber) {
-	for ctx.Err() == nil { // select picks at random when ctx is done and a message waits
+	for {
 		select {
 		case <-ctx.Done():
 			return
 		case message := <-client.outbox:
+			if ctx.Err() != nil { // select picks at random when ctx is done and a message waits
+				return
+			}
 			if writeError := writeMessage(writeContext, connection, message); writeError != nil {
 				client.disconnect(writeError)
 				return

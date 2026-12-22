@@ -129,7 +129,7 @@ func (environment *installEnvironment) startHub(test *testing.T, releaseVersion 
 		buildVersion: fmt.Sprintf("v%s", releaseVersion), trustedKeys: []release.TrustedKey{environment.signer.TrustedKey(test)},
 		httpClient: environment.releaseServer.client,
 	}
-	environment.hub = startHubRunning(test, func(ctx context.Context, logger *slog.Logger) error {
+	environment.hub = startHubRunning(test, environment.dataDirectory, func(ctx context.Context, logger *slog.Logger) error {
 		return run(ctx, testConfig(environment.dataDirectory, "127.0.0.1:0"), logger, source, dailyCertificateSchedule())
 	})
 	change := fmt.Sprintf(`{"releaseFilesUrl": "%s/releases"}`, environment.releaseServer.url)

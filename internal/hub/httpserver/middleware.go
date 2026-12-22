@@ -15,17 +15,14 @@ import (
 )
 
 const (
-	// maxRequestBodyBytes is the request body limit on every route but those of
-	// publicBodyPaths. An endpoint that needs more states it in its spec.
+	// maxRequestBodyBytes is the request body limit on every route that isn't
+	// public. An endpoint that needs more states it in its spec.
 	maxRequestBodyBytes = 1 << 20
-	// maximumPublicBodyBytes is the request body limit on publicBodyPaths. The
-	// longest valid body is well under 2 KiB.
+	// maximumPublicBodyBytes is the request body limit on the public routes of
+	// routePermissions, whose bodies the hub reads from callers who aren't signed
+	// in. The longest valid body is well under 2 KiB.
 	maximumPublicBodyBytes = 16 << 10
 )
-
-// publicBodyPaths are the paths of setup and sign-in, whose bodies the hub reads
-// from callers who aren't signed in.
-var publicBodyPaths = map[string]struct{}{"/api/v1/setup": {}, "/api/v1/session": {}}
 
 // tooLargeDetail returns the detail of the 413 for a body over limitBytes.
 func tooLargeDetail(limitBytes int64) string {
@@ -42,25 +39,29 @@ func tooLargeDetail(limitBytes int64) string {
 const contentSecurityPolicy = "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 // setSecurityHeaders adds the security headers to every response, API and UI,
-// errors included.
+// errors included, and keeps the API's out of every cache.
 func setSecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		header := writer.Header()
 		header.Set("Content-Security-Policy", contentSecurityPolicy)
 		header.Set("X-Content-Type-Options", "nosniff")
 		header.Set("Referrer-Policy", "no-referrer")
+		if request.URL.Path == "/api" || strings.HasPrefix(request.URL.Path, "/api/") {
+			// So that nothing of a user's stays in the browser after they sign out.
+			header.Set("Cache-Control", "no-store")
+		}
 		next.ServeHTTP(writer, request)
 	})
 }
 
-// limitRequestBodies caps every request body, at maximumPublicBodyBytes on
-// publicBodyPaths and at maxRequestBodyBytes on every other path. A declared
-// length over the limit is refused up front; a body that turns out longer fails
-// when read, with an *http.MaxBytesError the API maps to 413.
-func limitRequestBodies(next http.Handler) http.Handler {
+// limitRequestBodies caps every request body, at maximumPublicBodyBytes on the
+// public routes of apiRoutes and at maxRequestBodyBytes on everything else. A
+// declared length over the limit is refused up front; a body that turns out longer
+// fails when read, with an *http.MaxBytesError the API maps to 413.
+func limitRequestBodies(apiRoutes guardedRoutes, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		limitBytes := int64(maxRequestBodyBytes)
-		if _, isPublic := publicBodyPaths[request.URL.Path]; isPublic {
+		if apiRoutes.isPublic(request) {
 			limitBytes = maximumPublicBodyBytes
 		}
 		if request.ContentLength > limitBytes {
@@ -97,8 +98,9 @@ func refuseUncleanPaths(next http.Handler) http.Handler {
 // attacker re-points at 127.0.0.1 (DNS rebinding) could read the API from
 // the user's own browser. Only the host part is compared: the port adds
 // nothing against rebinding, and differs legitimately (port 443 sends no
-// port, an SSH forward sends its own). Network binds skip the check: the M1
-// hub is loopback-only by default, and M2 brings authentication.
+// port, an SSH forward sends its own). Network binds skip the check: the hub
+// doesn't know every name it's reached by there, and a page under another name
+// doesn't get the session's cookie.
 func requireLocalHost(boundAddress net.Addr, next http.Handler) http.Handler {
 	tcpAddress, isTCP := boundAddress.(*net.TCPAddr)
 	if !isTCP || !tcpAddress.IP.IsLoopback() {

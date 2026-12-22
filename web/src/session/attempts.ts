@@ -70,22 +70,47 @@ export const RoleNames: Record<SignedInUser["role"], string> = {
   admin: "Admin",
 };
 
+type Permission = SignedInUser["permissions"][number];
+
+/** Every permission. One the API gets fails the build until it's here. */
+const KnownPermissions: Record<Permission, true> = {
+  read: true,
+  ownAccount: true,
+  operateMachines: true,
+  manageMachines: true,
+  manageHub: true,
+};
+
+function isPermission(text: string): text is Permission {
+  return Object.hasOwn(KnownPermissions, text);
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-/** The user in the hub's answer, or undefined for one that can't be read. */
+/**
+ * The user in the hub's answer, or undefined for one that can't be read. A
+ * permission that this page doesn't know is left out: a hub that was updated
+ * since the page was loaded may have new ones.
+ */
 export function readUser(data: unknown): SignedInUser | undefined {
   if (!isRecord(data)) return undefined;
-  const { id, username, role } = data;
+  const { id, username, role, permissions } = data;
   if (
     typeof id !== "string" ||
     typeof username !== "string" ||
     typeof role !== "string" ||
-    !Object.hasOwn(RoleNames, role)
+    !Object.hasOwn(RoleNames, role) ||
+    !Array.isArray(permissions)
   )
     return undefined;
-  return { id, username, role: role as SignedInUser["role"] };
+  const knownPermissions: Permission[] = [];
+  for (const permission of permissions as unknown[]) {
+    if (typeof permission !== "string") return undefined;
+    if (isPermission(permission)) knownPermissions.push(permission);
+  }
+  return { id, username, role: role as SignedInUser["role"], permissions: knownPermissions };
 }
 
 const WaitProblemType = "urn:elohim:problem:too-many-failures";

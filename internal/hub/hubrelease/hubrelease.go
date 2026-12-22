@@ -54,8 +54,8 @@ const (
 
 // Reason says why the hub has no verified manifest, with the API's values.
 // It's a fixed code, never error text: the distribution point is untrusted,
-// and detailed network errors through an unauthenticated API would make the
-// hub a prober of internal hosts.
+// and detailed network errors in the API would make the hub a prober of
+// internal hosts.
 type Reason string
 
 const (
