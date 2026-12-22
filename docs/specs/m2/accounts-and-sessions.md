@@ -8,7 +8,7 @@ The hub gets users. The first admin is created with a token from the hub's log, 
 
 **Agreed by the owner on 2026-12-21,** as one spec although it has more than 15 ACs: most of it only makes sense together, and tasks keep the diffs small.
 
-- **Scope:** accounts, passwords, sessions, roles and permissions. The second factor is the next spec, [m2/second-factor](README.md). Managing other users comes with `m2/access-screens`; until then the first admin is the only account a person can create, and tests cover the other roles.
+- **Scope:** accounts, passwords, sessions, roles and permissions. The second factor is the next spec, [m2/second-factor](second-factor.md). Managing other users comes with `m2/access-screens`; until then the first admin is the only account a person can create, and tests cover the other roles.
 - **The first admin needs a setup token** ([ARCHITECTURE §9.7](../../ARCHITECTURE.md#97-the-hubs-own-tls)). While the hub has no users, it logs a new token at each start, valid for one hour. This includes a hub from M1, which keeps its data. `m2/first-run-setup` later builds the full flow around this step.
 - **Passwords:** argon2id from `x/crypto`, with its parameters stored beside each hash so they can be raised later. At least 15 characters, at most 128, and no rules about kinds of characters.
 - **Sessions live in SQLite,** which holds only a hash of the token. A session ends 24 hours after its last use, and 14 days after sign-in at the latest (decided by the owner, 2026-12-21). A page left open doesn't count as use, so a forgotten tab signs out.
