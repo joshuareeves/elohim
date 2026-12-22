@@ -1,6 +1,6 @@
 # Spec m2/accounts-and-sessions
 
-**Status:** In build · **Milestone:** M2 · **Depends on:** [m2/hub-tls](hub-tls.md) · [M2 index](README.md)
+**Status:** Done · **Milestone:** M2 · **Depends on:** [m2/hub-tls](hub-tls.md) · [M2 index](README.md)
 
 The hub gets users. The first admin is created with a token from the hub's log, people sign in with a password, and every API operation checks a permission. It ends in a hub that shows nothing and does nothing for a caller who isn't signed in, and whose audit log names who did what.
 

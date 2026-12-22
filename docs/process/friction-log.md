@@ -891,3 +891,19 @@ Review entries:
 - **Impact:** a second full check, a fix and two short review rounds.
 - **Triage:** review later
 - **Action:** at the spec review: whether a new test that depends on timing or on requests beside each other has to pass many runs in a row before it's handed in.
+
+### 2026-12-22: leftovers of m2/accounts-and-sessions merged
+- **Spec:** m2/accounts-and-sessions; six leftovers that the user agreed to fix during the spec review
+- **What happened:** five were fixed. The sixth wasn't real: the hub never logs "the body couldn't be read" for a value of the wrong type, since the operation refuses it itself. It came from a reviewer reading the code, and the orchestrator logged it and told the user without checking. The developer's 200 repeated runs found a fault in the new search for secrets (task g): it enabled a module before the agent had reported it, 2 of 92 runs. Full review: security clean, spec 1 warning / 1 question, quality 1 warning, all in tests. Verification round 1: clean.
+- **The free ports,** open since M1: a test now holds its port with a bound socket that doesn't listen. Beside a program that takes ports, all the old command tests failed and none of the new.
+- **Orchestrator mistake:** it capped the repeated runs at 4 processes on a machine with 24 cores, so they would have taken almost two hours, and nobody looked at the two failures of the first minutes until the user asked about the time. The repeat, at a sensible load and stopping at the first failure, took 32 minutes.
+- **Impact:** one fix round; about 45 minutes of a run that had already failed.
+- **Triage:** process
+- **Action:** `orchestration.md` step 3.4: such runs use what the machine can take and stop at the first failure.
+
+### 2026-12-22: Review: m2/accounts-and-sessions
+- **Went well:** all 19 ACs in nine tasks. The question passes settled most before the build, and only the connection limit needed more than two fix rounds. Measuring the worst case (the improvement from m1/settings-screens) showed that clients without a session could take the hub to gigabytes of memory, partly through code already on `main`; that became tasks h and i. The user approved the pages from pictures before their merge.
+- **Didn't:** the connection limit took four review rounds, and the orchestrator passed on memory figures as final twice that turned out to be wrong. It sent pictures that the user couldn't see, and stopped two of its own checks halfway, which made others fail. A test that failed now and then got through four review rounds and two green full checks.
+- **Improvement for next spec:** a new or changed test that depends on timing or on things that happen at the same time runs 200 times under load before it's handed in. Unreliable tests came up in at least four earlier specs. Agreed with the user; `orchestration.md` step 3.4. It found its first fault the same day.
+- **CLAUDE.md:** no change.
+- **Left open:** seen once, so not a rule yet: a measurement that proves its own load, what a made-up token in a test may look like, and where pictures for the user go. From earlier reviews, the tooltips of the meter labels on host tiles (unchecked).
