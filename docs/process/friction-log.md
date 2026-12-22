@@ -860,3 +860,12 @@ Review entries:
 - **Impact:** two fix rounds; the owner was asked twice.
 - **Triage:** lesson for the orchestrator
 - **Action:** noted in the orchestrator's memory. At the spec review: whether `docs/process/orchestration.md` should say where pictures go.
+
+### 2026-12-22: m2/accounts-and-sessions task i merged
+- **Spec:** m2/accounts-and-sessions, task i (AC 19)
+- **What happened:** a question pass before the build; the owner accepted that five addresses can take every connection. Full review: security 1 blocking (a request for several ranges got round a limit) / 1 warning / 2 questions, spec 2 warnings / 2 questions (one showed that the log named a victim's address, not the attacker's, against what the owner had been told), quality 3 warnings / 2 questions. Asked for other ways round of the same kind, the developer found two more: redirects and trailers. Verification round 1: security 1 warning (two more redirects). Round 2: quality 1 warning. Round 3: quality 1 blocking (a type in a test's variable name). At the cap, the owner agreed to the merge with that name and two comments fixed and no further round.
+- **Measurements that didn't hold:** the peak was reported as 462, 487, 500 and 484 MiB before it turned out to be 585. The client that made the load lost connections, never filled a queue, and announced trailers that it didn't send. The developer found each fault themselves, after reporting. It held once the client checked its own load in every run and each part was shown to add memory. The orchestrator passed the figures on to the owner as final twice, and corrected them.
+- **Found by the browser tests:** the 404 for unclean paths broke a test of task e, which had been merged in between.
+- **Impact:** four review rounds; about an hour of repeated measurements; limits changed twice (32, 16, 8 requests at a time).
+- **Triage:** review later
+- **Action:** at the spec review: whether `docs/process/orchestration.md` (step 3.4, limits against hostile input) should ask that a measurement proves its own load, before the figures count.
