@@ -320,7 +320,7 @@ It's built with the spec that packages the hub, which settles the details.
 - **It describes the machine the agent runs on → agent module.** The module calls local APIs or reads local state.
   - Examples: Docker, services, scheduled jobs, a TrueNAS module via its local API (pools, datasets, disks, SMART, snapshot/replication tasks, appliance alerts).
   - The agent is already there and the hub already dials it, so no extra connection is needed.
-  - A module's API credential (e.g. a scoped TrueNAS API key) is stored in the hub vault and **delivered only to that machine's agent**, held in memory.
+  - A module's API credential (e.g. a scoped TrueNAS API key) is stored in the hub vault and **delivered only to that machine's agent**, held in memory. It's never part of the module's settings, which every signed-in user can read.
 - **It describes the network, many machines, or something off-box → hub provider.** The hub calls the API itself.
   - Examples: DNS provider, ACME, gateway WAN IP.
   - An agent reporting about *other* machines would let one compromised host forge the picture of the rest, so that data never comes from an agent.
