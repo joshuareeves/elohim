@@ -347,8 +347,8 @@ describe("what the page reads of a new token", () => {
       let failure: unknown;
       try {
         checkedIssuedBundle(answer);
-      } catch (thrown) {
-        failure = thrown;
+      } catch (checkError) {
+        failure = checkError;
       }
       expect(failure).toBeInstanceOf(PanelLoadError);
       expect(String(failure)).not.toContain(credentials.token);

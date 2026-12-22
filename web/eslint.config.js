@@ -9,8 +9,8 @@ import pluginVue from "eslint-plugin-vue";
 // (ARCHITECTURE.md §8, api/screen.schema.json), a name the contract fixes.
 // prettier-ignore
 const abbreviations = [
-  "args", "arg", "info", "chmod", "chown", "mkdir", "getenv", "stdout", "stderr", "stdin", "cfg",
-  "conf", "req", "resp", "res", "tmp", "temp", "idx", "buf", "msg", "pkg", "dir", "dst", "src",
+  "args", "arg", "info", "stats", "chmod", "chown", "mkdir", "getenv", "stdout", "stderr", "stdin",
+  "cfg", "conf", "req", "resp", "res", "tmp", "temp", "idx", "buf", "msg", "pkg", "dir", "dst", "src",
   "num", "cnt", "val", "str", "fn", "cb", "ptr", "obj", "elem", "env", "addr", "conn", "db", "tx",
   "cert", "priv", "pub", "der", "pem", "dist", "impl", "util", "init", "nav", "hex", "crumbs",
 ];
@@ -91,6 +91,15 @@ const unreachedTypeName = `:matches(${[
   "TSInferType > TSTypeParameter > Identifier.name",
 ].join(", ")})${misnamed}`;
 
+// What a caught error may not be called, in a catch clause or in the function given
+// to a promise's catch: these say only that something failed, not what. id-denylist
+// has "err". The function given to then as its second is left to review.
+const generalErrorName = "[name=/^(error|exception|failure|reason|thrown)$/]";
+const caughtError = `:matches(${[
+  "CatchClause > Identifier.param",
+  'CallExpression[callee.property.name="catch"] > :function.arguments > Identifier.params',
+].join(", ")})`;
+
 // Rules mirror docs/standards/quality.md. Prettier owns formatting; the rules
 // re-enabled after skipFormatting are the owner's deliberate choices.
 export default defineConfigWithVueTs(
@@ -144,6 +153,11 @@ export default defineConfigWithVueTs(
           selector: `CatchClause > Identifier.param${misnamed}`,
           message:
             "A caught error is named after what failed (parseError), in full, in camel case (quality.md §1).",
+        },
+        {
+          selector: `${caughtError}${generalErrorName}`,
+          message:
+            "A caught error is named after what failed: parseError, not error (quality.md §1).",
         },
         {
           selector: unreachedTypeName,

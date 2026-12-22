@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"elohim/internal/agent"
+	"elohim/internal/shared/loopbacktest"
 	"elohim/sdk"
 	"elohim/sdk/plugin"
 )
@@ -335,19 +336,11 @@ func TestExitCodeAfterAnUpdate(test *testing.T) {
 	}
 }
 
-// freeLoopbackAddress finds a port that's free right now, for a child
-// process that must be told its port up front.
+// freeLoopbackAddress returns an address for a child process that must be told its
+// port up front. It stays free for the processes of this test, also between two.
 func freeLoopbackAddress(test *testing.T) string {
 	test.Helper()
-	listener, listenError := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
-	if listenError != nil {
-		test.Fatal(listenError)
-	}
-	address := listener.Addr().String()
-	if closeError := listener.Close(); closeError != nil {
-		test.Fatal(closeError)
-	}
-	return address
+	return loopbacktest.ReserveAddress(test, "127.0.0.1")
 }
 
 // AC-9, and AC-5 and AC-6 of m1/install-bundles: the real agent process,

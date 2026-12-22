@@ -32,6 +32,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Version"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
         default:
           $ref: "#/components/responses/Problem"
   /api/v1/setup:
@@ -100,7 +102,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SignedInUser"
         "401":
-          $ref: "#/components/responses/Problem"
+          $ref: "#/components/responses/NotSignedIn"
         default:
           $ref: "#/components/responses/Problem"
     post:
@@ -156,7 +158,7 @@ paths:
               schema:
                 type: string
         "401":
-          $ref: "#/components/responses/Problem"
+          $ref: "#/components/responses/NotSignedIn"
         default:
           $ref: "#/components/responses/Problem"
   /api/v1/account/password:
@@ -183,7 +185,7 @@ paths:
         "400":
           $ref: "#/components/responses/Problem"
         "401":
-          $ref: "#/components/responses/Problem"
+          $ref: "#/components/responses/NotSignedIn"
         "429":
           $ref: "#/components/responses/TooManyFailures"
         "503":
@@ -225,6 +227,8 @@ paths:
                 $ref: "#/components/schemas/Screen"
         "400":
           $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
         "404":
           $ref: "#/components/responses/Problem"
         default:
@@ -245,6 +249,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MachineList"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
         default:
           $ref: "#/components/responses/Problem"
     post:
@@ -267,6 +273,10 @@ paths:
           $ref: "#/components/responses/EnrollmentCredentials"
         "400":
           $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        "403":
+          $ref: "#/components/responses/NotPermitted"
         "409":
           $ref: "#/components/responses/Problem"
         default:
@@ -289,6 +299,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Machine"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
         "404":
           $ref: "#/components/responses/Problem"
         default:
@@ -327,6 +339,10 @@ paths:
                 $ref: "#/components/schemas/Machine"
         "400":
           $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        "403":
+          $ref: "#/components/responses/NotPermitted"
         "404":
           $ref: "#/components/responses/Problem"
         "409":
@@ -362,6 +378,10 @@ paths:
           $ref: "#/components/responses/EnrollmentCredentials"
         "400":
           $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        "403":
+          $ref: "#/components/responses/NotPermitted"
         "404":
           $ref: "#/components/responses/Problem"
         default:
@@ -386,6 +406,10 @@ paths:
       responses:
         "202":
           description: The request is recorded, and the hub tells the agent.
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        "403":
+          $ref: "#/components/responses/NotPermitted"
         "404":
           $ref: "#/components/responses/Problem"
         "409":
@@ -448,6 +472,8 @@ paths:
                 $ref: "#/components/schemas/MetricHistory"
         "400":
           $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
         "404":
           $ref: "#/components/responses/Problem"
         "503":
@@ -476,6 +502,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MachineModuleList"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
         "404":
           $ref: "#/components/responses/Problem"
         default:
@@ -521,6 +549,10 @@ paths:
                 $ref: "#/components/schemas/MachineModule"
         "400":
           $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        "403":
+          $ref: "#/components/responses/NotPermitted"
         "404":
           $ref: "#/components/responses/Problem"
         "409":
@@ -574,6 +606,10 @@ paths:
                 $ref: "#/components/schemas/CapabilityResult"
         "400":
           $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        "403":
+          $ref: "#/components/responses/NotPermitted"
         "404":
           $ref: "#/components/responses/Problem"
         "409":
@@ -628,6 +664,8 @@ paths:
                 $ref: "#/components/schemas/ModuleEventList"
         "400":
           $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
         "404":
           $ref: "#/components/responses/Problem"
         default:
@@ -651,6 +689,8 @@ paths:
                 $ref: "#/components/schemas/Module"
         "400":
           $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
         default:
           $ref: "#/components/responses/Problem"
   /api/v1/metrics/latest:
@@ -674,6 +714,8 @@ paths:
                 $ref: "#/components/schemas/LatestMetrics"
         "400":
           $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
         "503":
           $ref: "#/components/responses/Problem"
         default:
@@ -695,6 +737,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MeterThresholds"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
         default:
           $ref: "#/components/responses/Problem"
   /api/v1/overview:
@@ -711,6 +755,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Overview"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
         default:
           $ref: "#/components/responses/Problem"
   /api/v1/zones:
@@ -725,6 +771,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ZoneList"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
         default:
           $ref: "#/components/responses/Problem"
     post:
@@ -749,6 +797,10 @@ paths:
                 $ref: "#/components/schemas/Zone"
         "400":
           $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        "403":
+          $ref: "#/components/responses/NotPermitted"
         "409":
           $ref: "#/components/responses/Problem"
         default:
@@ -766,6 +818,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Zone"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
         "404":
           $ref: "#/components/responses/Problem"
         default:
@@ -797,6 +851,10 @@ paths:
                 $ref: "#/components/schemas/Zone"
         "400":
           $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        "403":
+          $ref: "#/components/responses/NotPermitted"
         "404":
           $ref: "#/components/responses/Problem"
         "409":
@@ -814,6 +872,10 @@ paths:
       responses:
         "204":
           description: The zone is deleted.
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        "403":
+          $ref: "#/components/responses/NotPermitted"
         "404":
           $ref: "#/components/responses/Problem"
         default:
@@ -832,6 +894,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Settings"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
         default:
           $ref: "#/components/responses/Problem"
     patch:
@@ -858,6 +922,10 @@ paths:
                 $ref: "#/components/schemas/Settings"
         "400":
           $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        "403":
+          $ref: "#/components/responses/NotPermitted"
         default:
           $ref: "#/components/responses/Problem"
   /api/v1/release:
@@ -874,6 +942,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ReleaseStatus"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
         default:
           $ref: "#/components/responses/Problem"
   /api/v1/demo:
@@ -893,6 +963,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DemoState"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
         "404":
           $ref: "#/components/responses/Problem"
         default:
@@ -932,6 +1004,18 @@ components:
             $ref: "#/components/schemas/ModuleProblem"
     Problem:
       description: An error, as RFC 9457 problem details.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    NotSignedIn:
+      description: Nobody is signed in, or the session has ended.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    NotPermitted:
+      description: The role of the session's user doesn't have the permission that this needs.
       content:
         application/problem+json:
           schema:

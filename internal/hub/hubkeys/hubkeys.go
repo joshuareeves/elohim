@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"elohim/internal/hub/audit"
+	"elohim/internal/hub/database"
 	"elohim/internal/hub/vault"
 	"elohim/internal/shared/agentprotocol"
 )
@@ -117,7 +118,7 @@ func LoadOrCreateAgentCA(ctx context.Context, mainDatabase *sql.DB, keyVault *va
 
 func createAgentCA(ctx context.Context, mainDatabase *sql.DB, keyVault *vault.Vault, auditLog *audit.Log) (*AgentCA, error) {
 	var agentCA *AgentCA
-	createError := inTransaction(ctx, mainDatabase, func(transaction *sql.Tx) error {
+	createError := database.InTransaction(ctx, mainDatabase, func(transaction *sql.Tx) error {
 		signer, signerError := keyVault.CreateSigner(ctx, transaction, creationAlgorithm)
 		if signerError != nil {
 			return fmt.Errorf("creating the agent CA key: %w", signerError)
@@ -225,7 +226,7 @@ func LoadOrCreateIdentity(ctx context.Context, mainDatabase *sql.DB, keyVault *v
 
 func createIdentity(ctx context.Context, mainDatabase *sql.DB, keyVault *vault.Vault, auditLog *audit.Log) (*Identity, error) {
 	var identity *Identity
-	createError := inTransaction(ctx, mainDatabase, func(transaction *sql.Tx) error {
+	createError := database.InTransaction(ctx, mainDatabase, func(transaction *sql.Tx) error {
 		signer, signerError := keyVault.CreateSigner(ctx, transaction, creationAlgorithm)
 		if signerError != nil {
 			return fmt.Errorf("creating the hub identity key: %w", signerError)
@@ -258,31 +259,6 @@ func createIdentity(ctx context.Context, mainDatabase *sql.DB, keyVault *vault.V
 		return nil, fmt.Errorf("creating the hub identity: %w", createError)
 	}
 	return identity, nil
-}
-
-// inTransaction runs create in a transaction on mainDatabase and commits it
-// only if create succeeds. create appends its audit entry last, so the entry
-// is written before anything it describes becomes durable (audit before
-// durable): a failure in between over-reports, never under-reports. On any
-// failure, nothing create stored remains.
-func inTransaction(ctx context.Context, mainDatabase *sql.DB, create func(transaction *sql.Tx) error) error {
-	transaction, beginError := mainDatabase.BeginTx(ctx, nil)
-	if beginError != nil {
-		return fmt.Errorf("starting a transaction: %w", beginError)
-	}
-	if createError := create(transaction); createError != nil {
-		if rollbackError := transaction.Rollback(); rollbackError != nil {
-			return errors.Join(createError, fmt.Errorf("rolling back: %w", rollbackError))
-		}
-		return createError
-	}
-	// A commit that fails stores nothing: the driver (modernc.org/sqlite's
-	// tx.Commit) rolls the transaction back when COMMIT fails.
-	// TestCreationThatFailsToCommitLeavesTheEntryAndNoRecord covers it.
-	if commitError := transaction.Commit(); commitError != nil {
-		return fmt.Errorf("committing: %w", commitError)
-	}
-	return nil
 }
 
 // checkSignerMatches makes sure the vault's key is the one the record

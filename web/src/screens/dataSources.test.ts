@@ -461,7 +461,7 @@ describe("hub metrics history", () => {
     );
     const failure: unknown = await sources
       .fetchMetrics(query, signal)
-      .catch((reason: unknown) => reason);
+      .catch((fetchError: unknown) => fetchError);
     expect(failure).toBeInstanceOf(PanelLoadError);
     expect(failure instanceof MetricsTimeoutError).toBe(isTimeout);
     expect(String(failure)).toContain(`The hub answered ${String(status)} Busy: The query took`);
@@ -570,7 +570,7 @@ describe("changing a module on a machine", () => {
     const sources = sourcesAnswering(() => answer);
     const refusal: unknown = await sources
       .saveMachineModule("m", "backup", {})
-      .catch((error: unknown) => error);
+      .catch((saveError: unknown) => saveError);
     expect(refusal).toBeInstanceOf(RefusedFieldsError);
     expect((refusal as RefusedFieldsError).fieldDetails).toEqual(
       new Map([["/config/note", "Required."]]),

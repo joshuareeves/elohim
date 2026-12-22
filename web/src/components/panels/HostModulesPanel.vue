@@ -404,8 +404,8 @@ async function switchModule(card: ModuleCardModel, isOn: boolean) {
   const writeKind = isOn ? "on" : "off";
   try {
     await write(moduleId, writeKind, change);
-  } catch (failure) {
-    switchFailures.set(moduleId, actionFailure(card, writeKind, failure, sentValues));
+  } catch (switchError) {
+    switchFailures.set(moduleId, actionFailure(card, writeKind, switchError, sentValues));
     dropAnsweredFailures(moduleId, listedEntryOf(moduleId));
   }
 }
@@ -418,8 +418,8 @@ async function retry(card: ModuleCardModel) {
   const sentValues = new Map(drafts.get(moduleId)?.typedValues);
   try {
     await write(moduleId, "retry", config === undefined ? {} : { config });
-  } catch (failure) {
-    retryFailures.set(moduleId, actionFailure(card, "retry", failure, sentValues));
+  } catch (retryError) {
+    retryFailures.set(moduleId, actionFailure(card, "retry", retryError, sentValues));
     dropAnsweredFailures(moduleId, listedEntryOf(moduleId));
   }
 }
@@ -499,8 +499,8 @@ async function save() {
     for (const [name, value] of sentValues)
       if (draft.typedValues.get(name) === value) draft.typedValues.delete(name);
     if (draft.typedValues.size === 0) draft.editedEntry = undefined;
-  } catch (failure) {
-    await showSaveFailure(card, draft, failure, sentValues);
+  } catch (saveError) {
+    await showSaveFailure(card, draft, saveError, sentValues);
   } finally {
     draft.isSaving = false;
   }

@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"elohim/internal/hub/database"
+	"elohim/internal/shared/loopbacktest"
 )
 
 // runMainVariable makes the test binary run the hub's main instead of the
@@ -128,20 +129,11 @@ func (process *hubProcess) wait(test *testing.T) int {
 	}
 }
 
-// freeLoopbackAddress finds a port that's free right now, for a child
-// process that must be told its port up front.
+// freeLoopbackAddress returns an address for a child process that must be told its
+// port up front. It stays free for the processes of this test, also between two.
 func freeLoopbackAddress(test *testing.T) string {
 	test.Helper()
-	var listenConfig net.ListenConfig
-	listener, listenError := listenConfig.Listen(context.Background(), "tcp", "127.0.0.1:0")
-	if listenError != nil {
-		test.Fatal(listenError)
-	}
-	address := listener.Addr().String()
-	if closeError := listener.Close(); closeError != nil {
-		test.Fatal(closeError)
-	}
-	return address
+	return loopbacktest.ReserveAddress(test, "127.0.0.1")
 }
 
 // hubClient calls the hub processes that these tests start. It doesn't check

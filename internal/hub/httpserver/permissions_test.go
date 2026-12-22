@@ -12,6 +12,8 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -361,6 +363,87 @@ func TestEveryRouteHasItsPermission(test *testing.T) {
 	}
 	if tested := slices.Sorted(maps.Keys(testedRoutes)); !slices.Equal(tested, registered) {
 		test.Errorf("tested are the routes\n%q\nwant\n%q", tested, registered)
+	}
+}
+
+// The lines of api/openapi.yaml that say which refusals each operation declares. The
+// contract is YAML, but always writes these the same way, which this reads without a
+// YAML parser (and without one more dependency).
+var (
+	contractPathLine    = regexp.MustCompile(`^  (/api/\S+):$`)
+	contractMethodLine  = regexp.MustCompile(`^    (get|put|post|patch|delete):$`)
+	contractRefusalLine = regexp.MustCompile(`^        "(401|403)":$`)
+	contractAnswerLine  = regexp.MustCompile(`^          \$ref: "#/components/responses/(\w+)"$`)
+)
+
+// declaredRefusals returns, for the route of each operation in api/openapi.yaml, the
+// shared responses that it declares by the status 401 or 403.
+func declaredRefusals(test *testing.T) map[string]map[string]string {
+	test.Helper()
+	contract, readError := os.ReadFile("../../../api/openapi.yaml")
+	if readError != nil {
+		test.Fatal(readError)
+	}
+	refusals := map[string]map[string]string{}
+	path, route := "", ""
+	refusalStatus := "" // that of the line before
+	for line := range strings.Lines(string(contract)) {
+		line = strings.TrimSuffix(line, "\n")
+		if refusalStatus != "" {
+			answer := contractAnswerLine.FindStringSubmatch(line)
+			if answer == nil {
+				test.Fatalf("the %s of %s isn't a shared response but %q", refusalStatus, route, line)
+			}
+			refusals[route][refusalStatus] = answer[1]
+			refusalStatus = ""
+		} else if match := contractPathLine.FindStringSubmatch(line); match != nil {
+			path = match[1]
+		} else if match := contractMethodLine.FindStringSubmatch(line); match != nil {
+			route = fmt.Sprintf("%s %s", strings.ToUpper(match[1]), path)
+			refusals[route] = map[string]string{}
+		} else if match := contractRefusalLine.FindStringSubmatch(line); match != nil {
+			refusalStatus = match[1]
+		}
+	}
+	return refusals
+}
+
+// m2/accounts-and-sessions, leftovers: the contract declares a 401 for exactly the
+// operations that need a session, and a 403 for exactly those that not every role may
+// use, as the table of permissions has them.
+func TestTheContractDeclaresTheRefusalsOfTheTable(test *testing.T) {
+	// The one operation that may need more than its route: it depends on the capability.
+	const capabilityRoute = "POST /api/v1/machines/{id}/modules/{module}/capabilities/{name}"
+	declared := declaredRefusals(test)
+	for route := range declared {
+		if _, isListed := routePermissions[route]; !isListed {
+			test.Errorf("the contract has %s, which the table of permissions doesn't", route)
+		}
+	}
+	for route, permission := range routePermissions {
+		if route == liveChannelRoute {
+			continue // a WebSocket, which the contract leaves to live.schema.json
+		}
+		wantUnauthorized, wantForbidden := "", "" // the shared responses, "" for none
+		if permission != publicAccess {
+			wantUnauthorized = "NotSignedIn"
+			isRefusedToSome := route == capabilityRoute
+			for role := range rolePermissions {
+				isRefusedToSome = isRefusedToSome || !mayUse(accounts.User{Role: role}, permission)
+			}
+			if isRefusedToSome {
+				wantForbidden = "NotPermitted"
+			}
+		}
+		refusals, isDeclared := declared[route]
+		if !isDeclared {
+			test.Errorf("the contract doesn't have %s, which the table of permissions does", route)
+			continue
+		}
+		// These two are all that declaredRefusals reads, so a surplus one differs too.
+		if refusals["401"] != wantUnauthorized || refusals["403"] != wantForbidden {
+			test.Errorf("the contract declares the 401 %q and the 403 %q for %s, want %q and %q", refusals["401"], refusals["403"], route, wantUnauthorized, wantForbidden)
+		}
 	}
 }
 

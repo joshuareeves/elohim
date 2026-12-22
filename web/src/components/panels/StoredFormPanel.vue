@@ -203,10 +203,10 @@ async function save() {
     await properties.store(Object.fromEntries(changes.value));
     // What was typed while the hub was at it is the next change.
     for (const [name, value] of sent) if (typedValues.get(name) === value) typedValues.delete(name);
-  } catch (failure) {
+  } catch (saveError) {
     // Not the hub's answer: a bug, for the console.
-    if (!(failure instanceof PanelLoadError)) console.error(failure);
-    await showFailure(failure, sent);
+    if (!(saveError instanceof PanelLoadError)) console.error(saveError);
+    await showFailure(saveError, sent);
   } finally {
     isSaving.value = false;
   }

@@ -178,6 +178,9 @@ func InTransaction(ctx context.Context, pool *sql.DB, change func(transaction *s
 	if changeError := change(transaction); changeError != nil {
 		return changeError
 	}
+	// A commit that fails stores nothing: the driver (modernc.org/sqlite's
+	// tx.Commit) rolls the transaction back when COMMIT fails.
+	// TestCreationThatFailsToCommitLeavesTheEntryAndNoRecord in hubkeys covers it.
 	if commitError := transaction.Commit(); commitError != nil {
 		return fmt.Errorf("committing: %w", commitError)
 	}

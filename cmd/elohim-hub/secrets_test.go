@@ -482,15 +482,25 @@ func (recording *hubRecording) runDiagnostics(admin caller) (machineID string) {
 		recording.test.Fatalf("the hub lists %d machines, want the agent's", len(listed))
 	}
 	machineID = listed[0].ID
+	// The agent reports its modules only after the machine is up, and until then the
+	// hub refuses to enable one. It lists none before that.
+	recording.waitForModule(admin, machineID, `"stale":false`)
 	modulePath := fmt.Sprintf("%s/%s/modules/%s", machinesPath, machineID, diagnostics.ModuleID)
 	recording.call(admin, http.MethodPut, modulePath, `{"enabled": true, "config": {"note": "a note"}}`, http.StatusOK)
+	recording.waitForModule(admin, machineID, `"state":"running"`)
+	return machineID
+}
+
+// waitForModule waits until the hub's list of the machine's modules has the text.
+func (recording *hubRecording) waitForModule(admin caller, machineID, text string) {
+	recording.test.Helper()
 	for deadline := time.Now().Add(40 * time.Second); ; time.Sleep(100 * time.Millisecond) {
 		modules, _ := recording.call(admin, http.MethodGet, fmt.Sprintf("%s/%s/modules", machinesPath, machineID), "", http.StatusOK)
-		if bytes.Contains(modules, []byte(`"state":"running"`)) {
-			return machineID
+		if bytes.Contains(modules, []byte(text)) {
+			return
 		}
 		if time.Now().After(deadline) {
-			recording.test.Fatalf("the module doesn't run: %s", modules)
+			recording.test.Fatalf("the hub lists the modules %s, want %s", modules, text)
 		}
 	}
 }

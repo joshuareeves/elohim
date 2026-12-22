@@ -110,8 +110,8 @@ function recordHealthAnswers(page: Page) {
       }
     };
     reads.push(
-      read().catch((failure: unknown) => {
-        unread.push(`${pathname}: ${String(failure)}`);
+      read().catch((readError: unknown) => {
+        unread.push(`${pathname}: ${String(readError)}`);
       }),
     );
   };

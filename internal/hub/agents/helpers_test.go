@@ -44,6 +44,7 @@ import (
 	"elohim/internal/hub/vault"
 	"elohim/internal/shared/agenthandshake"
 	"elohim/internal/shared/agentprotocol"
+	"elohim/internal/shared/loopbacktest"
 	"elohim/sdk"
 )
 
@@ -62,10 +63,11 @@ const testRedialDelay = 2 * time.Millisecond
 var testCaller = audit.Caller{UserID: "mapleid", Username: "maple", SessionID: "maplesessionid", SourceIP: "192.0.2.7"}
 
 // loopbackAddress is where the agents of these tests listen: on Linux this test
-// process's own address in 127.0.0.0/8, by its process ID. The tests free
-// ports and take them again, and have hubs dial ports nothing listens on. On
-// an address all test processes share, another process's agent could be given
-// such a port meanwhile, and another process's hub could dial an agent here.
+// process's own address in 127.0.0.0/8, by its process ID. The tests have hubs dial
+// ports nothing listens on. Each port is the test's own (listenLoopback), but only
+// until it ends, and its hub may stop a little later. On an address all test
+// processes share, that hub could dial another process's agent, given such a port
+// meanwhile.
 // Elsewhere it is 127.0.0.1: macOS answers on no other loopback address
 // unless it is configured to.
 var loopbackAddress = func() string {
@@ -672,14 +674,15 @@ func (connection *countedConnection) Close() error {
 	return connection.Conn.Close()
 }
 
-// listenLoopback listens on a free loopback port.
+// listenLoopback listens on a free loopback port, which stays the test's own until
+// it ends, also while nothing listens on it.
 func listenLoopback(test *testing.T) (net.Listener, int) {
 	test.Helper()
-	return listenOn(test, 0)
+	return listenOn(test, closedPort(test))
 }
 
-// listenOn listens on a loopback port: a free one for 0, and otherwise one
-// an earlier agent of this test has stopped serving.
+// listenOn listens on a loopback port of this test's that nothing listens on: one
+// from closedPort, or one that an earlier agent has stopped serving.
 func listenOn(test *testing.T, port int) (net.Listener, int) {
 	test.Helper()
 	listener, listenError := (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(loopbackAddress, strconv.Itoa(port)))
@@ -689,15 +692,15 @@ func listenOn(test *testing.T, port int) (net.Listener, int) {
 	return listener, listener.Addr().(*net.TCPAddr).Port
 }
 
-// closedPort returns a loopback port nothing listens on. A listener opened
-// later can be given the same one, so open the test's others first.
+// closedPort returns a loopback port nothing listens on, which no other listener is
+// given until the test ends.
 func closedPort(test *testing.T) int {
 	test.Helper()
-	listener, port := listenLoopback(test)
-	if closeError := listener.Close(); closeError != nil {
-		test.Fatal(closeError)
+	reserved, parseError := netip.ParseAddrPort(loopbacktest.ReserveAddress(test, loopbackAddress))
+	if parseError != nil {
+		test.Fatal(parseError)
 	}
-	return port
+	return int(reserved.Port())
 }
 
 // neverLimited returns an agent rate limiter that admits every attempt: its

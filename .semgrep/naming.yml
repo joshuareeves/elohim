@@ -237,7 +237,7 @@ rules:
           # Structure: skip to a word start (name start or an upper-case letter
           # whose next char is lower case, which keeps RESTful and DB out), then
           # a banned word (case-insensitive only for the word), then a boundary.
-          regex: '^.*?(?:^|(?=[A-Z]))(?=[A-Za-z][a-z])(?i:(?:args|arg|info|stat|chmod|chown|mkdir|getenv|stdout|stderr|stdin|cfg|conf|req|resp|res|tmp|temp|idx|buf|msg|pkg|dir|dst|src|num|cnt|val|str|fn|cb|ptr|obj|elem|env|addr|conn|db|tx|cert|priv|pub|der|pem|dist|impl|util|init|nav|hex|crumbs))(?:[A-Z0-9]|$)'
+          regex: '^.*?(?:^|(?=[A-Z]))(?=[A-Za-z][a-z])(?i:(?:args|arg|info|stat|stats|chmod|chown|mkdir|getenv|stdout|stderr|stdin|cfg|conf|req|resp|res|tmp|temp|idx|buf|msg|pkg|dir|dst|src|num|cnt|val|str|fn|cb|ptr|obj|elem|env|addr|conn|db|tx|cert|priv|pub|der|pem|dist|impl|util|init|nav|hex|crumbs))(?:[A-Z0-9]|$)'
 
   # A receiver is named after its type, in full (quality.md §1). Semgrep
   # patterns can't compare two names, so this is a regex over the method's

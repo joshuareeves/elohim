@@ -589,6 +589,67 @@ export function readSixth(text: string): unknown {
   }
 }
 
+// A name that says only that something failed, in both ways to catch it.
+
+export function readSeventh(text: string): unknown {
+  try {
+    return JSON.parse(text);
+    // ruleid: naming
+  } catch (error) {
+    return error;
+  }
+}
+
+export function readEighth(text: string): unknown {
+  try {
+    return JSON.parse(text);
+    // ruleid: naming
+  } catch (failure) {
+    return failure;
+  }
+}
+
+export function readNinth(text: string): unknown {
+  try {
+    return JSON.parse(text);
+    // ruleid: naming
+  } catch (exception) {
+    return exception;
+  }
+}
+
+export function readTenth(text: string): unknown {
+  try {
+    return JSON.parse(text);
+    // ruleid: naming
+  } catch (reason) {
+    return reason;
+  }
+}
+
+export function readEleventh(text: string): unknown {
+  try {
+    return JSON.parse(text);
+    // ruleid: naming
+  } catch (thrown) {
+    return thrown;
+  }
+}
+
+export const loadedLater = (loading: Promise<unknown>) =>
+  // ruleid: naming
+  loading.catch((error: unknown) => error);
+
+export const readLater = (reading: Promise<unknown>) =>
+  // ruleid: naming
+  reading.catch(function (failure: unknown) {
+    return failure;
+  });
+
+export const parsedLater = (parsing: Promise<unknown>) =>
+  // ok: naming
+  parsing.catch((parseFailure: unknown) => parseFailure);
+
 export function readSecond(text: string): unknown {
   try {
     return JSON.parse(text);

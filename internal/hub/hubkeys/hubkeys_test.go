@@ -435,3 +435,31 @@ func TestCreationThatFailsToCommitLeavesTheEntryAndNoRecord(test *testing.T) {
 		})
 	}
 }
+
+// m2/accounts-and-sessions, leftovers: a creation that panics rolls its transaction
+// back, so that it can't go on holding elohim.db's write lock.
+func TestCreationThatPanicsEndsItsTransaction(test *testing.T) {
+	for name, load := range map[string]func(ctx context.Context, stores testStores) error{
+		"agent CA": loadAgentCA, "hub identity": loadIdentity,
+	} {
+		test.Run(name, func(test *testing.T) {
+			stores := openTestStores(test)
+			withoutAuditLog := stores
+			withoutAuditLog.auditLog = nil
+			func() {
+				defer func() {
+					if recover() == nil {
+						test.Error("creating a key without an audit log didn't panic")
+					}
+				}()
+				_ = load(context.Background(), withoutAuditLog) // it panics
+			}()
+			if heldConnections := stores.mainDatabase.Stats().InUse; heldConnections != 0 {
+				test.Fatalf("%d connections are still in use after the panic, want none", heldConnections)
+			}
+			if loadError := load(context.Background(), stores); loadError != nil {
+				test.Errorf("creating the key afterwards: %v", loadError)
+			}
+		})
+	}
+}

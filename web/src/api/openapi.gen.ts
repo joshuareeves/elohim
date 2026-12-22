@@ -1311,6 +1311,24 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description Nobody is signed in, or the session has ended. */
+        NotSignedIn: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The role of the session's user doesn't have the permission that this needs. */
+        NotPermitted: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description The hub is checking as many passwords as it can. Try again shortly. */
         HashingBusy: {
             headers: {
@@ -1377,6 +1395,7 @@ export interface operations {
                     "application/json": components["schemas"]["Version"];
                 };
             };
+            401: components["responses"]["NotSignedIn"];
             default: components["responses"]["Problem"];
         };
     };
@@ -1450,7 +1469,7 @@ export interface operations {
                     "application/json": components["schemas"]["SignedInUser"];
                 };
             };
-            401: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
             default: components["responses"]["Problem"];
         };
     };
@@ -1502,7 +1521,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            401: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
             default: components["responses"]["Problem"];
         };
     };
@@ -1527,7 +1546,7 @@ export interface operations {
                 content?: never;
             };
             400: components["responses"]["Problem"];
-            401: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
             429: components["responses"]["TooManyFailures"];
             503: components["responses"]["HashingBusy"];
             default: components["responses"]["Problem"];
@@ -1557,6 +1576,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
             404: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
@@ -1579,6 +1599,7 @@ export interface operations {
                     "application/json": components["schemas"]["MachineList"];
                 };
             };
+            401: components["responses"]["NotSignedIn"];
             default: components["responses"]["Problem"];
         };
     };
@@ -1597,6 +1618,8 @@ export interface operations {
         responses: {
             201: components["responses"]["EnrollmentCredentials"];
             400: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotPermitted"];
             409: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
@@ -1621,6 +1644,7 @@ export interface operations {
                     "application/json": components["schemas"]["Machine"];
                 };
             };
+            401: components["responses"]["NotSignedIn"];
             404: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
@@ -1650,6 +1674,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotPermitted"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
@@ -1672,6 +1698,8 @@ export interface operations {
         responses: {
             200: components["responses"]["EnrollmentCredentials"];
             400: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotPermitted"];
             404: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
@@ -1694,6 +1722,8 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotPermitted"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
@@ -1733,6 +1763,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
             404: components["responses"]["Problem"];
             503: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
@@ -1758,6 +1789,7 @@ export interface operations {
                     "application/json": components["schemas"]["MachineModuleList"];
                 };
             };
+            401: components["responses"]["NotSignedIn"];
             404: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
@@ -1789,6 +1821,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotPermitted"];
             404: components["responses"]["Problem"];
             409: components["responses"]["ModuleConflict"];
             default: components["responses"]["Problem"];
@@ -1823,6 +1857,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotPermitted"];
             404: components["responses"]["Problem"];
             409: components["responses"]["ModuleConflict"];
             429: components["responses"]["Problem"];
@@ -1865,6 +1901,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
             404: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
@@ -1891,6 +1928,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
             default: components["responses"]["Problem"];
         };
     };
@@ -1916,6 +1954,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
             503: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
@@ -1938,6 +1977,7 @@ export interface operations {
                     "application/json": components["schemas"]["MeterThresholds"];
                 };
             };
+            401: components["responses"]["NotSignedIn"];
             default: components["responses"]["Problem"];
         };
     };
@@ -1959,6 +1999,7 @@ export interface operations {
                     "application/json": components["schemas"]["Overview"];
                 };
             };
+            401: components["responses"]["NotSignedIn"];
             default: components["responses"]["Problem"];
         };
     };
@@ -1980,6 +2021,7 @@ export interface operations {
                     "application/json": components["schemas"]["ZoneList"];
                 };
             };
+            401: components["responses"]["NotSignedIn"];
             default: components["responses"]["Problem"];
         };
     };
@@ -2006,6 +2048,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotPermitted"];
             409: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
@@ -2031,6 +2075,7 @@ export interface operations {
                     "application/json": components["schemas"]["Zone"];
                 };
             };
+            401: components["responses"]["NotSignedIn"];
             404: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
@@ -2054,6 +2099,8 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotPermitted"];
             404: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
@@ -2084,6 +2131,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotPermitted"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
@@ -2107,6 +2156,7 @@ export interface operations {
                     "application/json": components["schemas"]["Settings"];
                 };
             };
+            401: components["responses"]["NotSignedIn"];
             default: components["responses"]["Problem"];
         };
     };
@@ -2133,6 +2183,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotPermitted"];
             default: components["responses"]["Problem"];
         };
     };
@@ -2154,6 +2206,7 @@ export interface operations {
                     "application/json": components["schemas"]["ReleaseStatus"];
                 };
             };
+            401: components["responses"]["NotSignedIn"];
             default: components["responses"]["Problem"];
         };
     };
@@ -2175,6 +2228,7 @@ export interface operations {
                     "application/json": components["schemas"]["DemoState"];
                 };
             };
+            401: components["responses"]["NotSignedIn"];
             404: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };

@@ -628,7 +628,11 @@ func boundaries() {
 	hexDigest := 1
 	// ruleid: elohim-no-abbreviations
 	crumbs := 1
-	_, _, _ = navItems, hexDigest, crumbs
+	// ruleid: elohim-no-abbreviations
+	stats := 1
+	// ruleid: elohim-no-abbreviations
+	memoryStatsBefore := 1
+	_, _, _, _, _ = navItems, hexDigest, crumbs, stats, memoryStatsBefore
 
 	// ok: elohim-no-abbreviations
 	Argument := 1
@@ -638,6 +642,9 @@ func boundaries() {
 	status := 1
 	// ok: elohim-no-abbreviations
 	Statement := 1
+	// ok: elohim-no-abbreviations
+	statistics := 1
+	_ = statistics
 	// ok: elohim-no-abbreviations
 	request := 1
 	// ok: elohim-no-abbreviations
