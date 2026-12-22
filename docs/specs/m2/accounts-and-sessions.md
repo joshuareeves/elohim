@@ -11,12 +11,13 @@ The hub gets users. The first admin is created with a token from the hub's log, 
 - **Scope:** accounts, passwords, sessions, roles and permissions. The second factor is the next spec, [m2/second-factor](README.md). Managing other users comes with `m2/access-screens`; until then the first admin is the only account a person can create, and tests cover the other roles.
 - **The first admin needs a setup token** ([ARCHITECTURE §9.7](../../ARCHITECTURE.md#97-the-hubs-own-tls)). While the hub has no users, it logs a new token at each start, valid for one hour. This includes a hub from M1, which keeps its data. `m2/first-run-setup` later builds the full flow around this step.
 - **Passwords:** argon2id from `x/crypto`, with its parameters stored beside each hash so they can be raised later. At least 15 characters, at most 128, and no rules about kinds of characters.
-- **Sessions live in SQLite,** which holds only a hash of the token. A session ends 24 hours after its last request, and 14 days after sign-in at the latest (decided by the owner, 2026-12-21). A page left open doesn't count as use, so a forgotten tab signs out.
+- **Sessions live in SQLite,** which holds only a hash of the token. A session ends 24 hours after its last use, and 14 days after sign-in at the latest (decided by the owner, 2026-12-21). A page left open doesn't count as use, so a forgotten tab signs out.
 - **Permissions, not roles, guard operations.** Each operation names one permission, and each role is a fixed set of them. An operation without one is refused, so forgetting it can't open anything.
 
 | Permission | Operations | Viewer | Operator | Admin |
 |---|---|---|---|---|
 | Read | every `GET`, and the live channel | yes | yes | yes |
+| Own account | sign out, change one's own password | yes | yes | yes |
 | Operate machines | run a module's capability, update an agent | | yes | yes |
 | Manage machines | add a machine, issue its token, change it, enable and configure its modules | | | yes |
 | Manage the hub | zones, settings | | | yes |
@@ -34,7 +35,7 @@ The hub gets users. The first admin is created with a token from the hub's log, 
   - Under the password, a sign-in that has to wait says for how long and which address the hub sees. It doesn't name the command that gets past the wait, since anyone on the network can read the page.
   - The style guide gets a section on this when the pages are built.
 - **Tasks.** The API stays open on `main` until task f closes it, so that every task leaves a working app; nothing is released in between.
-  - **a** Users, password hashing, sessions and the first admin, in the hub and the API: ACs 1, 3 and 4, the hub's part of AC 2, the times of AC 6, and the bound on hashing in AC 7.
+  - **a** Users, password hashing, sessions and the first admin, in the hub and the API: ACs 1, 3 and 4, the hub's part of AC 2, the times of AC 6, the bound on hashing in AC 7, and the operation that says who is signed in.
   - **b** Signing in and out, the login limits (also for setup) and changing the password, in the hub and the API: ACs 5, 7 and 8, the rest of AC 6 except the live channels, and what AC 15 says about these actions.
   - **c** The command `login allow`: AC 9.
   - **d** The field in Settings, and the docs: AC 18. It runs beside task a.
@@ -42,6 +43,29 @@ The hub gets users. The first admin is created with a token from the hub's log, 
   - **f** A permission for every operation, the live channel tied to its session, and users in the audit log: ACs 10, 11, 15 and 17, and the live channels of AC 6.
   - **g** What a role can't do in the UI, and the search of all output for secrets: ACs 12 and 16.
   - **In sequence** except d: a, b, c, e, f, g.
+
+- **Settled before building tasks a to c (ACs 1–9, part of 15)** *(pre-build question pass, 2026-12-22)*:
+  - **Use of a session** is a request with the header `Elohim-User-Present: true`, which the UI adds to every call when there was a key press, click, touch or scroll in the last minute. A request without it is answered but doesn't extend the session. Open pages send many requests by themselves, also from hidden tabs, and a forgotten mark then signs out too early, which gets noticed, instead of never. The hub writes the time of last use at most once a minute. A page that is only looked at for 24 hours signs out.
+  - **The wait per username:** the fifth failure starts a wait of 1 minute, and each failure after it the next: 2, 4, 8, 15, 15 minutes. The count is forgotten one hour after the last failure. That leaves fewer than 200 guesses a day.
+  - **The limit per address** is a sliding window of 15 minutes. If both waits apply, the answer gives the longer one.
+  - **An attempt during a wait** is neither hashed nor counted. **A success clears no count:** otherwise a wait that ends early would show that the username exists, and an account of one's own would reset the address's count between guesses.
+  - **An attempt counts as a failure from before the hashing,** and that is taken back if the password is right, so that guesses sent at once can't get past the limit. One that the client cancels still counts. The five failures under `login allow` work the same way.
+  - **The counts are in memory,** for usernames that exist and those that don't alike, by a hash of the name, since people type passwords there. The number of entries is capped. A restart ends all waits, which nobody can cause from outside.
+  - **Per address means per /64 network for IPv6,** where one device can use any number of addresses. The devices of a home network then share one count over IPv6. `login allow` is for the one address that the sign-in page names, and gets past the network's wait too.
+  - **Addresses are compared** as the hub records them: an IPv4 address in IPv6 form as IPv4, without a zone.
+  - **Changing the password** waits only after wrong current passwords typed for a change by that user, by the same steps, since open sessions aren't affected by the login limits. Otherwise a stranger who keeps a username waiting could also keep its owner from changing the password. Those failures count towards the username and the address too.
+  - **Setup** has only the limit per address. The token is checked first, in constant time, and the password is hashed only if it's right. A right token with a username or password that breaks the rules is a 400 with the fields, uses up nothing and isn't a failure. `login allow` doesn't cover setup. The error for a wrong or expired token says that restarting the hub gives a new one. With a user, setup answers 409.
+  - **The setup token** is logged as a warning, so that `ELOHIM_LOG_LEVEL=warn` doesn't hide it. Its hash is only in memory.
+  - **Races:** the user of a setup is stored on the condition that there is none, in a transaction that begins with a write. Creating a session and changing a password each check in their transaction that the user's hash is still the one that was verified, so that a sign-in with the old password can't outlive the change.
+  - **Refusals:** a wrong current password is a 400 with the field, never a 401, which means that the session is over. A wait is a 429 with `Retry-After` and a problem type of its own that has the seconds and, at sign-in, the caller's address. A full queue for hashing is a 503 with a short `Retry-After`; it doesn't count as a failure.
+  - **Hashing:** argon2id with 64 MiB, 3 passes and 4 lanes (the second recommendation of RFC 9106), so about 128 MiB for two at once. Eight more may wait. Tests may use cheaper ones. Setup and password changes use the same two places.
+  - **Usernames:** 1 to 64 ASCII letters, digits, `.`, `_` and `-`, unique without regard to case, shown as typed at setup. At sign-in, any other name is an unknown one.
+  - **Passwords:** the length is in Unicode code points, nothing is trimmed, and they are normalized to NFC so that an accented letter is the same from every system. This makes `golang.org/x/text` a direct dependency. At sign-in, one that is too long is a wrong one, with the same work done.
+  - **The cookie** is named with the `__Host-` prefix and has `Path=/`, since browsers share cookies between the ports of one name. Only signing out clears it, never a 401: a late answer to an old session must not delete a new one's cookie.
+  - **A session has a random ID of its own,** beside the hash of its token. The audit log names that ID. Signing in ends the session that the request came with. Sessions that have run out are deleted.
+  - **Who is signed in** is an operation of its own, with the user's ID, name and role; without a session it answers 401, like the rest.
+  - **Audit:** every checked failure gets an entry. A refused attempt gets none, since the log is kept forever; instead, one entry says when a username, if it exists, or an address begins to wait. The hub's log follows the same rule. A failed sign-in has the actor `anonymous`, with the user as its target if there is one. Failed setups are recorded too. A sign-in whose entry can't be written fails.
+  - **`login allow`** follows the rules of [`tls reset`](hub-tls.md): it creates and migrates nothing, and refuses a database of another version. It doesn't need the master key. Flags may stand before or after the address. Running it again starts afresh. Any successful sign-in from the address ends it. Failures under it still count towards both limits. Every attempt that would have had to wait without it says so in its audit entry. Its actor is `system`.
 
 - **Settled before building task d (AC 18)** *(pre-build question pass, 2026-12-22)*:
   - **Which messages name the field:** the banner in Settings, the failed update on a host's page, and both install scripts. The scripts stay ASCII, so they say "Settings, Agent distribution" without the arrow. The errors in the logs of the hub and the agent stay.

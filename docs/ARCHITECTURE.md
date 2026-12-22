@@ -451,7 +451,7 @@ Roles are built on a permission set, so custom roles can come later, and the dat
 
 **Agent channel:** mTLS with per-agent certificates from the agent CA. Agents also pin the hub's key. Authorization is per agent identity: an agent can only report about itself.
 
-**Login protection:** rate limiting and lockout. Every login and sensitive action goes to the audit log.
+**Login protection:** growing waits per username and per address; no account is ever locked. Every login and sensitive action goes to the audit log.
 
 ### 9.2 Secrets vault
 
