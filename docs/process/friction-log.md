@@ -828,3 +828,11 @@ Review entries:
 - **Impact:** one fix round.
 - **Triage:** review later
 - **Action:** task h.
+
+### 2026-12-22: m2/accounts-and-sessions task h merged
+- **Spec:** m2/accounts-and-sessions, task h (AC 7, the hub's memory)
+- **What happened:** no question pass, since the task came from task a's measurements with its rulings. No code asked for a second connection while holding one, so the change is two settings and tests. The orchestrator had the developer cover task a's code too before the review, after task a was merged. Full review: security 1 warning, spec 2 warnings / 1 question, quality 1 blocking (the name `stats`) / 3 warnings / 1 question. Two reviewers found the same two gaps, both ruled to other tasks: the setup audit entry that waits without an end (task b's limit on attempts), and a test that lists the operations by hand (task f's table of routes). Verification round 1: all clean.
+- **Found by measuring:** clients that open and drop connections still take the hub to 1.2 GiB without any database. It became task i, with AC 19.
+- **Impact:** one fix round.
+- **Triage:** tooling candidate
+- **Action:** `stats` isn't in the word list of `.semgrep/naming.yml`, though `stat` is. Decide at the spec review.
