@@ -58,6 +58,26 @@ Signing in takes a second step: a code from an authenticator app, or a recovery 
   - **d** The two commands, and the step for a new password.
   - **e** The search of all output for the new secrets.
 
+**Settled before building tasks a to c** *(pre-build question pass, 2026-12-22)*:
+
+- **The API between the password and the session:** an operation that can finish or advance a sign-in, setup included, answers 201 with the user once there is a session, or 200 with the next step. A public `GET` says which step the request's unfinished sign-in is at, or that there is none, without an error. The operations of the steps have an access kind of their own in the table of permissions: without a live unfinished sign-in they answer the ordinary 401, and their bodies have the limit of public routes. The app asks for the session, then the step, then whether setup is needed.
+- **A new secret belongs to one unfinished sign-in,** or on the account page to one session, never to the user. Otherwise somebody with the password could open the setup first and see the secret that the owner then confirms, and nobody would notice. The first right code wins and ends the other setups. A secret that isn't confirmed yet is encrypted in the vault too, and is deleted with the sign-in or session that it belongs to, also when those run out.
+- **Only the operation that shows a setup** gives out its secret, again after a reload. That is the exception in AC 15.
+- **Unfinished sign-ins and the count of wrong codes are in `elohim.db`.** So the commands can end the first, a restart changes neither, and the count doesn't fade, which the accepted 2 to 3% goes by. A guess is counted before it is checked, in one statement with the check of the wait. Unfinished sign-ins that have run out are deleted when a new one begins; one from the future has run out. A wait never lasts longer than its own length from now.
+- **Several tabs share one unfinished sign-in.** A new one ends the one that its request came with. Tabs tell each other when a step begins or ends, so that all show the same one. The tab that sent the first code shows the recovery codes, the others go into the app.
+- **A session that is open beside an unfinished sign-in** ends when the new one begins, not before.
+- **A wrong first code while setting up** doesn't touch the user's count and doesn't wait for it, since the secret is on the screen. It counts for the address, waits at the address's limit, and is audited. The first right code clears the user's count.
+- **The last code used is remembered per authenticator,** not per user: when replacing one, codes of both are used within seconds. If the hub's clock is set back, codes are refused until it catches up; recovery codes work.
+- **Limits by step:** at the code step the address's limit applies too, on the account page only the user's count. A wrong password when turning it on counts and waits like one when changing the password. Under `login allow`, a right password that a step follows gives its try back and doesn't end the allowance. The allowance doesn't cover the account page.
+- **Races:** the transaction that begins a session also decides whether a step is missing, so a Viewer's sign-in under way while they turn the second factor on gets no session. Each step claims its own row first, so one of two requests wins. A right code whose client gives up before the commit stays usable, but still counts as a guess.
+- **Audit before there is a session:** the actor is `anonymous` with the user as the target, for `setup.completed` too. The unfinished sign-in has a random ID that is no secret, which its entries name. The last step's entries have the user and the new session.
+- **Reading the secret to check a code** has no audit entry of its own; the entry for the sign-in, the wrong code or the action stands for it. Nor has showing the QR code again. The secret isn't read during a wait.
+- **Turning it off:** the answer about the user's second factor says whether it is on, whether it is required, and how many recovery codes are left, so that the UI doesn't go by the role. The hub answers 403 if it is required. Turning on what is on is a 409.
+- **The cookie of an unfinished sign-in** is named with `__Host-` and lasts 30 minutes. It isn't deleted at the end: it leads to nothing then.
+- **The QR code** is encoded by the hub, with the library that `pquerna/otp` brings along (`boombuler/barcode`), and drawn by the app as an SVG, dark on a light tile with a margin, since not every app reads a light code on dark. The key has 20 random bytes and is shown in groups of four. Recovery codes use A–Z and 2–7.
+- **Tests** sign in repeatedly to the real program with recovery codes, since each code works once and it has no clock to set. The test-only package gives its Admins and Operators a second factor. The product gets no switch for tests.
+- **For task d:** a step can lead to another step, and the unfinished sign-in remembers what is done. Whether the second factor is on is a row of its own, so that a command can remove it without the master key. A password change that is itself a step spares its own sign-in.
+
 ## Acceptance criteria
 
 ### Signing in
