@@ -111,6 +111,7 @@ The hub gets users. The first admin is created with a token from the hub's log, 
   - **Every answer under `/api/` has `Cache-Control: no-store`,** so that nothing stays in a browser after signing out.
   - **The texts that say M1 has no authentication** go with the warning of AC 17, as does the one on a host's page that a module's settings can be set through the API. The check of `Host` stays as it is.
 
+  - **The test that runs every operation with one database connection** (task h) fails for a route in the table that it never called. Until then, each task adds its own operations to it.
 - **Settled before building task i (AC 19)** *(pre-build question pass, 2026-12-22)*:
   - **The limits** are constants: 100 connections for each address and 500 in total. A browser has one connection and one more for each tab's live channel, so two people with 40 tabs each behind one address need about 85. The total is more than four times the other, since one machine can have an IPv4 address and several IPv6 networks. If the hub's peak passes 512 MiB in the measurements, both go down, but not below 64 for each address.
   - **A place is taken** when a connection is accepted and freed once, when it is closed, so an open live channel counts for as long as it lasts. A connection above a limit is closed at once and doesn't wait.
