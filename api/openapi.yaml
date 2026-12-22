@@ -10,7 +10,11 @@ info:
   version: "1"
   description: >-
     M1 endpoints are unauthenticated: the M1 hub listens on localhost and is
-    never deployed (docs/specs/m1/hub-skeleton.md).
+    never deployed (docs/specs/m1/hub-skeleton.md). A session is a cookie,
+    which setup sets. It ends 24 hours after its last use, and 14 days after
+    sign-in at the latest. Only a request with the header
+    "Elohim-User-Present: true" counts as use: a client sends it when its user
+    did something within the last minute.
 servers:
   - url: /
 paths:
@@ -25,6 +29,72 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Version"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/setup:
+    get:
+      operationId: getSetup
+      summary: Whether the hub still needs its first user.
+      responses:
+        "200":
+          description: Whether setup is needed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetupStatus"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      operationId: completeSetup
+      summary: Create the hub's first user, an admin, and sign them in.
+      description: >-
+        Needs the setup token that the hub logged when it started without
+        users. Audited, a wrong token too. The token is checked before the
+        username and the password: a wrong and an expired one give the same
+        400 at /token, and only with the right one does a 400 say what is wrong
+        with the other two, which doesn't use the token up. 409 once there is a
+        user, for good. 503 while the hub is checking as many passwords as it
+        can. A body with an unknown field or a repeated name is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetupRequest"
+      responses:
+        "201":
+          description: The new user, who is signed in.
+          headers:
+            Set-Cookie:
+              description: The cookie of the new session.
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignedInUser"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/HashingBusy"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/session:
+    get:
+      operationId: getSignedInUser
+      summary: Who is signed in with the request's session.
+      responses:
+        "200":
+          description: The session's user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignedInUser"
+        "401":
+          $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
   /api/v1/screens/{id}:
@@ -770,6 +840,18 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
+    HashingBusy:
+      description: The hub is checking as many passwords as it can. Try again shortly.
+      headers:
+        Retry-After:
+          description: How many seconds to wait.
+          required: true
+          schema:
+            type: integer
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
     EnrollmentCredentials:
       description: What an agent needs to enroll. Never cached, since it holds the token.
       headers:
@@ -783,6 +865,48 @@ components:
           schema:
             $ref: "#/components/schemas/EnrollmentCredentials"
   schemas:
+    SetupStatus:
+      type: object
+      required: [isNeeded]
+      properties:
+        isNeeded:
+          description: Whether the hub has no users yet.
+          type: boolean
+    SetupRequest:
+      type: object
+      additionalProperties: false
+      required: [token, username, password]
+      # Decoded strictly by the hub, like MachineRegistration.
+      x-go-type: json.RawMessage
+      properties:
+        token:
+          description: The setup token from the hub's log.
+          type: string
+        username:
+          description: Unique without regard to case, and shown as it is given here.
+          type: string
+          pattern: "^[A-Za-z0-9._-]{1,64}$"
+        password:
+          description: >-
+            15 to 128 Unicode code points after normalization to NFC, which is
+            why there is no minLength or maxLength here: those count before it.
+            Nothing is trimmed.
+          type: string
+    SignedInUser:
+      type: object
+      required: [id, username, role]
+      properties:
+        id: { type: string }
+        username: { type: string }
+        role:
+          $ref: "#/components/schemas/Role"
+    Role:
+      description: >-
+        What a user may do. viewer: see everything and change nothing.
+        operator: also work with the machines and modules that are set up.
+        admin: also decide what is set up.
+      type: string
+      enum: [viewer, operator, admin]
     MachineRegistration:
       type: object
       additionalProperties: false

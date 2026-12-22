@@ -1,0 +1,83 @@
+// Package accounts is the hub's record of its users and their sessions (spec
+// m2/accounts-and-sessions): the setup token and the first admin, password
+// hashes, and which user a session's token belongs to. It audits what it
+// changes. What a user may do is for its callers to decide, by the user's role.
+package accounts
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"elohim/internal/hub/audit"
+)
+
+// tokenBytes is how long the secret in a setup token or a session token is.
+const tokenBytes = 32
+
+// Role is a fixed set of permissions that a user has.
+type Role string
+
+// RoleAdmin is the role of the first user, who decides what is set up.
+const RoleAdmin Role = "admin"
+
+// User is a user as they were when their session was looked up or began.
+type User struct {
+	ID string
+	// Username is as it was typed when the user was created.
+	Username string
+	Role     Role
+}
+
+// Store is the users and sessions in elohim.db, and the setup token of this run
+// of the hub. It's safe for concurrent use once IssueSetupToken has returned.
+type Store struct {
+	mainDatabase *sql.DB
+	auditLog     *audit.Log
+	now          func() time.Time
+	logger       *slog.Logger
+	// hashing is where every password is hashed, whatever for.
+	hashing *hashingQueue
+	// setupTokenHash is the hash of the setup token, which is valid until
+	// setupTokenExpiresAt. Without a token both are zero: it has expired.
+	setupTokenHash      [sha256.Size]byte
+	setupTokenExpiresAt time.Time
+}
+
+// NewStore returns the users and sessions stored in mainDatabase, which must
+// already be migrated, auditing to auditLog. now is the clock that tokens and
+// sessions run out by. Setup is refused until IssueSetupToken has been called.
+func NewStore(mainDatabase *sql.DB, auditLog *audit.Log, now func() time.Time, logger *slog.Logger) *Store {
+	return &Store{mainDatabase: mainDatabase, auditLog: auditLog, now: now, logger: logger, hashing: newHashingQueue()}
+}
+
+// newToken returns a new random token as text. Only its hash (hashToken) may be
+// kept.
+func newToken() string {
+	secret := make([]byte, tokenBytes)
+	// It never returns an error: without random numbers it ends the program.
+	_, _ = rand.Read(secret)
+	return hex.EncodeToString(secret)
+}
+
+// hashToken returns what the hub keeps of a token. A fast hash is enough: a
+// token is random, so nobody can find it by trying likely ones.
+func hashToken(token string) [sha256.Size]byte {
+	return sha256.Sum256([]byte(token))
+}
+
+// IsSetupNeeded says whether the hub has no users yet, which is the only time
+// that CompleteSetup can succeed.
+func (store *Store) IsSetupNeeded(ctx context.Context) (bool, error) {
+	var hasUsers bool
+	readError := store.mainDatabase.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM users)").Scan(&hasUsers)
+	if readError != nil {
+		return false, fmt.Errorf("looking for users: %w", readError)
+	}
+	return !hasUsers, nil
+}

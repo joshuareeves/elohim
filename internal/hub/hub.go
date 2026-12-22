@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"elohim/internal/hub/accounts"
 	"elohim/internal/hub/agents"
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
@@ -79,7 +80,8 @@ func snapshotDirectory(dataDirectory string) string {
 // seconds which machines changed (machines.Registry.PublishChanges). Both end
 // before the live channel closes. While it serves, which it does over HTTPS
 // only, it checks once a day whether its TLS certificate is due for replacement
-// (servedCertificate). It opens metrics.db before dialing and deletes
+// (servedCertificate). While there are no users it logs a new setup token at each
+// start (accounts), once it listens. It opens metrics.db before dialing and deletes
 // expired metric history in the background (history); when it stops, that ends
 // after the agents' connections have closed, and metrics.db is closed last of the
 // three.
@@ -203,6 +205,11 @@ func run(
 	machineRegistry := machines.NewRegistry(mainDatabase, auditLog, time.Now, agentDialer, metricsStore, logger)
 	moduleRegistry := modules.NewRegistry(mainDatabase, auditLog, agentDialer, logger)
 	zoneRegistry := zones.NewRegistry(mainDatabase, auditLog, machineRegistry)
+	accountStore := accounts.NewStore(mainDatabase, auditLog, time.Now, logger)
+	setupToken, setupTokenError := accountStore.IssueSetupToken(ctx)
+	if setupTokenError != nil {
+		return unlessInterrupted(ctx, logger, setupTokenError)
+	}
 	// The machines registered in earlier runs; later ones are woken by the
 	// registry.
 	if wakeError := agentDialer.WakeAll(ctx); wakeError != nil {
@@ -239,6 +246,12 @@ func run(
 	warnIfReachableFromNetwork(logger, listener.Addr())
 	boundAddress := listener.Addr().(*net.TCPAddr) // what a "tcp" listener has
 	hubURL := addressToOpen(boundAddress, os.Hostname)
+	if setupToken != "" {
+		// The only place where the token ever appears. A warning, so that
+		// ELOHIM_LOG_LEVEL=warn doesn't hide it.
+		logger.Warn("the hub has no users yet: create the first admin with this setup token, which the next start of the hub replaces",
+			"setup_token", setupToken, "valid_for", accounts.SetupTokenLifetime.String(), "url", hubURL)
+	}
 	startedMessage := "hub started"
 	if boundAddress.IP.IsUnspecified() {
 		startedMessage = "hub started; the machine's IP addresses work in the URL too"
@@ -249,7 +262,7 @@ func run(
 	defer stopCertificateChecks()
 
 	return serveUntilDone(ctx, httpserver.New(logger, keys.tlsCertificate.forHandshake, web.BuiltUI(), boundAddress, liveChannel, demoSource,
-		machineRegistry, moduleRegistry, zoneRegistry, keys.identity.Pin, settingsStore, metricsStore, releaseFetcher),
+		accountStore, machineRegistry, moduleRegistry, zoneRegistry, keys.identity.Pin, settingsStore, metricsStore, releaseFetcher),
 		listener, drainTimeout, logger)
 }
 

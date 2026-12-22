@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"elohim/internal/hub/accounts"
 	"elohim/internal/hub/demo"
 	"elohim/internal/hub/history"
 	"elohim/internal/hub/hubrelease"
@@ -30,6 +31,8 @@ type releaseReporter interface {
 // are unauthenticated (docs/specs/m1/hub-skeleton.md); permission checks
 // arrive with users and roles in M2.
 type operations struct {
+	// accounts is the store behind setup.
+	accounts *accounts.Store
 	// demo is the demo's fake live source, or nil unless the hub was started
 	// with ELOHIM_DEMO.
 	demo *demo.Source

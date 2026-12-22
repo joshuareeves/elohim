@@ -21,6 +21,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether the hub still needs its first user. */
+        get: operations["getSetup"];
+        put?: never;
+        /**
+         * Create the hub's first user, an admin, and sign them in.
+         * @description Needs the setup token that the hub logged when it started without users. Audited, a wrong token too. The token is checked before the username and the password: a wrong and an expired one give the same 400 at /token, and only with the right one does a 400 say what is wrong with the other two, which doesn't use the token up. 409 once there is a user, for good. 503 while the hub is checking as many passwords as it can. A body with an unknown field or a repeated name is refused.
+         */
+        post: operations["completeSetup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who is signed in with the request's session. */
+        get: operations["getSignedInUser"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/screens/{id}": {
         parameters: {
             query?: never;
@@ -423,6 +461,28 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        SetupStatus: {
+            /** @description Whether the hub has no users yet. */
+            isNeeded: boolean;
+        };
+        SetupRequest: {
+            /** @description The setup token from the hub's log. */
+            token: string;
+            /** @description Unique without regard to case, and shown as it is given here. */
+            username: string;
+            /** @description 15 to 128 Unicode code points after normalization to NFC, which is why there is no minLength or maxLength here: those count before it. Nothing is trimmed. */
+            password: string;
+        };
+        SignedInUser: {
+            id: string;
+            username: string;
+            role: components["schemas"]["Role"];
+        };
+        /**
+         * @description What a user may do. viewer: see everything and change nothing. operator: also work with the machines and modules that are set up. admin: also decide what is set up.
+         * @enum {string}
+         */
+        Role: "viewer" | "operator" | "admin";
         MachineRegistration: {
             /** @description An RFC 1123 hostname (ASCII, so Punycode for international names; no trailing dot) or an IP literal without a zone. Stored lower-cased, an IP in its canonical form. */
             address: string;
@@ -1191,6 +1251,17 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description The hub is checking as many passwords as it can. Try again shortly. */
+        HashingBusy: {
+            headers: {
+                /** @description How many seconds to wait. */
+                "Retry-After": number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description What an agent needs to enroll. Never cached, since it holds the token. */
         EnrollmentCredentials: {
             headers: {
@@ -1235,6 +1306,79 @@ export interface operations {
                     "application/json": components["schemas"]["Version"];
                 };
             };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether setup is needed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupStatus"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    completeSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupRequest"];
+            };
+        };
+        responses: {
+            /** @description The new user, who is signed in. */
+            201: {
+                headers: {
+                    /** @description The cookie of the new session. */
+                    "Set-Cookie": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignedInUser"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            503: components["responses"]["HashingBusy"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getSignedInUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's user. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignedInUser"];
+                };
+            };
+            401: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
     };

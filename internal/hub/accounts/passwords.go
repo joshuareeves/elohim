@@ -1,0 +1,137 @@
+package accounts
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"regexp"
+	"runtime"
+	"unicode/utf8"
+
+	"golang.org/x/crypto/argon2"
+	"golang.org/x/text/unicode/norm"
+)
+
+const (
+	// minimumPasswordLength and maximumPasswordLength are in Unicode code
+	// points, in NFC.
+	minimumPasswordLength = 15
+	maximumPasswordLength = 128
+
+	saltBytes = 16
+	keyBytes  = 32
+
+	// maximumHashings and maximumWaitingHashings bound the memory that passwords
+	// take, however many arrive at once: each being hashed takes
+	// newHashCost.memoryKibibytes.
+	maximumHashings        = 2
+	maximumWaitingHashings = 8
+)
+
+// ErrHashingBusy is returned, before any work is done, when as many passwords
+// as may are being hashed or waiting for it. It says nothing about the
+// password: trying again shortly may succeed.
+var ErrHashingBusy = errors.New("too many passwords are being hashed")
+
+var usernameForm = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// checkUsername returns why username isn't acceptable for a new user, or "".
+func checkUsername(username string) (detail string) {
+	if !usernameForm.MatchString(username) {
+		return "Must be 1 to 64 characters: letters from a to z, digits, dots, underscores and hyphens."
+	}
+	return ""
+}
+
+// checkPassword returns why password isn't acceptable as a new one, or "".
+func checkPassword(password string) (detail string) {
+	length := utf8.RuneCountInString(norm.NFC.String(password))
+	if length < minimumPasswordLength {
+		return fmt.Sprintf("Must be at least %d characters.", minimumPasswordLength)
+	}
+	if length > maximumPasswordLength {
+		return fmt.Sprintf("Must be at most %d characters.", maximumPasswordLength)
+	}
+	return ""
+}
+
+// hashCost is how much work argon2id does for a hash. Another cost gives
+// another hash.
+type hashCost struct {
+	memoryKibibytes uint32
+	passes          uint32
+	lanes           uint8
+}
+
+// newHashCost is the cost of new hashes: the second recommendation of RFC 9106.
+var newHashCost = hashCost{memoryKibibytes: 64 * 1024, passes: 3, lanes: 4}
+
+// passwordHash is what is stored of a password: all that checking one needs.
+type passwordHash struct {
+	key  []byte
+	salt []byte
+	cost hashCost
+}
+
+// hashNewPassword returns the hash to store for a password that checkPassword
+// accepts, with a salt of its own. It returns ErrHashingBusy when it can't take
+// a turn in the queue.
+func (store *Store) hashNewPassword(ctx context.Context, password string) (passwordHash, error) {
+	hash := passwordHash{salt: make([]byte, saltBytes), cost: newHashCost}
+	// It never returns an error: without random numbers it ends the program.
+	_, _ = rand.Read(hash.salt)
+	queueError := store.hashing.run(ctx, func() { hash.key = deriveKey(password, hash.salt, hash.cost) })
+	if queueError != nil {
+		return passwordHash{}, queueError
+	}
+	return hash, nil
+}
+
+// deriveKey returns the argon2id hash of the password in NFC, so that an
+// accented letter is the same however a system writes it. Call it only in the
+// hashing queue: it takes cost.memoryKibibytes of memory.
+func deriveKey(password string, salt []byte, cost hashCost) []byte {
+	key := argon2.IDKey(norm.NFC.Bytes([]byte(password)), salt, cost.passes, cost.memoryKibibytes, cost.lanes, keyBytes)
+	// Otherwise the memory of several finished hashes adds up until the next
+	// collection. It takes little time beside the hash.
+	runtime.GC()
+	return key
+}
+
+// hashingQueue lets maximumHashings callers hash at once and
+// maximumWaitingHashings wait for that. It's safe for concurrent use.
+type hashingQueue struct {
+	// places has an element for everyone in the queue, also those hashing.
+	places chan struct{}
+	// turns has an element for everyone hashing.
+	turns chan struct{}
+}
+
+func newHashingQueue() *hashingQueue {
+	return &hashingQueue{
+		places: make(chan struct{}, maximumHashings+maximumWaitingHashings),
+		turns:  make(chan struct{}, maximumHashings),
+	}
+}
+
+// run calls hash when it's its turn, and returns when hash has. It returns
+// ErrHashingBusy at once if the queue is full, and ctx's error if ctx ends while
+// it waits. Hashing that has begun can't be interrupted, so it keeps its turn
+// to the end, also when ctx has ended.
+func (queue *hashingQueue) run(ctx context.Context, hash func()) error {
+	select {
+	case queue.places <- struct{}{}:
+	default:
+		return ErrHashingBusy
+	}
+	defer func() { <-queue.places }()
+	select {
+	case queue.turns <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("waiting to hash a password: %w", ctx.Err())
+	}
+	defer func() { <-queue.turns }()
+	hash()
+	return nil
+}

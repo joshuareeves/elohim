@@ -40,7 +40,7 @@ func startHTTPSServer(test *testing.T, adjust func(server *http.Server)) httpsSe
 	}
 	server := New(slog.New(slog.DiscardHandler), func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 		return &certificateSource.TLS.Certificates[0], nil
-	}, fixtureUI, listener.Addr(), nil, nil, nil, nil, nil, "", nil, nil, nil)
+	}, fixtureUI, listener.Addr(), nil, nil, nil, nil, nil, nil, "", nil, nil, nil)
 	adjust(server)
 	serveResult := make(chan error, 1)
 	go func() { serveResult <- server.ServeTLS(listener, "", "") }()

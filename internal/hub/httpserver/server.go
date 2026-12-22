@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"elohim/internal/hub/accounts"
 	"elohim/internal/hub/demo"
 	"elohim/internal/hub/history"
 	"elohim/internal/hub/hubrelease"
@@ -63,7 +64,8 @@ func (writer errorLogWriter) Write(line []byte) (int, error) {
 // /api/v1/demo serves (only with ELOHIM_DEMO). machineRegistry backs the
 // machine operations, which hand out hubPin, the hub identity's pin, with each
 // enrollment token. moduleRegistry backs the module operations and
-// zoneRegistry the zone ones. settingsStore backs the settings operations,
+// zoneRegistry the zone ones. accountStore backs setup, and finds the session of
+// each API request. settingsStore backs the settings operations,
 // metricsStore the metric operations, and releaseFetcher reports the release
 // status; the machine operations make install bundles from the settings and
 // the release. boundAddress is the listener's address: on loopback, requests
@@ -84,15 +86,16 @@ func (writer errorLogWriter) Write(line []byte) (int, error) {
 func New(
 	logger *slog.Logger, getCertificate func(*tls.ClientHelloInfo) (*tls.Certificate, error),
 	uiFiles fs.FS, boundAddress net.Addr, liveChannel *live.Channel, demoSource *demo.Source,
+	accountStore *accounts.Store,
 	machineRegistry *machines.Registry, moduleRegistry *modules.Registry, zoneRegistry *zones.Registry, hubPin string, settingsStore *settings.Store, metricsStore history.MetricsStore,
 	releaseFetcher *hubrelease.Fetcher,
 ) *http.Server {
 	api := operations{
-		demo: demoSource, machines: machineRegistry, modules: moduleRegistry, zones: zoneRegistry, hubPin: hubPin,
+		accounts: accountStore, demo: demoSource, machines: machineRegistry, modules: moduleRegistry, zones: zoneRegistry, hubPin: hubPin,
 		settings: settingsStore, metrics: metricsStore, release: releaseFetcher,
 	}
 	return &http.Server{
-		Handler:           newHandler(logger, api, uiFiles, boundAddress, liveChannel),
+		Handler:           newHandler(logger, api, accountStore, uiFiles, boundAddress, liveChannel),
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: getCertificate},
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
@@ -103,7 +106,9 @@ func New(
 
 // newHandler is New's routing and middleware, with the API implementation
 // passed in so tests can exercise error paths the real operations never take.
-func newHandler(logger *slog.Logger, api StrictServerInterface, uiFiles fs.FS, boundAddress net.Addr, liveChannel *live.Channel) http.Handler {
+func newHandler(
+	logger *slog.Logger, api StrictServerInterface, accountStore *accounts.Store, uiFiles fs.FS, boundAddress net.Addr, liveChannel *live.Channel,
+) http.Handler {
 	errorHandlers := problemErrorHandlers{logger: logger}
 	apiRoutes := http.NewServeMux()
 	HandlerWithOptions(
@@ -116,7 +121,7 @@ func newHandler(logger *slog.Logger, api StrictServerInterface, uiFiles fs.FS, b
 	apiRoutes.Handle("GET "+liveChannelPath, serveLiveChannel(liveChannel))
 
 	routes := http.NewServeMux()
-	routes.Handle("/api/", refuseCrossOriginRequests(rememberSourceIP(problemsForUnmatchedRoutes(apiRoutes))))
+	routes.Handle("/api/", refuseCrossOriginRequests(rememberSourceIP(rememberSession(accountStore, errorHandlers, problemsForUnmatchedRoutes(apiRoutes)))))
 	routes.Handle("/", serveUI(uiFiles))
 
 	return logRequests(logger,

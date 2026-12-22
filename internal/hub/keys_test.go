@@ -137,6 +137,9 @@ func TestRestartLoadsTheSameKeys(test *testing.T) {
 
 	secondLogs := startAndStop(test, dataDirectory)
 
+	if loggedField(test, secondLogs, noUsersMessage, "setup_token") == "" {
+		test.Error("the hub logged an empty setup token")
+	}
 	for _, logged := range []struct{ message, field string }{{"agent CA ready", "fingerprint"}, {"hub identity ready", "pin"}, {"agent CA ready", "id"}} {
 		firstValue, secondValue := loggedField(test, firstLogs, logged.message, logged.field), loggedField(test, secondLogs, logged.message, logged.field)
 		if firstValue != secondValue {
@@ -456,7 +459,8 @@ func TestRestartKeepsTheTLSCertificate(test *testing.T) {
 }
 
 // m2/hub-tls AC-1: a hub from M1, whose database has no TLS certificate yet,
-// gets one and keeps its CA and identity.
+// gets one and keeps its CA and identity. AC-1 of m2/accounts-and-sessions: it
+// has no users either, so it logs a setup token.
 func TestAHubFromM1GetsATLSCertificateAndKeepsItsKeys(test *testing.T) {
 	dataDirectory := ownerOnlyDirectory(test)
 	firstLogs := startAndStop(test, dataDirectory)
@@ -464,10 +468,15 @@ func TestAHubFromM1GetsATLSCertificateAndKeepsItsKeys(test *testing.T) {
 	executeOn(test, mainDatabasePath(dataDirectory), `
 		DELETE FROM secrets WHERE name = 'signing-key:' || (SELECT key_id FROM tls_certificates);
 		DROP TABLE tls_certificates;
+		DROP TABLE sessions;
+		DROP TABLE users;
 		DELETE FROM goose_db_version WHERE version_id >= 14;`)
 
 	secondLogs := startAndStop(test, dataDirectory)
 
+	if loggedField(test, secondLogs, noUsersMessage, "setup_token") == "" {
+		test.Error("the hub logged an empty setup token")
+	}
 	for _, logged := range []struct{ message, field string }{{"agent CA ready", "fingerprint"}, {"hub identity ready", "pin"}} {
 		firstValue, secondValue := loggedField(test, firstLogs, logged.message, logged.field), loggedField(test, secondLogs, logged.message, logged.field)
 		if firstValue != secondValue {

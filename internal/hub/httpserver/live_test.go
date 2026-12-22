@@ -41,7 +41,7 @@ func startLiveHub(test *testing.T, readTimeout time.Duration) liveHub {
 		test.Fatal(newError)
 	}
 	server := httptest.NewUnstartedServer(nil)
-	server.Config.Handler = newHandler(logger, operations{}, fixtureUI, server.Listener.Addr(), channel)
+	server.Config.Handler = newHandler(logger, operations{}, nil, fixtureUI, server.Listener.Addr(), channel)
 	server.Config.ReadTimeout = readTimeout
 	// As the hub has it. A WebSocket's handshake needs HTTP/1.1 all the same.
 	server.EnableHTTP2 = true

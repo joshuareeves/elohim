@@ -307,6 +307,8 @@ type ReadOperation = {
 
 const ReadOperationPaths: { [Operation in ReadOperation]: ReadPath<Operation> } = {
   getVersion: "/api/v1/version",
+  getSetup: "/api/v1/setup",
+  getSignedInUser: "/api/v1/session",
   getScreen: "/api/v1/screens/{id}",
   listMachines: "/api/v1/machines",
   getMachine: "/api/v1/machines/{id}",

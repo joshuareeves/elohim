@@ -36,6 +36,18 @@ func (failingOperations) GetVersion(context.Context, GetVersionRequestObject) (G
 	return nil, errors.New(internalErrorText)
 }
 
+func (failingOperations) GetSetup(context.Context, GetSetupRequestObject) (GetSetupResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) CompleteSetup(context.Context, CompleteSetupRequestObject) (CompleteSetupResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) GetSignedInUser(context.Context, GetSignedInUserRequestObject) (GetSignedInUserResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
 func (failingOperations) GetScreen(context.Context, GetScreenRequestObject) (GetScreenResponseObject, error) {
 	return nil, errors.New(internalErrorText)
 }
@@ -141,6 +153,18 @@ func (failingOperations) DeleteZone(context.Context, DeleteZoneRequestObject) (D
 type panickingOperations struct{}
 
 func (panickingOperations) GetVersion(context.Context, GetVersionRequestObject) (GetVersionResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) GetSetup(context.Context, GetSetupRequestObject) (GetSetupResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) CompleteSetup(context.Context, CompleteSetupRequestObject) (CompleteSetupResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) GetSignedInUser(context.Context, GetSignedInUserRequestObject) (GetSignedInUserResponseObject, error) {
 	panic(internalErrorText)
 }
 
@@ -266,7 +290,7 @@ func serveBoundTo(boundAddress net.Addr, api StrictServerInterface, request *htt
 	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	recorder := httptest.NewRecorder()
 	// No test served this way reaches the live channel (live_test.go).
-	newHandler(logger, api, fixtureUI, boundAddress, nil).ServeHTTP(recorder, request)
+	newHandler(logger, api, nil, fixtureUI, boundAddress, nil).ServeHTTP(recorder, request)
 	return recorder, logs.String()
 }
 
@@ -491,7 +515,7 @@ func TestUndeclaredOversizedBodiesFailWhenRead(test *testing.T) {
 
 // AC-12: the server sets read-header, read and idle timeouts.
 func TestNewSetsReadAndIdleTimeouts(test *testing.T) {
-	server := New(slog.New(slog.DiscardHandler), nil, fixtureUI, fixtureBoundAddress, nil, nil, nil, nil, nil, "", nil, nil, nil)
+	server := New(slog.New(slog.DiscardHandler), nil, fixtureUI, fixtureBoundAddress, nil, nil, nil, nil, nil, nil, "", nil, nil, nil)
 	if server.ReadHeaderTimeout <= 0 || server.ReadTimeout <= 0 || server.IdleTimeout <= 0 {
 		test.Errorf("ReadHeaderTimeout %v, ReadTimeout %v, IdleTimeout %v, want all set",
 			server.ReadHeaderTimeout, server.ReadTimeout, server.IdleTimeout)
