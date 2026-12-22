@@ -69,7 +69,7 @@ The hub serves HTTPS and nothing else, from its first start, with a certificate 
 ### Development and docs
 
 11. The Vite dev server and the browser tests work against the HTTPS hub. Checking of certificates is turned off only there, and only for loopback addresses.
-12. [updating-agents.md](../../updating-agents.md) no longer has the section on updating with the API, and nothing links to it. Its one remaining API command works as written against the HTTPS hub, which a test shows by running it from the document.
+12. [updating-agents.md](../../updating-agents.md) no longer has the section on updating with the API, and nothing links to it. Its one remaining API command works as written against the HTTPS hub, which a test shows by running it from the document. *(The command is superseded by [m2/accounts-and-sessions](accounts-and-sessions.md), AC 18: it's gone, since the setting is a field in Settings, and the test checks that the document has none.)*
 
 ## Out of scope
 

@@ -184,6 +184,7 @@ Deliberately-off items are grey, show why and since when instead of live data, s
   - A sticky **Save / Discard** bar appears once something changes.
   - Leaving with unsaved changes asks first.
   - Validation shows inline, next to the field, in Down red (§2).
+  - A field that holds a list is a text field of several lines, one entry on each. Left empty, it's an empty list, never the default: a button under it, "Use the default", fills that in, and is disabled while the field shows it.
 - **A switch takes effect at once; fields and checkboxes wait for Save.** So something that waits for Save is never drawn as a switch.
 - **Changes pushed to machines get a review step** before Apply: a diff of what changes and which machines it reaches.
 - **Dialogs are only for confirmations and one-shot actions** (delete, restart, rename).

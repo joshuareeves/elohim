@@ -42,7 +42,7 @@ export const UpdateFailureTexts: Record<UpdateFailureReason, string> = {
   downloadFailed:
     "The host couldn't download the new version. Check that it reaches the address in Elohim's setting for the release files, then try again.",
   redirectRefused:
-    "The release files address sent the agent on to a server that Elohim doesn't allow, or to one without HTTPS. The agent's log names the server. Allow it only if it's the right one.",
+    "The release files address sent the agent on to a server that Elohim doesn't allow, or to one without HTTPS. The agent's log names the server. If it's the right one and uses HTTPS, add it to Redirect servers in Settings → Agent distribution, then try again.",
   downloadTooLarge:
     "What was downloaded is larger than an agent can be, so nothing was installed. Find out what is at the address of the release files.",
   fileWriteFailed:

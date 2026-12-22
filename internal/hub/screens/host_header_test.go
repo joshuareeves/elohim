@@ -201,6 +201,58 @@ func TestAFormsChoicesMayComeFromAReadOperation(test *testing.T) {
 	}
 }
 
+// m2/accounts-and-sessions, AC-18 (Decisions, "The form gets the list field"):
+// a field of a form for stored values may hold a list, for core screens.
+func TestAFieldOfAFormForStoredValuesMayHoldAList(test *testing.T) {
+	validator := newTestValidator(test)
+	operations := openAPIOperations(test)
+	listIn := func(fieldName, others string) string {
+		return formStoring(fmt.Sprintf(`{"operation": "changeMachine", "lists": {%q: {"default": ["aqua"]}}%s}`, fieldName, others))
+	}
+	if validateError := validator.validateCore(objectScreen(headerPanel, "", listIn("chipColor", "")), operations); validateError != nil {
+		test.Errorf("a form with a list was rejected:\n%v", validateError)
+	}
+	const (
+		choicesOption        = `, "choices": {"chipColor": {"options": [{"value": "aqua", "label": "Aqua"}]}}`
+		fetchedChoicesOption = `, "fetchedChoices": {"chipColor": {"operation": "listZones", "listPointer": "/zones", "valuePointer": "/id", "labelPointer": "/name", "noneLabel": "None", "emptyHint": "None yet."}}`
+		hasChoicesReason     = `panel "settings": holds a list in "chipColor", which has choices already`
+	)
+	// listInField has a list in a field with the given type and options after it.
+	listInField := func(fieldType, otherOptions string) string {
+		return strings.Replace(listIn("chipColor", ""), `"type": "string", "title": "Chip color"`,
+			fmt.Sprintf(`"type": %q, "title": "Chip color", "description": "A color."%s`, fieldType, otherOptions), 1)
+	}
+	if validateError := validator.validateCore(objectScreen(headerPanel, "", listInField("string", "")), operations); validateError != nil {
+		test.Errorf("a list in a field with a description was rejected:\n%v", validateError)
+	}
+	cases := []struct {
+		name       string
+		form       string
+		wantReason string
+	}{
+		{"a field of another type", listInField("boolean", ""), `panel "settings": holds a list in "chipColor", which is of type "boolean", not a string`},
+		{"a required field", strings.Replace(listIn("chipColor", ""), `"properties"`, `"required": ["chipColor"], "properties"`, 1), `panel "settings": holds a list in "chipColor", which is required, while an empty list is a value`},
+		{"a field with an enum", listInField("string", `, "enum": ["aqua"]`), `panel "settings": holds a list in "chipColor", whose "enum" is for a single value`},
+		{"a field with a default", listInField("string", `, "default": "aqua"`), `holds a list in "chipColor", whose "default" is for a single value`},
+		{"a field with a minimum length", listInField("string", `, "minLength": 2`), `holds a list in "chipColor", whose "minLength" is for a single value`},
+		{"a field with a maximum length", listInField("string", `, "maxLength": 20`), `holds a list in "chipColor", whose "maxLength" is for a single value`},
+		{"a field with a pattern", listInField("string", `, "pattern": "^a"`), `holds a list in "chipColor", whose "pattern" is for a single value`},
+		{"a field with a minimum", listInField("string", `, "minimum": 1`), `holds a list in "chipColor", whose "minimum" is for a single value`},
+		{"a field with a maximum", listInField("string", `, "maximum": 9`), `holds a list in "chipColor", whose "maximum" is for a single value`},
+		{"another form's field", listIn("color", ""), `panel "settings": holds a list in "color", which isn't one of its fields`},
+		{"a field that has choices", listIn("chipColor", choicesOption), hasChoicesReason},
+		{"a field that fetches choices", listIn("chipColor", fetchedChoicesOption), hasChoicesReason},
+		{"a list without a default", formStoring(`{"operation": "changeMachine", "lists": {"chipColor": {}}}`), "missing property 'default'"},
+	}
+	for _, testCase := range cases {
+		test.Run(testCase.name, func(test *testing.T) {
+			checkRejected(test, validator.validateCore(objectScreen(headerPanel, "", testCase.form), operations), testCase.wantReason)
+		})
+	}
+	moduleForm := strings.Replace(listIn("chipColor", ""), `"binding": {"kind": "api", "operation": "getMachine", "parameters": {"id": {"route": "machineId"}}}`, `"binding": `+ownCapability, 1)
+	checkRejected(test, moduleRejection(validator, moduleDeclaration(moduleForm)), `panel "settings": stores its values with API operation "changeMachine", which only core screens may`)
+}
+
 // AC-11 and security.md: only core screens may bind a form to an operation
 // that writes.
 func TestModulesCannotStoreValuesInTheHub(test *testing.T) {

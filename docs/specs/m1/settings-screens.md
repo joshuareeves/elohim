@@ -31,7 +31,7 @@ The M1 settings and the modules UI: Settings → Fleet and Advanced, and the Mod
   - **The module's section says which of the core's groups it stands in;** the core defines the groups (style guide §3), so any other name is refused. Diagnostics stands in Host, beside Settings and Modules.
   - **A header action stands beside Update agent.** Until now an object's page had no place for one.
   - **A machine that isn't connected** keeps the panels of the hub's last report, like the modules list: a chart still has its history, and running something says that the machine isn't up. After a restart of the hub they're gone until the agent has reported again.
-- **Not in Settings:** `releaseRedirectServers` stays a setting of the API only. Its default fits GitHub, and AC 3 doesn't list it.
+- **Not in Settings:** `releaseRedirectServers` stays a setting of the API only. Its default fits GitHub, and AC 3 doesn't list it. *(Superseded by [m2/accounts-and-sessions](../m2/accounts-and-sessions.md), AC 18: it's a fourth field of Agent distribution.)*
 - **Tasks** *(2026-12-21)*, in this order except where noted:
   - a = zones on the hub: their API, a machine's zone, audit (AC 1);
   - b = the modules API's additions: config errors at their field, the count of machines, `declarationInvalid` (what ACs 2, 7 and 8 need from the hub), after a;
@@ -90,7 +90,7 @@ The M1 settings and the modules UI: Settings → Fleet and Advanced, and the Mod
   - **The release status:**
     - Always the hub's version, and the state in words. Verified adds when it was fetched, and that the hub doesn't fetch it again until it runs another version, so a URL changed since isn't checked.
     - **After a changed URL** the hub says that a fetch is under way instead of keeping the result for the old one (a small change to `hubrelease`, part of task d). The page then shows "Fetching the hub's release…". It refetches every 5 seconds.
-    - **A failure** is a warning banner above the form with its reason, that the hub keeps trying about every hour, and that saving a changed URL tries at once. No button: nothing in the API starts a fetch. A refused redirect says that the allowed servers are a setting of the API. No URL yet, and a development build, are plain text and no banner.
+    - **A failure** is a warning banner above the form with its reason, that the hub keeps trying about every hour, and that saving a changed URL tries at once. No button: nothing in the API starts a fetch. A refused redirect says that the allowed servers are a setting of the API *(superseded by [m2/accounts-and-sessions](../m2/accounts-and-sessions.md), AC 18: it names the field)*. No URL yet, and a development build, are plain text and no banner.
   - **Turning developer mode off:** the dialog asks for the count when it opens. If the hub can't say, it opens all the same and says so: a failed read mustn't make the setting impossible to turn off. It says that turning developer mode on again doesn't enable the module.
   - **A switch acts at once, a checkbox waits for Save,** so a zone's Exposed is a checkbox in its form *(the owner's decision, 2026-12-21)*. Text fields wait for Save too. A boolean field shows its hint and its error like any other.
   - **The Zones list** has what a list of things without health needs: no summary strip, no State column, no Status filter, sorted by name. Columns: name, the chip, Exposed (Yes or No), Hosts. Empty: "No zones yet. A zone is a label for hosts, such as those that face the internet." The style guide says so for all such lists.

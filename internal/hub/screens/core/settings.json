@@ -58,6 +58,11 @@
                   "description": "Where the files of every release are, each in a folder such as v1.2.0. The hub and the agents download from it. It has to be an https:// address.",
                   "maxLength": 2048
                 },
+                "releaseRedirectServers": {
+                  "type": "string",
+                  "title": "Redirect servers",
+                  "description": "Other servers that the release files URL may redirect a download to, one per line, such as files.example.com:8443. At most 10. The URL's own server is always allowed. Empty allows no other. Install commands made earlier keep the old list. Add only servers that you know: the hub and your hosts connect to them."
+                },
                 "agentImageRepository": {
                   "type": "string",
                   "title": "Agent image repository",
@@ -73,7 +78,12 @@
               }
             },
             "stored": {
-              "operation": "updateSettings"
+              "operation": "updateSettings",
+              "lists": {
+                "releaseRedirectServers": {
+                  "default": ["release-assets.githubusercontent.com"]
+                }
+              }
             }
           },
           "binding": {

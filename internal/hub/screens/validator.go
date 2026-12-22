@@ -292,12 +292,13 @@ type panelOptions struct {
 
 // storedForm names the operation that stores a form's values, and has the
 // choices of its fields, by the field's name: those it lists itself, and those
-// that an operation answers with.
+// that an operation answers with. Lists has the fields that hold a list, by name.
 type storedForm struct {
 	Operation      string                     `json:"operation"`
 	Conflict       *storedConflict            `json:"conflict"`
 	Choices        map[string]json.RawMessage `json:"choices"`
 	FetchedChoices map[string]fetchedChoices  `json:"fetchedChoices"`
+	Lists          map[string]json.RawMessage `json:"lists"`
 }
 
 // fetchedChoices names the operation that answers with a field's choices.
@@ -311,8 +312,17 @@ type storedConflict struct {
 }
 
 type formSchema struct {
-	Properties map[string]json.RawMessage `json:"properties"`
+	Properties map[string]formField `json:"properties"`
+	Required   []string             `json:"required"`
 }
+
+// formField has the options of one of a form's fields, by name.
+type formField map[string]any
+
+// listFieldOptions are the options that a field which holds a list may have. The
+// others are for a single value: the UI would pick another control for them,
+// apply them to the text of all the lines, or ignore them.
+var listFieldOptions = map[string]struct{}{"type": {}, "title": {}, "description": {}}
 
 type linkAction struct {
 	To string `json:"to"`
@@ -583,8 +593,8 @@ func (coreRules) checkLive(updates liveUpdates) error {
 // checkOptions allows the core's links and the hub's thresholds: the schema
 // keeps the links to paths in the UI, never another site. A form that stores
 // its values has to name a PATCH operation, which the UI saves with, and its
-// choices and its conflict's message have to be at fields of its own. Choices
-// that the UI fetches come from a GET operation without parameters.
+// choices, its lists and its conflict's message have to be at fields of its own.
+// Choices that the UI fetches come from a GET operation without parameters.
 func (rules coreRules) checkOptions(options panelOptions) error {
 	stored := options.Stored
 	if stored == nil {
@@ -605,6 +615,13 @@ func (rules coreRules) checkOptions(options panelOptions) error {
 	}
 	for fieldName, fetched := range stored.FetchedChoices {
 		problems = append(problems, rules.checkFetchedChoices(fieldName, fetched, options)...)
+	}
+	requiredNames := make(map[string]struct{}, len(options.Schema.Required))
+	for _, requiredName := range options.Schema.Required {
+		requiredNames[requiredName] = struct{}{}
+	}
+	for fieldName := range stored.Lists {
+		problems = append(problems, checkListField(fieldName, options, requiredNames)...)
 	}
 	if stored.Conflict != nil {
 		if _, isField := options.Schema.Properties[stored.Conflict.Field]; !isField {
@@ -633,6 +650,36 @@ func (rules coreRules) checkFetchedChoices(fieldName string, fetched fetchedChoi
 		problems = append(problems, fmt.Errorf("fetches choices with API operation %q, which is a %s, not a get", fetched.Operation, operation.method))
 	case operation.hasParameters:
 		problems = append(problems, fmt.Errorf("fetches choices with API operation %q, which takes parameters", fetched.Operation))
+	}
+	return problems
+}
+
+// checkListField returns what is wrong with holding a list in the field named
+// fieldName of a form whose options are given: it has to be an optional text
+// field of the form, with neither choices nor options for a single value.
+// requiredNames are the names of the form's required fields.
+func checkListField(fieldName string, options panelOptions, requiredNames map[string]struct{}) []error {
+	field, isField := options.Schema.Properties[fieldName]
+	if !isField {
+		return []error{fmt.Errorf("holds a list in %q, which isn't one of its fields", fieldName)}
+	}
+	var problems []error
+	if field["type"] != "string" {
+		problems = append(problems, fmt.Errorf("holds a list in %q, which is of type %q, not a string", fieldName, field["type"]))
+	}
+	for optionName := range field {
+		if _, isAllowed := listFieldOptions[optionName]; !isAllowed {
+			problems = append(problems, fmt.Errorf("holds a list in %q, whose %q is for a single value", fieldName, optionName))
+		}
+	}
+	// The UI doesn't save a required field that is empty.
+	if _, isRequired := requiredNames[fieldName]; isRequired {
+		problems = append(problems, fmt.Errorf("holds a list in %q, which is required, while an empty list is a value", fieldName))
+	}
+	_, hasChoices := options.Stored.Choices[fieldName]
+	_, fetchesChoices := options.Stored.FetchedChoices[fieldName]
+	if hasChoices || fetchesChoices {
+		problems = append(problems, fmt.Errorf("holds a list in %q, which has choices already", fieldName))
 	}
 	return problems
 }

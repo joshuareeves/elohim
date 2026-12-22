@@ -6,8 +6,11 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"elohim/internal/hub/settings"
 )
 
 // openAPIContract is the contract API bindings must name operations from.
@@ -102,6 +105,43 @@ func TestEveryEmbeddedCoreScreenIsValid(test *testing.T) {
 				test.Errorf("the file for screen %q is %s, want %s", identified.ID, entry.Name(), wantName)
 			}
 		})
+	}
+}
+
+// m2/accounts-and-sessions, AC-18: "Use the default" in Settings fills in the
+// redirect servers that the hub has by default.
+func TestTheSettingsScreenHasTheHubsDefaultRedirectServers(test *testing.T) {
+	declaration, found := CoreScreen("settings")
+	if !found {
+		test.Fatal("the Settings screen isn't found")
+	}
+	var settingsScreen struct {
+		Sections []struct {
+			Panels []struct {
+				Options struct {
+					Stored struct {
+						Lists map[string]struct {
+							Default []string `json:"default"`
+						} `json:"lists"`
+					} `json:"stored"`
+				} `json:"options"`
+			} `json:"panels"`
+		} `json:"sections"`
+	}
+	if decodeError := json.Unmarshal(declaration, &settingsScreen); decodeError != nil {
+		test.Fatal(decodeError)
+	}
+	var declaredDefaults [][]string
+	for _, screenSection := range settingsScreen.Sections {
+		for _, sectionPanel := range screenSection.Panels {
+			if list, isList := sectionPanel.Options.Stored.Lists[string(settings.NameReleaseRedirectServers)]; isList {
+				declaredDefaults = append(declaredDefaults, list.Default)
+			}
+		}
+	}
+	want := settings.DefaultValues().ReleaseRedirectServers
+	if len(declaredDefaults) != 1 || !slices.Equal(declaredDefaults[0], want) {
+		test.Errorf("the screen's default redirect servers are %q, want them once, as the hub's: %q", declaredDefaults, want)
 	}
 }
 

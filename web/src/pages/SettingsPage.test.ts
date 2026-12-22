@@ -59,6 +59,7 @@ beforeEach(() => {
   hub = {
     settings: {
       releaseFilesUrl: "https://releases.example.com/elohim",
+      releaseRedirectServers: ["files.example.com:8443"],
       agentImageRepository: "registry.example.com/elohim-agent",
       hubAddress: "192.0.2.10",
       developerMode: false,
@@ -92,10 +93,11 @@ function readHub(request: OperationRequest, signal: AbortSignal): Promise<unknow
   return Promise.reject(new Error(`Settings asked for ${request.operation}.`));
 }
 
-/** Stores as the hub does: a changed URL also starts the fetch of the release anew. */
+/** Stores as the hub does: a changed URL or list also starts the fetch of the release anew. */
 const storeChanges: Save = (_, changes) => {
   hub.settings = { ...hub.settings, ...changes };
-  if ("releaseFilesUrl" in changes) hub.release = { status: "none", version: "v0.3.0" };
+  if ("releaseFilesUrl" in changes || "releaseRedirectServers" in changes)
+    hub.release = { status: "none", version: "v0.3.0" };
   return Promise.resolve({ ...hub.settings });
 };
 
@@ -312,6 +314,100 @@ describe("the form of Agent distribution (AC-3)", () => {
   });
 });
 
+// m2/accounts-and-sessions AC-18.
+describe("Redirect servers", () => {
+  const DefaultServer = "release-assets.githubusercontent.com";
+  const defaultButton = () => {
+    for (const button of page.findAll("button"))
+      if (button.text() === "Use the default") return button;
+    throw new Error('no button "Use the default"');
+  };
+
+  it("has the stored servers, one per line, right after the release files URL", async () => {
+    hub.settings.releaseRedirectServers = ["files.example.com:8443", "other.example.com"];
+    await open("agent-distribution");
+    const labels: string[] = [];
+    for (const label of page.findAll('[data-panel="distribution"] label'))
+      labels.push(label.text());
+    expect(labels).toEqual([
+      "Release files URL",
+      "Redirect servers",
+      "Agent image repository",
+      "Hub address",
+    ]);
+    expect(textField("Redirect servers").element.tagName).toBe("TEXTAREA");
+    expect(valueOf("Redirect servers")).toBe("files.example.com:8443\nother.example.com");
+  });
+
+  it("says what the list is for, and what to mind", async () => {
+    await open("agent-distribution");
+    for (const text of [
+      "that the release files URL may redirect a download to, one per line",
+      "At most 10.",
+      "Empty allows no other.",
+      "Install commands made earlier keep the old list.",
+      "Add only servers that you know: the hub and your hosts connect to them.",
+    ])
+      expect(describedBy("Redirect servers")).toContain(text);
+  });
+
+  it("sends the lines as a list with Save, without spaces and empty ones", async () => {
+    const saveOperation = await open("agent-distribution");
+    await textField("Redirect servers").setValue(" one.example.com \n\ntwo.example.com:8443\n");
+    expect(saveOperation).not.toHaveBeenCalled();
+    await press("Save");
+    expect(saveOperation.mock.calls[0]?.[1]).toEqual({
+      releaseRedirectServers: ["one.example.com", "two.example.com:8443"],
+    });
+    expect(valueOf("Redirect servers")).toBe("one.example.com\ntwo.example.com:8443");
+    expect(saveBar().exists()).toBe(false);
+    expect(page.get('[data-panel="release"]').text()).toContain("Fetching the hub's release…");
+  });
+
+  it("sends an empty list when it's emptied, not the default", async () => {
+    const saveOperation = await open("agent-distribution");
+    await textField("Redirect servers").setValue("");
+    await press("Save");
+    expect(saveOperation.mock.calls[0]?.[1]).toEqual({ releaseRedirectServers: [] });
+    expect(valueOf("Redirect servers")).toBe("");
+    expect(saveBar().exists()).toBe(false);
+  });
+
+  it("shows the lines that the hub's number counts when it refuses one", async () => {
+    const details = new Map([["/releaseRedirectServers", "Entry 2 isn't a server."]]);
+    await open("agent-distribution", () =>
+      Promise.reject(new RefusedFieldsError("The hub answered 400.", details)),
+    );
+    await textField("Redirect servers").setValue("\none.example.com\n\n https://two.example.com");
+    await press("Save");
+    expect(valueOf("Redirect servers")).toBe("one.example.com\nhttps://two.example.com");
+    expect(describedBy("Redirect servers")).toBe("Entry 2 isn't a server.");
+    expect(textField("Redirect servers").attributes("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(textField("Redirect servers").element);
+  });
+
+  it("goes back to the default with the button, and Save stores it", async () => {
+    const saveOperation = await open("agent-distribution");
+    await defaultButton().trigger("click");
+    expect(valueOf("Redirect servers")).toBe(DefaultServer);
+    expect(defaultButton().attributes("aria-disabled")).toBe("true");
+    expect(saveOperation).not.toHaveBeenCalled();
+    await press("Save");
+    expect(saveOperation.mock.calls[0]?.[1]).toEqual({ releaseRedirectServers: [DefaultServer] });
+    expect(saveBar().exists()).toBe(false);
+  });
+
+  it("has nothing to save once the button brings back what's stored", async () => {
+    hub.settings.releaseRedirectServers = [DefaultServer];
+    await open("agent-distribution");
+    expect(defaultButton().attributes("aria-disabled")).toBe("true");
+    await textField("Redirect servers").setValue("");
+    expect(saveBar().exists()).toBe(true);
+    await defaultButton().trigger("click");
+    expect(saveBar().exists()).toBe(false);
+  });
+});
+
 describe("Discard during a save", () => {
   it("drops what was typed, and the fields show what's stored if it went through", async () => {
     const { save, answer } = heldSave();
@@ -408,7 +504,9 @@ describe("the release status (AC-4)", () => {
     expect(panel().text()).toContain("Verified");
     expect(panel().text()).toContain(formatMoment(fixtureEnd - 60_000));
     expect(panel().text()).toContain("doesn't fetch its release again until it runs another");
-    expect(panel().text()).toContain("isn't checked");
+    expect(panel().text()).toContain(
+      "a release files URL or a list of redirect servers that was changed since isn't checked",
+    );
     expect(banner().exists()).toBe(false);
   });
 
@@ -437,8 +535,16 @@ describe("the release status (AC-4)", () => {
       await open("agent-distribution");
       expect(banner().text()).toContain(`The hub couldn't get its release: ${cause}.`);
       expect(banner().text()).toContain("keeps trying, about every hour");
-      expect(banner().text()).toContain("Saving a changed release files URL tries at once.");
-      expect(banner().text().includes("a setting of the API")).toBe(reason === "redirectRefused");
+      // m2/accounts-and-sessions AC-18: a refused redirect names the field.
+      expect(banner().text()).toContain(
+        reason === "redirectRefused"
+          ? "The hub's log names the server. If it's the right one and uses HTTPS, add it to Redirect servers."
+          : "Saving a changed release files URL tries at once.",
+      );
+      expect(banner().text().includes("Saving a changed list tries at once")).toBe(
+        reason === "redirectRefused",
+      );
+      expect(banner().text()).not.toContain("API");
       expect(panel().find("button").exists()).toBe(false);
       expect(panel().text()).toContain("v0.3.0");
       expect(panel().text()).toContain("Not verified");

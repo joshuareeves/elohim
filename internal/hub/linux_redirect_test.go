@@ -110,7 +110,7 @@ func TestLinuxBundleFollowsRedirectsOnlyToKnownServers(test *testing.T) {
 
 	refusal := func(server string) string {
 		return fmt.Sprintf("Refused a redirect to %s. Only HTTPS to the servers that Elohim allows is followed. "+
-			"If it is the right one, add it to the hub's setting releaseRedirectServers and get a new bundle.", server)
+			"If it is the right one, add it to Redirect servers in Elohim, under Settings, Agent distribution, and get a new bundle.", server)
 	}
 	const (
 		unnamed     = "a URL without a proper server name"

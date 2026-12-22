@@ -12,6 +12,7 @@ import {
   type FormValues,
   initialValues,
   storedChanges,
+  tidyListText,
 } from "../../screens/formModel";
 import { optionsOf } from "../../screens/panelOptions";
 import { resolvePointer } from "../../screens/pointer";
@@ -32,7 +33,8 @@ import FormFields, { type FetchedFieldChoices } from "./FormFields.vue";
  * Save waits for a required field that is empty, as on the page of an object
  * that isn't stored yet, where nothing is: its field says so only once it's
  * been changed. A field whose choices are read from the hub
- * (`fetchedChoices`) is a dropdown of those (`FetchedChoiceField`).
+ * (`fetchedChoices`) is a dropdown of those (`FetchedChoiceField`). One that
+ * holds a list (`lists`) shows the lines as they're sent, from Save on.
  */
 const properties = defineProps<{
   panel: Panel & { type: "form" };
@@ -41,7 +43,7 @@ const properties = defineProps<{
 }>();
 
 const options = computed(() => optionsOf(properties.panel));
-const fields = computed(() => formFields(options.value.schema));
+const fields = computed(() => formFields(options.value.schema, options.value.stored?.lists));
 const storedValues = computed(() =>
   initialValues(fields.value, resolvePointer(properties.data, options.value.valuePointer ?? "")),
 );
@@ -173,8 +175,18 @@ const saveBlockedReason = computed(() => {
   return `Fill in ${listed} first.`;
 });
 
+/** Shows the lists that were typed as they're about to be sent. */
+function tidyTypedLists() {
+  for (const field of fields.value) {
+    const typed = typedValues.get(field.name);
+    if (field.list !== undefined && typeof typed === "string")
+      typedValues.set(field.name, tidyListText(typed));
+  }
+}
+
 async function save() {
   if (saveBlockedReason.value !== undefined) return;
+  tidyTypedLists();
   isSaving.value = true;
   isSaveDiscarded.value = false;
   saveFailure.value = undefined;

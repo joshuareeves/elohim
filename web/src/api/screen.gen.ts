@@ -1705,7 +1705,7 @@ export interface ValueName {
   name: Label;
 }
 /**
- * Makes a form one for values that the hub stores. A section has at most one, also counting one among the banners of an object's page, since the page's Save bar saves one form. A field follows the bound data until it's changed. The page's Save bar sends the changed fields only, text without the spaces around it and an optional field that was emptied as null. Core screens only.
+ * Makes a form one for values that the hub stores. A section has at most one, also counting one among the banners of an object's page, since the page's Save bar saves one form. A field follows the bound data until it's changed. The page's Save bar sends the changed fields only, text without the spaces around it and an optional field that was emptied as null, but one in lists as a list, also when it's empty. Core screens only.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "StoredForm".
@@ -1737,6 +1737,12 @@ export interface StoredForm {
    */
   fetchedChoices?: {
     [k: string]: FetchedChoices;
+  };
+  /**
+   * The optional text fields that hold a list, by the field's name. Such a field has only its type, title and description: the other options are for a single value. The bound data has a list of texts for such a field, which is a text field of several lines then, with one entry on each. Saving sends the lines without the spaces around them and without empty ones. An empty list is a value too, never null. A field is here or has choices, not both.
+   */
+  lists?: {
+    [k: string]: FieldList;
   };
 }
 /**
@@ -1814,6 +1820,18 @@ export interface FetchedChoices {
    * Text shown to the user.
    */
   emptyHint: string;
+}
+/**
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "FieldList".
+ */
+export interface FieldList {
+  /**
+   * The list that the button under the field fills in, which waits for Save like anything typed.
+   *
+   * @maxItems 32
+   */
+  default: string[];
 }
 /**
  * A problem banner with its fix action. It shows only while the message in the data is a non-empty string.

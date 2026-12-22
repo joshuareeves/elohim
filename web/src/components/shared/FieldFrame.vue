@@ -11,13 +11,15 @@ import FieldMessage from "./FieldMessage.vue";
  * one), whether it's `invalid`, and the `controlClass` that draws it, so
  * every kind of control looks and reads the same. A field of several controls,
  * such as radio buttons, says so with `isGroup`: a label can only be for one, so
- * the group takes its name from `labelledBy`.
+ * the group takes its name from `labelledBy`. A control of several lines says so
+ * with `isMultiline`, and is as tall as its lines make it.
  */
 const properties = defineProps<{
   label: string;
   error?: string;
   hint?: string;
   isGroup?: boolean;
+  isMultiline?: boolean;
 }>();
 
 defineSlots<{
@@ -37,7 +39,8 @@ const messageId = useId();
 // An empty error shows no message, so the hint shows instead.
 const hasMessage = computed(() => Boolean(properties.error) || Boolean(properties.hint));
 const controlClass = computed(() => [
-  "h-control rounded-control border bg-card px-3 text-body text-text",
+  "rounded-control border bg-card px-3 text-body text-text",
+  properties.isMultiline ? "py-2" : "h-control",
   properties.error ? "border-down" : "border-border",
 ]);
 </script>

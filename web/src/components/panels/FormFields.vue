@@ -5,6 +5,7 @@ import type { FetchedChoices } from "../../api/screen.gen";
 import type { FormFieldModel, FormValues } from "../../screens/formModel";
 import ChoiceField, { type Choice } from "../shared/ChoiceField.vue";
 import CheckboxField from "../shared/CheckboxField.vue";
+import ListField from "../shared/ListField.vue";
 import SelectField from "../shared/SelectField.vue";
 import TextField from "../shared/TextField.vue";
 import FetchedChoiceField from "./FetchedChoiceField.vue";
@@ -19,8 +20,8 @@ export interface FetchedFieldChoices {
 /**
  * The fields of a form panel, in the schema's order, each as the control for
  * its kind. A field in `choicesByName` is picked from those, and one in
- * `fetchedChoicesByName` from what the hub has. The panel owns the values and
- * the messages in `errors`.
+ * `fetchedChoicesByName` from what the hub has. One that holds a list has a
+ * line for each entry. The panel owns the values and the messages in `errors`.
  */
 const properties = defineProps<{
   fields: FormFieldModel[];
@@ -88,6 +89,15 @@ defineExpose({
         :hint="field.schema.description"
         :error="errors.get(field.name)"
         :none-label="field.required ? undefined : 'None'"
+        @update:model-value="$emit('update', field, $event)"
+      />
+      <ListField
+        v-else-if="field.list"
+        :model-value="String(values[field.name] ?? '')"
+        :label="field.schema.title"
+        :default-entries="field.list.default"
+        :hint="field.schema.description"
+        :error="errors.get(field.name)"
         @update:model-value="$emit('update', field, $event)"
       />
       <TextField

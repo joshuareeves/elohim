@@ -16,8 +16,7 @@ export interface ReleaseSummary {
   failure?: { message: string; detail: string };
 }
 
-const RetryExplanation =
-  "The hub keeps trying, about every hour. Saving a changed release files URL tries at once.";
+const RetryExplanation = "The hub keeps trying, about every hour.";
 
 function failureOf(reason: string): ReleaseSummary["failure"] {
   const cause = releaseFailureOf(reason);
@@ -25,10 +24,15 @@ function failureOf(reason: string): ReleaseSummary["failure"] {
     cause === undefined
       ? "The hub couldn't get its release."
       : `The hub couldn't get its release: ${cause}.`;
-  if (reason !== "redirectRefused") return { message, detail: RetryExplanation };
+  if (reason !== "redirectRefused") {
+    return {
+      message,
+      detail: `${RetryExplanation} Saving a changed release files URL tries at once.`,
+    };
+  }
   return {
     message,
-    detail: `Which servers it may redirect to is a setting of the API, releaseRedirectServers. ${RetryExplanation}`,
+    detail: `The hub's log names the server. If it's the right one and uses HTTPS, add it to Redirect servers. ${RetryExplanation} Saving a changed list tries at once, as a changed release files URL does.`,
   };
 }
 
@@ -43,7 +47,7 @@ export function releaseSummaryOf(release: unknown): ReleaseSummary {
       state: "Verified",
       fetchedAt: asMoment(resolvePointer(release, "/fetchedAt")),
       explanation:
-        "The hub doesn't fetch its release again until it runs another version, so a release files URL that was changed since isn't checked.",
+        "The hub doesn't fetch its release again until it runs another version, so a release files URL or a list of redirect servers that was changed since isn't checked.",
     };
   }
   if (status === "failed")

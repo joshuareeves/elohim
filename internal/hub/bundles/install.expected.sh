@@ -168,7 +168,7 @@ checkLocation() {
       ;;
   esac
   consistsOf 'A-Za-z0-9._:[]-' "$refusedServer" || refusedServer=''
-  fail "Refused a redirect to ${refusedServer:-a URL without a proper server name}. Only HTTPS to the servers that Elohim allows is followed. If it is the right one, add it to the hub's setting releaseRedirectServers and get a new bundle."
+  fail "Refused a redirect to ${refusedServer:-a URL without a proper server name}. Only HTTPS to the servers that Elohim allows is followed. If it is the right one, add it to Redirect servers in Elohim, under Settings, Agent distribution, and get a new bundle."
 }
 
 # consistsOf says whether a text has only the characters of a set for tr,

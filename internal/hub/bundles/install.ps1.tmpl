@@ -45,7 +45,7 @@
     # Only the server is named: the rest can hold a credential.
     $refusedServer = 'a URL without a proper server name'
     if ($Url -cmatch '^(https?:)?//(?<server>[A-Za-z0-9._:\[\]-]+)(/|$)') { $refusedServer = $Matches['server'] }
-    throw "Refused a redirect to $refusedServer. Only HTTPS to the servers that Elohim allows is followed. If it is the right one, add it to the hub's setting releaseRedirectServers and get a new bundle."
+    throw "Refused a redirect to $refusedServer. Only HTTPS to the servers that Elohim allows is followed. If it is the right one, add it to Redirect servers in Elohim, under Settings, Agent distribution, and get a new bundle."
   }
   # Invoke-WebRequest isn't used because it can't limit how large a download
   # gets, nor how long it takes once it has begun: a hostile server could fill

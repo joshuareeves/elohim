@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import type { FormSchema } from "../api/screen.gen";
-import { fieldError, formFields, formPayload, initialValues, storedChanges } from "./formModel";
+import {
+  areStoredAlike,
+  fieldError,
+  formFields,
+  formPayload,
+  initialValues,
+  storedChanges,
+  tidyListText,
+} from "./formModel";
 
 const Schema: FormSchema = {
   type: "object",
@@ -107,5 +115,51 @@ describe("stored changes", () => {
 
   it("have what isn't a number as it was typed, so that it's a change to put right", () => {
     expect(changesTo({ port: "ssh" })).toEqual({ port: "ssh" });
+  });
+});
+
+// m2/accounts-and-sessions AC-18: a field that holds a list has an entry on each line.
+describe("a field that holds a list", () => {
+  const [servers, name] = formFields(
+    {
+      type: "object",
+      properties: {
+        servers: { type: "string", title: "Servers" },
+        name: { type: "string", title: "Name" },
+      },
+    },
+    { servers: { default: ["one.example.com"] } },
+  );
+  if (servers === undefined || name === undefined) throw new Error("the form has two fields");
+  const changesTo = (typed: string, stored: string) =>
+    Object.fromEntries(
+      storedChanges([servers, name], new Map([["servers", typed]]), { servers: stored }),
+    );
+
+  it("shows the stored entries, and none for an empty list instead of the default", () => {
+    const shown = (current: unknown) =>
+      initialValues([servers, name], { servers: current }).servers;
+    expect(shown(["two.example.com", "three.example.com:8443"])).toBe(
+      "two.example.com\nthree.example.com:8443",
+    );
+    expect(shown([])).toBe("");
+    expect(shown("two.example.com")).toBe("");
+    expect(shown(["two.example.com", 3])).toBe("");
+  });
+
+  it("is sent as a list, trimmed and without empty lines, also when it's empty", () => {
+    expect(changesTo(" two.example.com \n\n\tthree.example.com", "")).toEqual({
+      servers: ["two.example.com", "three.example.com"],
+    });
+    expect(changesTo(" \n ", "two.example.com")).toEqual({ servers: [] });
+  });
+
+  it("isn't changed by spaces and empty lines, but by the order", () => {
+    expect(changesTo("two.example.com\n\n", "two.example.com")).toEqual({});
+    expect(areStoredAlike(servers, "a\nb", "b\na")).toBe(false);
+  });
+
+  it("is tidied to the lines that are sent", () => {
+    expect(tidyListText("\n a \n \nb c\n")).toBe("a\nb c");
   });
 });

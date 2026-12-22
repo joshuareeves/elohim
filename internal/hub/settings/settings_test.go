@@ -340,6 +340,9 @@ func setServers(servers ...string) *ServersChange { return &ServersChange{Server
 
 // Spec m1/agent-update, AC-13: a list of redirect servers has at most 10
 // entries, each of them a server; another one changes nothing.
+//
+// Also m2/accounts-and-sessions, AC-18: what's wrong is said by the number of
+// the first wrong entry, which is never quoted.
 func TestRedirectServerRules(test *testing.T) {
 	store := newTestStore(test)
 	tenServers := make([]string, 0, 10)
@@ -349,16 +352,26 @@ func TestRedirectServerRules(test *testing.T) {
 	if updated := store.mustUpdate(test, Update{ReleaseRedirectServers: setServers(tenServers...)}); !slices.Equal(updated.ReleaseRedirectServers, tenServers) {
 		test.Errorf("10 servers are stored as %q, want them as they are", updated.ReleaseRedirectServers)
 	}
-	for name, refused := range map[string][]string{
-		"11 servers":                    append(slices.Clone(tenServers), "assets10.example.com"),
-		"one that isn't a server":       {"assets.example.com", "*.example.com"},
-		"one with a path":               {"assets.example.com/releases"},
-		"an empty text":                 {""},
-		"more than 10 with repetitions": slices.Repeat([]string{"assets.example.com"}, 11),
+	const tooManyDetail = "Must be a list of at most 10 servers."
+	for name, testCase := range map[string]struct {
+		refused    []string
+		wantDetail string
+	}{
+		"11 servers":                     {append(slices.Clone(tenServers), "assets10.example.com"), tooManyDetail},
+		"one that isn't a server":        {[]string{"assets.example.com", "*.example.com"}, "Entry 2 isn't a server."},
+		"one with a path":                {[]string{"assets.example.com/releases"}, "Entry 1 isn't a server."},
+		"an empty text":                  {[]string{""}, "Entry 1 isn't a server."},
+		"more than 10 with repetitions":  {slices.Repeat([]string{"assets.example.com"}, 11), tooManyDetail},
+		"a wrong one after a repetition": {[]string{"assets.example.com", "assets.example.com", "*.example.com", "a b"}, "Entry 3 isn't a server."},
 	} {
-		_, updateError := store.Update(context.Background(), Update{ReleaseRedirectServers: setServers(refused...)}, nil, testSourceIP)
+		_, updateError := store.Update(context.Background(), Update{ReleaseRedirectServers: setServers(testCase.refused...)}, nil, testSourceIP)
 		if names := invalidNames(test, updateError); !slices.Equal(names, []Name{NameReleaseRedirectServers}) {
 			test.Errorf("%s: refused %v, want the redirect servers", name, names)
+			continue
+		}
+		invalid, _ := errors.AsType[*InvalidUpdateError](updateError)
+		if detail := invalid.Fields[0].Detail; !strings.HasPrefix(detail, testCase.wantDetail) || strings.Contains(detail, "assets") || strings.Contains(detail, "*") {
+			test.Errorf("%s: the detail is %q, want it to begin with %q and to quote no entry", name, detail, testCase.wantDetail)
 		}
 	}
 	if stored := store.mustGet(test).ReleaseRedirectServers; !slices.Equal(stored, tenServers) {

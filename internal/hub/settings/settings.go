@@ -453,9 +453,9 @@ func (update Update) normalize() (Update, error) {
 	if update.ReleaseRedirectServers != nil {
 		normalized.ReleaseRedirectServers = &ServersChange{SetsDefault: update.ReleaseRedirectServers.SetsDefault}
 		if !update.ReleaseRedirectServers.SetsDefault {
-			redirectServers, isValid := normalizeRedirectServers(update.ReleaseRedirectServers.Servers)
-			if !isValid {
-				invalidFields = append(invalidFields, InvalidField{Name: NameReleaseRedirectServers, Detail: redirectServersDetail})
+			redirectServers, detail := normalizeRedirectServers(update.ReleaseRedirectServers.Servers)
+			if detail != "" {
+				invalidFields = append(invalidFields, InvalidField{Name: NameReleaseRedirectServers, Detail: detail})
 			}
 			normalized.ReleaseRedirectServers.Servers = redirectServers
 		}

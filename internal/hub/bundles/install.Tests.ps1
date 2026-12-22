@@ -696,7 +696,7 @@ Describe 'the Windows installer' {
 
       $output = Invoke-Installer
 
-      $output[2] | Should -BeExactly "WARNING: elohim: FAILED while downloading $agentUrl. Refused a redirect to $Server. Only HTTPS to the servers that Elohim allows is followed. If it is the right one, add it to the hub's setting releaseRedirectServers and get a new bundle."
+      $output[2] | Should -BeExactly "WARNING: elohim: FAILED while downloading $agentUrl. Refused a redirect to $Server. Only HTTPS to the servers that Elohim allows is followed. If it is the right one, add it to Redirect servers in Elohim, under Settings, Agent distribution, and get a new bundle."
       $output[3] | Should -Be 'WARNING: elohim: nothing on this machine was changed.'
       $output -join "`n" | Should -Not -BeLike '*secret*'
       [FakeRequest]::All.Url | Should -Be @($agentUrl)

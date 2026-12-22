@@ -1,4 +1,4 @@
-import type { FormField, FormSchema } from "../api/screen.gen";
+import type { FieldList, FormField, FormSchema, StoredForm } from "../api/screen.gen";
 
 /** The names that a form's fields can have (api/screen.schema.json's FormSchema). */
 export const FieldNamePattern = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
@@ -8,19 +8,72 @@ export interface FormFieldModel {
   name: string;
   schema: FormField;
   required: boolean;
+  /** Set for a field that holds a list, whose value is text with one entry on each line. */
+  list?: FieldList;
 }
 
 /** What the user has typed or picked, by field name: text for text and number fields, a boolean for checkboxes. */
 export type FormValues = Record<string, string | boolean>;
 
-/** The fields of a form schema, in the schema's order, each marked required or not. */
-export function formFields(schema: FormSchema): FormFieldModel[] {
+/**
+ * The fields of a form schema, in the schema's order, each marked required or
+ * not. `lists` has those that hold a list, which only a form for stored values
+ * can have.
+ */
+export function formFields(schema: FormSchema, lists: StoredForm["lists"] = {}): FormFieldModel[] {
   const required = new Set(schema.required);
   const fields: FormFieldModel[] = [];
-  for (const [name, field] of Object.entries(schema.properties))
-    fields.push({ name, schema: field, required: required.has(name) });
+  for (const [name, field] of Object.entries(schema.properties)) {
+    // A module's field may have the name of something that every object has.
+    const list = Object.hasOwn(lists, name) ? lists[name] : undefined;
+    fields.push({ name, schema: field, required: required.has(name), list });
+  }
 
   return fields;
+}
+
+/**
+ * The list that the text of a field stands for, as the hub is sent it: its
+ * lines without the spaces around them, and without the empty ones, so none for
+ * an empty text. For the text that shows the same, use `tidyListText`.
+ */
+export function listEntries(text: string): string[] {
+  const entries: string[] = [];
+  for (const line of text.split("\n")) {
+    const entry = line.trim();
+    if (entry !== "") entries.push(entry);
+  }
+  return entries;
+}
+
+/**
+ * The text in which a field shows a list: each entry on a line of its own, as it
+ * is. For entries that are clean already, such as stored ones. What was typed or
+ * declared goes through `tidyListText` too, which cleans the text.
+ */
+export function listText(entries: readonly string[]): string {
+  return entries.join("\n");
+}
+
+/**
+ * What was typed into a field that holds a list, with only the lines that
+ * `listEntries` finds in it. Show this once it's sent, so that the numbers by
+ * which the hub names an entry are those of the lines shown, and compare by it
+ * whether two texts stand for the same list.
+ */
+export function tidyListText(text: string): string {
+  return listText(listEntries(text));
+}
+
+// A list as its field shows it, or undefined when it isn't a list of texts.
+function shownList(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const entries: string[] = [];
+  for (const entry of value as unknown[]) {
+    if (typeof entry !== "string") return undefined;
+    entries.push(entry);
+  }
+  return listText(entries);
 }
 
 // A value as the field shows it, or undefined when it isn't of the field's kind.
@@ -41,7 +94,8 @@ function initialValue(field: FormField, current: unknown): string | boolean {
 /**
  * The values a form starts with: each field's current value from the bound
  * data where it has one of the right kind, else the schema's default, else
- * empty (unchecked for a checkbox).
+ * empty (unchecked for a checkbox). One that holds a list never starts with its
+ * default: an empty list is a value.
  */
 export function initialValues(fields: FormFieldModel[], current: unknown): FormValues {
   const values: FormValues = {};
@@ -50,7 +104,10 @@ export function initialValues(fields: FormFieldModel[], current: unknown): FormV
       typeof current === "object" && current !== null && Object.hasOwn(current, field.name)
         ? (current as Record<string, unknown>)[field.name]
         : undefined;
-    values[field.name] = initialValue(field.schema, currentValue);
+    values[field.name] =
+      field.list === undefined
+        ? initialValue(field.schema, currentValue)
+        : (shownList(currentValue) ?? "");
   }
   return values;
 }
@@ -123,9 +180,13 @@ export function formPayload(fields: FormFieldModel[], values: FormValues): Recor
   return payload;
 }
 
-/** The value of a field as a form for stored values sends it: trimmed text, a number, or null for one left empty. */
+/**
+ * The value of a field as a form for stored values sends it: trimmed text, a
+ * number, or null for one left empty. A list is one also when it's empty.
+ */
 function storedValue(field: FormFieldModel, value: string | boolean): unknown {
   if (typeof value === "boolean") return value;
+  if (field.list !== undefined) return listEntries(value);
   const trimmed = value.trim();
   if (trimmed === "") return null;
   if (field.schema.type !== "number" && field.schema.type !== "integer") return trimmed;
@@ -136,13 +197,15 @@ function storedValue(field: FormFieldModel, value: string | boolean): unknown {
 
 /**
  * Whether two values of a field are the same once they're stored: spaces
- * around a text, or another spelling of a number, make no difference.
+ * around a text or an entry of a list, or another spelling of a number, make no
+ * difference.
  */
 export function areStoredAlike(
   field: FormFieldModel,
   first: string | boolean,
   second: string | boolean,
 ): boolean {
+  if (field.list !== undefined) return tidyListText(String(first)) === tidyListText(String(second));
   return storedValue(field, first) === storedValue(field, second);
 }
 

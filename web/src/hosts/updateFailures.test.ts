@@ -10,17 +10,33 @@ describe("why an update failed", () => {
     for (const text of Object.values(UpdateFailureTexts)) expect(text).toMatch(/^[A-Z].+\.$/);
   });
 
-  // The page and the table there say the same: what one knows, the other does too.
-  it("has every code that docs/updating-agents.md explains", () => {
+  // m2/accounts-and-sessions AC-18: the table there goes by a few words in
+  // quotes of what the page says, which lead to one reason each.
+  it("has the words by which docs/updating-agents.md explains a reason, in one text each", () => {
     const guide = readFileSync("../docs/updating-agents.md", "utf8");
-    const explained: string[] = [];
-    for (const [, cell = ""] of guide.matchAll(/^\| (`.+?) \|/gm)) {
-      for (const [, code = ""] of cell.matchAll(/`(\w+)`/g))
-        if (code !== "failureReason") explained.push(code);
+    const table = /^\| What the page says \|.*\n\|[-|]+\n((?:\|.*\n)+)/m.exec(guide)?.[1] ?? "";
+    const explainedReasons: string[] = [];
+    for (const row of table.trimEnd().split("\n")) {
+      const cell = row.split(" | ")[0] ?? "";
+      expect(cell).toMatch(/^\| "[^"]+"(, "[^"]+")*$/);
+      for (const [, words = ""] of cell.matchAll(/"([^"]+)"/g)) {
+        const reasons: string[] = [];
+        for (const [reason, text] of Object.entries(UpdateFailureTexts))
+          if (text.includes(words)) reasons.push(reason);
+        expect(reasons, `the reasons whose text has "${words}"`).toHaveLength(1);
+        explainedReasons.push(...reasons);
+      }
     }
 
-    expect(explained.length).toBeGreaterThan(20);
-    expect(Object.keys(UpdateFailureTexts)).toEqual(expect.arrayContaining(explained));
+    expect(explainedReasons.length).toBeGreaterThan(20);
+    expect(new Set(explainedReasons).size).toBe(explainedReasons.length);
+    expect(explainedReasons).toContain("redirectRefused");
+  });
+
+  it("names the field in Settings for a refused redirect", () => {
+    expect(UpdateFailureTexts.redirectRefused).toContain(
+      "If it's the right one and uses HTTPS, add it to Redirect servers in Settings → Agent distribution",
+    );
   });
 
   it("reads a code of a newer hub as one that isn't known, and none as nothing", () => {

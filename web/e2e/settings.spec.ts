@@ -64,6 +64,59 @@ test.describe("Agent distribution", () => {
     });
   });
 
+  // m2/accounts-and-sessions AC-18.
+  test("changes the redirect servers, refuses a wrong one, and goes back to the default", async ({
+    page,
+  }) => {
+    await withOwnHub(async (hubOrigin) => {
+      const watch = await watchPage(page);
+      await page.goto(`${hubOrigin}/settings?section=agent-distribution`);
+      const servers = page.getByRole("textbox", { name: "Redirect servers" });
+      const useDefault = page.getByRole("button", { name: "Use the default" });
+      const saveBar = page.getByRole("region", { name: "Unsaved changes" });
+      const save = async () => {
+        await saveBar.getByRole("button", { name: "Save" }).click();
+        await expect(saveBar).toBeHidden();
+      };
+      await expect(servers).toHaveValue("release-assets.githubusercontent.com");
+      await expect(useDefault).toHaveAttribute("aria-disabled", "true");
+      await expect(useDefault).toHaveAccessibleDescription("The field shows the default.");
+
+      await servers.fill("Files.example.com:8443\n\n https://mirror.example.com ");
+      await saveBar.getByRole("button", { name: "Save" }).click();
+      await expect(servers).toHaveAttribute("aria-invalid", "true");
+      await expect(servers).toBeFocused();
+      await expect(servers).toHaveAccessibleDescription(/^Entry 2 isn't a server\./);
+      await expect(servers).toHaveValue("Files.example.com:8443\nhttps://mirror.example.com");
+      await expectNoAccessibilityViolations(page);
+
+      await servers.fill("Files.example.com:8443\nmirror.example.com:443");
+      await save();
+      await page.reload();
+      await expect(servers).toHaveValue("files.example.com:8443\nmirror.example.com");
+
+      await servers.fill("");
+      await save();
+      await page.reload();
+      await expect(page.getByLabel("Release files URL")).toBeVisible();
+      await expect(servers).toHaveValue("");
+      await expect(useDefault).not.toHaveAttribute("aria-disabled", "true");
+
+      await useDefault.click();
+      await expect(servers).toHaveValue("release-assets.githubusercontent.com");
+      await save();
+      await page.reload();
+      await expect(servers).toHaveValue("release-assets.githubusercontent.com");
+      await expect(useDefault).toHaveAttribute("aria-disabled", "true");
+
+      // Chromium reports the refusal on the console itself, which no page can prevent.
+      watch.consoleErrors = watch.consoleErrors.filter(
+        ({ text, url }) => !text.includes("status of 400") || !url.endsWith("/api/v1/settings"),
+      );
+      expectPageStayedWithinTheHub(watch, hubOrigin);
+    });
+  });
+
   test("says that the hub's release is verified, and matches its baseline", async ({ page }) => {
     await serveRelease(page, {
       status: "verified",
