@@ -1,0 +1,92 @@
+package accounts
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+
+	"elohim/internal/hub/audit"
+	"elohim/internal/hub/database"
+)
+
+// The actions of the audit entries for changes of a password.
+const (
+	passwordChangedAction      = "password.changed"
+	passwordChangeFailedAction = "password.change_failed"
+)
+
+// PasswordChange is what a user gives to change their own password.
+type PasswordChange struct {
+	CurrentPassword string
+	NewPassword     string
+}
+
+// ChangePassword changes the password of the session's user and ends all their
+// other sessions.
+//
+// It returns an *InvalidInputError for a new password that breaks the rules,
+// before it looks at the current one. For a wrong current password it returns
+// ErrWrongPassword, which is audited and counts towards the login limits too. A
+// *WaitError comes only after such failures of this user, and never because of
+// failed sign-ins: otherwise anyone could keep a user from changing their
+// password. It returns ErrHashingBusy as SignIn does.
+func (store *Store) ChangePassword(ctx context.Context, session Session, change PasswordChange, sourceIP string) error {
+	if detail := checkPassword(change.NewPassword); detail != "" {
+		return &InvalidInputError{PasswordDetail: detail}
+	}
+	user := session.User
+	attempt, waitError := store.limits.begin([]limitedKey{store.limits.passwordChange(user.ID)},
+		store.limits.username(user.Username), store.limits.address(sourceIP))
+	if waitError != nil {
+		return waitError
+	}
+	failureEntry := userEntry(session, passwordChangeFailedAction, sourceIP)
+	failureEntry.Result = audit.ResultFailure
+	var newHash passwordHash
+	return store.runAttempt(ctx, passwordAttempt{
+		countedAttempt: attempt, username: user.Username, sourceIP: sourceIP,
+		failureEntry: failureEntry, failureMessage: "a change of a password failed: the current one was wrong",
+		// Both hashes in one turn, or giving up between them would show that the
+		// current password is right, without an audit entry.
+		isPasswordRight: func(currentHash passwordHash) bool {
+			if !currentHash.isOf(change.CurrentPassword) {
+				return false
+			}
+			newHash = newPasswordHash(change.NewPassword)
+			return true
+		},
+		complete: func(_ User, currentHash passwordHash) error {
+			return store.replacePassword(ctx, session, currentHash, newHash, sourceIP)
+		},
+	})
+}
+
+// replacePassword stores newHash for the session's user and ends their other
+// sessions. It returns errPasswordReplaced if currentHash, which the current
+// password was checked against, is no longer the user's.
+func (store *Store) replacePassword(ctx context.Context, session Session, currentHash, newHash passwordHash, sourceIP string) error {
+	replaceError := database.InTransaction(ctx, store.mainDatabase, func(transaction *sql.Tx) error {
+		updateResult, updateError := transaction.ExecContext(ctx, `
+			UPDATE users SET password_hash = ?, password_salt = ?, password_memory_kibibytes = ?, password_passes = ?, password_lanes = ?
+			WHERE id = ? AND password_hash = ?`,
+			newHash.key, newHash.salt, newHash.cost.memoryKibibytes, newHash.cost.passes, newHash.cost.lanes, session.User.ID, currentHash.key)
+		if updateError != nil {
+			return fmt.Errorf("storing the password: %w", updateError)
+		}
+		updatedRows, countError := updateResult.RowsAffected()
+		if countError != nil {
+			return fmt.Errorf("storing the password: %w", countError)
+		}
+		if updatedRows == 0 {
+			return errPasswordReplaced
+		}
+		if _, deleteError := transaction.ExecContext(ctx, "DELETE FROM sessions WHERE user_id = ? AND id <> ?", session.User.ID, session.ID); deleteError != nil {
+			return fmt.Errorf("ending the user's other sessions: %w", deleteError)
+		}
+		return store.auditLog.Append(ctx, userEntry(session, passwordChangedAction, sourceIP))
+	})
+	if replaceError != nil {
+		return fmt.Errorf("changing a password: %w", replaceError)
+	}
+	return nil
+}

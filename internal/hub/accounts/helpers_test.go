@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"testing"
@@ -128,4 +129,83 @@ func (store *testStore) count(test *testing.T) (userCount, sessionCount int) {
 		test.Fatal(scanError)
 	}
 	return userCount, sessionCount
+}
+
+// cheapHashCost keeps tests with many sign-ins fast. Each user's hash is checked
+// with the cost stored beside it.
+var cheapHashCost = hashCost{memoryKibibytes: 64, passes: 1, lanes: 1}
+
+// addUser stores a user with testPassword, hashed at cheapHashCost.
+func (store *testStore) addUser(test *testing.T, username string, role Role) User {
+	test.Helper()
+	user := User{ID: "id-of-" + username, Username: username, Role: role}
+	salt := []byte("salt of " + username)
+	_, insertError := store.mainDatabase.ExecContext(context.Background(), `
+		INSERT INTO users (id, username, role, password_hash, password_salt, password_memory_kibibytes, password_passes, password_lanes, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+		user.ID, user.Username, string(user.Role), deriveKey(testPassword, salt, cheapHashCost), salt,
+		cheapHashCost.memoryKibibytes, cheapHashCost.passes, cheapHashCost.lanes)
+	if insertError != nil {
+		test.Fatal(insertError)
+	}
+	return user
+}
+
+// signIn signs in from testSourceIP and returns the error.
+func (store *testStore) signIn(username, password string) error {
+	_, signInError := store.SignIn(context.Background(), Credentials{Username: username, Password: password}, "", testSourceIP)
+	return signInError
+}
+
+// beginAttempt counts an attempt for the keys, which mustn't have to wait.
+func (store *testStore) beginAttempt(test *testing.T, keys ...limitedKey) *countedAttempt {
+	test.Helper()
+	attempt, waitError := store.limits.begin(keys)
+	if waitError != nil {
+		test.Fatal(waitError)
+	}
+	return attempt
+}
+
+// auditEntries returns everything audited after the first skippedCount entries.
+func (store *testStore) auditEntries(test *testing.T, skippedCount int) []audit.Entry {
+	test.Helper()
+	records := store.auditRecords(test)
+	entries := make([]audit.Entry, 0, len(records))
+	for _, record := range records {
+		entries = append(entries, record.Entry)
+	}
+	return entries[skippedCount:]
+}
+
+// breakAuditLog makes every write to the audit log fail.
+func (store *testStore) breakAuditLog(test *testing.T) {
+	test.Helper()
+	if _, breakError := store.auditDatabase.ExecContext(context.Background(), "ALTER TABLE audit_entries RENAME TO moved_entries"); breakError != nil {
+		test.Fatal(breakError)
+	}
+}
+
+// fillHashingTurns has both turns of the hashing queue taken until the returned
+// function is called.
+func (store *testStore) fillHashingTurns() (freeTurns func()) {
+	for range maximumHashings {
+		store.hashing.places <- struct{}{}
+		store.hashing.turns <- struct{}{}
+	}
+	return func() {
+		for range maximumHashings {
+			<-store.hashing.turns
+			<-store.hashing.places
+		}
+	}
+}
+
+// checkWait checks that waitError is a *WaitError with this much left.
+func checkWait(test *testing.T, situation string, waitError error, want time.Duration) {
+	test.Helper()
+	wait, isWait := errors.AsType[*WaitError](waitError)
+	if !isWait || wait.Remaining != want {
+		test.Errorf("%s: %v, want a wait of %s", situation, waitError, want)
+	}
 }

@@ -25,7 +25,8 @@ var storedFetchTime = time.Date(2026, 12, 17, 9, 30, 0, 0, time.UTC)
 // loadedFetcher.
 func releaseAPI(test *testing.T, buildVersion string, signer releasetest.Signer, manifestFile, signatureFile []byte) operations {
 	test.Helper()
-	mainDatabase, auditLog := migratedDatabases(test)
+	mainDatabase, auditDatabase := migratedDatabases(test)
+	auditLog := audit.New(auditDatabase)
 	return operations{release: loadedFetcher(test, mainDatabase, auditLog, buildVersion, signer, manifestFile, signatureFile)}
 }
 

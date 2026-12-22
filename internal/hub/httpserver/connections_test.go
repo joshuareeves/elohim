@@ -137,6 +137,21 @@ func TestEveryOperationNeedsOneConnectionAtATime(test *testing.T) {
 		send(http.MethodGet, path, "", http.StatusOK)
 	}
 	send(http.MethodDelete, zonePath(zoneID), "", http.StatusNoContent)
+
+	const newPassword = "another long password"
+	cookies = send(http.MethodPost, sessionPath, signInBody("admin", fixturePassword), http.StatusCreated).Result().Cookies()
+	if len(cookies) != 1 {
+		test.Fatalf("signing in sets %d cookies, want one", len(cookies))
+	}
+	sessionToken = cookies[0].Value
+	send(http.MethodPut, accountChangePath, passwordChangeBody("wrong", newPassword), http.StatusBadRequest)
+	send(http.MethodPut, accountChangePath, passwordChangeBody(fixturePassword, newPassword), http.StatusNoContent)
+	send(http.MethodDelete, sessionPath, "", http.StatusNoContent)
+	sessionToken = ""
+	for range 4 { // the username's second to fifth failures, the last of which begins a wait
+		send(http.MethodPost, sessionPath, signInBody("admin", "wrong"), http.StatusBadRequest)
+	}
+	send(http.MethodPost, sessionPath, signInBody("admin", newPassword), http.StatusTooManyRequests)
 }
 
 // AC-7: many more requests at once than there are connections, ones that write

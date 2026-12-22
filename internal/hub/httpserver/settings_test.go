@@ -41,26 +41,27 @@ type settingsAPI struct {
 }
 
 // migratedDatabases opens a fresh elohim.db and audit.db, migrated.
-func migratedDatabases(test *testing.T) (*sql.DB, *audit.Log) {
+func migratedDatabases(test *testing.T) (mainDatabase, auditDatabase *sql.DB) {
 	test.Helper()
 	testContext := context.Background()
 	directory := test.TempDir()
 	logger := slog.New(slog.DiscardHandler)
-	mainDatabase := openTestDatabase(test, filepath.Join(directory, "elohim.db"))
+	mainDatabase = openTestDatabase(test, filepath.Join(directory, "elohim.db"))
 	migrateError := database.MigrateMain(testContext, mainDatabase, database.MainMigrations(), filepath.Join(directory, "snapshots"), logger)
 	if migrateError != nil {
 		test.Fatal(migrateError)
 	}
-	auditDatabase := openTestDatabase(test, filepath.Join(directory, "audit.db"))
+	auditDatabase = openTestDatabase(test, filepath.Join(directory, "audit.db"))
 	if migrateAuditError := database.MigrateAudit(testContext, auditDatabase, database.AuditMigrations(), logger); migrateAuditError != nil {
 		test.Fatal(migrateAuditError)
 	}
-	return mainDatabase, audit.New(auditDatabase)
+	return mainDatabase, auditDatabase
 }
 
 func newSettingsAPI(test *testing.T) settingsAPI {
 	test.Helper()
-	mainDatabase, auditLog := migratedDatabases(test)
+	mainDatabase, auditDatabase := migratedDatabases(test)
+	auditLog := audit.New(auditDatabase)
 	return settingsAPI{
 		operations: operations{
 			settings: settings.NewStore(mainDatabase, auditLog, make(chan struct{}, 1)),

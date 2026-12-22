@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"elohim/internal/hub/database"
 )
 
 // timeLayout is a fixed-width UTC timestamp, so the stored text sorts in time
@@ -95,6 +97,35 @@ func New(auditDatabase *sql.DB) *Log {
 // unknown actor type or result, a missing action, details that can't be
 // encoded as JSON, or a failed write.
 func (log *Log) Append(ctx context.Context, entry Entry) error {
+	return appendEntry(ctx, log.auditDatabase, entry)
+}
+
+// AppendAll is Append for entries that belong together: it records all of them
+// or, if one fails, none. They become durable in one write, so how many there are
+// hardly shows in the time it takes.
+func (log *Log) AppendAll(ctx context.Context, entries []Entry) error {
+	transactionError := database.InTransaction(ctx, log.auditDatabase, func(transaction *sql.Tx) error {
+		for _, entry := range entries {
+			if appendError := appendEntry(ctx, transaction, entry); appendError != nil {
+				return appendError
+			}
+		}
+		return nil
+	})
+	if transactionError != nil {
+		return fmt.Errorf("appending %d audit entries: %w", len(entries), transactionError)
+	}
+	return nil
+}
+
+// statementExecutor runs a statement: the pool for Append, or a transaction for
+// AppendAll.
+type statementExecutor interface {
+	ExecContext(ctx context.Context, query string, arguments ...any) (sql.Result, error)
+}
+
+// appendEntry is Append, through executor.
+func appendEntry(ctx context.Context, executor statementExecutor, entry Entry) error {
 	if _, known := actorTypes[entry.ActorType]; !known {
 		return fmt.Errorf("audit entry for %q: unknown actor type %q", entry.Action, entry.ActorType)
 	}
@@ -113,7 +144,7 @@ func (log *Log) Append(ctx context.Context, entry Entry) error {
 		details = encoded
 	}
 
-	_, insertError := log.auditDatabase.ExecContext(ctx, `
+	_, insertError := executor.ExecContext(ctx, `
 		INSERT INTO audit_entries (occurred_at, actor_type, actor_id, actor_name, action,
 			target_type, target_id, target_name, result, source_ip, session_id, details)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

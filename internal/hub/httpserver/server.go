@@ -64,12 +64,13 @@ func (writer errorLogWriter) Write(line []byte) (int, error) {
 // /api/v1/demo serves (only with ELOHIM_DEMO). machineRegistry backs the
 // machine operations, which hand out hubPin, the hub identity's pin, with each
 // enrollment token. moduleRegistry backs the module operations and
-// zoneRegistry the zone ones. accountStore backs setup, and finds the session of
-// each API request. settingsStore backs the settings operations,
-// metricsStore the metric operations, and releaseFetcher reports the release
-// status; the machine operations make install bundles from the settings and
-// the release. boundAddress is the listener's address: on loopback, requests
-// must name it (or localhost) as their Host, which blocks DNS rebinding.
+// zoneRegistry the zone ones. accountStore backs setup, signing in and out, and
+// changing a password, and finds the session of each API request.
+// settingsStore backs the settings operations, metricsStore the metric
+// operations, and releaseFetcher reports the release status; the machine
+// operations make install bundles from the settings and the release.
+// boundAddress is the listener's address: on loopback, requests must name it (or
+// localhost) as their Host, which blocks DNS rebinding.
 //
 // getCertificate is asked for the TLS certificate at each handshake, so it can
 // return another one while the server runs. A client without TLS 1.2 or later

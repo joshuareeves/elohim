@@ -32,6 +32,17 @@ func sessionCookie(token string) string {
 	return cookie.String()
 }
 
+// deletedSessionCookie returns the Set-Cookie header with which a browser deletes
+// the session's cookie. Only signing out may send it: a late answer to an old
+// session must not delete a new one's.
+func deletedSessionCookie() string {
+	cookie := http.Cookie{
+		Name: sessionCookieName, Path: "/", MaxAge: -1, // which is sent as 0
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
+	}
+	return cookie.String()
+}
+
 // sessionKey is the context key of the request's session.
 type sessionKey struct{}
 

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -22,28 +23,33 @@ import (
 // Tests for spec m2/accounts-and-sessions; AC numbers refer to it.
 
 const (
-	setupPath        = "/api/v1/setup"
-	sessionPath      = "/api/v1/session"
-	fixturePassword  = "correct horse battery"
-	wrongTokenDetail = "This setup token is wrong or has expired. Restarting the hub writes a new one to its log."
+	setupPath         = "/api/v1/setup"
+	sessionPath       = "/api/v1/session"
+	accountChangePath = "/api/v1/account/password"
+	fixturePassword   = "correct horse battery"
+	wrongTokenDetail  = "This setup token is wrong or has expired. Restarting the hub writes a new one to its log."
 )
 
 // accountAPI is the hub's handler over an account store in fresh, migrated
 // databases, with a clock the test moves.
 type accountAPI struct {
-	handler      http.Handler
-	mainDatabase *sql.DB
-	auditLog     *audit.Log
-	current      time.Time
-	setupToken   string
+	handler       http.Handler
+	mainDatabase  *sql.DB
+	auditDatabase *sql.DB
+	auditLog      *audit.Log
+	current       time.Time
+	setupToken    string
 }
 
 func newAccountAPI(test *testing.T) *accountAPI {
 	test.Helper()
-	mainDatabase, auditLog := migratedDatabases(test)
-	api := &accountAPI{mainDatabase: mainDatabase, auditLog: auditLog, current: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)}
+	mainDatabase, auditDatabase := migratedDatabases(test)
+	api := &accountAPI{
+		mainDatabase: mainDatabase, auditDatabase: auditDatabase, auditLog: audit.New(auditDatabase),
+		current: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC),
+	}
 	logger := slog.New(slog.DiscardHandler)
-	accountStore := accounts.NewStore(mainDatabase, auditLog, func() time.Time { return api.current }, logger)
+	accountStore := accounts.NewStore(api.mainDatabase, api.auditLog, func() time.Time { return api.current }, logger)
 	setupToken, issueError := accountStore.IssueSetupToken(context.Background())
 	if issueError != nil {
 		test.Fatal(issueError)
@@ -51,6 +57,16 @@ func newAccountAPI(test *testing.T) *accountAPI {
 	api.setupToken = setupToken
 	api.handler = newHandler(logger, operations{accounts: accountStore}, accountStore, fixtureUI, fixtureBoundAddress, nil)
 	return api
+}
+
+// sendFrom serves a request without a cookie from the address.
+func (api *accountAPI) sendFrom(address, method, path, body string) *httptest.ResponseRecorder {
+	request := newRequest(method, path, strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	request.RemoteAddr = address + ":51000"
+	response := httptest.NewRecorder()
+	api.handler.ServeHTTP(response, request)
+	return response
 }
 
 // send serves a request from 192.0.2.44, with sessionToken in its cookie unless
@@ -201,15 +217,7 @@ func TestWrongSetupsAreFieldProblems(test *testing.T) {
 		}},
 	} {
 		test.Run(name, func(test *testing.T) {
-			response := api.send(http.MethodPost, setupPath, testCase.body, "", false)
-			checkProblem(test, response, http.StatusBadRequest)
-			var problem Problem
-			if decodeError := json.Unmarshal(response.Body.Bytes(), &problem); decodeError != nil {
-				test.Fatal(decodeError)
-			}
-			if problem.Errors == nil || !reflect.DeepEqual(*problem.Errors, testCase.want) {
-				test.Errorf("the problem's errors are %v, want %v", problem.Errors, testCase.want)
-			}
+			checkFieldErrors(test, api.send(http.MethodPost, setupPath, testCase.body, "", false), testCase.want)
 		})
 	}
 	records, readError := api.auditLog.Read(context.Background(), 0, 10)
@@ -283,4 +291,289 @@ func TestManySetupsAtOnce(test *testing.T) {
 	if scanError != nil || userCount != 1 {
 		test.Errorf("%d users are stored (%v), want 1", userCount, scanError)
 	}
+}
+
+func signInBody(username, password string) string {
+	return fmt.Sprintf(`{"username": %q, "password": %q}`, username, password)
+}
+
+func passwordChangeBody(currentPassword, newPassword string) string {
+	return fmt.Sprintf(`{"currentPassword": %q, "newPassword": %q}`, currentPassword, newPassword)
+}
+
+// checkFieldErrors checks that the response is a 400 with exactly these errors.
+func checkFieldErrors(test *testing.T, response *httptest.ResponseRecorder, want []FieldError) {
+	test.Helper()
+	checkProblem(test, response, http.StatusBadRequest)
+	var problem Problem
+	if decodeError := json.Unmarshal(response.Body.Bytes(), &problem); decodeError != nil {
+		test.Fatal(decodeError)
+	}
+	if problem.Errors == nil || !reflect.DeepEqual(*problem.Errors, want) {
+		test.Errorf("the problem's errors are %v, want %v", problem.Errors, want)
+	}
+}
+
+// checkWaitProblem checks that the response is a 429 of its own problem type for
+// a wait of this many seconds. wantAddress is the address in it, or "" for none.
+func checkWaitProblem(test *testing.T, response *httptest.ResponseRecorder, wantSeconds int, wantAddress string) {
+	test.Helper()
+	want := map[string]any{
+		"type": "urn:elohim:problem:too-many-failures", "title": "Too Many Requests", "status": float64(http.StatusTooManyRequests),
+		"detail": fmt.Sprintf("Too many attempts failed. Try again in %d seconds.", wantSeconds), "retryAfterSeconds": float64(wantSeconds),
+	}
+	if wantAddress != "" {
+		want["address"] = wantAddress
+	}
+	var problem map[string]any
+	if decodeError := json.Unmarshal(response.Body.Bytes(), &problem); decodeError != nil {
+		test.Fatal(decodeError)
+	}
+	if response.Code != http.StatusTooManyRequests || !reflect.DeepEqual(problem, want) {
+		test.Errorf("answers %d %v, want 429 %v", response.Code, problem, want)
+	}
+	if header := response.Header(); header.Get("Retry-After") != fmt.Sprint(wantSeconds) || header.Get("Content-Type") != "application/problem+json" {
+		test.Errorf("Retry-After %q and Content-Type %q, want %d and a problem", header.Get("Retry-After"), header.Get("Content-Type"), wantSeconds)
+	}
+}
+
+// checkAudited checks the actions that were audited, in order, and that each entry
+// has the caller's address. It returns the entries' session IDs.
+func (api *accountAPI) checkAudited(test *testing.T, wantActions ...string) (sessionIDs []string) {
+	test.Helper()
+	records, readError := api.auditLog.Read(context.Background(), 0, audit.MaxPageSize)
+	if readError != nil {
+		test.Fatal(readError)
+	}
+	actions := make([]string, 0, len(records))
+	sessionIDs = make([]string, 0, len(records))
+	for _, record := range records {
+		actions = append(actions, record.Action)
+		sessionIDs = append(sessionIDs, record.SessionID)
+		if record.SourceIP != "192.0.2.44" {
+			test.Errorf("%s is audited with the address %q, want 192.0.2.44", record.Action, record.SourceIP)
+		}
+	}
+	if !slices.Equal(actions, wantActions) {
+		test.Fatalf("audited %v, want %v", actions, wantActions)
+	}
+	return sessionIDs
+}
+
+// AC-4, AC-6, AC-15: signing in answers with the user, sets the new session's
+// cookie and ends the session that the request came with. Signing out ends it and
+// deletes the cookie. Both are audited with the session and the caller's address.
+func TestSigningInAndOut(test *testing.T) {
+	api := newAccountAPI(test)
+	firstToken := api.signIn(test)
+	user := jsonFields(test, api.send(http.MethodGet, sessionPath, "", firstToken, false), http.StatusOK)
+
+	signInResponse := api.send(http.MethodPost, sessionPath, signInBody("ADMIN", fixturePassword), firstToken, false)
+	if fields := jsonFields(test, signInResponse, http.StatusCreated); !reflect.DeepEqual(fields, user) {
+		test.Errorf("signing in answers %v, want %v", fields, user)
+	}
+	cookie, parseError := http.ParseSetCookie(signInResponse.Header().Get("Set-Cookie"))
+	if parseError != nil || !tokenForm.MatchString(cookie.Value) || cookie.Value == firstToken {
+		test.Fatalf("signing in sets the cookie %q (%v), want a new token", signInResponse.Header().Get("Set-Cookie"), parseError)
+	}
+	wantHeader := fmt.Sprintf("__Host-elohim-session=%s; Path=/; Max-Age=1209600; HttpOnly; Secure; SameSite=Strict", cookie.Value)
+	if cookieHeaders := signInResponse.Header().Values("Set-Cookie"); len(cookieHeaders) != 1 || cookieHeaders[0] != wantHeader {
+		test.Errorf("signing in sets the cookies %q, want %q", cookieHeaders, wantHeader)
+	}
+	if strings.Contains(signInResponse.Body.String(), cookie.Value) {
+		test.Error("the session's token is in the answer's body too")
+	}
+	checkProblem(test, api.send(http.MethodGet, sessionPath, "", firstToken, false), http.StatusUnauthorized)
+	jsonFields(test, api.send(http.MethodGet, sessionPath, "", cookie.Value, false), http.StatusOK)
+
+	signOutResponse := api.send(http.MethodDelete, sessionPath, "", cookie.Value, false)
+	cookieHeaders := signOutResponse.Header().Values("Set-Cookie")
+	if want := "__Host-elohim-session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict"; signOutResponse.Code != http.StatusNoContent ||
+		len(cookieHeaders) != 1 || cookieHeaders[0] != want {
+		test.Errorf("signing out answers %d with the cookies %q, want 204 with %q", signOutResponse.Code, cookieHeaders, want)
+	}
+	for _, method := range []string{http.MethodGet, http.MethodDelete} {
+		response := api.send(method, sessionPath, "", cookie.Value, true)
+		checkProblem(test, response, http.StatusUnauthorized)
+		if lateCookies := response.Header().Values("Set-Cookie"); len(lateCookies) != 0 {
+			test.Errorf("a late %s sets the cookies %q, want none", method, lateCookies)
+		}
+	}
+	sessionIDs := api.checkAudited(test, "setup.completed", "sign_in.completed", "sign_out.completed")
+	if sessionIDs[1] == "" || sessionIDs[1] == sessionIDs[0] || sessionIDs[2] != sessionIDs[1] {
+		test.Errorf("audited the sessions %q, want one for setup and another one for signing in and out", sessionIDs)
+	}
+}
+
+// AC-5: the answers for a wrong password and an unknown username are the same to
+// the byte: a 400, never a 401, that points at no field and sets no cookie. Once
+// they have to wait the answers are the same too, with the caller's address.
+func TestAnswersDoNotShowWhetherAUsernameExists(test *testing.T) {
+	api := newAccountAPI(test)
+	api.signIn(test)
+	for failureNumber := range 6 {
+		wrongPasswordResponse := api.send(http.MethodPost, sessionPath, signInBody("Admin", "wrong"), "", false)
+		unknownNameResponse := api.send(http.MethodPost, sessionPath, signInBody("nobody", "wrong"), "", false)
+		if wrongPasswordResponse.Code != unknownNameResponse.Code || !reflect.DeepEqual(wrongPasswordResponse.Header(), unknownNameResponse.Header()) ||
+			wrongPasswordResponse.Body.String() != unknownNameResponse.Body.String() {
+			test.Errorf("attempt %d: a wrong password answers\n%v %s\nand an unknown username\n%v %s", failureNumber+1,
+				wrongPasswordResponse.Header(), wrongPasswordResponse.Body, unknownNameResponse.Header(), unknownNameResponse.Body)
+		}
+		if failureNumber == 5 {
+			checkWaitProblem(test, wrongPasswordResponse, 60, "192.0.2.44")
+			continue
+		}
+		detail := checkProblem(test, wrongPasswordResponse, http.StatusBadRequest)
+		if detail != "The username or the password is wrong." || strings.Contains(wrongPasswordResponse.Body.String(), "errors") {
+			test.Errorf("a wrong password answers %s, want no word on which one is wrong", wrongPasswordResponse.Body)
+		}
+	}
+	api.current = api.current.Add(59*time.Second + time.Millisecond)
+	checkWaitProblem(test, api.send(http.MethodPost, sessionPath, signInBody("Admin", fixturePassword), "", false), 1, "192.0.2.44")
+}
+
+// A body that can't be a sign-in or a change of a password is refused before
+// anything is checked or counted.
+func TestMalformedAccountBodiesAreFieldProblems(test *testing.T) {
+	api := newAccountAPI(test)
+	sessionToken := api.signIn(test)
+	for range 6 {
+		response := api.send(http.MethodPost, sessionPath, `{"username": "Admin", "password": 5, "remember": true}`, "", false)
+		checkFieldErrors(test, response, []FieldError{{Pointer: "/password", Detail: "Must be a string."}, {Pointer: "/remember", Detail: "Unknown field."}})
+		response = api.send(http.MethodPut, accountChangePath, `{"currentPassword": null}`, sessionToken, false)
+		checkFieldErrors(test, response, []FieldError{{Pointer: "/currentPassword", Detail: "Must be a string."}, {Pointer: "/newPassword", Detail: "Required."}})
+	}
+	if response := api.send(http.MethodPost, sessionPath, signInBody("Admin", fixturePassword), "", false); response.Code != http.StatusCreated {
+		test.Errorf("signing in then answers %d %s, want 201", response.Code, response.Body)
+	}
+}
+
+// AC-6, AC-8: only someone who is signed in changes their password. What is wrong
+// with a change is said at its field, a wrong current password with a 400 and never
+// a 401, and too many of those are a 429 without the caller's address. Changes and
+// failures are audited with the session and the address (AC-15).
+func TestChangingThePassword(test *testing.T) {
+	const newPassword = "another long password"
+	api := newAccountAPI(test)
+	otherToken := api.signIn(test)
+	signInResponse := api.send(http.MethodPost, sessionPath, signInBody("Admin", fixturePassword), "", false)
+	sessionToken := signInResponse.Result().Cookies()[0].Value
+
+	for _, wrongToken := range []string{"", strings.Repeat("0", 64)} {
+		checkProblem(test, api.send(http.MethodPut, accountChangePath, passwordChangeBody(fixturePassword, newPassword), wrongToken, true), http.StatusUnauthorized)
+	}
+	checkFieldErrors(test, api.send(http.MethodPut, accountChangePath, passwordChangeBody(fixturePassword, "short"), sessionToken, false),
+		[]FieldError{{Pointer: "/newPassword", Detail: "Must be at least 15 characters."}})
+	if response := api.send(http.MethodPut, accountChangePath, passwordChangeBody(fixturePassword, newPassword), sessionToken, false); response.Code != http.StatusNoContent {
+		test.Errorf("changing the password answers %d %s, want 204", response.Code, response.Body)
+	}
+	jsonFields(test, api.send(http.MethodGet, sessionPath, "", sessionToken, false), http.StatusOK)
+	checkProblem(test, api.send(http.MethodGet, sessionPath, "", otherToken, false), http.StatusUnauthorized)
+	for range 5 {
+		checkFieldErrors(test, api.send(http.MethodPut, accountChangePath, passwordChangeBody(fixturePassword, newPassword), sessionToken, false),
+			[]FieldError{{Pointer: "/currentPassword", Detail: "This isn't the current password."}})
+	}
+	checkWaitProblem(test, api.send(http.MethodPut, accountChangePath, passwordChangeBody(newPassword, fixturePassword), sessionToken, false), 60, "")
+	const failedAction = "password.change_failed"
+	sessionIDs := api.checkAudited(test, "setup.completed", "sign_in.completed", "password.changed",
+		failedAction, failedAction, failedAction, failedAction, failedAction, "username.wait_started")
+	for _, sessionID := range sessionIDs[2:8] {
+		if sessionID != sessionIDs[1] {
+			test.Errorf("a change is audited with the session %q, want %q, which signing in began", sessionID, sessionIDs[1])
+		}
+	}
+}
+
+// AC-7, decisions: when the hashing queue is full, changing the password is a 503
+// with when to try again, and counts as no failure.
+func TestAPasswordChangeFindsTheQueueFull(test *testing.T) {
+	api := newAccountAPI(test)
+	sessionToken := api.signIn(test)
+	// Wrong sign-ins keep their places until they are audited. Ten fill the queue.
+	release := holdConnections(test, api.auditDatabase, api.auditDatabase.Stats().MaxOpenConnections)
+	waitCountBefore := api.auditDatabase.Stats().WaitCount
+	const signInCount = 10
+	var signIns sync.WaitGroup
+	for signInIndex := range signInCount {
+		signIns.Go(func() {
+			response := api.sendFrom(fmt.Sprintf("198.51.100.%d", signInIndex), http.MethodPost, sessionPath, signInBody(fmt.Sprintf("name%d", signInIndex), "wrong"))
+			if response.Code != http.StatusBadRequest {
+				test.Errorf("a wrong sign-in answers %d %s, want 400", response.Code, response.Body)
+			}
+		})
+	}
+	waitForWaiting(test, api.auditDatabase, waitCountBefore+signInCount)
+	changeBody := passwordChangeBody(fixturePassword, "another long password")
+	for range 6 {
+		response := api.send(http.MethodPut, accountChangePath, changeBody, sessionToken, false)
+		checkProblem(test, response, http.StatusServiceUnavailable)
+		if retryAfter := response.Header().Get("Retry-After"); retryAfter != "5" {
+			test.Errorf("Retry-After %q, want 5", retryAfter)
+		}
+	}
+	release()
+	signIns.Wait()
+	if response := api.send(http.MethodPut, accountChangePath, changeBody, sessionToken, false); response.Code != http.StatusNoContent {
+		test.Errorf("changing the password then answers %d %s, want 204", response.Code, response.Body)
+	}
+}
+
+// AC-2: too many wrong setup tokens from an address are a 429.
+func TestTooManyWrongSetupTokensHaveToWait(test *testing.T) {
+	api := newAccountAPI(test)
+	for range 20 {
+		checkFieldErrors(test, api.send(http.MethodPost, setupPath, setupBody("wrong", "admin", fixturePassword), "", false),
+			[]FieldError{{Pointer: "/token", Detail: wrongTokenDetail}})
+	}
+	checkWaitProblem(test, api.send(http.MethodPost, setupPath, setupBody(api.setupToken, "admin", fixturePassword), "", false), 900, "")
+}
+
+// AC-7: when the hashing queue is full, a sign-in is a 503 with when to try again.
+func TestManySignInsAtOnce(test *testing.T) {
+	api := newAccountAPI(test)
+	api.signIn(test)
+	const signInCount = 60
+	responses := make([]*httptest.ResponseRecorder, signInCount)
+	startSignal := make(chan struct{})
+	var signIns sync.WaitGroup
+	for signInIndex := range signInCount {
+		signIns.Go(func() {
+			<-startSignal
+			responses[signInIndex] = api.sendFrom(fmt.Sprintf("198.51.100.%d", signInIndex), http.MethodPost, sessionPath,
+				signInBody(fmt.Sprintf("name%d", signInIndex), "wrong"))
+		})
+	}
+	close(startSignal)
+	signIns.Wait()
+	statusCounts := map[int]int{}
+	for _, response := range responses {
+		statusCounts[response.Code]++
+		if response.Code == http.StatusServiceUnavailable && response.Header().Get("Retry-After") != "5" {
+			test.Errorf("Retry-After %q, want 5", response.Header().Get("Retry-After"))
+		}
+	}
+	busyCount := statusCounts[http.StatusServiceUnavailable]
+	if busyCount == 0 || statusCounts[http.StatusBadRequest]+busyCount != signInCount {
+		test.Errorf("the statuses are %v, want only 400 and 503", statusCounts)
+	}
+}
+
+// Another site can neither sign a browser in nor out, nor change a password.
+func TestAccountOperationsRefuseOtherOrigins(test *testing.T) {
+	api := newAccountAPI(test)
+	sessionToken := api.signIn(test)
+	for _, testCase := range []struct{ method, path, body string }{
+		{http.MethodPost, sessionPath, signInBody("Admin", fixturePassword)},
+		{http.MethodDelete, sessionPath, ""},
+		{http.MethodPut, accountChangePath, passwordChangeBody(fixturePassword, "another long password")},
+	} {
+		request := newRequest(testCase.method, testCase.path, strings.NewReader(testCase.body))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Cookie", fmt.Sprintf("__Host-elohim-session=%s", sessionToken))
+		request.Header.Set("Sec-Fetch-Site", "cross-site")
+		response := httptest.NewRecorder()
+		api.handler.ServeHTTP(response, request)
+		checkProblem(test, response, http.StatusForbidden)
+	}
+	jsonFields(test, api.send(http.MethodGet, sessionPath, "", sessionToken, false), http.StatusOK)
 }

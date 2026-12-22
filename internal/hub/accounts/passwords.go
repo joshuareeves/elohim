@@ -3,6 +3,7 @@ package accounts
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"regexp"
@@ -65,6 +66,11 @@ type hashCost struct {
 }
 
 // newHashCost is the cost of new hashes: the second recommendation of RFC 9106.
+//
+// The password for an unknown username is hashed at this cost, and a user's at the
+// cost stored with their hash. If the two differ, the time that signing in takes
+// shows which usernames exist. So raising this needs signing in to store a hash at
+// the new cost, or unknown usernames to use the cost that stored hashes have.
 var newHashCost = hashCost{memoryKibibytes: 64 * 1024, passes: 3, lanes: 4}
 
 // passwordHash is what is stored of a password: all that checking one needs.
@@ -75,17 +81,29 @@ type passwordHash struct {
 }
 
 // hashNewPassword returns the hash to store for a password that checkPassword
-// accepts, with a salt of its own. It returns ErrHashingBusy when it can't take
-// a turn in the queue.
+// accepts. It returns ErrHashingBusy when it can't take a turn in the queue.
 func (store *Store) hashNewPassword(ctx context.Context, password string) (passwordHash, error) {
-	hash := passwordHash{salt: make([]byte, saltBytes), cost: newHashCost}
-	// It never returns an error: without random numbers it ends the program.
-	_, _ = rand.Read(hash.salt)
-	queueError := store.hashing.run(ctx, func() { hash.key = deriveKey(password, hash.salt, hash.cost) })
-	if queueError != nil {
+	var hash passwordHash
+	if queueError := store.hashing.run(ctx, func() { hash = newPasswordHash(password) }); queueError != nil {
 		return passwordHash{}, queueError
 	}
 	return hash, nil
+}
+
+// newPasswordHash hashes password with a salt of its own. Call it only in the
+// hashing queue, as deriveKey.
+func newPasswordHash(password string) passwordHash {
+	hash := passwordHash{salt: make([]byte, saltBytes), cost: newHashCost}
+	// It never returns an error: without random numbers it ends the program.
+	_, _ = rand.Read(hash.salt)
+	hash.key = deriveKey(password, hash.salt, hash.cost)
+	return hash
+}
+
+// isOf says whether the hash was made from password, which may be any text from
+// a client. Call it only in the hashing queue, as deriveKey.
+func (hash passwordHash) isOf(password string) bool {
+	return subtle.ConstantTimeCompare(deriveKey(password, hash.salt, hash.cost), hash.key) == 1
 }
 
 // deriveKey returns the argon2id hash of the password in NFC, so that an
@@ -116,16 +134,32 @@ func newHashingQueue() *hashingQueue {
 }
 
 // run calls hash when it's its turn, and returns when hash has. It returns
-// ErrHashingBusy at once if the queue is full, and ctx's error if ctx ends while
-// it waits. Hashing that has begun can't be interrupted, so it keeps its turn
-// to the end, also when ctx has ended.
+// ErrHashingBusy at once if the queue is full, and what takeTurn does.
 func (queue *hashingQueue) run(ctx context.Context, hash func()) error {
+	leave, busyError := queue.takePlace()
+	if busyError != nil {
+		return busyError
+	}
+	defer leave()
+	return queue.takeTurn(ctx, hash)
+}
+
+// takePlace takes a place in the queue, for takeTurn, or returns ErrHashingBusy at
+// once if it's full. Use it instead of run to know that there is a place before
+// doing anything else. Call leave when done.
+func (queue *hashingQueue) takePlace() (leave func(), busyError error) {
 	select {
 	case queue.places <- struct{}{}:
+		return func() { <-queue.places }, nil
 	default:
-		return ErrHashingBusy
+		return nil, ErrHashingBusy
 	}
-	defer func() { <-queue.places }()
+}
+
+// takeTurn calls hash when it's its turn, for a caller with a place in the queue.
+// It returns ctx's error if ctx ends while it waits. Hashing that has begun can't
+// be interrupted, so it keeps its turn to the end, also when ctx has ended.
+func (queue *hashingQueue) takeTurn(ctx context.Context, hash func()) error {
 	select {
 	case queue.turns <- struct{}{}:
 	case <-ctx.Done():

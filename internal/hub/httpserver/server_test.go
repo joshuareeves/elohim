@@ -48,6 +48,18 @@ func (failingOperations) GetSignedInUser(context.Context, GetSignedInUserRequest
 	return nil, errors.New(internalErrorText)
 }
 
+func (failingOperations) SignIn(context.Context, SignInRequestObject) (SignInResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) SignOut(context.Context, SignOutRequestObject) (SignOutResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) ChangePassword(context.Context, ChangePasswordRequestObject) (ChangePasswordResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
 func (failingOperations) GetScreen(context.Context, GetScreenRequestObject) (GetScreenResponseObject, error) {
 	return nil, errors.New(internalErrorText)
 }
@@ -165,6 +177,18 @@ func (panickingOperations) CompleteSetup(context.Context, CompleteSetupRequestOb
 }
 
 func (panickingOperations) GetSignedInUser(context.Context, GetSignedInUserRequestObject) (GetSignedInUserResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) SignIn(context.Context, SignInRequestObject) (SignInResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) SignOut(context.Context, SignOutRequestObject) (SignOutResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) ChangePassword(context.Context, ChangePasswordRequestObject) (ChangePasswordResponseObject, error) {
 	panic(internalErrorText)
 }
 

@@ -69,6 +69,85 @@ func TestRunSetsUpTheFirstAdmin(test *testing.T) {
 	}
 }
 
+// AC-4 to AC-8 and AC-15 of m2/accounts-and-sessions, on a running hub: a user
+// signs in, changes the password and signs out, and a wrong password makes the
+// username wait. The audit log says so, with the user's address, and no password or
+// session token is in the log or in the data folder.
+func TestRunSignsUsersInAndOut(test *testing.T) {
+	const newPassword = "another long password"
+	dataDirectory := ownerOnlyDirectory(test)
+	hub := startHub(test, dataDirectory, "127.0.0.1:0")
+	setupToken := loggedField(test, hub.logs.String(), noUsersMessage, "setup_token")
+	_, setupCookies, _ := sendSetup(test, hub.address, setupToken)
+	if len(setupCookies) != 1 {
+		test.Fatalf("setup sets %d cookies, want one", len(setupCookies))
+	}
+
+	signInBody := `{"username": "admin", "password": "correct horse battery"}`
+	status, signInCookies, body := sendAccountRequest(test, hub.address, http.MethodPost, "/api/v1/session", signInBody, nil)
+	if status != http.StatusCreated || len(signInCookies) != 1 {
+		test.Fatalf("signing in answers %d %s with %d cookies, want 201 with one", status, body, len(signInCookies))
+	}
+	changeBody := fmt.Sprintf(`{"currentPassword": "correct horse battery", "newPassword": %q}`, newPassword)
+	for _, step := range []struct {
+		name, method, path, body string
+		cookie                   *http.Cookie
+		wantStatus               int
+	}{
+		{"changing the password", http.MethodPut, "/api/v1/account/password", changeBody, signInCookies[0], http.StatusNoContent},
+		{"the other session after that", http.MethodGet, "/api/v1/session", "", setupCookies[0], http.StatusUnauthorized},
+		{"the session that changed it", http.MethodGet, "/api/v1/session", "", signInCookies[0], http.StatusOK},
+		{"signing out", http.MethodDelete, "/api/v1/session", "", signInCookies[0], http.StatusNoContent},
+		{"the session after that", http.MethodGet, "/api/v1/session", "", signInCookies[0], http.StatusUnauthorized},
+		{"the old password, a first time,", http.MethodPost, "/api/v1/session", signInBody, nil, http.StatusBadRequest},
+		{"the old password, a second time,", http.MethodPost, "/api/v1/session", signInBody, nil, http.StatusBadRequest},
+		{"the old password, a third time,", http.MethodPost, "/api/v1/session", signInBody, nil, http.StatusBadRequest},
+		{"the old password, a fourth time,", http.MethodPost, "/api/v1/session", signInBody, nil, http.StatusBadRequest},
+		{"the old password, a fifth time,", http.MethodPost, "/api/v1/session", signInBody, nil, http.StatusBadRequest},
+	} {
+		if status, _, body := sendAccountRequest(test, hub.address, step.method, step.path, step.body, step.cookie); status != step.wantStatus {
+			test.Errorf("%s answers %d %s, want %d", step.name, status, body, step.wantStatus)
+		}
+	}
+	status, _, body = sendAccountRequest(test, hub.address, http.MethodPost, "/api/v1/session",
+		fmt.Sprintf(`{"username": "admin", "password": %q}`, newPassword), nil)
+	if status != http.StatusTooManyRequests || !strings.Contains(body, `"address":"127.0.0.1"`) {
+		test.Errorf("the new password after five failures answers %d %s, want 429 with the caller's address", status, body)
+	}
+
+	logs := stopAndReadLogs(test, hub)
+	secrets := []string{"correct horse battery", newPassword, setupCookies[0].Value, signInCookies[0].Value}
+	for _, secret := range secrets {
+		if strings.Contains(logs, secret) {
+			test.Errorf("%q is in the log", secret)
+		}
+	}
+	checkNoFileHolds(test, dataDirectory, secrets...)
+	actions := auditActions(test, dataDirectory)
+	wantActions := []string{
+		"setup.completed", "sign_in.completed", "password.changed", "sign_out.completed",
+		"sign_in.failed", "sign_in.failed", "sign_in.failed", "sign_in.failed", "sign_in.failed", "username.wait_started",
+	}
+	if skippedCount := len(actions) - len(wantActions); skippedCount < 0 || !slices.Equal(actions[skippedCount:], wantActions) {
+		test.Errorf("audit actions %v, want them to end with %v", actions, wantActions)
+	}
+}
+
+// sendAccountRequest sends a request to the hub at address, with the cookie unless
+// it's nil.
+func sendAccountRequest(test *testing.T, address, method, path, requestBody string, cookie *http.Cookie) (status int, cookies []*http.Cookie, body string) {
+	test.Helper()
+	request, requestError := http.NewRequestWithContext(context.Background(), method, fmt.Sprintf("https://%s%s", address, path), strings.NewReader(requestBody))
+	if requestError != nil {
+		test.Fatal(requestError)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	if cookie != nil {
+		request.Header.Set("Cookie", fmt.Sprintf("%s=%s", cookie.Name, cookie.Value))
+	}
+	return sendRequest(test, request)
+}
+
 // loggedSetupToken starts a hub, stops it, and returns the token it logged.
 func loggedSetupToken(test *testing.T, dataDirectory string) string {
 	test.Helper()
@@ -126,7 +205,7 @@ func checkNoFileHolds(test *testing.T, directory string, secrets ...string) {
 		}
 		for _, secret := range secrets {
 			if bytes.Contains(content, []byte(secret)) {
-				test.Errorf("%s holds a token", path)
+				test.Errorf("%s holds a secret", path)
 			}
 		}
 		return nil

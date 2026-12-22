@@ -1,6 +1,7 @@
 // Package accounts is the hub's record of its users and their sessions (spec
 // m2/accounts-and-sessions): the setup token and the first admin, password
-// hashes, and which user a session's token belongs to. It audits what it
+// hashes, signing in and out with the limits on failed attempts, and which user
+// a session's token belongs to. It audits what it
 // changes. What a user may do is for its callers to decide, by the user's role.
 package accounts
 
@@ -43,6 +44,8 @@ type Store struct {
 	logger       *slog.Logger
 	// hashing is where every password is hashed, whatever for.
 	hashing *hashingQueue
+	// limits makes whoever fails too often wait.
+	limits *loginLimits
 	// setupTokenHash is the hash of the setup token, which is valid until
 	// setupTokenExpiresAt. Without a token both are zero: it has expired.
 	setupTokenHash      [sha256.Size]byte
@@ -53,7 +56,7 @@ type Store struct {
 // already be migrated, auditing to auditLog. now is the clock that tokens and
 // sessions run out by. Setup is refused until IssueSetupToken has been called.
 func NewStore(mainDatabase *sql.DB, auditLog *audit.Log, now func() time.Time, logger *slog.Logger) *Store {
-	return &Store{mainDatabase: mainDatabase, auditLog: auditLog, now: now, logger: logger, hashing: newHashingQueue()}
+	return &Store{mainDatabase: mainDatabase, auditLog: auditLog, now: now, logger: logger, hashing: newHashingQueue(), limits: newLoginLimits(now)}
 }
 
 // newToken returns a new random token as text. Only its hash (hashToken) may be

@@ -11,8 +11,9 @@ info:
   description: >-
     M1 endpoints are unauthenticated: the M1 hub listens on localhost and is
     never deployed (docs/specs/m1/hub-skeleton.md). A session is a cookie,
-    which setup sets. It ends 24 hours after its last use, and 14 days after
-    sign-in at the latest. Only a request with the header
+    which setup and signing in set. It ends 24 hours after its last use, 14
+    days after sign-in at the latest, at sign-out, and when its user changes
+    their password in another session. Only a request with the header
     "Elohim-User-Present: true" counts as use: a client sends it when its user
     did something within the last minute.
 servers:
@@ -53,7 +54,8 @@ paths:
         username and the password: a wrong and an expired one give the same
         400 at /token, and only with the right one does a 400 say what is wrong
         with the other two, which doesn't use the token up. 409 once there is a
-        user, for good. 503 while the hub is checking as many passwords as it
+        user, for good. 429 while the caller's address has to wait after too
+        many failures. 503 while the hub is checking as many passwords as it
         can. A body with an unknown field or a repeated name is refused.
       requestBody:
         required: true
@@ -78,6 +80,8 @@ paths:
           $ref: "#/components/responses/Problem"
         "409":
           $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/TooManyFailures"
         "503":
           $ref: "#/components/responses/HashingBusy"
         default:
@@ -95,6 +99,93 @@ paths:
                 $ref: "#/components/schemas/SignedInUser"
         "401":
           $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      operationId: signIn
+      summary: Sign in with a username and a password.
+      description: >-
+        Begins a session, and ends the one that the request came with. A wrong
+        username and a wrong password give the same 400, which has no field
+        errors. Five failures for one username make it wait one minute, and
+        each one after that longer, up to 15 minutes; an address may fail 20
+        times in 15 minutes. Then the answer is a 429, whether or not the
+        username exists. 503, which counts as no failure, while the hub is
+        checking as many passwords as it can. Audited, except a 429 and a 503.
+        A body with an unknown field or a repeated name is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignInRequest"
+      responses:
+        "201":
+          description: The user, who is signed in.
+          headers:
+            Set-Cookie:
+              description: The cookie of the new session.
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignedInUser"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/TooManyFailures"
+        "503":
+          $ref: "#/components/responses/HashingBusy"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      operationId: signOut
+      summary: Sign out, which ends the request's session.
+      description: Audited. No other answer than the 204 deletes the cookie.
+      responses:
+        "204":
+          description: The session has ended.
+          headers:
+            Set-Cookie:
+              description: Deletes the session's cookie.
+              required: true
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/account/password:
+    put:
+      operationId: changePassword
+      summary: Change the password of the user who is signed in.
+      description: >-
+        Ends all other sessions of the user. A 400 points at what is wrong: at
+        /newPassword if it breaks the rules, before the current one is looked
+        at, or at /currentPassword. A wrong current password counts as a failed
+        sign-in too, but only this user's failed changes make a change wait,
+        with a 429, by the same steps as sign-ins for one username. 503 while
+        the hub is checking as many passwords as it can. Audited, except a 429
+        and a 503. A body with an unknown field or a repeated name is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordChange"
+      responses:
+        "204":
+          description: The password is changed.
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/TooManyFailures"
+        "503":
+          $ref: "#/components/responses/HashingBusy"
         default:
           $ref: "#/components/responses/Problem"
   /api/v1/screens/{id}:
@@ -852,6 +943,18 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
+    TooManyFailures:
+      description: Too many attempts failed. Nothing of this one was looked at.
+      headers:
+        Retry-After:
+          description: How many seconds to wait.
+          required: true
+          schema:
+            type: integer
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/WaitProblem"
     EnrollmentCredentials:
       description: What an agent needs to enroll. Never cached, since it holds the token.
       headers:
@@ -891,6 +994,50 @@ components:
             15 to 128 Unicode code points after normalization to NFC, which is
             why there is no minLength or maxLength here: those count before it.
             Nothing is trimmed.
+          type: string
+    SignInRequest:
+      type: object
+      additionalProperties: false
+      required: [username, password]
+      # Decoded strictly by the hub, like MachineRegistration.
+      x-go-type: json.RawMessage
+      properties:
+        username:
+          description: In any case.
+          type: string
+        password:
+          type: string
+    PasswordChange:
+      type: object
+      additionalProperties: false
+      required: [currentPassword, newPassword]
+      # Decoded strictly by the hub, like MachineRegistration.
+      x-go-type: json.RawMessage
+      properties:
+        currentPassword:
+          type: string
+        newPassword:
+          description: By the rules for the password in SetupRequest.
+          type: string
+    WaitProblem:
+      description: RFC 9457 problem details with status 429, and how long to wait.
+      type: object
+      required: [type, title, status, detail, retryAfterSeconds]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+          enum: ["urn:elohim:problem:too-many-failures"]
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        retryAfterSeconds:
+          description: As in the header Retry-After.
+          type: integer
+        address:
+          description: >-
+            At sign-in, the caller's IP address as the hub sees it, if it
+            knows it.
           type: string
     SignedInUser:
       type: object

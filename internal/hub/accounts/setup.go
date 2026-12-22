@@ -77,8 +77,9 @@ func (store *Store) isSetupToken(token string) bool {
 // sourceIP is the caller's address, for the audit entry ("" if unknown). Of
 // calls at the same time only one succeeds.
 //
-// It returns ErrAlreadySetUp if there is a user, and ErrWrongSetupToken, which
-// is audited, before it looks at anything else. An *InvalidInputError and
+// It returns ErrAlreadySetUp if there is a user, a *WaitError if the address has
+// to wait, and ErrWrongSetupToken, which is audited and counts towards the limit
+// of the address, before it looks at anything else. An *InvalidInputError and
 // ErrHashingBusy leave the token as it was, for another try.
 func (store *Store) CompleteSetup(ctx context.Context, setup Setup, sourceIP string) (SignIn, error) {
 	isNeeded, readError := store.IsSetupNeeded(ctx)
@@ -88,12 +89,17 @@ func (store *Store) CompleteSetup(ctx context.Context, setup Setup, sourceIP str
 	if !isNeeded {
 		return SignIn{}, ErrAlreadySetUp
 	}
+	attempt, waitError := store.limits.begin([]limitedKey{store.limits.address(sourceIP)})
+	if waitError != nil {
+		return SignIn{}, waitError
+	}
 	if !store.isSetupToken(setup.Token) {
-		if auditError := store.recordFailedSetup(ctx, sourceIP); auditError != nil {
+		if auditError := store.recordFailedSetup(ctx, attempt, sourceIP); auditError != nil {
 			return SignIn{}, auditError
 		}
 		return SignIn{}, ErrWrongSetupToken
 	}
+	attempt.takeBack()
 	usernameDetail, passwordDetail := checkUsername(setup.Username), checkPassword(setup.Password)
 	if usernameDetail != "" || passwordDetail != "" {
 		return SignIn{}, &InvalidInputError{UsernameDetail: usernameDetail, PasswordDetail: passwordDetail}
@@ -106,10 +112,9 @@ func (store *Store) CompleteSetup(ctx context.Context, setup Setup, sourceIP str
 }
 
 // recordFailedSetup audits and logs a setup with a wrong setup token.
-func (store *Store) recordFailedSetup(ctx context.Context, sourceIP string) error {
+func (store *Store) recordFailedSetup(ctx context.Context, attempt *countedAttempt, sourceIP string) error {
 	store.logger.Warn("a setup was refused: its setup token is wrong or has expired", "source_ip", sourceIP)
-	// Also for a client that has gone, or it could guess without a trace.
-	return store.auditLog.Append(context.WithoutCancel(ctx), audit.Entry{
+	return store.recordStartedWaits(ctx, attempt, User{}, sourceIP, audit.Entry{
 		ActorType: audit.ActorAnonymous, Action: setupFailedAction, Result: audit.ResultFailure, SourceIP: sourceIP,
 	})
 }

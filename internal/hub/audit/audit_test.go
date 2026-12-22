@@ -74,6 +74,28 @@ func TestAppendThenReadRoundTripsEveryField(test *testing.T) {
 	}
 }
 
+// AC-15 (accounts-and-sessions): entries that belong together are all recorded,
+// in order, or none is.
+func TestAppendAllRecordsAllEntriesOrNone(test *testing.T) {
+	testContext := context.Background()
+	auditLog, _ := openTestLog(test)
+	firstEntry := Entry{ActorType: ActorSystem, Action: "first.done", Result: ResultSuccess, Details: map[string]any{}}
+	secondEntry := Entry{ActorType: ActorSystem, Action: "second.done", Result: ResultSuccess, Details: map[string]any{}}
+	if appendError := auditLog.AppendAll(testContext, []Entry{firstEntry, {Action: "unknown.actor"}}); appendError == nil {
+		test.Error("an entry without an actor type is accepted")
+	}
+	if appendError := auditLog.AppendAll(testContext, []Entry{firstEntry, secondEntry}); appendError != nil {
+		test.Error(appendError)
+	}
+	records, readError := auditLog.Read(testContext, 0, 10)
+	if readError != nil {
+		test.Fatal(readError)
+	}
+	if len(records) != 2 || !reflect.DeepEqual(records[0].Entry, firstEntry) || !reflect.DeepEqual(records[1].Entry, secondEntry) {
+		test.Errorf("recorded %+v, want the two entries of the second call", records)
+	}
+}
+
 // AC-16: entries without details read back with empty, non-nil details.
 func TestAppendWithoutDetailsStoresAnEmptyObject(test *testing.T) {
 	testContext := context.Background()
@@ -188,7 +210,7 @@ func TestLogExposesOnlyAppendAndRead(test *testing.T) {
 	for methodIndex := range logType.NumMethod() {
 		methods = append(methods, logType.Method(methodIndex).Name)
 	}
-	if want := []string{"Append", "Read"}; !slices.Equal(methods, want) {
+	if want := []string{"Append", "AppendAll", "Read"}; !slices.Equal(methods, want) {
 		test.Errorf("Log methods %v, want only %v", methods, want)
 	}
 }

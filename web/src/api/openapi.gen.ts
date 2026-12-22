@@ -33,7 +33,7 @@ export interface paths {
         put?: never;
         /**
          * Create the hub's first user, an admin, and sign them in.
-         * @description Needs the setup token that the hub logged when it started without users. Audited, a wrong token too. The token is checked before the username and the password: a wrong and an expired one give the same 400 at /token, and only with the right one does a 400 say what is wrong with the other two, which doesn't use the token up. 409 once there is a user, for good. 503 while the hub is checking as many passwords as it can. A body with an unknown field or a repeated name is refused.
+         * @description Needs the setup token that the hub logged when it started without users. Audited, a wrong token too. The token is checked before the username and the password: a wrong and an expired one give the same 400 at /token, and only with the right one does a 400 say what is wrong with the other two, which doesn't use the token up. 409 once there is a user, for good. 429 while the caller's address has to wait after too many failures. 503 while the hub is checking as many passwords as it can. A body with an unknown field or a repeated name is refused.
          */
         post: operations["completeSetup"];
         delete?: never;
@@ -52,6 +52,34 @@ export interface paths {
         /** Who is signed in with the request's session. */
         get: operations["getSignedInUser"];
         put?: never;
+        /**
+         * Sign in with a username and a password.
+         * @description Begins a session, and ends the one that the request came with. A wrong username and a wrong password give the same 400, which has no field errors. Five failures for one username make it wait one minute, and each one after that longer, up to 15 minutes; an address may fail 20 times in 15 minutes. Then the answer is a 429, whether or not the username exists. 503, which counts as no failure, while the hub is checking as many passwords as it can. Audited, except a 429 and a 503. A body with an unknown field or a repeated name is refused.
+         */
+        post: operations["signIn"];
+        /**
+         * Sign out, which ends the request's session.
+         * @description Audited. No other answer than the 204 deletes the cookie.
+         */
+        delete: operations["signOut"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change the password of the user who is signed in.
+         * @description Ends all other sessions of the user. A 400 points at what is wrong: at /newPassword if it breaks the rules, before the current one is looked at, or at /currentPassword. A wrong current password counts as a failed sign-in too, but only this user's failed changes make a change wait, with a 429, by the same steps as sign-ins for one username. 503 while the hub is checking as many passwords as it can. Audited, except a 429 and a 503. A body with an unknown field or a repeated name is refused.
+         */
+        put: operations["changePassword"];
         post?: never;
         delete?: never;
         options?: never;
@@ -472,6 +500,31 @@ export interface components {
             username: string;
             /** @description 15 to 128 Unicode code points after normalization to NFC, which is why there is no minLength or maxLength here: those count before it. Nothing is trimmed. */
             password: string;
+        };
+        SignInRequest: {
+            /** @description In any case. */
+            username: string;
+            password: string;
+        };
+        PasswordChange: {
+            currentPassword: string;
+            /** @description By the rules for the password in SetupRequest. */
+            newPassword: string;
+        };
+        /** @description RFC 9457 problem details with status 429, and how long to wait. */
+        WaitProblem: {
+            /**
+             * Format: uri-reference
+             * @enum {string}
+             */
+            type: "urn:elohim:problem:too-many-failures";
+            title: string;
+            status: number;
+            detail: string;
+            /** @description As in the header Retry-After. */
+            retryAfterSeconds: number;
+            /** @description At sign-in, the caller's IP address as the hub sees it, if it knows it. */
+            address?: string;
         };
         SignedInUser: {
             id: string;
@@ -1262,6 +1315,17 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description Too many attempts failed. Nothing of this one was looked at. */
+        TooManyFailures: {
+            headers: {
+                /** @description How many seconds to wait. */
+                "Retry-After": number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["WaitProblem"];
+            };
+        };
         /** @description What an agent needs to enroll. Never cached, since it holds the token. */
         EnrollmentCredentials: {
             headers: {
@@ -1356,6 +1420,7 @@ export interface operations {
             };
             400: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+            429: components["responses"]["TooManyFailures"];
             503: components["responses"]["HashingBusy"];
             default: components["responses"]["Problem"];
         };
@@ -1379,6 +1444,85 @@ export interface operations {
                 };
             };
             401: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    signIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInRequest"];
+            };
+        };
+        responses: {
+            /** @description The user, who is signed in. */
+            201: {
+                headers: {
+                    /** @description The cookie of the new session. */
+                    "Set-Cookie": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignedInUser"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            429: components["responses"]["TooManyFailures"];
+            503: components["responses"]["HashingBusy"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    signOut: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session has ended. */
+            204: {
+                headers: {
+                    /** @description Deletes the session's cookie. */
+                    "Set-Cookie": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    changePassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordChange"];
+            };
+        };
+        responses: {
+            /** @description The password is changed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            429: components["responses"]["TooManyFailures"];
+            503: components["responses"]["HashingBusy"];
             default: components["responses"]["Problem"];
         };
     };

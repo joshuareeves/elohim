@@ -176,7 +176,8 @@ func TestSetupsAreAudited(test *testing.T) {
 	}
 	goneContext, leave := context.WithCancel(context.Background())
 	leave()
-	if auditError := store.recordFailedSetup(goneContext, testSourceIP); auditError != nil {
+	attempt := store.beginAttempt(test, store.limits.address(testSourceIP))
+	if auditError := store.recordFailedSetup(goneContext, attempt, testSourceIP); auditError != nil {
 		test.Errorf("recording a failed setup whose client has gone gives %v", auditError)
 	}
 	signIn := store.signInFirstAdmin(test)
@@ -256,5 +257,59 @@ func TestUsernamesDifferInMoreThanCase(test *testing.T) {
 		SELECT 'other', 'aDMIN', role, password_hash, password_salt, password_memory_kibibytes, password_passes, password_lanes, created_at FROM users`)
 	if insertError == nil {
 		test.Error("a second user has the same username in another case")
+	}
+}
+
+// AC-2, AC-7: twenty wrong setup tokens from one address make it wait, whatever
+// is in the attempts during the wait, which aren't audited. The right token counts
+// as no failure, another address doesn't have to wait, and neither username nor
+// sign-ins matter.
+func TestSetupsAreLimitedPerAddress(test *testing.T) {
+	testContext := context.Background()
+	store := newTestStore(test)
+	rightSetup := Setup{Token: store.issueSetupToken(test), Username: "no spaces", Password: testPassword}
+	for range 30 {
+		if _, setupError := store.CompleteSetup(testContext, rightSetup, testSourceIP); errors.Is(setupError, ErrWrongSetupToken) {
+			test.Fatalf("the right token gives %v", setupError)
+		}
+	}
+	rightSetup.Username = "admin"
+	wrongSetup := Setup{Token: newToken(), Username: "admin", Password: testPassword}
+	const attemptCount = 100
+	setupErrors := make([]error, attemptCount)
+	var setups sync.WaitGroup
+	for setupIndex := range attemptCount {
+		setups.Go(func() { _, setupErrors[setupIndex] = store.CompleteSetup(testContext, wrongSetup, testSourceIP) })
+	}
+	setups.Wait()
+	wrongCount := 0
+	for _, setupError := range setupErrors {
+		if errors.Is(setupError, ErrWrongSetupToken) {
+			wrongCount++
+		} else {
+			checkWait(test, "one wrong token too many", setupError, 15*time.Minute)
+		}
+	}
+	if wrongCount != 20 {
+		test.Errorf("%d wrong tokens at once were checked, want 20", wrongCount)
+	}
+	_, setupError := store.CompleteSetup(testContext, rightSetup, testSourceIP)
+	checkWait(test, "the right token during the wait", setupError, 15*time.Minute)
+
+	entries := store.auditEntries(test, 0)
+	waitCount := 0
+	for _, entry := range entries {
+		if entry.Action == "address.wait_started" {
+			waitCount++
+		}
+	}
+	if len(entries) != 21 || waitCount != 1 {
+		test.Errorf("audited %d entries, %d of them for a wait, want the 20 failures and one wait", len(entries), waitCount)
+	}
+	if _, setupError := store.CompleteSetup(testContext, rightSetup, "192.0.2.8"); setupError != nil {
+		test.Errorf("the right token from another address gives %v, want success", setupError)
+	}
+	if _, setupError := store.CompleteSetup(testContext, rightSetup, testSourceIP); !errors.Is(setupError, ErrAlreadySetUp) {
+		test.Errorf("with a user, setup from the waiting address gives %v, want %v", setupError, ErrAlreadySetUp)
 	}
 }
