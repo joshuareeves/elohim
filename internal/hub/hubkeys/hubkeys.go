@@ -1,6 +1,6 @@
 // Package hubkeys holds the hub's own keys and certificate authorities
-// (ARCHITECTURE.md §9.3): in M1, the agent CA and the hub identity key that
-// agents pin. Private keys live in the vault and are used only through
+// (ARCHITECTURE.md §9.3): the agent CA, the hub identity key that agents pin,
+// and the TLS certificate the hub serves HTTPS with. Private keys live in the vault and are used only through
 // vault.Signer; this package keeps their public records in elohim.db.
 package hubkeys
 
@@ -24,15 +24,16 @@ import (
 	"elohim/internal/shared/agentprotocol"
 )
 
-// creationAlgorithm is the algorithm of newly created keys. Existing keys are
+// creationAlgorithm is the algorithm of a new agent CA and hub identity. Existing keys are
 // loaded by the algorithm in their record, whatever this says.
 const creationAlgorithm = vault.Ed25519
 
 // agentCALifetimeYears is how long the agent CA's certificate is valid.
 const agentCALifetimeYears = 10
 
-// clockSkewAllowance backdates the agent CA's NotBefore, so an agent whose
-// clock is a little behind the hub's still accepts a brand-new CA.
+// clockSkewAllowance backdates the NotBefore of the agent CA and of the TLS
+// certificate, so an agent or a browser whose clock is a little behind the
+// hub's still accepts a brand-new one.
 const clockSkewAllowance = 5 * time.Minute
 
 // timeLayout is a fixed-width UTC timestamp, so stored text sorts in time
@@ -184,19 +185,24 @@ func selfSignedCA(signer vault.Signer, createdAt time.Time) (*x509.Certificate, 
 // together after an audit entry is appended. On later starts it loads the
 // recorded key by the algorithm in its record, and stops with an error if
 // the key doesn't match the recorded public key or the recorded pin isn't
-// that public key's.
+// that public key's, or if the record names the agent CA's key.
 func LoadOrCreateIdentity(ctx context.Context, mainDatabase *sql.DB, keyVault *vault.Vault, auditLog *audit.Log) (*Identity, error) {
 	var id, algorithm, pin, createdAt string
 	var publicKey []byte
+	var isAgentCAKey bool
 	// The newest identity is the one in use; only one exists in M1.
 	scanError := mainDatabase.QueryRowContext(ctx,
-		"SELECT id, algorithm, public_key, pin, created_at FROM hub_identities ORDER BY created_at DESC LIMIT 1").
-		Scan(&id, &algorithm, &publicKey, &pin, &createdAt)
+		"SELECT id, algorithm, public_key, pin, created_at, id IN (SELECT id FROM agent_cas) FROM hub_identities ORDER BY created_at DESC LIMIT 1").
+		Scan(&id, &algorithm, &publicKey, &pin, &createdAt, &isAgentCAKey)
 	if errors.Is(scanError, sql.ErrNoRows) {
 		return createIdentity(ctx, mainDatabase, keyVault, auditLog)
 	}
 	if scanError != nil {
 		return nil, fmt.Errorf("reading the hub identity: %w", scanError)
+	}
+	// The checks below don't notice it if the whole record was changed.
+	if isAgentCAKey {
+		return nil, fmt.Errorf("loading the hub identity %s: its record names the agent CA's key", id)
 	}
 
 	signer, loadError := keyVault.LoadSigner(ctx, id, vault.KeyAlgorithm(algorithm))

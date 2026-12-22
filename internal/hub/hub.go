@@ -67,8 +67,9 @@ func snapshotDirectory(dataDirectory string) string {
 // an existing one must already be), and opens and migrates elohim.db (database.MigrateMain), so nothing is served
 // on a schema the hub doesn't know. It then opens audit.db
 // (database.MigrateAudit) before anything is audited, opens the vault with
-// the master key file, and loads the agent CA and the hub identity, creating
-// whichever doesn't exist yet (first start). It verifies the stored manifest
+// the master key file, and loads the agent CA, the hub identity and the TLS
+// certificate, creating whichever doesn't exist yet (first start) and
+// replacing a TLS certificate that can't be used or runs out soon. It verifies the stored manifest
 // of its release, if any, and then fetches it in the background until it has
 // a verified one (hubrelease), stopping that before it returns. It dials
 // the agents of the registered machines in the background too (agents),
@@ -319,10 +320,11 @@ func startDialer(ctx context.Context, agentDialer *agents.Dialer) func() {
 }
 
 // loadKeys opens the vault and loads, or on first start creates, the agent
-// CA and the hub identity, logging the CA fingerprint and the hub pin. The
-// CA signs the certificates of enrolling agents; the identity is the key the
-// hub proves itself with to agents, whose pin registered machines' agents
-// are started with.
+// CA, the hub identity and the TLS certificate, logging the CA fingerprint
+// and the hub pin. The CA signs the certificates of enrolling agents; the
+// identity is the key the hub proves itself with to agents, whose pin
+// registered machines' agents are started with. The TLS certificate isn't
+// returned: nothing serves with it yet.
 func loadKeys(
 	ctx context.Context, masterKeyFile string, mainDatabase *sql.DB, auditLog *audit.Log, logger *slog.Logger,
 ) (*hubkeys.AgentCA, *hubkeys.Identity, error) {
@@ -342,6 +344,13 @@ func loadKeys(
 		return nil, nil, identityError
 	}
 	logger.Info("hub identity ready", "id", identity.ID, "algorithm", string(identity.Algorithm), "pin", identity.Pin)
+
+	certificateStore := &hubkeys.TLSCertificateStore{
+		MainDatabase: mainDatabase, KeyVault: keyVault, AuditLog: auditLog, HostName: os.Hostname, Now: time.Now, Logger: logger,
+	}
+	if _, certificateError := certificateStore.LoadOrCreate(ctx); certificateError != nil {
+		return nil, nil, certificateError
+	}
 	return agentCA, identity, nil
 }
 
@@ -391,9 +400,10 @@ func createDataDirectory(dataDirectory string) error {
 // cancelled lookup. A genuine failure is returned even if a signal arrives
 // at the same time. Migrations run in transactions and failed snapshots are
 // removed, so an interrupted startup leaves nothing half-done. Key creations
-// (master key, agent CA, hub identity) append their audit entry before they
-// become durable, so one interrupted part-way leaves no key without its
-// entry, and the next start creates it again.
+// (master key, agent CA, hub identity, TLS certificate) append their audit
+// entry before they become durable, so one interrupted part-way leaves no key
+// without its entry, and the next start creates it again. An interrupted
+// replacement of the TLS certificate leaves the old one.
 func unlessInterrupted(ctx context.Context, logger *slog.Logger, startupError error) error {
 	if ctx.Err() == nil || !errors.Is(startupError, context.Canceled) {
 		return startupError

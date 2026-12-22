@@ -5,11 +5,15 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"maps"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,7 +31,8 @@ type keyMaterial map[string][]byte
 // readKeyMaterial decrypts the vault of dataDirectory independently of the
 // hub's code, following the stored format (AES-256-GCM, nonce prepended, the
 // row's name as associated data), and returns the master key, every data
-// key, every decrypted secret, and each Ed25519 key's seed and private key.
+// key, every decrypted secret, each Ed25519 key's seed and private key, and
+// the P-256 key's private scalar.
 func readKeyMaterial(test *testing.T, dataDirectory string) keyMaterial {
 	test.Helper()
 	content, readError := os.ReadFile(filepath.Clean(filepath.Join(dataDirectory, "master.key")))
@@ -72,18 +77,25 @@ func readKeyMaterial(test *testing.T, dataDirectory string) keyMaterial {
 		if parseError != nil {
 			test.Fatalf("secret %s isn't a PKCS #8 private key: %v", name, parseError)
 		}
-		privateKey, isEd25519 := parsedKey.(ed25519.PrivateKey)
-		if !isEd25519 {
-			test.Fatalf("secret %s is a %T, want an Ed25519 key", name, parsedKey)
+		switch privateKey := parsedKey.(type) {
+		case ed25519.PrivateKey:
+			material["seed of "+name] = privateKey.Seed()
+			material["private key of "+name] = privateKey
+		case *ecdsa.PrivateKey:
+			scalar, scalarError := privateKey.Bytes()
+			if scalarError != nil {
+				test.Fatal(scalarError)
+			}
+			material["private scalar of "+name] = scalar
+		default:
+			test.Fatalf("secret %s is a %T, want an Ed25519 or ECDSA key", name, parsedKey)
 		}
-		material["seed of "+name] = privateKey.Seed()
-		material["private key of "+name] = privateKey
 	}
 	if rowsError := rows.Err(); rowsError != nil {
 		test.Fatal(rowsError)
 	}
-	if len(material) != 1+2*4 {
-		test.Fatalf("found %d pieces of key material, want the master key and 4 for each of the two private keys", len(material))
+	if len(material) != 1+2*4+3 {
+		test.Fatalf("found %d pieces of key material, want the master key, 4 for each of the two Ed25519 keys and 3 for the P-256 key", len(material))
 	}
 	return material
 }
@@ -113,6 +125,8 @@ var encodings = map[string]func([]byte) string{
 	"base64":         base64.StdEncoding.EncodeToString,
 	"raw base64":     base64.RawStdEncoding.EncodeToString,
 	"base64url":      base64.RawURLEncoding.EncodeToString,
+	// How fmt prints an ECDSA key's private scalar.
+	"decimal": func(data []byte) string { return new(big.Int).SetBytes(data).String() },
 }
 
 // checkNoKeyMaterial fails the test for every piece of material found in
@@ -128,18 +142,38 @@ func checkNoKeyMaterial(test *testing.T, where string, output []byte, material k
 	}
 }
 
+// damageTLSCertificate makes the stored TLS certificate unreadable, so that
+// the next start replaces it.
+func damageTLSCertificate(test *testing.T, dataDirectory string) {
+	test.Helper()
+	pool, openError := database.Open(context.Background(), filepath.Join(dataDirectory, "elohim.db"))
+	if openError != nil {
+		test.Fatal(openError)
+	}
+	_, updateError := pool.ExecContext(context.Background(), "UPDATE tls_certificates SET certificate = x'3000'")
+	if closeError := pool.Close(); updateError != nil || closeError != nil {
+		test.Fatal(errors.Join(updateError, closeError))
+	}
+}
+
 // AC-13: across a first start, a restart and a failed start, no output line
 // or error contains the master key, a data key or a private key; the CA
 // fingerprint and hub pin are logged, and the same both times. AC-8, AC-9,
 // AC-17: no key material is stored in plaintext in any database file
 // (elohim.db, audit.db and their WAL files): private keys are only in the
-// vault, encrypted, and audit entries hold no key material.
+// vault, encrypted, and audit entries hold no key material. m2/hub-tls AC-2:
+// all of that holds for the TLS certificate's key too, and for the old and the
+// new one across a replacement.
 func TestNoKeyMaterialInAnyOutput(test *testing.T) {
 	dataDirectory := filepath.Join(test.TempDir(), "data")
 	var output bytes.Buffer
 	pins := map[string]struct{}{}
 	fingerprints := map[string]struct{}{}
-	for _, run := range []string{"first start", "restart"} {
+	material := keyMaterial{}
+	for _, run := range []string{"first start", "restart", "restart that replaces the TLS certificate"} {
+		if run == "restart that replaces the TLS certificate" {
+			damageTLSCertificate(test, dataDirectory)
+		}
 		address := freeLoopbackAddress(test)
 		process := startHubProcess(test, "ELOHIM_DATA_DIR="+dataDirectory, "ELOHIM_LISTEN="+address)
 		waitUntilServing(test, process, address)
@@ -159,11 +193,14 @@ func TestNoKeyMaterialInAnyOutput(test *testing.T) {
 		}
 		output.Write(process.standardOutput.Bytes())
 		output.Write(process.standardError.Bytes())
+		maps.Copy(material, readKeyMaterial(test, dataDirectory))
+	}
+	if want := 1 + 2*4 + 2*3; len(material) != want {
+		test.Errorf("%d pieces of key material over all starts, want %d: those of the replaced TLS key too", len(material), want)
 	}
 	if len(pins) != 1 || len(fingerprints) != 1 {
-		test.Errorf("logged pins %v and fingerprints %v, want one of each, the same on both starts", pins, fingerprints)
+		test.Errorf("logged pins %v and fingerprints %v, want one of each, the same on every start", pins, fingerprints)
 	}
-	material := readKeyMaterial(test, dataDirectory)
 
 	// A failed start whose key file holds the real key in a malformed line:
 	// the format error must not repeat it.

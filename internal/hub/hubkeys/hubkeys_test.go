@@ -21,9 +21,11 @@ import (
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
 	"elohim/internal/hub/vault"
+	"elohim/internal/shared/agentprotocol"
 )
 
 type testStores struct {
+	directory    string
 	mainDatabase *sql.DB
 	auditLog     *audit.Log
 	keyVault     *vault.Vault
@@ -47,7 +49,7 @@ func openTestStores(test *testing.T) testStores {
 	if openError != nil {
 		test.Fatal(openError)
 	}
-	return testStores{mainDatabase: mainDatabase, auditLog: auditLog, keyVault: keyVault}
+	return testStores{directory: directory, mainDatabase: mainDatabase, auditLog: auditLog, keyVault: keyVault}
 }
 
 func openDatabase(test *testing.T, path string) *sql.DB {
@@ -317,6 +319,28 @@ func TestLoadOrCreateRefusesRecordsThatDoNotMatchTheVault(test *testing.T) {
 				test.Error("loaded a record that doesn't match the vault")
 			}
 		})
+	}
+}
+
+// AC-10, and the same rule as for the TLS certificate (m2/hub-tls): a hub
+// identity whose whole record was changed to the agent CA's key stops
+// loading, though key, public key and pin fit each other.
+func TestLoadOrCreateIdentityRefusesTheAgentCAsKey(test *testing.T) {
+	stores := openTestStores(test)
+	testContext := context.Background()
+	agentCA, createError := LoadOrCreateAgentCA(testContext, stores.mainDatabase, stores.keyVault, stores.auditLog)
+	if createError != nil {
+		test.Fatal(createError)
+	}
+	if identityError := loadIdentity(testContext, stores); identityError != nil {
+		test.Fatal(identityError)
+	}
+	publicKey := agentCA.Certificate.RawSubjectPublicKeyInfo
+	executeForTest(test, stores.mainDatabase, "UPDATE hub_identities SET id = ?, public_key = ?, pin = ?",
+		agentCA.ID, publicKey, agentprotocol.HubPin(publicKey))
+
+	if loadError := loadIdentity(testContext, stores); loadError == nil {
+		test.Error("loaded the agent CA's key as the hub identity")
 	}
 }
 

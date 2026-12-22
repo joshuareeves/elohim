@@ -1,8 +1,10 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/x509"
 	"database/sql"
 	"encoding/base64"
 	"errors"
@@ -86,7 +88,8 @@ func runOnce(test *testing.T, dataDirectory string) error {
 
 // AC-2, AC-13, AC-17: a first start generates the master key file at the
 // default path (mode 0400), warns to back it up without logging it, logs the
-// CA fingerprint and hub pin, and audits the key, the CA and the identity.
+// CA fingerprint and hub pin, and audits the key, the CA, the
+// identity and (m2/hub-tls AC-10) the TLS certificate.
 func TestFirstStartCreatesTheMasterKeyCAAndIdentity(test *testing.T) {
 	dataDirectory := ownerOnlyDirectory(test)
 
@@ -119,7 +122,7 @@ func TestFirstStartCreatesTheMasterKeyCAAndIdentity(test *testing.T) {
 		test.Errorf("hub pin %q, want sha256:<hex>", pin)
 	}
 
-	want := []string{"master_key.generated", "agent_ca.created", "hub_identity.created"}
+	want := []string{"master_key.generated", "agent_ca.created", "hub_identity.created", "tls_certificate.created"}
 	if actions := auditActions(test, dataDirectory); !slices.Equal(actions, want) {
 		test.Errorf("audit actions %v, want %v", actions, want)
 	}
@@ -158,7 +161,7 @@ func TestFirstStartWithAMountedKeyDoesNotAuditItAsGenerated(test *testing.T) {
 	if _, warned := findLogEntry(test, logs, masterKeyWarning); warned {
 		test.Error("warned about generating a key that was mounted")
 	}
-	want := []string{"agent_ca.created", "hub_identity.created"}
+	want := []string{"agent_ca.created", "hub_identity.created", "tls_certificate.created"}
 	if actions := auditActions(test, dataDirectory); !slices.Equal(actions, want) {
 		test.Errorf("audit actions %v, want %v", actions, want)
 	}
@@ -283,8 +286,8 @@ func TestRunOpensTheAuditDatabaseInWriteAheadLogMode(test *testing.T) {
 	if journalMode != "wal" {
 		test.Errorf("audit.db journal mode %s, want wal", journalMode)
 	}
-	if actions := auditActions(test, dataDirectory); len(actions) != 3 {
-		test.Errorf("audit actions %v, want the first start's three", actions)
+	if actions := auditActions(test, dataDirectory); len(actions) != 4 {
+		test.Errorf("audit actions %v, want the first start's four", actions)
 	}
 }
 
@@ -307,7 +310,7 @@ func TestRunStartsWithANewerAuditSchema(test *testing.T) {
 		test.Errorf("no newer-schema warning; logs:\n%s", logs)
 	}
 	actions := auditActions(test, dataDirectory)
-	if len(actions) != 4 || actions[3] != "hub_identity.created" {
+	if len(actions) != 5 || actions[4] != "hub_identity.created" {
 		test.Errorf("audit actions %v, want a new hub_identity.created appended", actions)
 	}
 }
@@ -319,18 +322,23 @@ func TestFirstStartStoresNothingItCouldNotAudit(test *testing.T) {
 	cases := []struct {
 		name string
 		// trigger refuses some audit entries.
-		trigger      string
-		wantKeyFile  bool
-		wantStoredCA bool
+		trigger     string
+		wantKeyFile bool
+		// wantStoredKeys is how many of the agent CA, the hub identity and the
+		// TLS certificate are stored, in that order.
+		wantStoredKeys int
 	}{
 		{"master key entry refused",
-			"CREATE TRIGGER refuse BEFORE INSERT ON audit_entries BEGIN SELECT RAISE(ABORT, 'audit log unavailable'); END", false, false},
+			"CREATE TRIGGER refuse BEFORE INSERT ON audit_entries BEGIN SELECT RAISE(ABORT, 'audit log unavailable'); END", false, 0},
 		{"agent CA entry refused",
 			"CREATE TRIGGER refuse BEFORE INSERT ON audit_entries WHEN NEW.action = 'agent_ca.created' BEGIN SELECT RAISE(ABORT, 'audit log unavailable'); END",
-			true, false},
+			true, 0},
 		{"hub identity entry refused",
 			"CREATE TRIGGER refuse BEFORE INSERT ON audit_entries WHEN NEW.action = 'hub_identity.created' BEGIN SELECT RAISE(ABORT, 'audit log unavailable'); END",
-			true, true},
+			true, 1},
+		{"TLS certificate entry refused",
+			"CREATE TRIGGER refuse BEFORE INSERT ON audit_entries WHEN NEW.action = 'tls_certificate.created' BEGIN SELECT RAISE(ABORT, 'audit log unavailable'); END",
+			true, 2},
 	}
 	for _, testCase := range cases {
 		test.Run(testCase.name, func(test *testing.T) {
@@ -346,18 +354,14 @@ func TestFirstStartStoresNothingItCouldNotAudit(test *testing.T) {
 			if keyFileExists := inspectError == nil; keyFileExists != testCase.wantKeyFile {
 				test.Errorf("master key file exists: %v, want %v", keyFileExists, testCase.wantKeyFile)
 			}
-			agentCAs, identities, secrets := countRows(test, mainDatabasePath(dataDirectory))
-			wantSecrets := 0
-			if testCase.wantStoredCA {
-				wantSecrets = 1
-			}
-			if (agentCAs == 1) != testCase.wantStoredCA || identities != 0 || secrets != wantSecrets {
-				test.Errorf("stored %d agent CAs, %d identities and %d private keys after a refused entry", agentCAs, identities, secrets)
+			records, secrets := countRows(test, mainDatabasePath(dataDirectory))
+			if records != testCase.wantStoredKeys || secrets != testCase.wantStoredKeys {
+				test.Errorf("stored %d records and %d private keys after a refused entry, want %d of each", records, secrets, testCase.wantStoredKeys)
 			}
 
 			executeOn(test, auditDatabasePath(dataDirectory), "DROP TRIGGER refuse")
 			startAndStop(test, dataDirectory)
-			want := []string{"master_key.generated", "agent_ca.created", "hub_identity.created"}
+			want := []string{"master_key.generated", "agent_ca.created", "hub_identity.created", "tls_certificate.created"}
 			if actions := auditActions(test, dataDirectory); !slices.Equal(actions, want) {
 				test.Errorf("audit actions after the next start %v, want %v", actions, want)
 			}
@@ -379,18 +383,130 @@ func migrateAuditDatabase(test *testing.T, dataDirectory string) {
 	}
 }
 
-// countRows counts the agent CAs, hub identities and secrets in elohim.db.
-func countRows(test *testing.T, path string) (agentCAs, identities, secrets int) {
+// countRows counts the records of keys (agent CAs, hub identities and TLS
+// certificates) and the secrets in elohim.db.
+func countRows(test *testing.T, path string) (records, secrets int) {
 	test.Helper()
 	pool, openError := database.Open(context.Background(), path)
 	if openError != nil {
 		test.Fatal(openError)
 	}
-	scanError := pool.QueryRowContext(context.Background(),
-		"SELECT (SELECT COUNT(*) FROM agent_cas), (SELECT COUNT(*) FROM hub_identities), (SELECT COUNT(*) FROM secrets)").
-		Scan(&agentCAs, &identities, &secrets)
+	scanError := pool.QueryRowContext(context.Background(), `
+		SELECT (SELECT COUNT(*) FROM agent_cas) + (SELECT COUNT(*) FROM hub_identities) + (SELECT COUNT(*) FROM tls_certificates),
+			(SELECT COUNT(*) FROM secrets)`).
+		Scan(&records, &secrets)
 	if closeError := pool.Close(); scanError != nil || closeError != nil {
 		test.Fatal(errors.Join(scanError, closeError))
 	}
-	return agentCAs, identities, secrets
+	return records, secrets
+}
+
+// storedTLSCertificate returns the DER certificate in elohim.db.
+func storedTLSCertificate(test *testing.T, dataDirectory string) []byte {
+	test.Helper()
+	pool, openError := database.Open(context.Background(), mainDatabasePath(dataDirectory))
+	if openError != nil {
+		test.Fatal(openError)
+	}
+	var certificate []byte
+	scanError := pool.QueryRowContext(context.Background(), "SELECT certificate FROM tls_certificates").Scan(&certificate)
+	if closeError := pool.Close(); scanError != nil || closeError != nil {
+		test.Fatal(errors.Join(scanError, closeError))
+	}
+	return certificate
+}
+
+// m2/hub-tls AC-1: the hub makes its TLS certificate, for localhost and the
+// machine's host name, at its first start and uses the same one at the next.
+func TestRestartKeepsTheTLSCertificate(test *testing.T) {
+	dataDirectory := ownerOnlyDirectory(test)
+	firstLogs := startAndStop(test, dataDirectory)
+	first := storedTLSCertificate(test, dataDirectory)
+
+	startAndStop(test, dataDirectory)
+
+	if !bytes.Equal(storedTLSCertificate(test, dataDirectory), first) {
+		test.Error("a restart replaced the TLS certificate")
+	}
+	certificate, parseError := x509.ParseCertificate(first)
+	if parseError != nil {
+		test.Fatal(parseError)
+	}
+	hostName, hostNameError := os.Hostname()
+	if hostNameError != nil {
+		test.Fatal(hostNameError)
+	}
+	want := []string{"localhost", hostName}
+	// This machine's name may be one that a certificate can't hold. Then the
+	// hub says so, naming it, which shows that it was given the right one.
+	warning, isLeftOut := findLogEntry(test, firstLogs, "the machine's host name can't stand in a certificate; the TLS certificate is for localhost only")
+	if strings.EqualFold(hostName, "localhost") || (isLeftOut && warning["host_name"] == hostName) {
+		want = []string{"localhost"}
+	}
+	if !slices.Equal(certificate.DNSNames, want) {
+		test.Errorf("the certificate is for %v, want %v", certificate.DNSNames, want)
+	}
+}
+
+// m2/hub-tls AC-1: a hub from M1, whose database has no TLS certificate yet,
+// gets one and keeps its CA and identity.
+func TestAHubFromM1GetsATLSCertificateAndKeepsItsKeys(test *testing.T) {
+	dataDirectory := ownerOnlyDirectory(test)
+	firstLogs := startAndStop(test, dataDirectory)
+	// The database as M1 left it, before migration 14.
+	executeOn(test, mainDatabasePath(dataDirectory), `
+		DELETE FROM secrets WHERE name = 'signing-key:' || (SELECT key_id FROM tls_certificates);
+		DROP TABLE tls_certificates;
+		DELETE FROM goose_db_version WHERE version_id >= 14;`)
+
+	secondLogs := startAndStop(test, dataDirectory)
+
+	for _, logged := range []struct{ message, field string }{{"agent CA ready", "fingerprint"}, {"hub identity ready", "pin"}} {
+		first, second := loggedField(test, firstLogs, logged.message, logged.field), loggedField(test, secondLogs, logged.message, logged.field)
+		if first != second {
+			test.Errorf("%s %s changed: %s, then %s", logged.message, logged.field, first, second)
+		}
+	}
+	if records, secrets := countRows(test, mainDatabasePath(dataDirectory)); records != 3 || secrets != 3 {
+		test.Errorf("%d records and %d private keys, want the CA, the identity and the TLS certificate", records, secrets)
+	}
+	if actions := auditActions(test, dataDirectory); len(actions) != 5 || actions[4] != "tls_certificate.created" {
+		test.Errorf("audit actions %v, want a tls_certificate.created appended", actions)
+	}
+}
+
+// m2/hub-tls AC-3, AC-10: the hub starts with a damaged TLS certificate: it
+// makes a new one, warns and audits that. With a master key that doesn't fit
+// it stops instead, and the certificate stays.
+func TestRunReplacesADamagedTLSCertificateOnlyWithTheRightMasterKey(test *testing.T) {
+	dataDirectory := ownerOnlyDirectory(test)
+	startAndStop(test, dataDirectory)
+	executeOn(test, mainDatabasePath(dataDirectory), "UPDATE tls_certificates SET certificate = x'3000'")
+	keyFile := filepath.Join(dataDirectory, "master.key")
+	savedKeyFile := filepath.Join(dataDirectory, "saved.key")
+	if renameError := os.Rename(keyFile, savedKeyFile); renameError != nil {
+		test.Fatal(renameError)
+	}
+	writeRandomKeyFile(test, keyFile)
+
+	if runError := runOnce(test, dataDirectory); !errors.Is(runError, vault.ErrMasterKeyMismatch) {
+		test.Errorf("Run with another master key returned %v, want ErrMasterKeyMismatch", runError)
+	}
+	if certificate := storedTLSCertificate(test, dataDirectory); !bytes.Equal(certificate, []byte{0x30, 0}) {
+		test.Error("a start with another master key replaced the certificate")
+	}
+
+	if renameError := os.Rename(savedKeyFile, keyFile); renameError != nil {
+		test.Fatal(renameError)
+	}
+	logs := startAndStop(test, dataDirectory)
+	if reason := loggedField(test, logs, "the TLS certificate can't be used; making a new one", "reason"); reason != "certificate_unusable" {
+		test.Errorf("the warning gives the reason %s, want certificate_unusable", reason)
+	}
+	if actions := auditActions(test, dataDirectory); actions[len(actions)-1] != "tls_certificate.replaced" {
+		test.Errorf("audit actions %v, want a tls_certificate.replaced appended", actions)
+	}
+	if _, parseError := x509.ParseCertificate(storedTLSCertificate(test, dataDirectory)); parseError != nil {
+		test.Errorf("the certificate wasn't replaced: %v", parseError)
+	}
 }

@@ -41,6 +41,13 @@ var ErrNotFound = errors.New("secret not found")
 // outside the allowed characters or length.
 var ErrInvalidName = errors.New("invalid secret name")
 
+// ErrUnusable is returned (wrapped) for a stored secret or private key that
+// trying again can't make readable, though the master key is the one it was
+// stored under: it can't be decrypted, or, for a private key, LoadSigner's
+// further cases. A database error, a stopped context and a master key that
+// doesn't fit never wrap it, so a caller may replace what gives it.
+var ErrUnusable = errors.New("stored secret can't be used")
+
 // SecretStore stores secrets by name, encrypted at rest. Names are 1 to 128
 // characters: lowercase letters, digits, '.', '_', '-' and '/', starting with
 // a letter or digit. Implementations are safe for concurrent use. The
@@ -57,8 +64,8 @@ type SecretStore interface {
 	Put(ctx context.Context, name string, value []byte) error
 	// Get returns the value stored under name. It returns an error wrapping
 	// ErrNotFound if there's none, ErrMasterKeyMismatch if the secret was
-	// stored under another master key, and an error, never data, if the
-	// stored secret fails authentication.
+	// stored under another master key, and one wrapping ErrUnusable, never
+	// data, if the stored secret fails authentication.
 	Get(ctx context.Context, name string) ([]byte, error)
 	// Delete removes the secret stored under name, or returns an error
 	// wrapping ErrNotFound if there's none.
@@ -212,7 +219,7 @@ func (vault *Vault) Get(ctx context.Context, name string) ([]byte, error) {
 	if nameError := checkName(name); nameError != nil {
 		return nil, nameError
 	}
-	return vault.load(ctx, name)
+	return vault.load(ctx, vault.mainDatabase, name)
 }
 
 // Delete permanently removes the secret and its wrapped data key; there's
@@ -243,9 +250,15 @@ func checkName(name string) error {
 }
 
 // statementExecutor runs a statement: the pool for Put, or the caller's
-// transaction for CreateSigner.
+// transaction for CreateSigner and DeleteSigner.
 type statementExecutor interface {
 	ExecContext(ctx context.Context, query string, arguments ...any) (sql.Result, error)
+}
+
+// rowReader reads a row: the pool, or the caller's transaction for
+// LoadSignerInTransaction.
+type rowReader interface {
+	QueryRowContext(ctx context.Context, query string, arguments ...any) *sql.Row
 }
 
 // store encrypts plaintext under a fresh data key and upserts the row for
@@ -275,11 +288,11 @@ func (vault *Vault) store(ctx context.Context, executor statementExecutor, entry
 	return nil
 }
 
-// load reads and decrypts the row for entryName.
-func (vault *Vault) load(ctx context.Context, entryName string) ([]byte, error) {
+// load reads the row for entryName through reader and decrypts it.
+func (vault *Vault) load(ctx context.Context, reader rowReader, entryName string) ([]byte, error) {
 	var algorithm, masterKeyID string
 	var wrappedDataKey, ciphertext []byte
-	scanError := vault.mainDatabase.QueryRowContext(ctx,
+	scanError := reader.QueryRowContext(ctx,
 		"SELECT algorithm, master_key_id, wrapped_data_key, ciphertext FROM secrets WHERE name = ?", entryName).
 		Scan(&algorithm, &masterKeyID, &wrappedDataKey, &ciphertext)
 	if errors.Is(scanError, sql.ErrNoRows) {
@@ -288,20 +301,22 @@ func (vault *Vault) load(ctx context.Context, entryName string) ([]byte, error) 
 	if scanError != nil {
 		return nil, fmt.Errorf("reading secret %s: %w", entryName, scanError)
 	}
-	if algorithm != encryptionAlgorithm {
-		return nil, fmt.Errorf("reading secret %s: unsupported encryption algorithm %q", entryName, algorithm)
-	}
 	if subtle.ConstantTimeCompare([]byte(masterKeyID), []byte(vault.masterKey.id)) != 1 {
 		return nil, fmt.Errorf("reading secret %s: %w: it was encrypted with master key %s, this vault has %s",
 			entryName, ErrMasterKeyMismatch, masterKeyID, vault.masterKey.id)
 	}
+	// After the master key's check, so that ErrUnusable always means that the
+	// master key fits.
+	if algorithm != encryptionAlgorithm {
+		return nil, fmt.Errorf("reading secret %s: %w: unsupported encryption algorithm %q", entryName, ErrUnusable, algorithm)
+	}
 	dataKey, unwrapError := decrypt(vault.masterKey.material, wrappedDataKey, entryName)
 	if unwrapError != nil {
-		return nil, fmt.Errorf("reading secret %s: unwrapping its data key: %w", entryName, unwrapError)
+		return nil, fmt.Errorf("reading secret %s: %w: unwrapping its data key: %w", entryName, ErrUnusable, unwrapError)
 	}
 	plaintext, decryptError := decrypt(dataKey, ciphertext, entryName)
 	if decryptError != nil {
-		return nil, fmt.Errorf("reading secret %s: %w", entryName, decryptError)
+		return nil, fmt.Errorf("reading secret %s: %w: %w", entryName, ErrUnusable, decryptError)
 	}
 	return plaintext, nil
 }

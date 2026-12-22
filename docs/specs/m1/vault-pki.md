@@ -51,7 +51,7 @@ The hub's secrets vault, the audit log, and the keys M1 needs: the agent CA and 
 14. The hub opens `<data dir>/audit.db` at startup (WAL mode, its own embedded migrations), before any event is recorded. A newer audit schema doesn't stop the hub.
 15. Audit migrations are additive only: a test fails if any of them drops, renames or alters a column or table. New columns must be nullable or have a default.
 16. An entry has fixed typed columns: time (UTC), actor type (user or system), actor ID and name, action, target type, ID and name, result, source IP and session, plus JSON details. References are stored by value, with no foreign keys. The package exposes only append and read.
-17. The first start records three system entries: master key generated (only when generated, not when mounted), agent CA created, and hub identity created. Each records the key ID and algorithm, never key material. Later starts record none of these.
+17. The first start records three system entries: master key generated (only when generated, not when mounted), agent CA created, and hub identity created. Each records the key ID and algorithm, never key material. Later starts record none of these. *(Since [m2/hub-tls](../m2/hub-tls.md), a first start records a fourth: the TLS certificate created.)*
 
 ## Out of scope
 

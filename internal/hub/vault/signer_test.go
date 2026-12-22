@@ -4,8 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"database/sql"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -18,6 +23,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"elohim/internal/hub/database"
 )
 
 // AC-10, AC-12: a created signer signs through crypto.Signer, and loading
@@ -122,6 +129,147 @@ func TestCreateSignerStoresThePrivateKeyOnlyEncrypted(test *testing.T) {
 	}
 }
 
+// m2/hub-tls AC-1, AC-2: a P-256 key signs through crypto.Signer, and loading
+// it by ID and algorithm gives the same key.
+func TestP256SignerSignsAndLoads(test *testing.T) {
+	stores := openTestStores(test)
+	keyVault := openTestVault(test, stores)
+	created, createError := createSigner(test, stores, keyVault, P256)
+	if createError != nil {
+		test.Fatal(createError)
+	}
+	loaded, loadError := keyVault.LoadSigner(context.Background(), created.ID(), P256)
+	if loadError != nil {
+		test.Fatal(loadError)
+	}
+
+	digest := sha256.Sum256([]byte("signed by the hub"))
+	signature, signError := loaded.Sign(rand.Reader, digest[:], crypto.SHA256)
+	if signError != nil {
+		test.Fatal(signError)
+	}
+	publicKey, isElliptic := created.Public().(*ecdsa.PublicKey)
+	if !isElliptic || publicKey.Curve != elliptic.P256() || !ecdsa.VerifyASN1(publicKey, digest[:], signature) {
+		test.Error("the loaded signer's signature doesn't verify with the created P-256 key")
+	}
+}
+
+// encodeP384Key returns a new key on another curve than P-256, as PKCS #8.
+func encodeP384Key(test *testing.T) []byte {
+	test.Helper()
+	key, generateError := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if generateError != nil {
+		test.Fatal(generateError)
+	}
+	encodedKey, encodeError := x509.MarshalPKCS8PrivateKey(key)
+	if encodeError != nil {
+		test.Fatal(encodeError)
+	}
+	return encodedKey
+}
+
+// m2/hub-tls AC-3: LoadSigner's error wraps ErrUnusable for every stored key
+// that can never be loaded, and for nothing else: not for a database error, a
+// stopped context or a master key that doesn't fit.
+func TestLoadSignerSaysWhetherTheStoredKeyIsUnusable(test *testing.T) {
+	execute := func(test *testing.T, stores testStores, statement string) {
+		test.Helper()
+		if _, executeError := stores.mainDatabase.ExecContext(context.Background(), statement); executeError != nil {
+			test.Fatal(executeError)
+		}
+	}
+	store := func(test *testing.T, keyVault *Vault, id string, encodedKey []byte) {
+		test.Helper()
+		if storeError := keyVault.store(context.Background(), keyVault.mainDatabase, signingKeyPrefix+id, encodedKey); storeError != nil {
+			test.Fatal(storeError)
+		}
+	}
+	cancelledContext, cancel := context.WithCancel(context.Background())
+	cancel()
+	cases := []struct {
+		name         string
+		damage       func(test *testing.T, stores testStores, keyVault *Vault, id string)
+		loadContext  context.Context
+		algorithm    KeyAlgorithm
+		wantUnusable bool
+	}{
+		{"missing", func(test *testing.T, stores testStores, _ *Vault, _ string) {
+			execute(test, stores, "DELETE FROM secrets")
+		}, context.Background(), P256, true},
+		{"unknown algorithm", func(*testing.T, testStores, *Vault, string) {}, context.Background(), "ml-dsa-87", true},
+		{"unknown encryption", func(test *testing.T, stores testStores, _ *Vault, _ string) {
+			execute(test, stores, "UPDATE secrets SET algorithm = 'rot13'")
+		}, context.Background(), P256, true},
+		{"changed ciphertext", func(test *testing.T, stores testStores, _ *Vault, _ string) {
+			execute(test, stores, "UPDATE secrets SET ciphertext = zeroblob(64)")
+		}, context.Background(), P256, true},
+		{"changed data key", func(test *testing.T, stores testStores, _ *Vault, _ string) {
+			execute(test, stores, "UPDATE secrets SET wrapped_data_key = zeroblob(60)")
+		}, context.Background(), P256, true},
+		{"not a key", func(test *testing.T, _ testStores, keyVault *Vault, id string) {
+			store(test, keyVault, id, []byte("not a key"))
+		}, context.Background(), P256, true},
+		{"another curve", func(test *testing.T, _ testStores, keyVault *Vault, id string) {
+			store(test, keyVault, id, encodeP384Key(test))
+		}, context.Background(), P256, true},
+		{"another type", func(*testing.T, testStores, *Vault, string) {}, context.Background(), Ed25519, true},
+		{"database error", func(test *testing.T, stores testStores, _ *Vault, _ string) {
+			execute(test, stores, "DROP TABLE secrets")
+		}, context.Background(), P256, false},
+		{"stopped context", func(*testing.T, testStores, *Vault, string) {}, cancelledContext, P256, false},
+		{"another master key", func(test *testing.T, stores testStores, _ *Vault, _ string) {
+			// Unknown encryption too: a master key that doesn't fit counts first.
+			execute(test, stores, "UPDATE secrets SET master_key_id = '0000000000000000', algorithm = 'rot13'")
+		}, context.Background(), P256, false},
+	}
+	for _, testCase := range cases {
+		test.Run(testCase.name, func(test *testing.T) {
+			stores := openTestStores(test)
+			keyVault := openTestVault(test, stores)
+			created, createError := createSigner(test, stores, keyVault, P256)
+			if createError != nil {
+				test.Fatal(createError)
+			}
+			testCase.damage(test, stores, keyVault, created.ID())
+
+			_, loadError := keyVault.LoadSigner(testCase.loadContext, created.ID(), testCase.algorithm)
+
+			if loadError == nil || errors.Is(loadError, ErrUnusable) != testCase.wantUnusable {
+				test.Errorf("error %v, want one that wraps ErrUnusable: %v", loadError, testCase.wantUnusable)
+			}
+		})
+	}
+}
+
+// m2/hub-tls AC-3: DeleteSigner removes the key it names and no other, and
+// one that isn't there is no error.
+func TestDeleteSignerRemovesOnlyThatKey(test *testing.T) {
+	testContext := context.Background()
+	stores := openTestStores(test)
+	keyVault := openTestVault(test, stores)
+	deleted, deletedError := createSigner(test, stores, keyVault, P256)
+	kept, keptError := createSigner(test, stores, keyVault, P256)
+	if deletedError != nil || keptError != nil {
+		test.Fatal(errors.Join(deletedError, keptError))
+	}
+
+	for _, attempt := range []string{"stored", "already gone"} {
+		deleteError := database.InTransaction(testContext, stores.mainDatabase, func(transaction *sql.Tx) error {
+			return keyVault.DeleteSigner(testContext, transaction, deleted.ID())
+		})
+		if deleteError != nil {
+			test.Errorf("deleting a key that is %s: %v", attempt, deleteError)
+		}
+	}
+
+	if _, loadError := keyVault.LoadSigner(testContext, deleted.ID(), P256); !errors.Is(loadError, ErrNotFound) {
+		test.Errorf("loading the deleted key gives %v, want ErrNotFound", loadError)
+	}
+	if _, loadError := keyVault.LoadSigner(testContext, kept.ID(), P256); loadError != nil {
+		test.Errorf("the other key is gone too: %v", loadError)
+	}
+}
+
 // AC-12: the SecretStore methods can't reach a private key: its entry name
 // is outside the secret name pattern.
 func TestSecretStoreCannotReadReplaceOrDeleteAPrivateKey(test *testing.T) {
@@ -177,7 +325,7 @@ func TestSignerExposesNoPrivateKey(test *testing.T) {
 // privateKeyResultTypes are result types that could carry private key bytes
 // out of the package.
 var privateKeyResultTypes = map[string]struct{}{
-	"[]byte": {}, "string": {}, "any": {}, "interface{}": {}, "crypto.PrivateKey": {}, "ed25519.PrivateKey": {},
+	"[]byte": {}, "string": {}, "any": {}, "interface{}": {}, "crypto.PrivateKey": {}, "ed25519.PrivateKey": {}, "*ecdsa.PrivateKey": {},
 }
 
 // allowedExportedResults are the exported functions and methods allowed to
