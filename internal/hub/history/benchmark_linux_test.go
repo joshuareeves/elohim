@@ -507,7 +507,7 @@ func (run *benchmarkRun) measure(read func() error) (uncachedMilliseconds, cache
 func (run *benchmarkRun) emptyCaches() {
 	// SQLite's cache goes with the connections that are closed.
 	run.store.reader.SetMaxIdleConns(0)
-	run.store.reader.SetMaxIdleConns(2)
+	run.store.reader.SetMaxIdleConns(maximumConcurrentReads)
 	if evictError := run.evictFromSystemCache(); evictError != nil {
 		run.Fatal(evictError)
 	}

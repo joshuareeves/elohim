@@ -35,10 +35,11 @@ var tokenForm = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // elohim.db and audit.db, with a clock the test moves. The hub is a
 // development build with no settings, so it has no install bundle to give.
 type machineAPI struct {
-	operations   operations
-	current      time.Time
-	mainDatabase *sql.DB
-	auditLog     *audit.Log
+	operations    operations
+	current       time.Time
+	mainDatabase  *sql.DB
+	auditDatabase *sql.DB
+	auditLog      *audit.Log
 	// metricCounts is what the dialer says it hasn't stored.
 	metricCounts map[string]machines.MetricCounts
 	// connections is what the dialer says it last saw, of each machine where
@@ -104,7 +105,8 @@ func newMachineAPI(test *testing.T) *machineAPI {
 		test.Fatal(migrateAuditError)
 	}
 	api := &machineAPI{
-		current: time.Date(2026, 12, 17, 9, 30, 0, 0, time.UTC), mainDatabase: mainDatabase, auditLog: audit.New(auditDatabase),
+		current: time.Date(2026, 12, 17, 9, 30, 0, 0, time.UTC), mainDatabase: mainDatabase,
+		auditDatabase: auditDatabase, auditLog: audit.New(auditDatabase),
 		updateOrders: map[string]machines.UpdateOrder{},
 	}
 	now := func() time.Time { return api.current }

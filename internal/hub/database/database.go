@@ -22,6 +22,13 @@ import (
 // connection's write lock before failing with SQLITE_BUSY.
 const busyTimeoutMilliseconds = 5000
 
+// maximumConnections is how many connections a pool opens at most. Without a
+// limit every request at the same time opens one of its own, and those of
+// clients that give up pile up while they do: 400 such clients took the hub to
+// 2 GiB in 5 seconds. With 16 it answered the most: 8 were slower, and 32 no
+// faster.
+const maximumConnections = 16
+
 //go:embed migrations/main/*.sql
 var mainMigrationFiles embed.FS
 
@@ -71,6 +78,13 @@ func MetricsMigrations() fs.FS {
 // foreign keys enforced and a busy timeout, so callers never set those
 // pragmas themselves. The caller owns the returned pool and must Close it;
 // closing the last connection checkpoints the WAL and removes the -wal file.
+//
+// The pool has maximumConnections at most, or fewer if its owner lowers that.
+// Whoever needs another waits until one is free, its ctx ends or the pool is
+// closed. So never ask a pool for a connection while holding one of the same
+// pool, which a transaction does, and so do rows that aren't closed yet: neither
+// directly nor in what is called meanwhile. Once all of them are held like that,
+// each waits for the others for good.
 func Open(ctx context.Context, path string) (*sql.DB, error) {
 	return open(ctx, path, url.Values{"_pragma": {"journal_mode(WAL)"}})
 }
@@ -100,6 +114,9 @@ func open(ctx context.Context, path string, parameters url.Values) (*sql.DB, err
 	if openError != nil {
 		return nil, fmt.Errorf("opening database %s: %w", absolutePath, openError)
 	}
+	pool.SetMaxOpenConns(maximumConnections)
+	// By default all but two are closed after each use, and opened anew.
+	pool.SetMaxIdleConns(maximumConnections)
 	if pingError := pool.PingContext(ctx); pingError != nil {
 		closeError := pool.Close()
 		return nil, fmt.Errorf("opening database %s: %w", absolutePath, errors.Join(pingError, closeError))
@@ -138,6 +155,9 @@ func IsLocked(failure error) bool {
 // change that creates something audited appends its audit entry last, so the
 // entry is written before what it describes becomes durable: a failure in
 // between over-reports, never under-reports.
+//
+// change must do all it does on this database through transaction, and nothing
+// through pool: Open says why.
 //
 // SQLite in WAL mode fails a transaction that reads and then writes with
 // SQLITE_BUSY if another connection wrote in between, so a change that reads

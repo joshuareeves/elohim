@@ -47,18 +47,43 @@ func newTestStore(test *testing.T) *testStore {
 	return store
 }
 
+// openDatabase opens a database with a single connection, so that a store that
+// asks for a second one while it holds one never goes on, and the test fails
+// (AC-7). A test in which transactions race needs openConnections.
 func openDatabase(test *testing.T, path string) *sql.DB {
 	test.Helper()
 	pool, openError := database.Open(context.Background(), path)
 	if openError != nil {
 		test.Fatal(openError)
 	}
+	pool.SetMaxOpenConns(1)
 	test.Cleanup(func() {
 		if closeError := pool.Close(); closeError != nil {
 			test.Error(closeError)
 		}
 	})
 	return pool
+}
+
+// openConnections lets elohim.db have count connections, and opens them all, so
+// that transactions that start together don't wait for one another to connect.
+func (store *testStore) openConnections(test *testing.T, count int) {
+	test.Helper()
+	store.mainDatabase.SetMaxOpenConns(count)
+	store.mainDatabase.SetMaxIdleConns(count)
+	connections := make([]*sql.Conn, 0, count)
+	for range count {
+		connection, connectError := store.mainDatabase.Conn(context.Background())
+		if connectError != nil {
+			test.Fatal(connectError)
+		}
+		connections = append(connections, connection)
+	}
+	for _, connection := range connections {
+		if closeError := connection.Close(); closeError != nil {
+			test.Fatal(closeError)
+		}
+	}
 }
 
 // issueSetupToken is IssueSetupToken for a store that must have no users.

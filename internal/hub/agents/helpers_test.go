@@ -435,12 +435,16 @@ func startTestHub(test *testing.T) *testHub {
 	return hub
 }
 
+// openDatabase opens a database with a single connection, so that a dialer that
+// asks for a second one while it holds one never goes on, and the test fails
+// (m2/accounts-and-sessions, AC-7). A test that holds one itself needs another.
 func openDatabase(test *testing.T, path string) *sql.DB {
 	test.Helper()
 	pool, openError := database.Open(context.Background(), path)
 	if openError != nil {
 		test.Fatal(openError)
 	}
+	pool.SetMaxOpenConns(1)
 	test.Cleanup(func() {
 		if closeError := pool.Close(); closeError != nil {
 			test.Errorf("closing %s: %v", path, closeError)

@@ -753,6 +753,7 @@ func TestNewMachineIsNotDownDuringItsFirstVersionHandshake(test *testing.T) {
 func TestIncompatibleAgentIsAuditedBeforeItShows(test *testing.T) {
 	hub := startTestHub(test)
 	machine := hub.leaveEnrolled(test)
+	hub.auditDatabase.SetMaxOpenConns(2)
 	lockConnection, connectionError := hub.auditDatabase.Conn(context.Background())
 	if connectionError != nil {
 		test.Fatal(connectionError)

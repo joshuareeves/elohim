@@ -110,6 +110,7 @@ func TestOnlyOneOfSimultaneousSetupsSucceeds(test *testing.T) {
 	// setup is refused before it gets to the others' race.
 	hash := passwordHash{key: []byte("key"), salt: []byte("salt"), cost: newHashCost}
 	const setupCount = 8
+	store.openConnections(test, setupCount)
 	setupErrors := make([]error, setupCount)
 	var setups sync.WaitGroup
 	for setupIndex := range setupCount {

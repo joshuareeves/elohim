@@ -369,6 +369,7 @@ func TestMachineIsUpOnlyOnceItsReportAndLastSeenAreStored(test *testing.T) {
 			hub := startTestHub(test)
 			enrolled := hub.enrollRealAgent(test)
 			fake := hub.takeOver(test, enrolled)
+			hub.mainDatabase.SetMaxOpenConns(2)
 			lockConnection, connectionError := hub.mainDatabase.Conn(context.Background())
 			if connectionError != nil {
 				test.Fatal(connectionError)

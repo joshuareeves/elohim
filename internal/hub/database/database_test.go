@@ -2,11 +2,13 @@ package database
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // AC-5: the database is created if missing, and every pooled connection has
@@ -158,5 +160,76 @@ func TestIsLocked(test *testing.T) {
 	}
 	if syntaxError == nil || IsLocked(syntaxError) || IsLocked(nil) {
 		test.Errorf("%v or no error is taken for a lock", syntaxError)
+	}
+}
+
+// m2/accounts-and-sessions AC-7: a pool never has more connections than its
+// limit. Whoever needs another waits, until one is free, its context ends or the
+// pool is closed, and a connection that was opened is kept for the next.
+func TestAPoolHasALimitedNumberOfConnections(test *testing.T) {
+	testContext := context.Background()
+	path := filepath.Join(test.TempDir(), "elohim.db")
+	openForTest(test, path)
+	for name, openPool := range map[string]func(ctx context.Context, path string) (*sql.DB, error){"Open": Open, "OpenExisting": OpenExisting} {
+		test.Run(name, func(test *testing.T) {
+			pool, openError := openPool(testContext, path)
+			if openError != nil {
+				test.Fatal(openError)
+			}
+			test.Cleanup(func() {
+				if closeError := pool.Close(); closeError != nil {
+					test.Error(closeError)
+				}
+			})
+			holdAll := func() []*sql.Conn {
+				held := make([]*sql.Conn, 0, maximumConnections)
+				for range maximumConnections {
+					connection, connectError := pool.Conn(testContext)
+					if connectError != nil {
+						test.Fatal(connectError)
+					}
+					held = append(held, connection)
+				}
+				return held
+			}
+			release := func(held []*sql.Conn) {
+				for _, connection := range held {
+					if closeError := connection.Close(); closeError != nil {
+						test.Error(closeError)
+					}
+				}
+			}
+			held := holdAll()
+
+			timeoutContext, cancel := context.WithTimeout(testContext, 50*time.Millisecond)
+			defer cancel()
+			if pingError := pool.PingContext(timeoutContext); !errors.Is(pingError, context.DeadlineExceeded) {
+				test.Errorf("with every connection taken, asking for another returned %v, want the timeout", pingError)
+			}
+			if statistics := pool.Stats(); statistics.OpenConnections != maximumConnections {
+				test.Errorf("%d connections are open, want %d", statistics.OpenConnections, maximumConnections)
+			}
+			release(held)
+			if statistics := pool.Stats(); statistics.Idle != maximumConnections || statistics.MaxIdleClosed != 0 {
+				test.Errorf("%d connections are kept and %d closed after their use, want %d and none", statistics.Idle, statistics.MaxIdleClosed, maximumConnections)
+			}
+
+			held = holdAll()
+			waitCountBefore := pool.Stats().WaitCount
+			pingErrors := make(chan error, 1)
+			go func() { pingErrors <- pool.PingContext(testContext) }()
+			for deadline := time.Now().Add(20 * time.Second); pool.Stats().WaitCount == waitCountBefore; time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					test.Fatal("nothing waits for a connection, with every one taken")
+				}
+			}
+			if closeError := pool.Close(); closeError != nil {
+				test.Error(closeError)
+			}
+			if pingError := <-pingErrors; pingError == nil {
+				test.Error("a wait for a connection succeeded on a closed pool")
+			}
+			release(held)
+		})
 	}
 }
