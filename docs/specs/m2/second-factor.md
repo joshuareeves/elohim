@@ -58,6 +58,17 @@ Signing in takes a second step: a code from an authenticator app, or a recovery 
   - **d** The two commands, and the step for a new password.
   - **e** The search of all output for the new secrets.
 
+**Decided by the owner after the question pass** *(2026-12-22)*:
+
+- **On the account page the proof comes first:** a code (or, to turn it on, the password), then the QR code, then the first code from the new app. Each step asks for one thing. It all happens inside the card on `/account`. The setup belongs to the session, lasts 30 minutes, survives a reload, and is replaced by starting again. The other sessions end only when the first code is right. A recovery code used as the proof is spent, also if the user then gives up.
+- **Each step of signing in** shows who is signing in, and has a text button "Start over", which ends the unfinished sign-in in the hub too.
+- **The recovery codes stay on the screen until Continue,** also when the user changes tabs to save them. Only the end of the session or another user takes them away. Leaving the page asks nothing; the sentence about it stands above the codes.
+- **If the answer with the recovery codes doesn't arrive,** the page says that the second factor may be on, and to make new codes on the account page after signing in.
+- **A wait** shows as soon as the code step does, with the address that the hub sees. When the time for a step is over, the page goes back to the password, with a note that says why.
+- **The code field** opens the number keys on a phone (`autocomplete="one-time-code"`), and the page removes spaces; the hub takes none. "Use a recovery code" swaps it for a field of its own, whose error doesn't speak of clocks. What can't be a code, by its length or characters, is a 400 at the field that is neither counted nor audited.
+- **The entry in the authenticator app** has the issuer "Elohim" and the username. A replacement also has the date ("maple 2026-12-22"), since some apps are reported to overwrite an entry with the same name.
+- **After a sign-in with a recovery code** a grey, informational banner at the top of the app says how many are left, with a link to the account page. It goes when it is dismissed or the page is reloaded. "Three or fewer left" on the account page is said in words, without a status color.
+
 **Settled before building tasks a to c** *(pre-build question pass, 2026-12-22)*:
 
 - **The API between the password and the session:** an operation that can finish or advance a sign-in, setup included, answers 201 with the user once there is a session, or 200 with the next step. A public `GET` says which step the request's unfinished sign-in is at, or that there is none, without an error. The operations of the steps have an access kind of their own in the table of permissions: without a live unfinished sign-in they answer the ordinary 401, and their bodies have the limit of public routes. The app asks for the session, then the step, then whether setup is needed.
