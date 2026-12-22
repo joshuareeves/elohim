@@ -805,3 +805,10 @@ Review entries:
 - **Impact:** one fix round.
 - **Triage:** review later
 - **Action:** –
+
+### 2026-12-22: Review: m2/hub-tls
+- **Went well:** all 12 ACs in three tasks, with two, one and one fix rounds. The question passes settled nearly everything before the build. Asked for others of the same kind, the developer of task a found four more moments at which a certificate just reset could be overwritten.
+- **Didn't:** a number in the spec came from reading Go's source instead of measuring, and was wrong. In task a, a reviewer's suggested fix made a test too lenient, which took a second round. A leftover background loop blocked one developer's reports; the owner noticed it.
+- **Improvement for next spec:** the developer checks every new name in the diff, tests included, against quality.md §1 before handing in. Unclear names came up in the reviews of m1/settings-screens, where several late rounds found nothing else, and again here in tasks b and c; asked to look, the developers found 15 to 20 more per task. Agreed with the user; `orchestration.md` step 3.4.
+- **CLAUDE.md:** no change.
+- **Left open:** from earlier reviews, `TestHubExitsCleanlyOnSignals` and its race for a free port, and the tooltips of the meter labels on host tiles (unchecked).
