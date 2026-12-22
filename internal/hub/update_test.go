@@ -23,11 +23,11 @@ import (
 func requestUpdate(test *testing.T, address, machineID string) int {
 	test.Helper()
 	request, requestError := http.NewRequestWithContext(context.Background(), http.MethodPost,
-		fmt.Sprintf("http://%s/api/v1/machines/%s/update", address, machineID), nil)
+		fmt.Sprintf("https://%s/api/v1/machines/%s/update", address, machineID), nil)
 	if requestError != nil {
 		test.Fatal(requestError)
 	}
-	response, postError := http.DefaultClient.Do(request)
+	response, postError := hubClient.Do(request)
 	if postError != nil {
 		test.Fatal(postError)
 	}
@@ -55,7 +55,7 @@ func waitForAnswer(test *testing.T, hub runningHub, path, want string) {
 	test.Helper()
 	body := ""
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		if _, body = get(test, fmt.Sprintf("http://%s%s", hub.address, path)); strings.Contains(body, want) {
+		if _, body = get(test, fmt.Sprintf("https://%s%s", hub.address, path)); strings.Contains(body, want) {
 			return
 		}
 	}
@@ -74,7 +74,7 @@ func TestRunUpdatesAnAgentOnRequest(test *testing.T) {
 	dataDirectory := ownerOnlyDirectory(test)
 	source := releaseSource{buildVersion: "v0.3.0", trustedKeys: trustedKeys, httpClient: distributionPoint.Client()}
 	hub := startHubRunning(test, func(ctx context.Context, logger *slog.Logger) error {
-		return run(ctx, testConfig(dataDirectory, "127.0.0.1:0"), logger, source)
+		return run(ctx, testConfig(dataDirectory, "127.0.0.1:0"), logger, source, dailyCertificateSchedule())
 	})
 	releaseFilesURL := fmt.Sprintf("%s/releases", distributionPoint.URL)
 	if status, body := patchSettings(test, hub.address, fmt.Sprintf(`{"releaseFilesUrl": "%s"}`, releaseFilesURL)); status != http.StatusOK {

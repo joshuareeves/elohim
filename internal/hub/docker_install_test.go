@@ -193,7 +193,7 @@ func TestComposeFileRunsAnAgentOnADockerHost(test *testing.T) {
 		test.Fatalf("PATCH /api/v1/settings = %d %s, want 200", status, body)
 	}
 	registration := fmt.Sprintf(`{"address": "%s", "port": %d, "displayName": "Docker host", "platform": "docker"}`, host.Address, installedAgentPort)
-	credentials := withBundle(test, requestCredentials(test, fmt.Sprintf("http://%s/api/v1/machines", environment.hub.address), registration, http.StatusCreated))
+	credentials := withBundle(test, requestCredentials(test, fmt.Sprintf("https://%s/api/v1/machines", environment.hub.address), registration, http.StatusCreated))
 	host.MustRun(test, "mkdir", "-p", "/srv/elohim", "/srv/moved", "/mnt/early", "/mnt/late", "/var/run/dbus")
 	host.WriteFile(test, "/srv/elohim/compose.yaml", credentials.Bundle)
 
@@ -218,7 +218,7 @@ func TestComposeFileRunsAnAgentOnADockerHost(test *testing.T) {
 	if len(osFields) != 2 {
 		test.Fatalf("the host's os-release has the fields %q, want an ID and a version", osFields)
 	}
-	_, machineList := get(test, fmt.Sprintf("http://%s/api/v1/machines", environment.hub.address))
+	_, machineList := get(test, fmt.Sprintf("https://%s/api/v1/machines", environment.hub.address))
 	for _, want := range []string{
 		fmt.Sprintf(`"osId":"%s"`, osFields[0]), fmt.Sprintf(`"osVersion":"%s"`, osFields[1]), fmt.Sprintf(`"hostname":"%s"`, dockerHostName),
 	} {

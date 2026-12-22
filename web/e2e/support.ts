@@ -211,22 +211,23 @@ function loggedText(line: string, field: string): string {
 }
 
 /**
- * Runs a hub of the test's own, and gives `use` its origin and the line in
- * which it logged that it's ready. `withNothingSet` is `withRelease` before
- * anyone gave it its release.
+ * Runs a hub of the test's own at `listenAddress`, and gives `use` its origin
+ * and the line in which it logged that it's ready. `withNothingSet` is
+ * `withRelease` before anyone gave it its release.
  */
 async function withHub(
   build: HubBuild | "withNothingSet",
   use: (hubOrigin: string, readyLine: string) => Promise<void>,
+  // Port 0 is any that's free; the hub logs which.
+  listenAddress = "127.0.0.1:0",
 ): Promise<void> {
   const dataPath = await mkdtemp(join(".e2e", "own-hub-"));
   try {
-    // Port 0 is any that's free; the hub logs which.
     const hub =
       build === "development"
         ? await startProgram(
             ".e2e/elohim-hub",
-            ["--data-dir", dataPath, "--listen", "127.0.0.1:0"],
+            ["--data-dir", dataPath, "--listen", listenAddress],
             [],
             "hub started",
           )
@@ -236,12 +237,12 @@ async function withHub(
             [
               ["ELOHIM_BROWSER_TEST_HUB", build],
               ["ELOHIM_DATA_DIR", dataPath],
-              ["ELOHIM_LISTEN", "127.0.0.1:0"],
+              ["ELOHIM_LISTEN", listenAddress],
             ],
             "hub ready for the browser tests",
           );
     await useThenStop(hub, () =>
-      use(`http://${loggedText(hub.readyLine, "address")}`, hub.readyLine),
+      use(`https://${loggedText(hub.readyLine, "address")}`, hub.readyLine),
     );
   } finally {
     await rm(dataPath, { recursive: true, force: true });
@@ -257,6 +258,14 @@ export function withOwnHub(
   build: HubBuild = "development",
 ): Promise<void> {
   return withHub(build, use);
+}
+
+/**
+ * Runs a hub of the test's own at `listenAddress`, for a test of something
+ * that expects one there.
+ */
+export function withOwnHubAt(listenAddress: string, use: () => Promise<void>): Promise<void> {
+  return withHub("development", use, listenAddress);
 }
 
 /**

@@ -54,7 +54,7 @@ func limitRequestBodies(next http.Handler) http.Handler {
 // when the hub is bound to loopback. Without it, a web page on a domain the
 // attacker re-points at 127.0.0.1 (DNS rebinding) could read the API from
 // the user's own browser. Only the host part is compared: the port adds
-// nothing against rebinding, and differs legitimately (port 80 sends no
+// nothing against rebinding, and differs legitimately (port 443 sends no
 // port, an SSH forward sends its own). Network binds skip the check: the M1
 // hub is loopback-only by default, and M2 brings authentication.
 func requireLocalHost(boundAddress net.Addr, next http.Handler) http.Handler {

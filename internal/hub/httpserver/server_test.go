@@ -245,7 +245,7 @@ func (panickingOperations) DeleteZone(context.Context, DeleteZoneRequestObject) 
 }
 
 // fixtureBoundAddress is where the handler under test believes it listens.
-var fixtureBoundAddress = &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8080}
+var fixtureBoundAddress = &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8443}
 
 // newRequest builds a request as a browser on the hub's own address would
 // send it.
@@ -376,24 +376,24 @@ func TestPanicsAreGenericProblemsAndLoggedWithTheirStack(test *testing.T) {
 
 // AC-19: on loopback, a request whose Host doesn't name the hub is refused,
 // which blocks DNS rebinding. The hub's own names are accepted on any port,
-// or none (port 80, SSH forwards).
+// or none (port 443, SSH forwards).
 func TestLoopbackHubRefusesForeignHostHeaders(test *testing.T) {
 	cases := []struct {
 		host       string
 		wantStatus int
 	}{
-		{"127.0.0.1:8080", http.StatusOK},
+		{"127.0.0.1:8443", http.StatusOK},
 		{"127.0.0.1", http.StatusOK},
-		{"localhost:8080", http.StatusOK},
-		{"LocalHost:8080", http.StatusOK},
+		{"localhost:8443", http.StatusOK},
+		{"LocalHost:8443", http.StatusOK},
 		{"localhost", http.StatusOK},
 		{"localhost:9999", http.StatusOK},
-		{"[::1]:8080", http.StatusOK},
+		{"[::1]:8443", http.StatusOK},
 		{"[::1]", http.StatusOK},
-		{"attacker.example:8080", http.StatusForbidden},
+		{"attacker.example:8443", http.StatusForbidden},
 		{"attacker.example", http.StatusForbidden},
 		{"localhost.attacker.example", http.StatusForbidden},
-		{"127.0.0.2:8080", http.StatusForbidden},
+		{"127.0.0.2:8443", http.StatusForbidden},
 		{"", http.StatusForbidden},
 	}
 	for _, testCase := range cases {
@@ -417,7 +417,7 @@ func TestLoopbackHubRefusesForeignHostHeaders(test *testing.T) {
 func TestLoopbackHubAcceptsItsBoundAddressAsHost(test *testing.T) {
 	request := newRequest(http.MethodGet, "/api/v1/version", nil)
 	request.Host = "127.0.0.2:9000"
-	response, _ := serveBoundTo(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 2), Port: 8080}, operations{}, request)
+	response, _ := serveBoundTo(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 2), Port: 8443}, operations{}, request)
 	if response.Code != http.StatusOK {
 		test.Errorf("status %d, want 200", response.Code)
 	}
@@ -427,8 +427,8 @@ func TestLoopbackHubAcceptsItsBoundAddressAsHost(test *testing.T) {
 // authentication).
 func TestNetworkBoundHubAcceptsAnyHostHeader(test *testing.T) {
 	request := newRequest(http.MethodGet, "/api/v1/version", nil)
-	request.Host = "hub.home.example:8080"
-	response, _ := serveBoundTo(&net.TCPAddr{IP: net.IPv4zero, Port: 8080}, operations{}, request)
+	request.Host = "hub.home.example:8443"
+	response, _ := serveBoundTo(&net.TCPAddr{IP: net.IPv4zero, Port: 8443}, operations{}, request)
 	if response.Code != http.StatusOK {
 		test.Errorf("status %d, want 200", response.Code)
 	}
@@ -491,7 +491,7 @@ func TestUndeclaredOversizedBodiesFailWhenRead(test *testing.T) {
 
 // AC-12: the server sets read-header, read and idle timeouts.
 func TestNewSetsReadAndIdleTimeouts(test *testing.T) {
-	server := New(slog.New(slog.DiscardHandler), fixtureUI, fixtureBoundAddress, nil, nil, nil, nil, nil, "", nil, nil, nil)
+	server := New(slog.New(slog.DiscardHandler), nil, fixtureUI, fixtureBoundAddress, nil, nil, nil, nil, nil, "", nil, nil, nil)
 	if server.ReadHeaderTimeout <= 0 || server.ReadTimeout <= 0 || server.IdleTimeout <= 0 {
 		test.Errorf("ReadHeaderTimeout %v, ReadTimeout %v, IdleTimeout %v, want all set",
 			server.ReadHeaderTimeout, server.ReadTimeout, server.IdleTimeout)

@@ -31,11 +31,11 @@ func TestRunServesSettingsAndTheReleaseStatus(test *testing.T) {
 		test.Errorf("PATCH /api/v1/settings = %d %s, want 200 with the new settings", status, body)
 	}
 
-	status, settingsBody := get(test, "http://"+hub.address+"/api/v1/settings")
+	status, settingsBody := get(test, "https://"+hub.address+"/api/v1/settings")
 	if status != http.StatusOK || !strings.Contains(settingsBody, `"agentImageRepository":"localhost:5000/elohim-agent"`) {
 		test.Errorf("GET /api/v1/settings = %d %s, want the stored settings", status, settingsBody)
 	}
-	status, releaseBody := get(test, "http://"+hub.address+"/api/v1/release")
+	status, releaseBody := get(test, "https://"+hub.address+"/api/v1/release")
 	want := `{"artifacts":[],"reason":"developmentBuild","status":"none","version":"dev"}`
 	if status != http.StatusOK || strings.TrimSpace(releaseBody) != want {
 		test.Errorf("GET /api/v1/release = %d %s, want 200 %s", status, releaseBody, want)
@@ -54,13 +54,13 @@ func TestRunServesSettingsAndTheReleaseStatus(test *testing.T) {
 // the response's status and body.
 func patchSettings(test *testing.T, address, change string) (int, string) {
 	test.Helper()
-	request, requestError := http.NewRequestWithContext(context.Background(), http.MethodPatch, "http://"+address+"/api/v1/settings",
+	request, requestError := http.NewRequestWithContext(context.Background(), http.MethodPatch, "https://"+address+"/api/v1/settings",
 		strings.NewReader(change))
 	if requestError != nil {
 		test.Fatal(requestError)
 	}
 	request.Header.Set("Content-Type", "application/json")
-	response, patchError := http.DefaultClient.Do(request)
+	response, patchError := hubClient.Do(request)
 	if patchError != nil {
 		test.Fatal(patchError)
 	}
@@ -77,7 +77,7 @@ func waitForReleaseStatus(test *testing.T, address, want string, within time.Dur
 	test.Helper()
 	deadline := time.Now().Add(within)
 	for {
-		status, body := get(test, "http://"+address+"/api/v1/release")
+		status, body := get(test, "https://"+address+"/api/v1/release")
 		if status == http.StatusOK && strings.Contains(body, want) {
 			return body
 		}
@@ -123,7 +123,7 @@ func TestRunVerifiesItsReleaseAndLoadsItBeforeServingOnRestart(test *testing.T) 
 	}
 	startReleaseHub := func() runningHub {
 		return startHubRunning(test, func(ctx context.Context, logger *slog.Logger) error {
-			return run(ctx, testConfig(dataDirectory, "127.0.0.1:0"), logger, source)
+			return run(ctx, testConfig(dataDirectory, "127.0.0.1:0"), logger, source, dailyCertificateSchedule())
 		})
 	}
 
@@ -144,7 +144,7 @@ func TestRunVerifiesItsReleaseAndLoadsItBeforeServingOnRestart(test *testing.T) 
 
 	fetched := requestCount.Load()
 	restarted := startReleaseHub()
-	status, body := get(test, "http://"+restarted.address+"/api/v1/release")
+	status, body := get(test, "https://"+restarted.address+"/api/v1/release")
 	if status != http.StatusOK || !strings.Contains(body, `"status":"verified"`) {
 		test.Errorf("the restarted hub's first release status is %d %s, want verified from the stored copy", status, body)
 	}

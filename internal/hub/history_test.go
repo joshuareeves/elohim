@@ -99,7 +99,7 @@ func TestRunStoresTheMetricsAgentsStream(test *testing.T) {
 	// The second batch repeats the first.
 	body := ""
 	isRepeatListed := func() bool {
-		_, body = get(test, "http://"+hub.address+"/api/v1/machines")
+		_, body = get(test, "https://"+hub.address+"/api/v1/machines")
 		return strings.Contains(body, `"droppedSamples":[{"count":1,`) && strings.Contains(body, `"reason":"repeated"}]`)
 	}
 	for deadline := time.Now().Add(20 * time.Second); !isRepeatListed(); time.Sleep(5 * time.Millisecond) {
@@ -119,7 +119,7 @@ func TestRunStoresTheMetricsAgentsStream(test *testing.T) {
 		"/api/v1/metrics/latest?name=core.uptime_seconds": fmt.Sprintf(
 			`{"samples":[{"labels":{},"machineId":"%s","time":%d,"value":1}]}`, issued.MachineID, sampledAt),
 	} {
-		if status, answer := get(test, fmt.Sprintf("http://%s%s", hub.address, path)); status != http.StatusOK || strings.TrimSpace(answer) != want {
+		if status, answer := get(test, fmt.Sprintf("https://%s%s", hub.address, path)); status != http.StatusOK || strings.TrimSpace(answer) != want {
 			test.Errorf("GET %s = %d %s, want 200 %s", path, status, answer, want)
 		}
 	}

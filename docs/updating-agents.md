@@ -16,28 +16,6 @@ If the button is disabled, point at it or move to it with Tab: it says why. The 
 
 The agent downloads the new version from the same place as the first install did, so the machine has to go on reaching that address. It checks that what it got is what Elohim's signed release names, and only then puts it in place and restarts. If anything goes wrong before that, the old agent simply goes on. For an agent in Docker, Docker downloads the new version, as an image, and the agent's container is replaced.
 
-## Update a machine with the API
-
-This does the same as the button, for a script of your own. Run these on the machine that Elohim runs on, where `http://127.0.0.1:8080` is its address unless you changed that.
-
-1. List the machines and find the one to update:
-
-   ```sh
-   curl http://127.0.0.1:8080/api/v1/machines
-   ```
-
-   An agent that can be updated has `"update":{"state":"available"}` in it, with the version it would get. That can also be an older version than the agent's, after you went back to an earlier Elohim.
-
-2. Ask for the update, with the machine's `id` in place of `<id>`:
-
-   ```sh
-   curl --request POST http://127.0.0.1:8080/api/v1/machines/<id>/update
-   ```
-
-   It prints nothing if Elohim took the request, and otherwise why not: the machine has to be up, for example.
-
-3. List the machines again. The state is `updating`, usually for less than two minutes. Then `update` is gone and `version` is the new one, or the state is `failed` with a `failureReason`.
-
 ## If it fails
 
 The machine's page says what went wrong and what to do, and **Retry** there asks again. This table has more about it, by the code that the API gives. The agent's own log has the details, see below for [Linux](#linux), [Windows](#windows) and [Docker](#docker). After a failure you can ask again at any time.
@@ -74,10 +52,12 @@ A download may be redirected only to the server of the release files address its
 If your server redirects to another one, put that one on the list. This replaces the whole list, so name every server that you need, at most 10, each with its port unless that's 443:
 
 ```sh
-curl --request PATCH --header 'Content-Type: application/json' \
+curl --insecure --request PATCH --header 'Content-Type: application/json' \
   --data '{"releaseRedirectServers": ["files.example.com:8443"]}' \
-  http://127.0.0.1:8080/api/v1/settings
+  https://127.0.0.1:8443/api/v1/settings
 ```
+
+Run it only on the machine that Elohim runs on, where `https://127.0.0.1:8443` is its address unless you changed that. `--insecure` leaves out the check of Elohim's certificate, which `curl` can't verify because Elohim made it itself: over a network, someone else could answer in Elohim's place.
 
 With `[]` no other server is allowed, and `null` brings the first list back. Redirects to anything but HTTPS are always refused.
 

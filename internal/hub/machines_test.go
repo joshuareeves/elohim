@@ -19,13 +19,13 @@ func TestRunRegistersAndListsMachines(test *testing.T) {
 	hub := startHub(test, dataDirectory, "127.0.0.1:0")
 	pin := loggedField(test, hub.logs.String(), "hub identity ready", "pin")
 
-	request, requestError := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://"+hub.address+"/api/v1/machines",
+	request, requestError := http.NewRequestWithContext(context.Background(), http.MethodPost, "https://"+hub.address+"/api/v1/machines",
 		strings.NewReader(`{"address": "nas.example.com", "displayName": "NAS", "platform": "docker"}`))
 	if requestError != nil {
 		test.Fatal(requestError)
 	}
 	request.Header.Set("Content-Type", "application/json")
-	response, postError := http.DefaultClient.Do(request)
+	response, postError := hubClient.Do(request)
 	if postError != nil {
 		test.Fatal(postError)
 	}
@@ -42,7 +42,7 @@ func TestRunRegistersAndListsMachines(test *testing.T) {
 		test.Errorf("status %d with pin %q, want 201 with the hub identity's pin %q and a token", response.StatusCode, issued.Pin, pin)
 	}
 
-	status, body := get(test, "http://"+hub.address+"/api/v1/machines")
+	status, body := get(test, "https://"+hub.address+"/api/v1/machines")
 	if status != http.StatusOK || !strings.Contains(body, issued.MachineID) || !strings.Contains(body, `"state":"awaitingEnrollment"`) {
 		test.Errorf("list is %d %s, want the registered machine awaiting enrollment", status, body)
 	}

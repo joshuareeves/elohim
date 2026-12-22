@@ -52,7 +52,7 @@ async function recordThePage(page: Page): Promise<void> {
       bannerStates: [],
     };
     window.elohimTestRecord = record;
-    // Only in a secure context, which the hub on loopback is.
+    // Only in a secure context, which the hub is.
     const clipboard = (navigator as Partial<Navigator>).clipboard;
     if (clipboard !== undefined) {
       const writeText = clipboard.writeText.bind(clipboard);

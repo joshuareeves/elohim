@@ -36,7 +36,7 @@ func (environment *installEnvironment) waitUntilUpWithUpdate(test *testing.T, ag
 	test.Helper()
 	environment.waitUntilUp(test, agentVersion)
 	containertest.WaitUntil(test, agentConnectTimeout, fmt.Sprintf("the hub to list the update %q", update), func() (progress string, isListed bool) {
-		_, body := get(test, fmt.Sprintf("http://%s/api/v1/machines", environment.hub.address))
+		_, body := get(test, fmt.Sprintf("https://%s/api/v1/machines", environment.hub.address))
 		if update == "" {
 			return body, !strings.Contains(body, `"update":`)
 		}
@@ -139,7 +139,7 @@ func checkContainerUpdates(test *testing.T, environment *installEnvironment, hos
 		test.Fatalf("PATCH /api/v1/settings = %d %s, want 200", status, body)
 	}
 	registration := fmt.Sprintf(`{"address": "%s", "port": %d, "displayName": "Docker host", "platform": "docker"}`, host.Address, installedAgentPort)
-	machine := withBundle(test, requestCredentials(test, fmt.Sprintf("http://%s/api/v1/machines", environment.hub.address), registration, http.StatusCreated))
+	machine := withBundle(test, requestCredentials(test, fmt.Sprintf("https://%s/api/v1/machines", environment.hub.address), registration, http.StatusCreated))
 	host.MustRun(test, "mkdir", "-p", "/srv/elohim", "/var/run/dbus")
 	host.WriteFile(test, busSocketPath, "")
 	host.WriteFile(test, "/srv/elohim/compose.yaml", machine.Bundle)
@@ -189,7 +189,7 @@ func checkContainerUpdates(test *testing.T, environment *installEnvironment, hos
 	volumeCreationCommand := []string{"docker", "volume", "inspect", "--format", "{{.CreatedAt}}", "elohim-agent-state"}
 	createdBefore := host.MustRun(test, volumeCreationCommand...)
 	environment.startHub(test, "0.4.0")
-	tokenURL := fmt.Sprintf("http://%s/api/v1/machines/%s/token", environment.hub.address, machine.MachineID)
+	tokenURL := fmt.Sprintf("https://%s/api/v1/machines/%s/token", environment.hub.address, machine.MachineID)
 	host.WriteFile(test, "/srv/elohim/compose.yaml", withBundle(test, requestCredentials(test, tokenURL, `{"platform": "docker"}`, http.StatusOK)).Bundle)
 	if result := runInFolder(test, host, "/srv/elohim", "docker compose down && docker compose up -d"); result.ExitCode != 0 {
 		test.Fatalf("starting the new bundle ended with exit code %d:\n%s", result.ExitCode, result.Output)

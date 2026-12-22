@@ -30,21 +30,17 @@ func serveLiveChannel(channel *live.Channel) http.Handler {
 }
 
 // isOwnOrigin reports whether the request's Origin is the origin the request
-// was sent to: its scheme is the connection's (https over TLS, http
-// otherwise), and its host and port are the Host header's. Browsers always
-// send Origin with a WebSocket handshake; a request without one isn't from a
-// browser page, and is refused too, since only the UI uses the channel.
+// was sent to: its scheme is https, the only one the hub serves, and its host
+// and port are the Host header's. Browsers always send Origin with a WebSocket
+// handshake; a request without one isn't from a browser page, and is refused
+// too, since only the UI uses the channel.
 func isOwnOrigin(request *http.Request) bool {
 	origin, parseError := url.Parse(request.Header.Get("Origin"))
 	if parseError != nil || origin.Host == "" {
 		return false
 	}
-	ownScheme := "http"
-	if request.TLS != nil {
-		ownScheme = "https"
-	}
 	// Schemes and host names are case-insensitive.
-	return strings.EqualFold(origin.Scheme, ownScheme) && strings.EqualFold(origin.Host, request.Host)
+	return strings.EqualFold(origin.Scheme, "https") && strings.EqualFold(origin.Host, request.Host)
 }
 
 // handshakeProblemWriter turns the plain-text errors the live channel and

@@ -20,12 +20,12 @@ func TestRunManagesZones(test *testing.T) {
 	send := func(method, resource, body string, wantStatus int) []byte {
 		test.Helper()
 		request, requestError := http.NewRequestWithContext(context.Background(), method,
-			fmt.Sprintf("http://%s/api/v1/%s", hub.address, resource), strings.NewReader(body))
+			fmt.Sprintf("https://%s/api/v1/%s", hub.address, resource), strings.NewReader(body))
 		if requestError != nil {
 			test.Fatal(requestError)
 		}
 		request.Header.Set("Content-Type", "application/json")
-		response, sendError := http.DefaultClient.Do(request)
+		response, sendError := hubClient.Do(request)
 		if sendError != nil {
 			test.Fatal(sendError)
 		}

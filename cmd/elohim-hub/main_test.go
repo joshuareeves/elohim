@@ -4,11 +4,13 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -109,15 +111,37 @@ func freeLoopbackAddress(test *testing.T) string {
 	return address
 }
 
+// hubClient calls the hub processes that these tests start. It doesn't check
+// their certificates, and so connects to loopback addresses only.
+var hubClient = &http.Client{Transport: &http.Transport{
+	DialContext:       (&net.Dialer{Control: refuseOtherMachines}).DialContext,
+	ForceAttemptHTTP2: true,
+	//nolint:gosec // G402: a test client that can't leave this machine.
+	TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+}}
+
+// refuseOtherMachines is a net.Dialer's Control that lets it connect to
+// loopback addresses only.
+func refuseOtherMachines(_, address string, _ syscall.RawConn) error {
+	destination, parseError := netip.ParseAddrPort(address)
+	if parseError != nil {
+		return parseError
+	}
+	if !destination.Addr().IsLoopback() {
+		return fmt.Errorf("%s isn't a loopback address", address)
+	}
+	return nil
+}
+
 func waitUntilServing(test *testing.T, process *hubProcess, address string) {
 	test.Helper()
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
-		request, requestError := http.NewRequestWithContext(context.Background(), http.MethodGet, fmt.Sprintf("http://%s/api/v1/version", address), nil)
+		request, requestError := http.NewRequestWithContext(context.Background(), http.MethodGet, fmt.Sprintf("https://%s/api/v1/version", address), nil)
 		if requestError != nil {
 			test.Fatal(requestError)
 		}
-		response, getError := http.DefaultClient.Do(request)
+		response, getError := hubClient.Do(request)
 		if getError == nil {
 			closeError := response.Body.Close()
 			if response.StatusCode == http.StatusOK && closeError == nil {

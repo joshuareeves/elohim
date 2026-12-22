@@ -46,7 +46,7 @@ func trustingBuildFlags(test *testing.T, signer releasetest.Signer) []string {
 func (environment *installEnvironment) waitUntilHubLists(test *testing.T, machine containertest.Container, want string) {
 	test.Helper()
 	containertest.WaitUntil(test, agentConnectTimeout, fmt.Sprintf("the hub to list %s", want), func() (progress string, isListed bool) {
-		_, body := get(test, fmt.Sprintf("http://%s/api/v1/machines", environment.hub.address))
+		_, body := get(test, fmt.Sprintf("https://%s/api/v1/machines", environment.hub.address))
 		if strings.Contains(body, want) {
 			return body, true
 		}
@@ -82,7 +82,7 @@ func TestLinuxAgentUpdatesItself(test *testing.T) {
 	}
 	environment.waitUntilHubLists(test, machine, `"version":"v0.3.1"`)
 	environment.waitUntilUp(test, "v0.3.1")
-	if _, body := get(test, fmt.Sprintf("http://%s/api/v1/machines", environment.hub.address)); strings.Contains(body, `"update":`) {
+	if _, body := get(test, fmt.Sprintf("https://%s/api/v1/machines", environment.hub.address)); strings.Contains(body, `"update":`) {
 		test.Errorf("after the update the hub lists %s, want no update", body)
 	}
 	checkInstalled(test, machine, secondAgent)

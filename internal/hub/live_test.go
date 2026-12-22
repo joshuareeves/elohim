@@ -20,8 +20,15 @@ import (
 // page of its own UI would. It's closed when the test ends, if it still is open.
 func dialLive(ctx context.Context, test *testing.T, address string) *websocket.Conn {
 	test.Helper()
-	connection, response, dialError := websocket.Dial(ctx, fmt.Sprintf("ws://%s/api/v1/live", address),
-		&websocket.DialOptions{HTTPHeader: map[string][]string{"Origin": {"http://" + address}}})
+	return dialLiveWith(ctx, test, hubClient, address)
+}
+
+// dialLiveWith is dialLive with a client of the test's own.
+func dialLiveWith(ctx context.Context, test *testing.T, client *http.Client, address string) *websocket.Conn {
+	test.Helper()
+	connection, response, dialError := websocket.Dial(ctx, fmt.Sprintf("wss://%s/api/v1/live", address), &websocket.DialOptions{
+		HTTPClient: client, HTTPHeader: http.Header{"Origin": {fmt.Sprintf("https://%s", address)}},
+	})
 	if response != nil && response.Body != nil {
 		// Set only for a refused handshake: an accepted one hands the
 		// connection to the library.
@@ -78,7 +85,7 @@ func TestRunWithTheDemoPublishesItsChanges(test *testing.T) {
 	config.Demo = true
 	hub := startHubWithConfig(test, config)
 
-	if status, body := get(test, fmt.Sprintf("http://%s/api/v1/demo", hub.address)); status != http.StatusOK {
+	if status, body := get(test, fmt.Sprintf("https://%s/api/v1/demo", hub.address)); status != http.StatusOK {
 		test.Fatalf("GET /api/v1/demo answered %d %s, want 200", status, body)
 	}
 	exchangeContext, cancelExchange := context.WithTimeout(context.Background(), 10*time.Second)
@@ -103,7 +110,7 @@ func TestRunWithTheDemoPublishesItsChanges(test *testing.T) {
 // ui-shell AC-14: without ELOHIM_DEMO, the hub serves no demo.
 func TestRunWithoutTheDemoServesNone(test *testing.T) {
 	hub := startHub(test, ownerOnlyDirectory(test), "127.0.0.1:0")
-	if status, _ := get(test, fmt.Sprintf("http://%s/api/v1/demo", hub.address)); status != http.StatusNotFound {
+	if status, _ := get(test, fmt.Sprintf("https://%s/api/v1/demo", hub.address)); status != http.StatusNotFound {
 		test.Errorf("GET /api/v1/demo answered %d, want 404", status)
 	}
 }

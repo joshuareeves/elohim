@@ -5,11 +5,17 @@ import { describe, expect, it, vi } from "vitest";
 import config, { forwardOwnOrigin, LocalHubUrl } from "../vite.config";
 
 // AC-16: in development, Vite proxies API calls to the local hub. AC-19: as
-// the hub's own Host, which a loopback hub requires.
+// the hub's own Host, which a loopback hub requires. m2/hub-tls AC-11: over
+// HTTPS, without checking the certificate, which is why the address has to be a
+// loopback one (e2e/devServer.spec.ts runs it against a hub).
 describe("Vite dev server", () => {
   it("proxies /api to the local hub, as its own Host", () => {
-    expect(LocalHubUrl).toBe("http://127.0.0.1:8080");
-    expect(config.server?.proxy?.["/api"]).toEqual({ target: LocalHubUrl, changeOrigin: true });
+    expect(LocalHubUrl).toBe("https://127.0.0.1:8443");
+    expect(config.server?.proxy?.["/api"]).toEqual({
+      target: LocalHubUrl,
+      changeOrigin: true,
+      secure: false,
+    });
   });
 
   // ui-shell AC-13: npm run dev works with the live channel.
@@ -19,6 +25,7 @@ describe("Vite dev server", () => {
     expect(proxy["/api/v1/live"]).toMatchObject({
       target: LocalHubUrl,
       changeOrigin: true,
+      secure: false,
       ws: true,
     });
   });

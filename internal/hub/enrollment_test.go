@@ -36,7 +36,7 @@ type enrollmentCredentials struct {
 func registerMachine(test *testing.T, hubAddress string, port int) enrollmentCredentials {
 	test.Helper()
 	body := fmt.Sprintf(`{"address": "127.0.0.1", "port": %d, "displayName": "Agent on %d", "platform": "docker"}`, port, port)
-	return requestCredentials(test, fmt.Sprintf("http://%s/api/v1/machines", hubAddress), body, http.StatusCreated)
+	return requestCredentials(test, fmt.Sprintf("https://%s/api/v1/machines", hubAddress), body, http.StatusCreated)
 }
 
 // requestCredentials posts body to url, an endpoint that answers with a new
@@ -48,7 +48,7 @@ func requestCredentials(test *testing.T, url, body string, wantStatus int) enrol
 		test.Fatal(requestError)
 	}
 	request.Header.Set("Content-Type", "application/json")
-	response, postError := http.DefaultClient.Do(request)
+	response, postError := hubClient.Do(request)
 	if postError != nil {
 		test.Fatal(postError)
 	}
@@ -172,7 +172,7 @@ func TestRunDialsAndEnrollsRegisteredMachines(test *testing.T) {
 	// once.
 	status, body := 0, ""
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		status, body = get(test, "http://"+hub.address+"/api/v1/machines")
+		status, body = get(test, "https://"+hub.address+"/api/v1/machines")
 		if strings.Count(body, `"state":"up"`) == 1 {
 			break
 		}

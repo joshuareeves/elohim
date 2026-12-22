@@ -56,14 +56,14 @@ func TestLoadConfigFlagsOverrideEnvironmentVariables(test *testing.T) {
 }
 
 // AC-1, AC-3: without the optional settings, the hub listens on
-// 127.0.0.1:8080 and logs at info.
+// 127.0.0.1:8443 and logs at info.
 func TestLoadConfigDefaults(test *testing.T) {
 	config, loadError := LoadConfig([]string{"--data-dir", "relative/data"}, environment(nil), io.Discard)
 	if loadError != nil {
 		test.Fatal(loadError)
 	}
-	if config.ListenAddress != "127.0.0.1:8080" || config.LogLevel != slog.LevelInfo {
-		test.Errorf("listen %q, level %v, want 127.0.0.1:8080 and info", config.ListenAddress, config.LogLevel)
+	if config.ListenAddress != "127.0.0.1:8443" || config.LogLevel != slog.LevelInfo {
+		test.Errorf("listen %q, level %v, want 127.0.0.1:8443 and info", config.ListenAddress, config.LogLevel)
 	}
 	if !filepath.IsAbs(config.DataDirectory) || !strings.HasSuffix(config.DataDirectory, filepath.Join("relative", "data")) {
 		test.Errorf("data directory %q, want relative/data made absolute", config.DataDirectory)
@@ -100,7 +100,7 @@ func TestLoadConfigRejectsBadSettingsNamingThem(test *testing.T) {
 
 // AC-3: non-loopback listen addresses are accepted (Run warns about them).
 func TestLoadConfigAcceptsNetworkListenAddresses(test *testing.T) {
-	for _, listenAddress := range []string{"0.0.0.0:8080", ":8080", "[::]:8080", "192.168.1.20:8080"} {
+	for _, listenAddress := range []string{"0.0.0.0:8443", ":8443", "[::]:8443", "192.168.1.20:8443"} {
 		test.Run(listenAddress, func(test *testing.T) {
 			config, loadError := LoadConfig([]string{"--data-dir", "/srv/elohim", "--listen", listenAddress}, environment(nil), io.Discard)
 			if loadError != nil {

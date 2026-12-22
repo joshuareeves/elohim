@@ -416,6 +416,24 @@ func storedTLSCertificate(test *testing.T, dataDirectory string) []byte {
 	return certificate
 }
 
+// wantCertificateNames returns the names that the hub's TLS certificate must be
+// for: localhost and this machine's host name. logs are those of the start that
+// made the certificate.
+func wantCertificateNames(test *testing.T, logs string) []string {
+	test.Helper()
+	hostName, hostNameError := os.Hostname()
+	if hostNameError != nil {
+		test.Fatal(hostNameError)
+	}
+	// This machine's name may be one that a certificate can't hold. Then the
+	// hub says so, naming it, which shows that it was given the right one.
+	warning, isLeftOut := findLogEntry(test, logs, "the machine's host name can't stand in a certificate; the TLS certificate is for localhost only")
+	if strings.EqualFold(hostName, "localhost") || (isLeftOut && warning["host_name"] == hostName) {
+		return []string{"localhost"}
+	}
+	return []string{"localhost", hostName}
+}
+
 // m2/hub-tls AC-1: the hub makes its TLS certificate, for localhost and the
 // machine's host name, at its first start and uses the same one at the next.
 func TestRestartKeepsTheTLSCertificate(test *testing.T) {
@@ -432,18 +450,7 @@ func TestRestartKeepsTheTLSCertificate(test *testing.T) {
 	if parseError != nil {
 		test.Fatal(parseError)
 	}
-	hostName, hostNameError := os.Hostname()
-	if hostNameError != nil {
-		test.Fatal(hostNameError)
-	}
-	want := []string{"localhost", hostName}
-	// This machine's name may be one that a certificate can't hold. Then the
-	// hub says so, naming it, which shows that it was given the right one.
-	warning, isLeftOut := findLogEntry(test, firstLogs, "the machine's host name can't stand in a certificate; the TLS certificate is for localhost only")
-	if strings.EqualFold(hostName, "localhost") || (isLeftOut && warning["host_name"] == hostName) {
-		want = []string{"localhost"}
-	}
-	if !slices.Equal(certificate.DNSNames, want) {
+	if want := wantCertificateNames(test, firstLogs); !slices.Equal(certificate.DNSNames, want) {
 		test.Errorf("the certificate is for %v, want %v", certificate.DNSNames, want)
 	}
 }

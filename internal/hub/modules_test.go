@@ -59,12 +59,12 @@ func startModuleHub(test *testing.T, constructors map[string]sdk.Constructor) mo
 func (hub moduleHub) send(test *testing.T, method, resource, body string) (int, string) {
 	test.Helper()
 	request, requestError := http.NewRequestWithContext(context.Background(), method,
-		fmt.Sprintf("http://%s/api/v1/machines/%s/%s", hub.address, hub.machineID, resource), strings.NewReader(body))
+		fmt.Sprintf("https://%s/api/v1/machines/%s/%s", hub.address, hub.machineID, resource), strings.NewReader(body))
 	if requestError != nil {
 		test.Fatal(requestError)
 	}
 	request.Header.Set("Content-Type", "application/json")
-	response, sendError := http.DefaultClient.Do(request)
+	response, sendError := hubClient.Do(request)
 	if sendError != nil {
 		test.Fatal(sendError)
 	}
@@ -109,17 +109,6 @@ func (hub moduleHub) waitForStates(test *testing.T, want ...string) {
 		}
 	}
 	test.Fatalf("the modules are %q, want %q; hub logs:\n%s", states, want, hub.logs.String())
-}
-
-// waitUntil waits until isMet returns true.
-func waitUntil(test *testing.T, condition string, isMet func() bool) {
-	test.Helper()
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		if isMet() {
-			return
-		}
-	}
-	test.Fatalf("not met: %s", condition)
 }
 
 // moduleActions stops the hub and returns the actions on modules that it
@@ -246,7 +235,7 @@ func TestRunRunsDiagnosticsInDeveloperMode(test *testing.T) {
 	stopCollecting := collector.Start(context.Background(), test.TempDir(), time.Now, hub.moduleHost, hub.metrics.Add, slog.New(slog.DiscardHandler))
 	defer stopCollecting()
 	waitUntil(test, "the heartbeat is in the metrics", func() bool {
-		_, body := get(test, fmt.Sprintf("http://%s/api/v1/metrics/latest?name=diagnostics.%s", hub.address, diagnostics.HeartbeatSeries))
+		_, body := get(test, fmt.Sprintf("https://%s/api/v1/metrics/latest?name=diagnostics.%s", hub.address, diagnostics.HeartbeatSeries))
 		return strings.Contains(body, hub.machineID) && strings.Contains(body, `"value":1}`)
 	})
 
@@ -271,7 +260,7 @@ func TestRunRunsDiagnosticsInDeveloperMode(test *testing.T) {
 // section that diagnostics declares (m1/settings-screens, AC-2 and AC-10).
 func (hub moduleHub) checkDiagnosticsSection(test *testing.T, want bool) {
 	test.Helper()
-	status, body := get(test, fmt.Sprintf("http://%s/api/v1/screens/host?machine=%s", hub.address, hub.machineID))
+	status, body := get(test, fmt.Sprintf("https://%s/api/v1/screens/host?machine=%s", hub.address, hub.machineID))
 	if hasSection := strings.Contains(body, `"id":"diagnostics--section"`) && strings.Contains(body, `"id":"diagnostics--echo"`); status != http.StatusOK || hasSection != want {
 		test.Errorf("the host screen is %d and has the diagnostics section: %v, want 200 and %v:\n%s", status, hasSection, want, body)
 	}
@@ -311,7 +300,7 @@ func TestRunSaysWhatIsWrongWithAModule(test *testing.T) {
 	checkAnswer(http.MethodGet, "modules", "", http.StatusOK, `additional properties 'bogus' not allowed`)
 	checkAnswer(http.MethodPost, "modules/fault_injection/capabilities/echo", `{"text":5}`, http.StatusBadRequest,
 		`"errors":[{"detail":"Must be a string.","pointer":"/text"}]`)
-	if status, body := get(test, fmt.Sprintf("http://%s/api/v1/modules/fault_injection", hub.address)); status != http.StatusOK || strings.TrimSpace(body) != `{"enabledMachineCount":1}` {
+	if status, body := get(test, fmt.Sprintf("https://%s/api/v1/modules/fault_injection", hub.address)); status != http.StatusOK || strings.TrimSpace(body) != `{"enabledMachineCount":1}` {
 		test.Errorf("the module is %d %s, want it enabled on 1 machine", status, body)
 	}
 	if strings.Contains(hub.logs.String(), "bogus") {

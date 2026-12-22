@@ -77,7 +77,9 @@ func snapshotDirectory(dataDirectory string) string {
 // returns. What the live channel's clients follow is published from the
 // background as well: new samples as they are stored (agents), and every few
 // seconds which machines changed (machines.Registry.PublishChanges). Both end
-// before the live channel closes. It opens metrics.db before dialing and deletes
+// before the live channel closes. While it serves, which it does over HTTPS
+// only, it checks once a day whether its TLS certificate is due for replacement
+// (servedCertificate). It opens metrics.db before dialing and deletes
 // expired metric history in the background (history); when it stops, that ends
 // after the agents' connections have closed, and metrics.db is closed last of the
 // three.
@@ -90,7 +92,8 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 	if keysError != nil {
 		return fmt.Errorf("reading the trusted release keys: %w", keysError)
 	}
-	return run(ctx, config, logger, releaseSource{buildVersion: version.String(), trustedKeys: trustedKeys, httpClient: &http.Client{}})
+	source := releaseSource{buildVersion: version.String(), trustedKeys: trustedKeys, httpClient: &http.Client{}}
+	return run(ctx, config, logger, source, dailyCertificateSchedule())
 }
 
 // releaseSource is what the hub's release fetcher works from: the build's
@@ -104,8 +107,11 @@ type releaseSource struct {
 	httpClient   *http.Client
 }
 
-// run is Run with the release source as a parameter.
-func run(ctx context.Context, config Config, logger *slog.Logger, source releaseSource) (runError error) {
+// run is Run with the release source and the schedule of the TLS
+// certificate's checks as parameters.
+func run(
+	ctx context.Context, config Config, logger *slog.Logger, source releaseSource, certificateChecks certificateSchedule,
+) (runError error) {
 	if createDirectoryError := createDataDirectory(config.DataDirectory); createDirectoryError != nil {
 		return createDirectoryError
 	}
@@ -141,7 +147,7 @@ func run(ctx context.Context, config Config, logger *slog.Logger, source release
 		return unlessInterrupted(ctx, logger, migrateAuditError)
 	}
 	auditLog := audit.New(auditDatabase)
-	agentCA, identity, keysError := loadKeys(ctx, config.MasterKeyFile, mainDatabase, auditLog, logger)
+	keys, keysError := loadKeys(ctx, config.MasterKeyFile, mainDatabase, auditLog, logger, certificateChecks.now)
 	if keysError != nil {
 		return unlessInterrupted(ctx, logger, keysError)
 	}
@@ -184,7 +190,7 @@ func run(ctx context.Context, config Config, logger *slog.Logger, source release
 		return validatorError
 	}
 	agentDialer, dialerError := agents.NewDialer(agents.Config{
-		MainDatabase: mainDatabase, AuditLog: auditLog, AgentCA: agentCA, Identity: identity, Now: time.Now, Logger: logger,
+		MainDatabase: mainDatabase, AuditLog: auditLog, AgentCA: keys.agentCA, Identity: keys.identity, Now: time.Now, Logger: logger,
 		LookupIP: func(ctx context.Context, hostname string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", hostname)
 		},
@@ -231,10 +237,19 @@ func run(ctx context.Context, config Config, logger *slog.Logger, source release
 		return unlessInterrupted(ctx, logger, fmt.Errorf("listening on ELOHIM_LISTEN %s: %w", config.ListenAddress, listenError))
 	}
 	warnIfReachableFromNetwork(logger, listener.Addr())
-	logger.Info("hub started", "version", version.String(), "address", listener.Addr().String())
+	boundAddress := listener.Addr().(*net.TCPAddr) // what a "tcp" listener has
+	hubURL := addressToOpen(boundAddress, os.Hostname)
+	startedMessage := "hub started"
+	if boundAddress.IP.IsUnspecified() {
+		startedMessage = "hub started; the machine's IP addresses work in the URL too"
+	}
+	logger.Info(startedMessage, "version", version.String(), "address", boundAddress.String(),
+		"url", hubURL, "certificate_fingerprint", keys.tlsCertificate.inUse().Fingerprint())
+	stopCertificateChecks := startCertificateChecks(ctx, keys.tlsCertificate, certificateChecks.interval, hubURL)
+	defer stopCertificateChecks()
 
-	return serveUntilDone(ctx, httpserver.New(logger, web.BuiltUI(), listener.Addr(), liveChannel, demoSource, machineRegistry, moduleRegistry, zoneRegistry,
-		identity.Pin, settingsStore, metricsStore, releaseFetcher),
+	return serveUntilDone(ctx, httpserver.New(logger, keys.tlsCertificate.forHandshake, web.BuiltUI(), boundAddress, liveChannel, demoSource,
+		machineRegistry, moduleRegistry, zoneRegistry, keys.identity.Pin, settingsStore, metricsStore, releaseFetcher),
 		listener, drainTimeout, logger)
 }
 
@@ -319,39 +334,48 @@ func startDialer(ctx context.Context, agentDialer *agents.Dialer) func() {
 	}
 }
 
-// loadKeys opens the vault and loads, or on first start creates, the agent
-// CA, the hub identity and the TLS certificate, logging the CA fingerprint
-// and the hub pin. The CA signs the certificates of enrolling agents; the
-// identity is the key the hub proves itself with to agents, whose pin
-// registered machines' agents are started with. The TLS certificate isn't
-// returned: nothing serves with it yet.
+// loadedKeys are the keys and certificates that the hub loads at its start.
+type loadedKeys struct {
+	// agentCA signs the certificates of enrolling agents.
+	agentCA *hubkeys.AgentCA
+	// identity is the key the hub proves itself with to agents, whose pin
+	// registered machines' agents are started with.
+	identity *hubkeys.Identity
+	// tlsCertificate is what browsers see.
+	tlsCertificate *servedCertificate
+}
+
+// loadKeys opens the vault and loads, or on first start creates, the hub's
+// keys and certificates, logging the CA fingerprint and the hub pin. now is
+// the clock that the TLS certificate's age is judged by.
 func loadKeys(
-	ctx context.Context, masterKeyFile string, mainDatabase *sql.DB, auditLog *audit.Log, logger *slog.Logger,
-) (*hubkeys.AgentCA, *hubkeys.Identity, error) {
+	ctx context.Context, masterKeyFile string, mainDatabase *sql.DB, auditLog *audit.Log, logger *slog.Logger, now func() time.Time,
+) (loadedKeys, error) {
 	keyVault, openVaultError := vault.Open(ctx, mainDatabase, masterKeyFile, auditLog, logger)
 	if openVaultError != nil {
-		return nil, nil, fmt.Errorf("opening the vault: %w", openVaultError)
+		return loadedKeys{}, fmt.Errorf("opening the vault: %w", openVaultError)
 	}
 
 	agentCA, agentCAError := hubkeys.LoadOrCreateAgentCA(ctx, mainDatabase, keyVault, auditLog)
 	if agentCAError != nil {
-		return nil, nil, agentCAError
+		return loadedKeys{}, agentCAError
 	}
 	logger.Info("agent CA ready", "id", agentCA.ID, "algorithm", string(agentCA.Algorithm), "fingerprint", agentCA.Fingerprint())
 
 	identity, identityError := hubkeys.LoadOrCreateIdentity(ctx, mainDatabase, keyVault, auditLog)
 	if identityError != nil {
-		return nil, nil, identityError
+		return loadedKeys{}, identityError
 	}
 	logger.Info("hub identity ready", "id", identity.ID, "algorithm", string(identity.Algorithm), "pin", identity.Pin)
 
 	certificateStore := &hubkeys.TLSCertificateStore{
-		MainDatabase: mainDatabase, KeyVault: keyVault, AuditLog: auditLog, HostName: os.Hostname, Now: time.Now, Logger: logger,
+		MainDatabase: mainDatabase, KeyVault: keyVault, AuditLog: auditLog, HostName: os.Hostname, Now: now, Logger: logger,
 	}
-	if _, certificateError := certificateStore.LoadOrCreate(ctx); certificateError != nil {
-		return nil, nil, certificateError
+	certificate, certificateError := certificateStore.LoadOrCreate(ctx)
+	if certificateError != nil {
+		return loadedKeys{}, certificateError
 	}
-	return agentCA, identity, nil
+	return loadedKeys{agentCA: agentCA, identity: identity, tlsCertificate: &servedCertificate{store: certificateStore, currentCertificate: certificate}}, nil
 }
 
 // fileExists reports whether there is anything at path.
@@ -423,20 +447,21 @@ func warnIfReachableFromNetwork(logger *slog.Logger, boundAddress net.Addr) {
 		"address", boundAddress.String())
 }
 
-// serveUntilDone serves on listener until ctx is cancelled, then shuts the
-// server down, giving in-flight requests up to drain to finish before their
-// connections are closed. Running out of time is logged, not an error: the
-// hub was asked to stop and it stops.
+// serveUntilDone serves HTTPS on listener until ctx is cancelled, then shuts
+// the server down, giving in-flight requests up to drain to finish before
+// their connections are closed. Running out of time is logged, not an error:
+// the hub was asked to stop and it stops.
 func serveUntilDone(ctx context.Context, server *http.Server, listener net.Listener, drain time.Duration, logger *slog.Logger) error {
 	served := make(chan error, 1)
 	go func() {
-		served <- server.Serve(listener)
+		// The certificate comes from the server's TLSConfig.
+		served <- server.ServeTLS(listener, "", "")
 	}()
 
 	select {
 	case serveError := <-served:
-		// Serve only returns early when it fails: nothing has shut it down.
-		return fmt.Errorf("serving HTTP: %w", serveError)
+		// ServeTLS only returns early when it fails: nothing has shut it down.
+		return fmt.Errorf("serving HTTPS: %w", serveError)
 	case <-ctx.Done():
 	}
 
@@ -447,13 +472,13 @@ func serveUntilDone(ctx context.Context, server *http.Server, listener net.Liste
 	if shutdownError := server.Shutdown(drainContext); shutdownError != nil {
 		logger.Warn("in-flight requests didn't finish in time; closing their connections", "error", shutdownError)
 		if closeError := server.Close(); closeError != nil {
-			return fmt.Errorf("closing HTTP connections: %w", closeError)
+			return fmt.Errorf("closing HTTPS connections: %w", closeError)
 		}
 	}
-	// Wait for Serve, so its goroutine doesn't outlive the caller. After
+	// Wait for ServeTLS, so its goroutine doesn't outlive the caller. After
 	// Shutdown or Close it returns http.ErrServerClosed.
 	if serveError := <-served; !errors.Is(serveError, http.ErrServerClosed) {
-		return fmt.Errorf("serving HTTP: %w", serveError)
+		return fmt.Errorf("serving HTTPS: %w", serveError)
 	}
 	return nil
 }

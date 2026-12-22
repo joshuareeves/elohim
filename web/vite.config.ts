@@ -4,8 +4,8 @@ import tailwindcss from "@tailwindcss/vite";
 import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vitest/config";
 
-/** The local hub's default listen address (docs/specs/m1/hub-skeleton.md). */
-export const LocalHubUrl = "http://127.0.0.1:8080";
+/** The local hub's default address (docs/specs/m2/hub-tls.md). */
+export const LocalHubUrl = "https://127.0.0.1:8443";
 
 /** Host names that only reach this machine, as a Host header writes them. */
 const loopbackNames = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -44,17 +44,20 @@ export default defineConfig({
     // changeOrigin sends the hub's own address as Host, which a loopback hub
     // requires (it refuses other Host headers to block DNS rebinding). The
     // live channel is a WebSocket, whose Origin the hub checks too; it's
-    // listed first so it's matched before the rest of /api.
+    // listed first so it's matched before the rest of /api. secure: false
+    // accepts the certificate that the hub made itself, which is fine only
+    // because the hub's address is a loopback one.
     proxy: {
       "/api/v1/live": {
         target: LocalHubUrl,
         changeOrigin: true,
+        secure: false,
         ws: true,
         configure(proxy) {
           proxy.on("proxyReqWs", forwardOwnOrigin);
         },
       },
-      "/api": { target: LocalHubUrl, changeOrigin: true },
+      "/api": { target: LocalHubUrl, changeOrigin: true, secure: false },
     },
   },
   test: {

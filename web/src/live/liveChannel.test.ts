@@ -414,9 +414,9 @@ describe("reconnecting", () => {
 });
 
 describe("liveChannelUrl", () => {
-  it("is the page's host, over wss for an https page", () => {
-    expect(liveChannelUrl({ protocol: "http:", host: "127.0.0.1:8080" })).toBe(
-      "ws://127.0.0.1:8080/api/v1/live",
+  it("is the page's host, over wss unless it's a page of the dev server", () => {
+    expect(liveChannelUrl({ protocol: "http:", host: "localhost:5173" })).toBe(
+      "ws://localhost:5173/api/v1/live",
     );
     expect(liveChannelUrl({ protocol: "https:", host: "hub.example.test" })).toBe(
       "wss://hub.example.test/api/v1/live",

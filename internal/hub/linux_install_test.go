@@ -130,7 +130,7 @@ func (environment *installEnvironment) startHub(test *testing.T, releaseVersion 
 		httpClient: environment.releaseServer.client,
 	}
 	environment.hub = startHubRunning(test, func(ctx context.Context, logger *slog.Logger) error {
-		return run(ctx, testConfig(environment.dataDirectory, "127.0.0.1:0"), logger, source)
+		return run(ctx, testConfig(environment.dataDirectory, "127.0.0.1:0"), logger, source, dailyCertificateSchedule())
 	})
 	change := fmt.Sprintf(`{"releaseFilesUrl": "%s/releases"}`, environment.releaseServer.url)
 	if status, body := patchSettings(test, environment.hub.address, change); status != http.StatusOK {
@@ -144,14 +144,14 @@ func (environment *installEnvironment) startHub(test *testing.T, releaseVersion 
 func (environment *installEnvironment) register(test *testing.T, address string) enrollmentCredentials {
 	test.Helper()
 	body := fmt.Sprintf(`{"address": "%s", "port": %d, "displayName": "Debian host", "platform": "linux"}`, address, installedAgentPort)
-	return withBundle(test, requestCredentials(test, fmt.Sprintf("http://%s/api/v1/machines", environment.hub.address), body, http.StatusCreated))
+	return withBundle(test, requestCredentials(test, fmt.Sprintf("https://%s/api/v1/machines", environment.hub.address), body, http.StatusCreated))
 }
 
 // issueToken returns new credentials for a registered machine, which have a
 // bundle.
 func (environment *installEnvironment) issueToken(test *testing.T, machineID string) enrollmentCredentials {
 	test.Helper()
-	url := fmt.Sprintf("http://%s/api/v1/machines/%s/token", environment.hub.address, machineID)
+	url := fmt.Sprintf("https://%s/api/v1/machines/%s/token", environment.hub.address, machineID)
 	return withBundle(test, requestCredentials(test, url, `{"platform": "linux"}`, http.StatusOK))
 }
 
@@ -168,7 +168,7 @@ func withBundle(test *testing.T, issued enrollmentCredentials) enrollmentCredent
 func (environment *installEnvironment) waitUntilUp(test *testing.T, agentVersion string) {
 	test.Helper()
 	containertest.WaitUntil(test, agentConnectTimeout, fmt.Sprintf("the agent %s to be up", agentVersion), func() (progress string, isUp bool) {
-		_, body := get(test, fmt.Sprintf("http://%s/api/v1/machines", environment.hub.address))
+		_, body := get(test, fmt.Sprintf("https://%s/api/v1/machines", environment.hub.address))
 		return body, strings.Contains(body, `"state":"up"`) && strings.Contains(body, fmt.Sprintf(`"version":"%s"`, agentVersion))
 	})
 }

@@ -21,12 +21,14 @@ import (
 // liveTestTimeout bounds every wait on the network in these tests.
 const liveTestTimeout = 10 * time.Second
 
-// liveHub is a hub's full handler stack served over real TCP, as the live
-// channel needs a connection to take over.
+// liveHub is a hub's full handler stack served over HTTPS on real TCP, as the
+// live channel needs a connection to take over.
 type liveHub struct {
 	channel *live.Channel
 	// address is the host and port the hub listens on, e.g. 127.0.0.1:41234.
 	address string
+	// client trusts the server's certificate.
+	client *http.Client
 }
 
 // startLiveHub serves the hub's handler with the given read timeout. The
@@ -41,7 +43,9 @@ func startLiveHub(test *testing.T, readTimeout time.Duration) liveHub {
 	server := httptest.NewUnstartedServer(nil)
 	server.Config.Handler = newHandler(logger, operations{}, fixtureUI, server.Listener.Addr(), channel)
 	server.Config.ReadTimeout = readTimeout
-	server.Start()
+	// As the hub has it. A WebSocket's handshake needs HTTP/1.1 all the same.
+	server.EnableHTTP2 = true
+	server.StartTLS()
 	test.Cleanup(server.Close)
 	// Runs before server.Close, which doesn't wait for taken-over
 	// connections.
@@ -50,7 +54,7 @@ func startLiveHub(test *testing.T, readTimeout time.Duration) liveHub {
 		defer cancelClose()
 		channel.Close(closeContext)
 	})
-	return liveHub{channel: channel, address: server.Listener.Addr().String()}
+	return liveHub{channel: channel, address: server.Listener.Addr().String(), client: server.Client()}
 }
 
 // refusal is the hub's answer to a request it didn't take over.
@@ -82,8 +86,8 @@ func dialLive(test *testing.T, hub liveHub, origin string) (*websocket.Conn, ref
 		header.Set("Origin", origin)
 	}
 	// On success the library has already closed the response's body.
-	connection, response, dialError := websocket.Dial(dialContext, fmt.Sprintf("ws://%s%s", hub.address, liveChannelPath),
-		&websocket.DialOptions{HTTPHeader: header})
+	connection, response, dialError := websocket.Dial(dialContext, fmt.Sprintf("wss://%s%s", hub.address, liveChannelPath),
+		&websocket.DialOptions{HTTPClient: hub.client, HTTPHeader: header})
 	if dialError != nil {
 		if response == nil {
 			test.Fatalf("dialing the live channel: %v", dialError)
@@ -141,12 +145,12 @@ func checkLiveProblem(test *testing.T, answer refusal, wantStatus int) {
 	}
 }
 
-// AC-12 (ui-shell): the live channel accepts a WebSocket from the hub's own
-// origin, and the subscribe and publish round trip works through the hub's
+// AC-12 (ui-shell), m2/hub-tls AC-6: the live channel accepts a WebSocket from
+// the hub's own origin over HTTPS, and the subscribe and publish round trip works through the hub's
 // full handler stack.
 func TestLiveChannelAcceptsTheHubsOwnOrigin(test *testing.T) {
 	hub := startLiveHub(test, readTimeout)
-	connection, answer := dialLive(test, hub, "http://"+hub.address)
+	connection, answer := dialLive(test, hub, "https://"+hub.address)
 	if connection == nil {
 		test.Fatalf("the hub's own origin was refused with %d", answer.status)
 	}
@@ -155,20 +159,21 @@ func TestLiveChannelAcceptsTheHubsOwnOrigin(test *testing.T) {
 
 // AC-12 (ui-shell): a WebSocket from any other origin, or with no Origin at
 // all, is refused with a 403 problem (cross-site WebSocket hijacking).
+// m2/hub-tls AC-8: so is one over HTTP from the hub's own host and port.
 func TestLiveChannelRefusesOtherOrigins(test *testing.T) {
 	hub := startLiveHub(test, readTimeout)
 	port := hub.address[strings.LastIndex(hub.address, ":")+1:]
 	origins := []string{
 		"",
 		"null",
-		"http://attacker.example",
-		fmt.Sprintf("http://attacker.example:%s", port),
-		fmt.Sprintf("http://localhost:%s", port), // the hub's, under another name: a different origin
-		"http://127.0.0.1:1",                     // another port on the same machine
-		fmt.Sprintf("http://127.0.0.1.attacker.example:%s", port),
+		"https://attacker.example",
+		fmt.Sprintf("https://attacker.example:%s", port),
+		fmt.Sprintf("https://localhost:%s", port), // the hub's, under another name: a different origin
+		"https://127.0.0.1:1",                     // another port on the same machine
+		fmt.Sprintf("https://127.0.0.1.attacker.example:%s", port),
 		fmt.Sprintf("file://127.0.0.1:%s", port),
-		fmt.Sprintf("http://%s.attacker.example", hub.address),
-		fmt.Sprintf("https://%s", hub.address), // the hub's host and port, another scheme
+		fmt.Sprintf("https://%s.attacker.example", hub.address),
+		fmt.Sprintf("http://%s", hub.address), // the hub's host and port, another scheme
 	}
 	for _, origin := range origins {
 		test.Run(origin, func(test *testing.T) {
@@ -186,8 +191,8 @@ func TestLiveChannelRefusesOtherOrigins(test *testing.T) {
 // WebSocket library's plain text, and other methods a 405 problem.
 func TestLiveChannelHandshakeErrorsAreProblems(test *testing.T) {
 	hub := startLiveHub(test, readTimeout)
-	liveURL := fmt.Sprintf("http://%s%s", hub.address, liveChannelPath)
-	origin := "http://" + hub.address
+	liveURL := fmt.Sprintf("https://%s%s", hub.address, liveChannelPath)
+	origin := "https://" + hub.address
 	// A well-formed handshake key (any 16 bytes, base64), so only the
 	// version is wrong.
 	handshakeKey := base64.StdEncoding.EncodeToString(make([]byte, 16))
@@ -216,7 +221,7 @@ func TestLiveChannelHandshakeErrorsAreProblems(test *testing.T) {
 			for name, value := range testCase.header {
 				request.Header.Set(name, value)
 			}
-			response, sendError := http.DefaultClient.Do(request)
+			response, sendError := hub.client.Do(request)
 			if sendError != nil {
 				test.Fatal(sendError)
 			}
@@ -233,7 +238,7 @@ func TestLiveChannelRefusalsAreProblems(test *testing.T) {
 	defer cancelClose()
 	hub.channel.Close(closeContext)
 
-	connection, answer := dialLive(test, hub, "http://"+hub.address)
+	connection, answer := dialLive(test, hub, "https://"+hub.address)
 	if connection != nil {
 		test.Fatal("a closed channel accepted a connection")
 	}
@@ -262,7 +267,7 @@ func TestHandshakeServerErrorsAreInternalErrorProblems(test *testing.T) {
 func TestLiveConnectionsOutliveTheReadTimeout(test *testing.T) {
 	const shortReadTimeout = 200 * time.Millisecond
 	hub := startLiveHub(test, shortReadTimeout)
-	connection, answer := dialLive(test, hub, "http://"+hub.address)
+	connection, answer := dialLive(test, hub, "https://"+hub.address)
 	if connection == nil {
 		test.Fatalf("the connection was refused with %d", answer.status)
 	}

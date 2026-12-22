@@ -3,6 +3,7 @@ package hub
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -12,16 +13,65 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"elohim/internal/hub/database"
 	"elohim/internal/shared/version"
 )
+
+// hubClient calls the hubs that these tests start, over HTTP/2. It doesn't
+// check their certificates, which TestRunServesHTTPSUnderEachOfItsNames does.
+var hubClient = &http.Client{Transport: newHubTransport(uncheckedTLSConfig)}
+
+// uncheckedTLSConfig is for transports of newHubTransport only, which can't
+// leave this machine.
+var uncheckedTLSConfig = &tls.Config{
+	InsecureSkipVerify: true, //nolint:gosec // G402: for clients that connect to loopback addresses only (refuseOtherMachines)
+}
+
+// newUncheckedTransport returns a transport like hubClient's, with connections
+// of its own until the test ends.
+func newUncheckedTransport(test *testing.T) *http.Transport {
+	test.Helper()
+	transport := newHubTransport(uncheckedTLSConfig)
+	test.Cleanup(transport.CloseIdleConnections)
+	return transport
+}
+
+// newHubTransport returns a transport with connections of its own to hubs on
+// this machine, for a test about connections or certificates. It has no
+// session cache, so every new connection gets the hub's certificate.
+func newHubTransport(tlsConfig *tls.Config) *http.Transport {
+	return &http.Transport{
+		DialContext: (&net.Dialer{Control: refuseOtherMachines}).DialContext,
+		// A copy: the transport adds HTTP/2 to its settings, which would reach
+		// every other transport with the same ones.
+		TLSClientConfig: tlsConfig.Clone(),
+		// Off by default for a transport with TLS settings of its own.
+		ForceAttemptHTTP2: true,
+	}
+}
+
+// refuseOtherMachines is a net.Dialer's Control that lets it connect to
+// loopback addresses only.
+func refuseOtherMachines(_, address string, _ syscall.RawConn) error {
+	destination, parseError := netip.ParseAddrPort(address)
+	if parseError != nil {
+		return parseError
+	}
+	if !destination.Addr().IsLoopback() {
+		return fmt.Errorf("%s isn't a loopback address", address)
+	}
+	return nil
+}
 
 // lockedBuffer collects log output written from the hub's goroutines while
 // the test reads it.
@@ -85,6 +135,12 @@ type runningHub struct {
 	stop    func() error
 }
 
+// What the hub logs once it serves: at one address, or on every interface.
+const (
+	startedMessage                 = "hub started"
+	startedOnEveryInterfaceMessage = "hub started; the machine's IP addresses work in the URL too"
+)
+
 // startHub runs the hub in the background on listenAddress and waits until
 // it's serving. stop cancels it and returns Run's result.
 func startHub(test *testing.T, dataDirectory, listenAddress string) runningHub {
@@ -126,9 +182,11 @@ func startHubRunning(test *testing.T, runHub func(ctx context.Context, logger *s
 
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if started, found := findLogEntry(test, logs.String(), "hub started"); found {
-			address, _ := started["address"].(string)
-			return runningHub{address: address, logs: logs, stop: stop}
+		for _, message := range []string{startedMessage, startedOnEveryInterfaceMessage} {
+			if started, found := findLogEntry(test, logs.String(), message); found {
+				address, _ := started["address"].(string)
+				return runningHub{address: address, logs: logs, stop: stop}
+			}
 		}
 		select {
 		case earlyResult := <-finished:
@@ -147,7 +205,7 @@ func get(test *testing.T, url string) (int, string) {
 	if requestError != nil {
 		test.Fatal(requestError)
 	}
-	response, getError := http.DefaultClient.Do(request)
+	response, getError := hubClient.Do(request)
 	if getError != nil {
 		test.Fatal(getError)
 	}
@@ -161,14 +219,18 @@ func get(test *testing.T, url string) (int, string) {
 // AC-2, AC-4, AC-5, AC-9, AC-13, AC-17: a hub started on a missing data
 // directory creates it, migrates elohim.db before serving, logs its version
 // and address, serves the API and the embedded UI, and on shutdown closes
-// the database leaving no -wal file.
+// the database leaving no -wal file. m2/hub-tls AC-5: the same line has the
+// address to open.
 func TestRunServesTheAPIAndUIThenShutsDownCleanly(test *testing.T) {
 	dataDirectory := filepath.Join(test.TempDir(), "not", "yet", "created")
 	hub := startHub(test, dataDirectory, "127.0.0.1:0")
 
-	started, _ := findLogEntry(test, hub.logs.String(), "hub started")
+	started, _ := findLogEntry(test, hub.logs.String(), startedMessage)
 	if started["version"] != version.String() || started["address"] != hub.address || started["level"] != "INFO" {
 		test.Errorf("startup log %v, want version %q and the listen address", started, version.String())
+	}
+	if want := fmt.Sprintf("https://%s", hub.address); started["url"] != want {
+		test.Errorf("startup log %v, want the url %s", started, want)
 	}
 	if !strings.HasPrefix(hub.address, "127.0.0.1:") {
 		test.Errorf("listening on %q, want the configured 127.0.0.1", hub.address)
@@ -177,11 +239,11 @@ func TestRunServesTheAPIAndUIThenShutsDownCleanly(test *testing.T) {
 		test.Error("warned about a non-loopback address while on loopback")
 	}
 
-	status, body := get(test, fmt.Sprintf("http://%s/api/v1/version", hub.address))
+	status, body := get(test, fmt.Sprintf("https://%s/api/v1/version", hub.address))
 	if status != http.StatusOK || strings.TrimSpace(body) != `{"version":"dev"}` {
 		test.Errorf("GET /api/v1/version = %d %s, want 200 {\"version\":\"dev\"}", status, body)
 	}
-	status, body = get(test, fmt.Sprintf("http://%s/hosts", hub.address))
+	status, body = get(test, fmt.Sprintf("https://%s/hosts", hub.address))
 	if status != http.StatusOK || !strings.Contains(body, `<div id="app">`) {
 		test.Errorf("GET /hosts = %d %q, want the embedded index.html", status, body)
 	}
@@ -245,15 +307,29 @@ func TestRunRefusesANewerSchema(test *testing.T) {
 const networkWarning = "listening on a non-loopback address, but the M1 hub has no authentication: anyone who can reach it can use it"
 
 // AC-3: listening on a non-loopback address works, and logs the warning.
-// The port is random and the hub is stopped straight away.
+// The port is random and the hub is stopped straight away. m2/hub-tls AC-5: the
+// address to open is the machine's host name, and the message says that its IP
+// addresses work too.
 func TestRunOnANetworkAddressWarns(test *testing.T) {
 	hub := startHub(test, ownerOnlyDirectory(test), "0.0.0.0:0")
 	warning, warned := findLogEntry(test, hub.logs.String(), networkWarning)
+	url := loggedField(test, hub.logs.String(), startedOnEveryInterfaceMessage, "url")
 	if stopError := hub.stop(); stopError != nil {
 		test.Fatalf("Run returned %v, want nil", stopError)
 	}
 	if !warned || warning["level"] != "WARN" || warning["address"] != hub.address {
 		test.Errorf("warning %v (found: %v), want a WARN line with the address %s", warning, warned, hub.address)
+	}
+	hostName, hostNameError := os.Hostname()
+	if hostNameError != nil {
+		test.Fatal(hostNameError)
+	}
+	_, port, splitError := net.SplitHostPort(hub.address)
+	if splitError != nil {
+		test.Fatal(splitError)
+	}
+	if want := fmt.Sprintf("https://%s:%s", hostName, port); url != want {
+		test.Errorf("logged the url %s, want %s", url, want)
 	}
 }
 
@@ -263,11 +339,11 @@ func TestWarnIfReachableFromNetwork(test *testing.T) {
 		address  net.Addr
 		wantWarn bool
 	}{
-		{&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8080}, false},
-		{&net.TCPAddr{IP: net.IPv6loopback, Port: 8080}, false},
-		{&net.TCPAddr{IP: net.IPv4zero, Port: 8080}, true},
-		{&net.TCPAddr{IP: net.IPv6unspecified, Port: 8080}, true},
-		{&net.TCPAddr{IP: net.IPv4(192, 168, 1, 20), Port: 8080}, true},
+		{&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8443}, false},
+		{&net.TCPAddr{IP: net.IPv6loopback, Port: 8443}, false},
+		{&net.TCPAddr{IP: net.IPv4zero, Port: 8443}, true},
+		{&net.TCPAddr{IP: net.IPv6unspecified, Port: 8443}, true},
+		{&net.TCPAddr{IP: net.IPv4(192, 168, 1, 20), Port: 8443}, true},
 	}
 	for _, testCase := range cases {
 		test.Run(testCase.address.String(), func(test *testing.T) {
@@ -417,60 +493,76 @@ func TestMainDatabaseAndSnapshotPaths(test *testing.T) {
 	}
 }
 
-// AC-17: on shutdown, an in-flight request is allowed to finish.
-func TestServeUntilDoneLetsInFlightRequestsFinish(test *testing.T) {
-	requestArrived := make(chan struct{})
-	releaseRequest := make(chan struct{})
-	server := &http.Server{
-		ReadHeaderTimeout: time.Second,
-		Handler: http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-			close(requestArrived)
-			<-releaseRequest
-			_, _ = io.WriteString(writer, "finished") // the test reads the result
-		}),
-	}
-	address, served := serveInBackground(test, server, 5*time.Second)
-
-	responseBody := getInBackground(address)
-	waitFor(test, requestArrived, "the request to arrive")
-	served.cancel()
-	waitUntilRefusingConnections(test, address)
-	// Shutdown has begun, and the request is still in flight.
-	close(releaseRequest)
-
-	if body := waitFor(test, responseBody, "the in-flight response"); body != "finished" {
-		test.Errorf("in-flight request got %q, want it to finish", body)
-	}
-	if serveError := waitFor(test, served.result, "serveUntilDone to return"); serveError != nil {
-		test.Errorf("serveUntilDone returned %v, want nil", serveError)
+// overBothProtocols runs check over HTTP/1.1 and over HTTP/2, each with a
+// client of its own. check has to compare the protocol used with
+// protocolMajor: a client whose settings are wrong falls back silently.
+func overBothProtocols(test *testing.T, check func(test *testing.T, client *http.Client, protocolMajor int)) {
+	test.Helper()
+	for protocolMajor := 1; protocolMajor <= 2; protocolMajor++ {
+		test.Run(fmt.Sprintf("HTTP/%d", protocolMajor), func(test *testing.T) {
+			transport := newUncheckedTransport(test)
+			transport.ForceAttemptHTTP2 = protocolMajor == 2
+			check(test, &http.Client{Transport: transport}, protocolMajor)
+		})
 	}
 }
 
-// AC-17: a request still running when the drain time is up is cut off, and
-// shutdown still completes without error.
-func TestServeUntilDoneStopsWaitingAfterTheDrainTimeout(test *testing.T) {
-	requestArrived := make(chan struct{})
-	neverReleased := make(chan struct{})
-	defer close(neverReleased)
-	server := &http.Server{
-		ReadHeaderTimeout: time.Second,
-		Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+// AC-17, m2/hub-tls AC-8: on shutdown, an in-flight request is allowed to
+// finish.
+func TestServeUntilDoneLetsInFlightRequestsFinish(test *testing.T) {
+	overBothProtocols(test, func(test *testing.T, client *http.Client, protocolMajor int) {
+		requestArrived := make(chan struct{})
+		releaseRequest := make(chan struct{})
+		handler := func(writer http.ResponseWriter, _ *http.Request) {
 			close(requestArrived)
+			<-releaseRequest
+			_, _ = io.WriteString(writer, "finished") // the test reads the result
+		}
+		address, served := serveInBackground(test, handler, 5*time.Second)
+
+		answer := getInBackground(client, fmt.Sprintf("https://%s/", address))
+		waitFor(test, requestArrived, "the request to arrive")
+		served.cancel()
+		waitUntilRefusingConnections(test, address)
+		// Shutdown has begun, and the request is still in flight.
+		close(releaseRequest)
+
+		if finishedAnswer := waitFor(test, answer, "the in-flight response"); finishedAnswer != (backgroundAnswer{body: "finished", protocolMajor: protocolMajor}) {
+			test.Errorf("in-flight request got %+v, want it to finish over HTTP/%d", finishedAnswer, protocolMajor)
+		}
+		if serveError := waitFor(test, served.result, "serveUntilDone to return"); serveError != nil {
+			test.Errorf("serveUntilDone returned %v, want nil", serveError)
+		}
+	})
+}
+
+// AC-17, m2/hub-tls AC-8: a request still running when the drain time is up is
+// cut off, and shutdown still completes without error.
+func TestServeUntilDoneStopsWaitingAfterTheDrainTimeout(test *testing.T) {
+	overBothProtocols(test, func(test *testing.T, client *http.Client, protocolMajor int) {
+		// Gets the request's protocol: there will be no response to tell it.
+		requestArrived := make(chan int, 1)
+		neverReleased := make(chan struct{})
+		defer close(neverReleased)
+		handler := func(_ http.ResponseWriter, request *http.Request) {
+			requestArrived <- request.ProtoMajor
 			<-neverReleased
-		}),
-	}
-	address, served := serveInBackground(test, server, 100*time.Millisecond)
-	responseBody := getInBackground(address)
-	waitFor(test, requestArrived, "the request to arrive")
+		}
+		address, served := serveInBackground(test, handler, 100*time.Millisecond)
+		answer := getInBackground(client, fmt.Sprintf("https://%s/", address))
+		if requestProtocolMajor := waitFor(test, requestArrived, "the request to arrive"); requestProtocolMajor != protocolMajor {
+			test.Errorf("the request came over HTTP/%d, want HTTP/%d", requestProtocolMajor, protocolMajor)
+		}
 
-	served.cancel()
+		served.cancel()
 
-	if serveError := waitFor(test, served.result, "shutdown past the drain timeout"); serveError != nil {
-		test.Errorf("serveUntilDone returned %v, want nil", serveError)
-	}
-	if body := waitFor(test, responseBody, "the cut-off request to end"); body != "" {
-		test.Errorf("the cut-off request got %q, want no response", body)
-	}
+		if serveError := waitFor(test, served.result, "shutdown past the drain timeout"); serveError != nil {
+			test.Errorf("serveUntilDone returned %v, want nil", serveError)
+		}
+		if cutOffAnswer := waitFor(test, answer, "the cut-off request to end"); cutOffAnswer != (backgroundAnswer{}) {
+			test.Errorf("the cut-off request got %+v, want no response", cutOffAnswer)
+		}
+	})
 }
 
 // waitFor receives one value from channel, failing the test if it takes
@@ -487,13 +579,32 @@ func waitFor[Value any](test *testing.T, channel <-chan Value, what string) Valu
 	}
 }
 
+// waitUntil waits until isMet returns true.
+func waitUntil(test *testing.T, condition string, isMet func() bool) {
+	test.Helper()
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if isMet() {
+			return
+		}
+	}
+	test.Fatalf("not met: %s", condition)
+}
+
 type backgroundServe struct {
 	cancel context.CancelFunc
 	result chan error
 }
 
-func serveInBackground(test *testing.T, server *http.Server, drain time.Duration) (string, backgroundServe) {
+// serveInBackground serves handler with serveUntilDone, and httptest's own
+// certificate, and returns the address.
+func serveInBackground(test *testing.T, handler http.HandlerFunc, drain time.Duration) (string, backgroundServe) {
 	test.Helper()
+	certificateSource := httptest.NewTLSServer(handler)
+	certificateSource.Close()
+	server := &http.Server{
+		Handler: handler, ReadHeaderTimeout: time.Second, ErrorLog: slog.NewLogLogger(slog.DiscardHandler, slog.LevelWarn),
+		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: certificateSource.TLS.Certificates},
+	}
 	var listenConfig net.ListenConfig
 	listener, listenError := listenConfig.Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if listenError != nil {
@@ -505,14 +616,13 @@ func serveInBackground(test *testing.T, server *http.Server, drain time.Duration
 	go func() {
 		result <- serveUntilDone(serveContext, server, listener, drain, slog.New(slog.DiscardHandler))
 	}()
-	return fmt.Sprintf("http://%s/", listener.Addr()), backgroundServe{cancel: cancel, result: result}
+	return listener.Addr().String(), backgroundServe{cancel: cancel, result: result}
 }
 
-// waitUntilRefusingConnections waits for the server at url to close its
+// waitUntilRefusingConnections waits for the server at address to close its
 // listener, the first step of a graceful shutdown.
-func waitUntilRefusingConnections(test *testing.T, url string) {
+func waitUntilRefusingConnections(test *testing.T, address string) {
 	test.Helper()
-	address := strings.TrimSuffix(strings.TrimPrefix(url, "http://"), "/")
 	var dialer net.Dialer
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
@@ -528,28 +638,35 @@ func waitUntilRefusingConnections(test *testing.T, url string) {
 	test.Fatal("the server still accepts connections 5s after shutdown began")
 }
 
-// getInBackground sends a GET off the test goroutine, where test.Fatal isn't
-// allowed, and delivers the response body; a failed request delivers "".
-func getInBackground(url string) <-chan string {
-	responseBody := make(chan string, 1)
-	go func() {
-		responseBody <- getBody(url)
-	}()
-	return responseBody
+// backgroundAnswer is what a request sent off the test goroutine got, and over
+// which protocol: the zero value if it failed.
+type backgroundAnswer struct {
+	body          string
+	protocolMajor int
 }
 
-func getBody(url string) string {
+// getInBackground sends a GET off the test goroutine, where test.Fatal isn't
+// allowed, and delivers the answer.
+func getInBackground(client *http.Client, url string) <-chan backgroundAnswer {
+	answer := make(chan backgroundAnswer, 1)
+	go func() {
+		answer <- getAnswer(client, url)
+	}()
+	return answer
+}
+
+func getAnswer(client *http.Client, url string) backgroundAnswer {
 	request, requestError := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
 	if requestError != nil {
-		return ""
+		return backgroundAnswer{}
 	}
-	response, getError := http.DefaultClient.Do(request)
+	response, getError := client.Do(request)
 	if getError != nil {
-		return ""
+		return backgroundAnswer{}
 	}
 	body, readError := io.ReadAll(response.Body)
 	if closeError := response.Body.Close(); readError != nil || closeError != nil {
-		return ""
+		return backgroundAnswer{}
 	}
-	return string(body)
+	return backgroundAnswer{body: string(body), protocolMajor: response.ProtoMajor}
 }

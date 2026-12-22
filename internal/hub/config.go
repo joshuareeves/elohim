@@ -1,5 +1,5 @@
 // Package hub wires the hub process together: bootstrap configuration, the
-// main database, and the HTTP server, from startup to graceful shutdown.
+// main database, and the HTTPS server, from startup to graceful shutdown.
 package hub
 
 import (
@@ -16,7 +16,7 @@ import (
 
 // defaultListenAddress is loopback-only: the M1 hub has no sign-in, so it must not
 // be reachable from the network by accident.
-const defaultListenAddress = "127.0.0.1:8080"
+const defaultListenAddress = "127.0.0.1:8443"
 
 // logLevels are the accepted log level names. slog's own parser also takes
 // forms like "INFO+2", which aren't part of the documented setting.
@@ -35,7 +35,7 @@ type Config struct {
 	// MasterKeyFile is the vault's master key file: generated there on first
 	// start, or mounted by the operator. Always absolute.
 	MasterKeyFile string
-	// ListenAddress is the host:port the HTTP server binds.
+	// ListenAddress is the host:port the HTTPS server binds.
 	ListenAddress string
 	// LogLevel is the minimum level logged.
 	LogLevel slog.Level
@@ -61,7 +61,7 @@ func LoadConfig(arguments []string, lookupEnvironment func(string) string, usage
 	dataDirectory := flags.String("data-dir", lookupEnvironment("ELOHIM_DATA_DIR"),
 		"directory for the hub's databases, created if missing (env ELOHIM_DATA_DIR, required)")
 	listenAddress := flags.String("listen", valueOr(lookupEnvironment("ELOHIM_LISTEN"), defaultListenAddress),
-		"host:port to serve HTTP on (env ELOHIM_LISTEN)")
+		"host:port to serve HTTPS on (env ELOHIM_LISTEN)")
 	logLevel := flags.String("log-level", valueOr(lookupEnvironment("ELOHIM_LOG_LEVEL"), "info"),
 		"debug, info, warn or error (env ELOHIM_LOG_LEVEL)")
 	masterKeyFile := flags.String("master-key-file", lookupEnvironment("ELOHIM_MASTER_KEY_FILE"),

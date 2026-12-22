@@ -59,7 +59,7 @@ func TestHubForBrowserTests(test *testing.T) {
 	signalContext, stopSignals := signal.NotifyContext(test.Context(), syscall.SIGTERM, syscall.SIGINT)
 	defer stopSignals()
 	hub := startHubRunning(test, func(ctx context.Context, logger *slog.Logger) error {
-		return run(ctx, config, logger, source)
+		return run(ctx, config, logger, source, dailyCertificateSchedule())
 	})
 	if startMode == browserTestHubWithRelease {
 		change := fmt.Sprintf(`{"releaseFilesUrl": "%s/releases", "agentImageRepository": "registry.example.com/elohim-agent"}`, distributionPoint.URL)
