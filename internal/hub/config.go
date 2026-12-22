@@ -76,22 +76,12 @@ func LoadConfig(arguments []string, lookupEnvironment func(string) string, usage
 		return Config{}, fmt.Errorf("ELOHIM_DEMO %q: must be true or false (or 1 or 0)", lookupEnvironment("ELOHIM_DEMO"))
 	}
 	if flags.NArg() > 0 {
-		return Config{}, fmt.Errorf("unexpected argument %q: settings are flags or ELOHIM_* variables", flags.Arg(0))
+		return Config{}, fmt.Errorf("unexpected argument %q: settings are flags or ELOHIM_* variables, and a command comes before its flags", flags.Arg(0))
 	}
 
-	if *dataDirectory == "" {
-		return Config{}, errors.New("ELOHIM_DATA_DIR (--data-dir) is required")
-	}
-	absoluteDataDirectory, absoluteError := filepath.Abs(*dataDirectory)
-	if absoluteError != nil {
-		return Config{}, fmt.Errorf("ELOHIM_DATA_DIR (--data-dir) %q: %w", *dataDirectory, absoluteError)
-	}
-	if *masterKeyFile == "" {
-		*masterKeyFile = filepath.Join(absoluteDataDirectory, "master.key")
-	}
-	absoluteMasterKeyFile, masterKeyFileError := filepath.Abs(*masterKeyFile)
-	if masterKeyFileError != nil {
-		return Config{}, fmt.Errorf("ELOHIM_MASTER_KEY_FILE (--master-key-file) %q: %w", *masterKeyFile, masterKeyFileError)
+	absoluteDataDirectory, absoluteMasterKeyFile, pathsError := absolutePaths(*dataDirectory, *masterKeyFile)
+	if pathsError != nil {
+		return Config{}, pathsError
 	}
 	if listenError := checkListenAddress(*listenAddress); listenError != nil {
 		return Config{}, fmt.Errorf("ELOHIM_LISTEN (--listen) %q: %w", *listenAddress, listenError)
@@ -105,6 +95,58 @@ func LoadConfig(arguments []string, lookupEnvironment func(string) string, usage
 		DataDirectory: absoluteDataDirectory, MasterKeyFile: absoluteMasterKeyFile, ListenAddress: *listenAddress, LogLevel: level,
 		Demo: *demo,
 	}, nil
+}
+
+// TLSResetConfig is what ResetTLSCertificate needs to find the hub's data.
+type TLSResetConfig struct {
+	// DataDirectory is the hub's data folder. Always absolute.
+	DataDirectory string
+	// MasterKeyFile is the hub's master key file. Always absolute.
+	MasterKeyFile string
+}
+
+// LoadTLSResetConfig is LoadConfig for the command "tls reset", with arguments
+// after its name. It has only the two settings of TLSResetConfig, the same as
+// the hub's; the hub's other variables may be set, as they are in its
+// container, and don't matter, but their flags are refused.
+func LoadTLSResetConfig(arguments []string, lookupEnvironment func(string) string, usageOutput io.Writer) (TLSResetConfig, error) {
+	flags := flag.NewFlagSet("elohim-hub tls reset", flag.ContinueOnError)
+	flags.SetOutput(usageOutput)
+	dataDirectory := flags.String("data-dir", lookupEnvironment("ELOHIM_DATA_DIR"),
+		"the hub's data folder, which must exist (env ELOHIM_DATA_DIR, required)")
+	masterKeyFile := flags.String("master-key-file", lookupEnvironment("ELOHIM_MASTER_KEY_FILE"),
+		"the hub's master key file, which must exist (env ELOHIM_MASTER_KEY_FILE, default <data dir>/master.key)")
+	if parseError := flags.Parse(arguments); parseError != nil {
+		return TLSResetConfig{}, parseError
+	}
+	if flags.NArg() > 0 {
+		return TLSResetConfig{}, fmt.Errorf("unexpected argument %q: settings are flags or ELOHIM_* variables", flags.Arg(0))
+	}
+	absoluteDataDirectory, absoluteMasterKeyFile, pathsError := absolutePaths(*dataDirectory, *masterKeyFile)
+	if pathsError != nil {
+		return TLSResetConfig{}, pathsError
+	}
+	return TLSResetConfig{DataDirectory: absoluteDataDirectory, MasterKeyFile: absoluteMasterKeyFile}, nil
+}
+
+// absolutePaths returns the settings for the data folder and the master key
+// file as absolute paths, with the key file's default if that one is empty.
+func absolutePaths(dataDirectory, masterKeyFile string) (absoluteDataDirectory, absoluteMasterKeyFile string, pathsError error) {
+	if dataDirectory == "" {
+		return "", "", errors.New("ELOHIM_DATA_DIR (--data-dir) is required")
+	}
+	absoluteDataDirectory, dataDirectoryError := filepath.Abs(dataDirectory)
+	if dataDirectoryError != nil {
+		return "", "", fmt.Errorf("ELOHIM_DATA_DIR (--data-dir) %q: %w", dataDirectory, dataDirectoryError)
+	}
+	if masterKeyFile == "" {
+		return absoluteDataDirectory, filepath.Join(absoluteDataDirectory, "master.key"), nil
+	}
+	absoluteMasterKeyFile, masterKeyFileError := filepath.Abs(masterKeyFile)
+	if masterKeyFileError != nil {
+		return "", "", fmt.Errorf("ELOHIM_MASTER_KEY_FILE (--master-key-file) %q: %w", masterKeyFile, masterKeyFileError)
+	}
+	return absoluteDataDirectory, absoluteMasterKeyFile, nil
 }
 
 func valueOr(value, fallback string) string {

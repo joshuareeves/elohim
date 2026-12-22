@@ -100,6 +100,29 @@ const masterKeyWarning = "generated a new master key: back up the key file off-h
 // ErrMasterKeyFormat, ErrMasterKeyVersion or ErrMasterKeyMismatch for each
 // way the key file can be unusable. No error contains key material.
 func Open(ctx context.Context, mainDatabase *sql.DB, masterKeyFile string, auditLog *audit.Log, logger *slog.Logger) (*Vault, error) {
+	existingVault, openError := OpenExisting(ctx, mainDatabase, masterKeyFile)
+	if !errors.Is(openError, ErrMasterKeyMissing) {
+		return existingVault, openError
+	}
+	storedKeyIDs, readIDsError := storedMasterKeyIDs(ctx, mainDatabase)
+	if readIDsError != nil {
+		return nil, readIDsError
+	}
+	if len(storedKeyIDs) > 0 {
+		return nil, openError
+	}
+	generatedKey, createError := createMasterKey(ctx, masterKeyFile, auditLog, logger)
+	if createError != nil {
+		return nil, createError
+	}
+	return &Vault{mainDatabase: mainDatabase, masterKey: generatedKey}, nil
+}
+
+// OpenExisting is Open for a command beside the hub: it never generates a
+// master key, whatever the database holds, and changes nothing. A missing key
+// file is always an error that wraps ErrMasterKeyMissing; the other errors are
+// Open's.
+func OpenExisting(ctx context.Context, mainDatabase *sql.DB, masterKeyFile string) (*Vault, error) {
 	storedKeyIDs, readIDsError := storedMasterKeyIDs(ctx, mainDatabase)
 	if readIDsError != nil {
 		return nil, readIDsError
@@ -111,11 +134,7 @@ func Open(ctx context.Context, mainDatabase *sql.DB, masterKeyFile string, audit
 			return nil, fmt.Errorf("%w: %s doesn't exist, but the database holds secrets encrypted with master key %s; restore the file from its off-host backup (a new key would make every secret unreadable)",
 				ErrMasterKeyMissing, masterKeyFile, storedKeyIDs[0])
 		}
-		generatedKey, createError := createMasterKey(ctx, masterKeyFile, auditLog, logger)
-		if createError != nil {
-			return nil, createError
-		}
-		return &Vault{mainDatabase: mainDatabase, masterKey: generatedKey}, nil
+		return nil, fmt.Errorf("%w: %s doesn't exist; the hub creates it at its first start", ErrMasterKeyMissing, masterKeyFile)
 	}
 	if readError != nil {
 		return nil, readError

@@ -48,12 +48,19 @@ type hubProcess struct {
 // environment variables (plus the switch into main).
 func startHubProcess(test *testing.T, environment ...string) *hubProcess {
 	test.Helper()
+	return startProcess(test, nil, environment...)
+}
+
+// startProcess is startHubProcess with the command line's arguments after the
+// program name.
+func startProcess(test *testing.T, arguments []string, environment ...string) *hubProcess {
+	test.Helper()
 	executable, executableError := os.Executable()
 	if executableError != nil {
 		test.Fatal(executableError)
 	}
-	//nolint:gosec // G204: the "variable" is this test binary, re-run as the hub (see TestMain).
-	command := exec.CommandContext(context.Background(), executable)
+	//nolint:gosec // G204: the "variable" is this test binary, re-run as the hub (see TestMain), and the arguments are the tests' own.
+	command := exec.CommandContext(context.Background(), executable, arguments...)
 	command.Env = append([]string{runMainVariable + "=1"}, environment...)
 	standardOutput := &bytes.Buffer{}
 	standardError := &bytes.Buffer{}

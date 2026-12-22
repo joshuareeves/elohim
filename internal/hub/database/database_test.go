@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -88,5 +89,74 @@ func TestCloseLeavesNoWALFile(test *testing.T) {
 
 	if _, inspectError := os.Stat(path + "-wal"); !errors.Is(inspectError, os.ErrNotExist) {
 		test.Errorf("-wal file left behind after Close (stat error: %v)", inspectError)
+	}
+}
+
+// m2/hub-tls AC-9: OpenExisting never creates a database, leaves the journal
+// mode of one as it is, and can write to it.
+func TestOpenExistingChangesNothingByItself(test *testing.T) {
+	testContext := context.Background()
+	directory := test.TempDir()
+	path := filepath.Join(directory, "elohim.db")
+	if pool, openError := OpenExisting(testContext, path); openError == nil {
+		_ = pool.Close() // the test has failed already
+		test.Error("a missing database was opened")
+	}
+	if entries, listError := os.ReadDir(directory); listError != nil || len(entries) != 0 {
+		test.Errorf("the folder holds %v (%v) after opening a missing database, want nothing", entries, listError)
+	}
+
+	createdPool := openForTest(test, path)
+	if _, modeError := createdPool.ExecContext(testContext, "PRAGMA journal_mode = DELETE"); modeError != nil {
+		test.Fatal(modeError)
+	}
+	pool, openError := OpenExisting(testContext, path)
+	if openError != nil {
+		test.Fatal(openError)
+	}
+	test.Cleanup(func() {
+		if closeError := pool.Close(); closeError != nil {
+			test.Error(closeError)
+		}
+	})
+	var journalMode string
+	var foreignKeys, busyTimeout int
+	scanError := pool.QueryRowContext(testContext, "SELECT journal_mode, foreign_keys, timeout FROM pragma_journal_mode, pragma_foreign_keys, pragma_busy_timeout").
+		Scan(&journalMode, &foreignKeys, &busyTimeout)
+	if scanError != nil {
+		test.Fatal(scanError)
+	}
+	if journalMode != "delete" || foreignKeys != 1 || busyTimeout != busyTimeoutMilliseconds {
+		test.Errorf("journal_mode=%s foreign_keys=%d busy_timeout=%d, want delete, 1, %d", journalMode, foreignKeys, busyTimeout, busyTimeoutMilliseconds)
+	}
+	if _, writeError := pool.ExecContext(testContext, "CREATE TABLE written (id INTEGER)"); writeError != nil {
+		test.Error(writeError)
+	}
+}
+
+// m2/hub-tls AC-9: IsLocked is about another connection's lock, and no other
+// failure.
+func TestIsLocked(test *testing.T) {
+	testContext := context.Background()
+	path := filepath.Join(test.TempDir(), "elohim.db")
+	lockingPool := openForTest(test, path)
+	lockingPool.SetMaxOpenConns(1)
+	if _, lockError := lockingPool.ExecContext(testContext, "BEGIN IMMEDIATE"); lockError != nil {
+		test.Fatal(lockError)
+	}
+	waitingPool := openForTest(test, path)
+	waitingPool.SetMaxOpenConns(1)
+	if _, timeoutError := waitingPool.ExecContext(testContext, "PRAGMA busy_timeout = 1"); timeoutError != nil {
+		test.Fatal(timeoutError)
+	}
+
+	_, lockedError := waitingPool.ExecContext(testContext, "CREATE TABLE refused (id INTEGER)")
+	_, syntaxError := waitingPool.ExecContext(testContext, "CREATE")
+
+	if !IsLocked(fmt.Errorf("writing: %w", lockedError)) {
+		test.Errorf("%v isn't recognized as a lock", lockedError)
+	}
+	if syntaxError == nil || IsLocked(syntaxError) || IsLocked(nil) {
+		test.Errorf("%v or no error is taken for a lock", syntaxError)
 	}
 }

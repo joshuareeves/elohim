@@ -328,3 +328,28 @@ func TestPruneSnapshotsStopsWhenCancelled(test *testing.T) {
 		test.Errorf("%d files left, want all %d (nothing deleted after cancellation)", len(names), snapshotsKept+2)
 	}
 }
+
+// m2/hub-tls AC-9: SchemaVersions gives the database's version and the newest
+// known one, and leaves a database without a schema without one.
+func TestSchemaVersionsOnlyReads(test *testing.T) {
+	testContext := context.Background()
+	pool := openForTest(test, filepath.Join(test.TempDir(), "elohim.db"))
+	for _, migratedTo := range []int64{0, 1, 3} {
+		if migratedTo > 0 {
+			if migrateError := MigrateMain(testContext, pool, fixtureMigrations(int(migratedTo)), test.TempDir(), discardLogger()); migrateError != nil {
+				test.Fatal(migrateError)
+			}
+		}
+		currentVersion, newestVersion, versionsError := SchemaVersions(testContext, pool, fixtureMigrations(2))
+		if versionsError != nil || currentVersion != migratedTo || newestVersion != 2 {
+			test.Errorf("versions %d and %d (%v), want %d and 2", currentVersion, newestVersion, versionsError, migratedTo)
+		}
+		var objectCount int
+		if scanError := pool.QueryRowContext(testContext, "SELECT COUNT(*) FROM sqlite_schema").Scan(&objectCount); scanError != nil {
+			test.Fatal(scanError)
+		}
+		if migratedTo == 0 && objectCount != 0 {
+			test.Errorf("reading the version of an empty database made %d tables", objectCount)
+		}
+	}
+}

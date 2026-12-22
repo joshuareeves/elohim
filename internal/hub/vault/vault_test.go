@@ -566,3 +566,28 @@ func TestSecretStoreIsSafeForConcurrentUse(test *testing.T) {
 		test.Error(failure)
 	}
 }
+
+// m2/hub-tls AC-9: OpenExisting opens a vault with the key it was stored with,
+// and refuses a missing key file, also when there are no secrets yet. It never
+// makes one.
+func TestOpenExistingNeverGeneratesAKey(test *testing.T) {
+	stores := openTestStores(test)
+	if _, openError := OpenExisting(context.Background(), stores.mainDatabase, stores.masterKeyFile); !errors.Is(openError, ErrMasterKeyMissing) {
+		test.Errorf("without a key file and secrets: error %v, want ErrMasterKeyMissing", openError)
+	}
+	if _, inspectError := os.Stat(stores.masterKeyFile); !errors.Is(inspectError, os.ErrNotExist) {
+		test.Fatalf("a key file was generated (stat error: %v)", inspectError)
+	}
+
+	keyVault := openTestVault(test, stores)
+	if putError := keyVault.Put(context.Background(), "dns/token", []byte("value")); putError != nil {
+		test.Fatal(putError)
+	}
+	existingVault, openError := OpenExisting(context.Background(), stores.mainDatabase, stores.masterKeyFile)
+	if openError != nil {
+		test.Fatal(openError)
+	}
+	if value, getError := existingVault.Get(context.Background(), "dns/token"); getError != nil || string(value) != "value" {
+		test.Errorf("the secret reads as %q (%v), want \"value\"", value, getError)
+	}
+}

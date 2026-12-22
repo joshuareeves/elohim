@@ -216,7 +216,7 @@ func (schemaError *NewerSchemaError) Error() string {
 // Call it before anything else uses the database. The main and the audit
 // database can't be given up, and have functions of their own.
 func MigrateMetrics(ctx context.Context, metricsDatabase *sql.DB, migrations fs.FS, logger *slog.Logger) (wasEmpty bool, migrateError error) {
-	if readError := readVersionTable(ctx, metricsDatabase); readError != nil {
+	if _, readError := readSchemaVersion(ctx, metricsDatabase); readError != nil {
 		return false, fmt.Errorf("reading the metrics schema version: %w", readError)
 	}
 	provider, providerError := goose.NewProvider(goose.DialectSQLite3, metricsDatabase, migrations)
@@ -240,16 +240,36 @@ func MigrateMetrics(ctx context.Context, metricsDatabase *sql.DB, migrations fs.
 	return currentVersion == 0, nil
 }
 
-// readVersionTable reads goose's version table, if there is one, and returns
-// SQLite's error if that fails. Goose itself takes any failure to read it
-// for a missing table and then fails to create it, which would hide that
-// the file is corrupt.
-func readVersionTable(ctx context.Context, pool *sql.DB) error {
+// SchemaVersions returns the schema version of pool, 0 if it was never
+// migrated, and the newest one of migrations, which a hub of this version
+// brings it up to. It only reads. Use it to work on a database without
+// migrating it; the hub's start, which does, needs one of the Migrate
+// functions instead.
+func SchemaVersions(ctx context.Context, pool *sql.DB, migrations fs.FS) (currentVersion, newestVersion int64, versionsError error) {
+	// Not the provider's own GetVersions, which creates a missing version table.
+	provider, providerError := goose.NewProvider(goose.DialectSQLite3, pool, migrations)
+	if providerError != nil {
+		return 0, 0, fmt.Errorf("loading migrations: %w", providerError)
+	}
+	currentVersion, readError := readSchemaVersion(ctx, pool)
+	if readError != nil {
+		return 0, 0, fmt.Errorf("reading the schema version: %w", readError)
+	}
+	sources := provider.ListSources() // in ascending order, and never empty
+	return currentVersion, sources[len(sources)-1].Version, nil
+}
+
+// readSchemaVersion reads the version in goose's version table, or 0 if there
+// is no table, and returns SQLite's error if that fails. Goose itself takes any
+// failure to read it for a missing table and then fails to create it, which
+// would hide that the file is corrupt.
+func readSchemaVersion(ctx context.Context, pool *sql.DB) (int64, error) {
 	var exists bool
 	existsError := pool.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = ?)", goose.DefaultTablename).Scan(&exists)
 	if existsError != nil || !exists {
-		return existsError
+		return 0, existsError
 	}
-	var newestVersion sql.NullInt64
-	return pool.QueryRowContext(ctx, "SELECT MAX(version_id) FROM goose_db_version").Scan(&newestVersion)
+	var newestVersion sql.NullInt64 // NULL for an empty table
+	scanError := pool.QueryRowContext(ctx, "SELECT MAX(version_id) FROM goose_db_version").Scan(&newestVersion)
+	return newestVersion.Int64, scanError
 }

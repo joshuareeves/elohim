@@ -623,6 +623,8 @@ The hub's DNS record is created manually (Elohim doesn't manage local DNS, §8).
 
 **No way to plain HTTP.**
 - **Lockout recovery** (e.g. an expired imported certificate, or a broken DNS record) is a command run on the hub host: `elohim-hub tls reset`. It returns the hub to the **self-signed setup-style certificate**, never to HTTP. Running it requires shell access to the hub host, which is already full control.
+  - **It's also for a key that may have leaked:** it always makes a new key and certificate, and prints the new fingerprint. The hub may be running, but uses them only from its next start. The reset doesn't revoke the old certificate, so each browser's stored exception for it has to be removed.
+  - **It needs the hub's own settings** for the data folder and the master key file, as flags or variables, and the hub's user or root. In a container, run it there: `docker exec <container> elohim-hub tls reset`, which gets the variables from the container. It refuses, and changes nothing, unless it finds the data of a hub of its own version.
 
 ---
 

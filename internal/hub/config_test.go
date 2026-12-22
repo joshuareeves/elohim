@@ -193,3 +193,39 @@ func TestLoadConfigMasterKeyFile(test *testing.T) {
 		})
 	}
 }
+
+// m2/hub-tls AC-9: "tls reset" finds the hub's data by the hub's own two
+// settings, a flag before its variable, and doesn't look at the others.
+func TestLoadTLSResetConfig(test *testing.T) {
+	cases := []struct {
+		name      string
+		arguments []string
+		variables map[string]string
+		want      TLSResetConfig
+	}{
+		{"variables", nil, map[string]string{"ELOHIM_DATA_DIR": "/srv/elohim", "ELOHIM_MASTER_KEY_FILE": "/run/secrets/key"},
+			TLSResetConfig{DataDirectory: "/srv/elohim", MasterKeyFile: "/run/secrets/key"}},
+		{"flags over variables", []string{"--data-dir", "/srv/flag", "--master-key-file", "/run/flag"},
+			map[string]string{"ELOHIM_DATA_DIR": "/srv/elohim", "ELOHIM_MASTER_KEY_FILE": "/run/secrets/key"},
+			TLSResetConfig{DataDirectory: "/srv/flag", MasterKeyFile: "/run/flag"}},
+		{"the key file's default", []string{"--data-dir", "/srv/elohim/"}, nil,
+			TLSResetConfig{DataDirectory: "/srv/elohim", MasterKeyFile: "/srv/elohim/master.key"}},
+		{"the hub's other variables, also bad ones", nil,
+			map[string]string{"ELOHIM_DATA_DIR": "/srv/elohim", "ELOHIM_LISTEN": "nowhere", "ELOHIM_LOG_LEVEL": "loud", "ELOHIM_DEMO": "perhaps"},
+			TLSResetConfig{DataDirectory: "/srv/elohim", MasterKeyFile: "/srv/elohim/master.key"}},
+	}
+	for _, testCase := range cases {
+		test.Run(testCase.name, func(test *testing.T) {
+			config, loadError := LoadTLSResetConfig(testCase.arguments, environment(testCase.variables), io.Discard)
+			if loadError != nil || config != testCase.want {
+				test.Errorf("config %+v (%v), want %+v", config, loadError, testCase.want)
+			}
+		})
+	}
+
+	var usage strings.Builder
+	_, helpError := LoadTLSResetConfig([]string{"-help"}, environment(nil), &usage)
+	if !errors.Is(helpError, flag.ErrHelp) || !strings.Contains(usage.String(), "-data-dir") || !strings.Contains(usage.String(), "-master-key-file") {
+		test.Errorf("-help gives %v and\n%s\nwant ErrHelp and the two settings", helpError, &usage)
+	}
+}

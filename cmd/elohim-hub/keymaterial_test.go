@@ -163,7 +163,8 @@ func damageTLSCertificate(test *testing.T, dataDirectory string) {
 // (elohim.db, audit.db and their WAL files): private keys are only in the
 // vault, encrypted, and audit entries hold no key material. m2/hub-tls AC-2:
 // all of that holds for the TLS certificate's key too, and for the old and the
-// new one across a replacement.
+// new one across a replacement and a reset, which also prints none of them, nor
+// does one that fails.
 func TestNoKeyMaterialInAnyOutput(test *testing.T) {
 	dataDirectory := filepath.Join(test.TempDir(), "data")
 	var output bytes.Buffer
@@ -195,8 +196,15 @@ func TestNoKeyMaterialInAnyOutput(test *testing.T) {
 		output.Write(process.standardError.Bytes())
 		maps.Copy(material, readKeyMaterial(test, dataDirectory))
 	}
-	if want := 1 + 2*4 + 2*3; len(material) != want {
-		test.Errorf("%d pieces of key material over all starts, want %d: those of the replaced TLS key too", len(material), want)
+	reset := startProcess(test, []string{"tls", "reset"}, "ELOHIM_DATA_DIR="+dataDirectory)
+	if exitCode := reset.wait(test); exitCode != 0 {
+		test.Fatalf("the reset: exit code %d, want 0; stderr:\n%s", exitCode, reset.standardError)
+	}
+	output.Write(reset.standardOutput.Bytes())
+	output.Write(reset.standardError.Bytes())
+	maps.Copy(material, readKeyMaterial(test, dataDirectory))
+	if want := 1 + 2*4 + 3*3; len(material) != want {
+		test.Errorf("%d pieces of key material over all starts and the reset, want %d: those of the replaced TLS keys too", len(material), want)
 	}
 	if len(pins) != 1 || len(fingerprints) != 1 {
 		test.Errorf("logged pins %v and fingerprints %v, want one of each, the same on every start", pins, fingerprints)
@@ -221,6 +229,12 @@ func TestNoKeyMaterialInAnyOutput(test *testing.T) {
 	if !strings.Contains(failed.standardOutput.String(), "invalid format") {
 		test.Errorf("the failed start didn't report the format error; stdout:\n%s", failed.standardOutput)
 	}
+	failedReset := startProcess(test, []string{"tls", "reset"}, "ELOHIM_DATA_DIR="+dataDirectory)
+	if exitCode := failedReset.wait(test); exitCode == 0 || !strings.Contains(failedReset.standardError.String(), "invalid format") {
+		test.Errorf("the reset with a malformed key file: exit code %d, want non-zero and the format error; stderr:\n%s", exitCode, failedReset.standardError)
+	}
+	output.Write(failedReset.standardOutput.Bytes())
+	output.Write(failedReset.standardError.Bytes())
 
 	checkNoKeyMaterial(test, "the hub's output", output.Bytes(), material)
 	entries, listError := os.ReadDir(dataDirectory)

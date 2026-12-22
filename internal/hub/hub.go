@@ -391,17 +391,24 @@ func fileExists(path string) (bool, error) {
 }
 
 // createDataDirectory creates the data directory, owner-only, if it's
-// missing. An existing one must already be owner-only: it holds the
-// database, its WAL and snapshots, and the hub doesn't change the mode of a
-// directory it didn't create (the operator may have reasons; they decide).
+// missing. An existing one must pass checkDataDirectory.
 func createDataDirectory(dataDirectory string) error {
-	directoryInformation, inspectError := os.Stat(dataDirectory)
-	if errors.Is(inspectError, os.ErrNotExist) {
-		if createDirectoryError := os.MkdirAll(dataDirectory, 0o700); createDirectoryError != nil {
-			return fmt.Errorf("creating ELOHIM_DATA_DIR %s: %w", dataDirectory, createDirectoryError)
-		}
-		return nil
+	checkError := checkDataDirectory(dataDirectory)
+	if !errors.Is(checkError, os.ErrNotExist) {
+		return checkError
 	}
+	if createDirectoryError := os.MkdirAll(dataDirectory, 0o700); createDirectoryError != nil {
+		return fmt.Errorf("creating ELOHIM_DATA_DIR %s: %w", dataDirectory, createDirectoryError)
+	}
+	return nil
+}
+
+// checkDataDirectory returns an error unless the data directory exists and is
+// owner-only: it holds the database, its WAL and snapshots, and the hub doesn't
+// change the mode of a directory it didn't create (the operator may have
+// reasons; they decide). The error wraps os.ErrNotExist if it's missing.
+func checkDataDirectory(dataDirectory string) error {
+	directoryInformation, inspectError := os.Stat(dataDirectory)
 	if inspectError != nil {
 		return fmt.Errorf("checking ELOHIM_DATA_DIR %s: %w", dataDirectory, inspectError)
 	}

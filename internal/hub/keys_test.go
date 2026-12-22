@@ -138,9 +138,9 @@ func TestRestartLoadsTheSameKeys(test *testing.T) {
 	secondLogs := startAndStop(test, dataDirectory)
 
 	for _, logged := range []struct{ message, field string }{{"agent CA ready", "fingerprint"}, {"hub identity ready", "pin"}, {"agent CA ready", "id"}} {
-		first, second := loggedField(test, firstLogs, logged.message, logged.field), loggedField(test, secondLogs, logged.message, logged.field)
-		if first != second {
-			test.Errorf("%s %s changed across a restart: %s, then %s", logged.message, logged.field, first, second)
+		firstValue, secondValue := loggedField(test, firstLogs, logged.message, logged.field), loggedField(test, secondLogs, logged.message, logged.field)
+		if firstValue != secondValue {
+			test.Errorf("%s %s changed across a restart: %s, then %s", logged.message, logged.field, firstValue, secondValue)
 		}
 	}
 	if _, warned := findLogEntry(test, secondLogs, masterKeyWarning); warned {
@@ -439,14 +439,14 @@ func wantCertificateNames(test *testing.T, logs string) []string {
 func TestRestartKeepsTheTLSCertificate(test *testing.T) {
 	dataDirectory := ownerOnlyDirectory(test)
 	firstLogs := startAndStop(test, dataDirectory)
-	first := storedTLSCertificate(test, dataDirectory)
+	firstCertificate := storedTLSCertificate(test, dataDirectory)
 
 	startAndStop(test, dataDirectory)
 
-	if !bytes.Equal(storedTLSCertificate(test, dataDirectory), first) {
+	if !bytes.Equal(storedTLSCertificate(test, dataDirectory), firstCertificate) {
 		test.Error("a restart replaced the TLS certificate")
 	}
-	certificate, parseError := x509.ParseCertificate(first)
+	certificate, parseError := x509.ParseCertificate(firstCertificate)
 	if parseError != nil {
 		test.Fatal(parseError)
 	}
@@ -469,9 +469,9 @@ func TestAHubFromM1GetsATLSCertificateAndKeepsItsKeys(test *testing.T) {
 	secondLogs := startAndStop(test, dataDirectory)
 
 	for _, logged := range []struct{ message, field string }{{"agent CA ready", "fingerprint"}, {"hub identity ready", "pin"}} {
-		first, second := loggedField(test, firstLogs, logged.message, logged.field), loggedField(test, secondLogs, logged.message, logged.field)
-		if first != second {
-			test.Errorf("%s %s changed: %s, then %s", logged.message, logged.field, first, second)
+		firstValue, secondValue := loggedField(test, firstLogs, logged.message, logged.field), loggedField(test, secondLogs, logged.message, logged.field)
+		if firstValue != secondValue {
+			test.Errorf("%s %s changed: %s, then %s", logged.message, logged.field, firstValue, secondValue)
 		}
 	}
 	if records, secrets := countRows(test, mainDatabasePath(dataDirectory)); records != 3 || secrets != 3 {

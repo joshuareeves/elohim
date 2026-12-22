@@ -72,17 +72,29 @@ func MetricsMigrations() fs.FS {
 // pragmas themselves. The caller owns the returned pool and must Close it;
 // closing the last connection checkpoints the WAL and removes the -wal file.
 func Open(ctx context.Context, path string) (*sql.DB, error) {
+	return open(ctx, path, url.Values{"_pragma": {"journal_mode(WAL)"}})
+}
+
+// OpenExisting is Open for a command that works on a hub's database, also while
+// the hub runs: it fails if there's no file at path, and opening changes
+// nothing in the file. It leaves the journal mode as it is, which is WAL once a
+// hub has used Open. The caller must Close the pool as Open's.
+func OpenExisting(ctx context.Context, path string) (*sql.DB, error) {
+	return open(ctx, path, url.Values{"mode": {"rw"}})
+}
+
+// open opens the database at path with parameters, those of the driver and of
+// SQLite's URIs, and what every connection of the hub has.
+func open(ctx context.Context, path string, parameters url.Values) (*sql.DB, error) {
 	absolutePath, absoluteError := filepath.Abs(path)
 	if absoluteError != nil {
 		return nil, fmt.Errorf("resolving database path %s: %w", path, absoluteError)
 	}
-	pragmas := url.Values{}
-	pragmas.Add("_pragma", "journal_mode(WAL)")
-	pragmas.Add("_pragma", "foreign_keys(1)")
-	pragmas.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeoutMilliseconds))
+	parameters.Add("_pragma", "foreign_keys(1)")
+	parameters.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeoutMilliseconds))
 	// A file: URI percent-encodes the path, so a '?' or '#' in the data
 	// directory can't be mistaken for the start of the parameters.
-	dataSourceName := (&url.URL{Scheme: "file", Path: absolutePath, RawQuery: pragmas.Encode()}).String()
+	dataSourceName := (&url.URL{Scheme: "file", Path: absolutePath, RawQuery: parameters.Encode()}).String()
 
 	pool, openError := sql.Open("sqlite", dataSourceName)
 	if openError != nil {
@@ -111,6 +123,14 @@ func IsUnreadable(failure error) bool {
 	}
 	primaryCode := sqliteError.Code() & primaryCodeMask
 	return primaryCode == sqlitecodes.SQLITE_NOTADB || primaryCode == sqlitecodes.SQLITE_CORRUPT
+}
+
+// IsLocked reports whether failure is SQLite giving up on another
+// connection's lock, after the busy timeout. Use it to tell someone who can
+// see to the other program that trying again may help.
+func IsLocked(failure error) bool {
+	sqliteError, isSQLiteError := errors.AsType[*sqlite.Error](failure)
+	return isSQLiteError && sqliteError.Code()&primaryCodeMask == sqlitecodes.SQLITE_BUSY
 }
 
 // InTransaction runs change in a transaction on pool and commits it only if
