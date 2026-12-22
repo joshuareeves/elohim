@@ -148,10 +148,10 @@ func newHandler(
 	apiRoutes := guardedRoutes{mux: http.NewServeMux(), logger: logger}
 	HandlerWithOptions(
 		NewStrictHandlerWithOptions(api, []StrictMiddlewareFunc{refuseUnclearQueries}, StrictHTTPServerOptions{
-			RequestErrorHandlerFunc:  errorHandlers.respondToRequestError,
+			RequestErrorHandlerFunc:  errorHandlers.respondToBodyError,
 			ResponseErrorHandlerFunc: errorHandlers.respondToServerError,
 		}),
-		StdHTTPServerOptions{BaseRouter: apiRoutes, ErrorHandlerFunc: errorHandlers.respondToRequestError},
+		StdHTTPServerOptions{BaseRouter: apiRoutes, ErrorHandlerFunc: errorHandlers.respondToParameterError},
 	)
 	apiRoutes.handleLiveChannel(serveLiveChannel(liveChannel, sessions))
 

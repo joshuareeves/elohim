@@ -28,6 +28,7 @@ import (
 	"elohim/internal/hub/accounts/accountstest"
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
+	"elohim/sdk"
 )
 
 // Tests for spec m2/hub-tls; AC numbers refer to it. Each runs the command as a
@@ -206,6 +207,19 @@ func storedFingerprint(test *testing.T, dataDirectory string) string {
 // auditRecordsOf returns the audit entries of action, oldest first.
 func auditRecordsOf(test *testing.T, dataDirectory, action string) []audit.Record {
 	test.Helper()
+	var matchingRecords []audit.Record
+	for _, record := range auditRecords(test, dataDirectory) {
+		if record.Action == action {
+			matchingRecords = append(matchingRecords, record)
+		}
+	}
+	return matchingRecords
+}
+
+// auditRecords returns the audit log's first page, oldest first: more than the
+// tests cause.
+func auditRecords(test *testing.T, dataDirectory string) []audit.Record {
+	test.Helper()
 	pool, openError := database.Open(context.Background(), filepath.Join(dataDirectory, "audit.db"))
 	if openError != nil {
 		test.Fatal(openError)
@@ -214,13 +228,7 @@ func auditRecordsOf(test *testing.T, dataDirectory, action string) []audit.Recor
 	if closeError := pool.Close(); readError != nil || closeError != nil {
 		test.Fatal(errors.Join(readError, closeError))
 	}
-	var matchingRecords []audit.Record
-	for _, record := range records {
-		if record.Action == action {
-			matchingRecords = append(matchingRecords, record)
-		}
-	}
-	return matchingRecords
+	return records
 }
 
 // listedMachine is what these tests read of a machine in the API's list.
@@ -287,9 +295,9 @@ func (hub signedInHub) waitUntilSeen(test *testing.T, after time.Time) {
 	test.Fatalf("the hub lists %+v, want one up and seen after %v", answer.Machines, after)
 }
 
-// startAgent runs an agent on a loopback port until the test ends, enrolled
-// with the hub, and returns its state folder.
-func (hub signedInHub) startAgent(test *testing.T) string {
+// startAgent runs an agent with the modules in registry on a loopback port until the
+// test ends, enrolled with the hub, and returns its state folder.
+func (hub signedInHub) startAgent(test *testing.T, registry map[string]sdk.Constructor) string {
 	test.Helper()
 	listenAddress := freeLoopbackAddress(test)
 	pin, tokenText := hub.registerMachine(test, netip.MustParseAddrPort(listenAddress).Port())
@@ -306,7 +314,7 @@ func (hub signedInHub) startAgent(test *testing.T) string {
 	}
 	agentContext, stopAgent := context.WithCancel(context.Background())
 	stopped := make(chan error, 1)
-	go func() { stopped <- agent.Run(agentContext, config, nil, slog.New(slog.DiscardHandler), func() {}) }()
+	go func() { stopped <- agent.Run(agentContext, config, registry, slog.New(slog.DiscardHandler), func() {}) }()
 	test.Cleanup(func() {
 		stopAgent()
 		if runError := <-stopped; runError != nil {
@@ -339,7 +347,7 @@ func TestTLSResetBesideARunningHub(test *testing.T) {
 	firstRun := startHubProcess(test, "ELOHIM_DATA_DIR="+dataDirectory, "ELOHIM_LISTEN="+address)
 	waitUntilServing(test, firstRun, address)
 	hub := signedInHub{address: address, sessionToken: accountstest.AddAdminSession(test, filepath.Join(dataDirectory, "elohim.db"))}
-	agentStateDirectory := hub.startAgent(test)
+	agentStateDirectory := hub.startAgent(test, nil)
 	hub.waitUntilSeen(test, time.Time{})
 	oldFingerprint := servedFingerprint(test, address)
 
@@ -559,7 +567,7 @@ func checkRefusal(test *testing.T, dataDirectory string, directories, arguments,
 		test.Error("exit code 0, want non-zero")
 	}
 
-	if command.standardOutput.Len() != 0 {
+	if len(command.standardOutput.Bytes()) != 0 {
 		test.Errorf("standard output %q, want nothing", command.standardOutput)
 	}
 	message := command.standardError.String()
@@ -621,7 +629,7 @@ func TestUnknownCommandsDoNothing(test *testing.T) {
 			if exitCode := process.wait(test); exitCode == 0 {
 				test.Error("exit code 0, want non-zero")
 			}
-			if process.standardOutput.Len() != 0 || !strings.Contains(process.standardError.String(), "elohim-hub") {
+			if len(process.standardOutput.Bytes()) != 0 || !strings.Contains(process.standardError.String(), "elohim-hub") {
 				test.Errorf("standard output %q and standard error %q, want an error on standard error only", process.standardOutput, process.standardError)
 			}
 			if after := everythingIn(test, dataDirectory); !maps.Equal(after, before) {

@@ -12,17 +12,19 @@ defineProps<{
   error?: string;
   hint?: string;
   noneLabel?: string;
+  isDisabled?: boolean;
 }>();
 
 const value = defineModel<string>({ required: true });
 </script>
 
 <template>
-  <FieldFrame v-slot="control" :label="label" :error="error" :hint="hint">
+  <FieldFrame v-slot="control" :label="label" :error="error" :hint="hint" :is-disabled="isDisabled">
     <select
       :id="control.id"
       v-model="value"
       :class="control.controlClass"
+      :disabled="isDisabled"
       :aria-invalid="control.invalid"
       :aria-describedby="control.describedBy"
     >

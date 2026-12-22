@@ -339,7 +339,8 @@ export function readOperationPath(operation: string): string | undefined {
 type ChangePath<Operation extends keyof operations> = {
   [Path in keyof paths]: paths[Path] extends { patch: operations[Operation] } ? Path : never;
 }[keyof paths];
-type ChangeOperation = {
+/** A PATCH operation of the API: one that changes what the hub stores of something. */
+export type ChangeOperation = {
   [Operation in keyof operations]: ChangePath<Operation> extends never ? never : Operation;
 }[keyof operations];
 

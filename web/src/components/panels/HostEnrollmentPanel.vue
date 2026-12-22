@@ -23,6 +23,7 @@ import { useTokenIssue } from "../../hosts/tokenIssue";
 import { type Platform, PanelLoadError } from "../../screens/dataSources";
 import { resolvePointer } from "../../screens/pointer";
 import { asFiniteNumber } from "../../screens/values";
+import { useRoleReason } from "../../session/permissions";
 import { useObjectEdit } from "../object/objectEdit";
 import { registerPageHold } from "../object/pageHold";
 import ActionButton from "../shared/ActionButton.vue";
@@ -126,7 +127,9 @@ const platform = computed<Platform | undefined>(() => {
 });
 const port = computed(() => asFiniteNumber(resolvePointer(properties.data, "/port")));
 
+const roleReason = useRoleReason("manageMachines");
 const blockedReason = computed(() => {
+  if (roleReason.value !== undefined) return roleReason.value;
   if (tokenIssue.isIssuing.value) return "Issuing a new token…";
   if (edit?.value?.isDirty() === true)
     return "Save or discard the changes in Settings first: the bundle has the host's port.";

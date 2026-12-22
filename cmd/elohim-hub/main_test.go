@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -37,10 +38,34 @@ func TestMain(testMain *testing.M) {
 	os.Exit(testMain.Run())
 }
 
+// processOutput is what a process has written to one of its streams. It can be read
+// while the process writes.
+type processOutput struct {
+	// mutex guards content.
+	mutex   sync.Mutex
+	content bytes.Buffer
+}
+
+func (output *processOutput) Write(written []byte) (int, error) {
+	output.mutex.Lock()
+	defer output.mutex.Unlock()
+	return output.content.Write(written)
+}
+
+// String returns everything written so far.
+func (output *processOutput) String() string { return string(output.Bytes()) }
+
+// Bytes returns a copy of everything written so far.
+func (output *processOutput) Bytes() []byte {
+	output.mutex.Lock()
+	defer output.mutex.Unlock()
+	return bytes.Clone(output.content.Bytes())
+}
+
 type hubProcess struct {
 	command        *exec.Cmd
-	standardOutput *bytes.Buffer
-	standardError  *bytes.Buffer
+	standardOutput *processOutput
+	standardError  *processOutput
 	done           chan error
 	// exited is set once wait has seen the process end.
 	exited bool
@@ -64,8 +89,7 @@ func startProcess(test *testing.T, arguments []string, environment ...string) *h
 	//nolint:gosec // G204: the "variable" is this test binary, re-run as the hub (see TestMain), and the arguments are the tests' own.
 	command := exec.CommandContext(context.Background(), executable, arguments...)
 	command.Env = append([]string{runMainVariable + "=1"}, environment...)
-	standardOutput := &bytes.Buffer{}
-	standardError := &bytes.Buffer{}
+	standardOutput, standardError := &processOutput{}, &processOutput{}
 	command.Stdout = standardOutput
 	command.Stderr = standardError
 	if startError := command.Start(); startError != nil {
@@ -84,8 +108,8 @@ func startProcess(test *testing.T, arguments []string, environment ...string) *h
 	return process
 }
 
-// wait returns the exit code once the process ends. Read standardOutput and
-// standardError only after it has returned.
+// wait returns the exit code once the process ends. Only then do standardOutput and
+// standardError have everything.
 func (process *hubProcess) wait(test *testing.T) int {
 	test.Helper()
 	select {

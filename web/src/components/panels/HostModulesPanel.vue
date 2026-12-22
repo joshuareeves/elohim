@@ -32,6 +32,7 @@ import { areStoredAlike, type FormFieldModel, initialValues } from "../../screen
 import { type OperationAnswer, operationKey } from "../../screens/operationQueries";
 import { readShownAgain } from "../../screens/operationSaves";
 import { resolvePointer } from "../../screens/pointer";
+import { useRoleReason } from "../../session/permissions";
 import { registerObjectEdit } from "../object/objectEdit";
 import { usePageObject } from "../screen/screenObject";
 import ModuleCard from "./ModuleCard.vue";
@@ -230,9 +231,12 @@ const WritingTexts: Record<WriteKind, string> = {
   save: "Saving its settings…",
 };
 const HostNotUpReason = "The host isn't up.";
+// Retry needs it too: it stores the module's settings again.
+const roleReason = useRoleReason("manageMachines");
 
-/** Why a card's fields wait: another card has unsaved changes. */
+/** Why a card's fields wait: another card has unsaved changes. Not said of fields that the user's role disables. */
 function fieldsWaitReason(card: ModuleCardModel): string | undefined {
+  if (roleReason.value !== undefined) return undefined;
   const changedCard = dirtyCard.value;
   if (changedCard === undefined || changedCard.entry.id === card.entry.id) return undefined;
   // By its ID: its title is its own agent's text, and this is another module's card.
@@ -240,6 +244,7 @@ function fieldsWaitReason(card: ModuleCardModel): string | undefined {
 }
 
 function switchDisabledReason(card: ModuleCardModel): string | undefined {
+  if (roleReason.value !== undefined) return roleReason.value;
   const { entry } = card;
   const writeKind = writes.get(entry.id);
   if (writeKind !== undefined) return WritingTexts[writeKind];
@@ -253,6 +258,7 @@ function switchDisabledReason(card: ModuleCardModel): string | undefined {
 }
 
 function retryDisabledReason(card: ModuleCardModel): string | undefined {
+  if (roleReason.value !== undefined) return roleReason.value;
   const writeKind = writes.get(card.entry.id);
   if (writeKind !== undefined) return WritingTexts[writeKind];
   if (!isHostUp.value) return HostNotUpReason;
@@ -260,6 +266,7 @@ function retryDisabledReason(card: ModuleCardModel): string | undefined {
 }
 
 const saveBlockedReason = computed(() => {
+  if (roleReason.value !== undefined) return roleReason.value;
   const card = dirtyCard.value;
   if (card === undefined) return undefined;
   const writeKind = writes.get(card.entry.id);
@@ -550,6 +557,7 @@ function rememberView(moduleId: string, view: unknown) {
       :ref="(view) => rememberView(card.entry.id, view)"
       :card="card"
       :is-host-up="isHostUp"
+      :fields-disabled-reason="roleReason"
       :fields-wait-reason="fieldsWaitReason(card)"
       :is-switch-on="switchPosition(card)"
       :switch-disabled-reason="switchDisabledReason(card)"

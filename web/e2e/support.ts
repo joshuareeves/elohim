@@ -3,9 +3,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
 
 import AxeBuilder from "@axe-core/playwright";
 import { type APIRequestContext, expect, type Locator, type Page } from "@playwright/test";
+
+import type { components } from "../src/api/openapi.gen";
 
 /** Where the session of the shared hub's user is kept for the run. */
 export const SharedSessionPath = ".e2e/shared-session.json";
@@ -257,6 +260,8 @@ export interface OwnHub {
   setupToken: string;
   /** The line in which it logged that it's ready. */
   readyLine: string;
+  /** Gives Maple another role in the hub's database: no page of the UI can do that yet. */
+  changeRole: (role: components["schemas"]["Role"]) => void;
 }
 
 /**
@@ -292,7 +297,18 @@ async function withHub(
     await useThenStop(hub, () => {
       const { readyLine, setupToken } = hub;
       if (setupToken === undefined) throw new Error("the hub logged no setup token");
-      return use({ origin: `https://${loggedText(readyLine, "address")}`, setupToken, readyLine });
+      const changeRole: OwnHub["changeRole"] = (role) => {
+        const mainDatabase = new DatabaseSync(join(dataPath, "elohim.db"), { timeout: 5000 });
+        try {
+          mainDatabase
+            .prepare("UPDATE users SET role = ? WHERE username = ?")
+            .run(role, Maple.username);
+        } finally {
+          mainDatabase.close();
+        }
+      };
+      const origin = `https://${loggedText(readyLine, "address")}`;
+      return use({ origin, setupToken, readyLine, changeRole });
     });
   } finally {
     await rm(dataPath, { recursive: true, force: true });
@@ -301,18 +317,19 @@ async function withHub(
 
 /**
  * Runs a hub of the test's own that `page` is signed in to as Maple, and gives
- * `use` its origin. For a test that stores something: the other tests share a
- * hub, and some need it empty. Also for one that signs out, changes the password
- * or fails on purpose, which the shared session might not survive.
+ * `use` its origin and what changes Maple's role. For a test that stores
+ * something: the other tests share a hub, and some need it empty. Also for one
+ * that signs out, changes the password or fails on purpose, which the shared
+ * session might not survive.
  */
 export function withOwnHub(
   page: Page,
-  use: (hubOrigin: string) => Promise<void>,
+  use: (hubOrigin: string, changeRole: OwnHub["changeRole"]) => Promise<void>,
   build: HubBuild = "development",
 ): Promise<void> {
-  return withHub(build, async ({ origin, setupToken }) => {
+  return withHub(build, async ({ origin, setupToken, changeRole }) => {
     await setUpHub(page.request, origin, setupToken);
-    await use(origin);
+    await use(origin, changeRole);
   });
 }
 

@@ -1,5 +1,6 @@
 import { flushPromises, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { shallowRef } from "vue";
 
 import type { Panel } from "../../api/screen.gen";
 import { panelGallerySources } from "../../fixtures/panelGallery";
@@ -9,8 +10,10 @@ import {
   type ScreenDataSources,
 } from "../../screens/dataSources";
 import type { MetricsSeries } from "../../screens/metrics";
+import type { SignedInUser } from "../../session/session";
 import { galleryPanel } from "../../testing/gallery";
 import { mountWithScreens, stubResizeObserver, testSources } from "../../testing/screenTesting";
+import { Birch, Maple } from "../../testing/users";
 import PanelHost from "../screen/PanelHost.vue";
 
 // AC-10: each panel type's empty and problem states, and what it does,
@@ -30,8 +33,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function show(panel: Panel, sources: ScreenDataSources = panelGallerySources) {
-  wrapper = await mountWithScreens(PanelHost, { screenId: "panel-gallery", panel }, sources);
+async function show(
+  panel: Panel,
+  sources: ScreenDataSources = panelGallerySources,
+  user: SignedInUser = Maple,
+) {
+  const properties = { screenId: "panel-gallery", panel };
+  wrapper = await mountWithScreens(PanelHost, properties, sources, { user: shallowRef(user) });
   return wrapper;
 }
 
@@ -320,6 +328,14 @@ describe("code", () => {
 describe("header action", () => {
   it("links to its page", async () => {
     const action = await show(galleryPanel("open-hosts"));
+    await action.get("button").trigger("click");
+    await flushPromises();
+    expect(action.text()).toBe("elsewhere");
+  });
+
+  // m2/accounts-and-sessions AC-12: reading stays the same for every role.
+  it("links to its page for a user who can only look", async () => {
+    const action = await show(galleryPanel("open-hosts"), panelGallerySources, Birch);
     await action.get("button").trigger("click");
     await flushPromises();
     expect(action.text()).toBe("elsewhere");

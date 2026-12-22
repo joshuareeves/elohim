@@ -1,5 +1,6 @@
 import { AttentionRank, type HealthState, StateWords } from "../components/shared/healthState";
 import type { IconName } from "../components/shared/IconGlyph.vue";
+import type { Permission } from "../session/permissions";
 
 /** One row of a list: what every layout (table, tiles) needs to show it and sort it. */
 export interface ListRow {
@@ -30,6 +31,13 @@ export interface ListRow {
   filterValues?: Record<string, string>;
   /** The row action, named for what it does in this row's state. */
   actionLabel?: string;
+}
+
+/** Creating what a list is of: the page that does it, and the permission it needs. */
+export interface CreateAction {
+  label: string;
+  to: string;
+  permission: Permission;
 }
 
 /** A data column of a list; the name and state columns are always there and are not listed. */

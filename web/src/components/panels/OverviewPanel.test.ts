@@ -22,6 +22,7 @@ import {
   type TestLiveChannel,
   testSources,
 } from "../../testing/screenTesting";
+import { provideSignedInUser } from "../../testing/users";
 import ScreenRenderer from "../screen/ScreenRenderer.vue";
 // The screens as the hub serves them: what they bind to and follow is part of what's tested.
 import hostsDeclaration from "../../../../internal/hub/screens/core/hosts.json";
@@ -179,7 +180,11 @@ describe("the count card", () => {
     const app = mount(RouterView, {
       global: {
         plugins: [router, [VueQueryPlugin, { queryClient: new QueryClient() }]],
-        provide: { [screenDataSourcesKey as symbol]: sources, [liveChannelKey as symbol]: live },
+        provide: {
+          [screenDataSourcesKey as symbol]: sources,
+          [liveChannelKey as symbol]: live,
+          ...provideSignedInUser(),
+        },
       },
       attachTo: document.body,
     });

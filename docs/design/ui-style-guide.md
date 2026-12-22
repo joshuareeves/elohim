@@ -190,6 +190,10 @@ Deliberately-off items are grey, show why and since when instead of live data, s
 - **Changes pushed to machines get a review step** before Apply: a diff of what changes and which machines it reaches.
 - **Dialogs are only for confirmations and one-shot actions** (delete, restart, rename).
 - **Actions that don't apply are shown disabled, with the reason as a tooltip,** rather than hidden.
+- **What the user's role doesn't allow is disabled too, with the role as the reason** ("Your role, Viewer, doesn't allow this."), before any other reason.
+  - A link to a page that creates something becomes a disabled button. That page, opened by its address, says why in place of its form.
+  - A form shows the stored values, disabled but not dimmed beyond reading, with the reason in one line above.
+  - Navigation, reading and the user's own account stay the same.
 - **Problems on a page get a banner at the top** with the fix action in it (e.g. Retry now).
 - **A panel or list that fails to load** shows its message in the Warning tint, border and text, with a ⚠ icon, the reason, and Retry. It's Elohim's view that's impaired, not a confirmed outage, so it's never Down; if the host itself is down, its own Down status says so.
 - **Show what's nearby when it's needed.** An editor shows the reference data it needs alongside, with click-to-insert, so you never leave to look something up.

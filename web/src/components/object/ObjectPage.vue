@@ -132,6 +132,13 @@ useFocusHandover(
   },
 );
 
+// A page that may not create its object any more loses its form, and the bar.
+useFocusHandover(
+  () => properties.isCreating,
+  () => page.value?.contains(document.activeElement) === true,
+  () => page.value?.querySelector("h1")?.focus(),
+);
+
 // The bar's height, for what has to stay clear of it (style.css): it's sticky in
 // the page, and the note that live updates have paused is outside the page.
 const SaveBarHeightProperty = "--save-bar-height";

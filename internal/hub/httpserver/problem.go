@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 
@@ -69,16 +70,43 @@ type problemErrorHandlers struct {
 	logger *slog.Logger
 }
 
-// respondToRequestError handles a request the generated code couldn't decode
-// or bind: 413 when the body hit the size limit, 400 otherwise.
-func (handlers problemErrorHandlers) respondToRequestError(writer http.ResponseWriter, request *http.Request, requestError error) {
-	if tooLargeError, isTooLarge := errors.AsType[*http.MaxBytesError](requestError); isTooLarge {
+// respondToParameterError answers 400 to a request whose path or query the
+// generated code couldn't bind.
+func (handlers problemErrorHandlers) respondToParameterError(writer http.ResponseWriter, request *http.Request, parameterError error) {
+	handlers.refuseMalformedRequest(writer, request, parameterError.Error())
+}
+
+// respondToBodyError handles a request whose body the generated code couldn't
+// decode: 413 when it hit the size limit, 400 otherwise. The log has a fixed text
+// in place of the error, which quotes the body: it may hold a password.
+func (handlers problemErrorHandlers) respondToBodyError(writer http.ResponseWriter, request *http.Request, bodyError error) {
+	if tooLargeError, isTooLarge := errors.AsType[*http.MaxBytesError](bodyError); isTooLarge {
 		writeProblem(writer, http.StatusRequestEntityTooLarge, tooLargeDetail(tooLargeError.Limit))
 		return
 	}
+	handlers.refuseMalformedRequest(writer, request, bodyErrorText(bodyError))
+}
+
+func (handlers problemErrorHandlers) refuseMalformedRequest(writer http.ResponseWriter, request *http.Request, errorText string) {
 	handlers.logger.Info("rejected a malformed API request",
-		"method", request.Method, "path", request.URL.Path, "error", requestError)
+		"method", request.Method, "path", request.URL.Path, "error", errorText)
 	writeProblem(writer, http.StatusBadRequest, "The request is malformed.")
+}
+
+// bodyErrorText returns what kind of error decoding a body gave, without anything
+// of the body.
+func bodyErrorText(bodyError error) string {
+	if _, isSyntaxError := errors.AsType[*json.SyntaxError](bodyError); isSyntaxError {
+		return "the body isn't valid JSON"
+	}
+	switch {
+	case errors.Is(bodyError, io.EOF):
+		return "the body is empty"
+	case errors.Is(bodyError, io.ErrUnexpectedEOF):
+		return "the body ends too early"
+	default:
+		return "the body couldn't be read"
+	}
 }
 
 // respondToServerError logs an operation's error and sends a generic 500:

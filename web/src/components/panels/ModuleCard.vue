@@ -25,6 +25,8 @@ import FormFields from "./FormFields.vue";
 const properties = defineProps<{
   card: ModuleCardModel;
   isHostUp: boolean;
+  /** Why its fields can't be changed at all, by the user's role. */
+  fieldsDisabledReason?: string;
   /** Why its fields wait, while another card has unsaved changes. */
   fieldsWaitReason?: string;
   /** The switch's position: what's stored, or what the hub was asked for. */
@@ -180,6 +182,7 @@ useFocusHandover(
         :fields="card.fields"
         :values="card.shownValues"
         :errors="card.shownErrors"
+        :disabled-reason="fieldsDisabledReason"
         @update="(field, value) => emit('update', field, value)"
       />
     </fieldset>

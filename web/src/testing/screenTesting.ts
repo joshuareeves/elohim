@@ -1,7 +1,7 @@
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { vi } from "vitest";
-import { type Component, h, readonly, ref } from "vue";
+import { type Component, h, readonly, ref, type Ref } from "vue";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 
 import type { Topic } from "../api/live.gen";
@@ -19,6 +19,8 @@ import {
   type ScreenDataSources,
   screenDataSourcesKey,
 } from "../screens/dataSources";
+import type { SignedInUser } from "../session/session";
+import { provideSignedInUser } from "./users";
 
 /**
  * Data sources for tests: every method fails unless the test overrides it,
@@ -124,7 +126,7 @@ export function stubResizeObserver(): void {
  * Mounts `component` at `path` (matched against `routePattern`, so route
  * parameters exist), with the given data sources, a fresh TanStack Query
  * client that doesn't retry (or `queryClient`) and a test live channel (or
- * `live`). Any other path shows "elsewhere", so a test sees a navigation.
+ * `live`), for `user` or an Admin. Any other path shows "elsewhere", so a test sees a navigation.
  * Wait with `flushPromises` for fetches.
  */
 export async function mountWithScreens(
@@ -136,7 +138,14 @@ export async function mountWithScreens(
     routePattern = "/",
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
     live = testLiveChannel(),
-  }: { path?: string; routePattern?: string; queryClient?: QueryClient; live?: LiveChannel } = {},
+    user,
+  }: {
+    path?: string;
+    routePattern?: string;
+    queryClient?: QueryClient;
+    live?: LiveChannel;
+    user?: Ref<SignedInUser>;
+  } = {},
 ): Promise<VueWrapper> {
   const router = createRouter({
     history: createMemoryHistory(),
@@ -150,7 +159,11 @@ export async function mountWithScreens(
     attachTo: document.body,
     global: {
       plugins: [router, [VueQueryPlugin, { queryClient }]],
-      provide: { [screenDataSourcesKey as symbol]: sources, [liveChannelKey as symbol]: live },
+      provide: {
+        [screenDataSourcesKey as symbol]: sources,
+        [liveChannelKey as symbol]: live,
+        ...provideSignedInUser(user),
+      },
     },
   });
   await flushPromises();

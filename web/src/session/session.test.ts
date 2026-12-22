@@ -4,12 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotFoundError } from "../screens/dataSources";
 import {
   AskOperation,
-  Birch,
   ChangePasswordOperation,
   createSessionHub,
   heldAnswer,
   jsonAnswer,
-  Maple,
   openTab,
   problemAnswer,
   type SessionHub,
@@ -21,6 +19,7 @@ import {
   unreachable,
   waitAnswer,
 } from "../testing/sessionHub";
+import { Birch, Maple } from "../testing/users";
 import type { AttemptFailure } from "./attempts";
 
 // m2/accounts-and-sessions AC-13 and AC-2, with "Settled before building task e":

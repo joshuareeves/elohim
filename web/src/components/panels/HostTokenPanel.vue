@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef } from "vue";
+import { computed, ref, useId, useTemplateRef, watch } from "vue";
 
 import { asPlatform, PlatformChoices } from "../../hosts/enrollment";
 import { useTokenIssue } from "../../hosts/tokenIssue";
 import { PanelLoadError, type Platform } from "../../screens/dataSources";
 import { resolvePointer } from "../../screens/pointer";
 import { asFiniteNumber, asText } from "../../screens/values";
+import { useRoleReason } from "../../session/permissions";
 import { useObjectEdit } from "../object/objectEdit";
 import ActionButton from "../shared/ActionButton.vue";
 import ChoiceField from "../shared/ChoiceField.vue";
@@ -36,7 +37,10 @@ function pick(value: string) {
 const port = computed(() => asFiniteNumber(resolvePointer(properties.data, "/port")));
 const name = computed(() => asText(resolvePointer(properties.data, "/displayName")) ?? "this host");
 
+const roleReason = useRoleReason("manageMachines");
+const roleReasonId = useId();
 const blockedReason = computed(() => {
+  if (roleReason.value !== undefined) return roleReason.value;
   if (tokenIssue.isIssuing.value) return "Issuing a new token…";
   if (edit?.value?.isDirty() === true)
     return "Save or discard your changes first: the bundle has the host's port.";
@@ -46,6 +50,9 @@ const blockedReason = computed(() => {
 });
 
 const isConfirming = ref(false);
+watch(roleReason, (reason) => {
+  if (reason !== undefined) isConfirming.value = false;
+});
 const failure = ref<string>();
 const button = useTemplateRef("button");
 // Once a new token is asked for, the focus goes to its bundle in the banner, not back here.
@@ -82,13 +89,27 @@ function returnFocus(event: Event) {
       Issue a new token to install the agent again, on the same platform or another. Its install
       bundle shows once, at the top of this page.
     </p>
-    <ChoiceField
-      :model-value="platform ?? ''"
-      label="Platform"
-      hint="What the agent is installed on. It decides the form of the bundle."
-      :choices="PlatformChoices"
-      @update:model-value="pick"
-    />
+    <div
+      class="flex flex-col gap-4"
+      :role="roleReason === undefined ? undefined : 'group'"
+      :aria-describedby="roleReason === undefined ? undefined : roleReasonId"
+    >
+      <p
+        v-if="roleReason !== undefined"
+        :id="roleReasonId"
+        class="text-secondary text-text-secondary"
+      >
+        {{ roleReason }}
+      </p>
+      <ChoiceField
+        :model-value="platform ?? ''"
+        label="Platform"
+        hint="What the agent is installed on. It decides the form of the bundle."
+        :choices="PlatformChoices"
+        :is-disabled="roleReason !== undefined"
+        @update:model-value="pick"
+      />
+    </div>
     <div class="flex flex-wrap items-center gap-3">
       <ActionButton ref="button" :disabled-reason="blockedReason" @click="isConfirming = true"
         >Issue new token</ActionButton

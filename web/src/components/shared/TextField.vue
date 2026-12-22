@@ -10,7 +10,7 @@ import FieldFrame from "./FieldFrame.vue";
  * fix it, and shows in Down red with a warning icon (style guide §2). Any
  * other attribute, such as `type` or `autocomplete`, is the input's.
  */
-defineProps<{ label: string; error?: string; hint?: string }>();
+defineProps<{ label: string; error?: string; hint?: string; isDisabled?: boolean }>();
 
 defineOptions({ inheritAttrs: false });
 
@@ -24,12 +24,13 @@ defineExpose({
 </script>
 
 <template>
-  <FieldFrame v-slot="control" :label="label" :error="error" :hint="hint">
+  <FieldFrame v-slot="control" :label="label" :error="error" :hint="hint" :is-disabled="isDisabled">
     <input
       :id="control.id"
       ref="input"
       v-model="value"
       type="text"
+      :disabled="isDisabled"
       v-bind="$attrs"
       :class="control.controlClass"
       :aria-invalid="control.invalid"

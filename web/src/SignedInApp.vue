@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { VUE_QUERY_CLIENT } from "@tanstack/vue-query";
-import { onMounted, onUnmounted, provide } from "vue";
+import { onMounted, onUnmounted, provide, toRef } from "vue";
 
 import AppShell from "./components/shell/AppShell.vue";
 import { focusHeading } from "./components/shell/headingFocus";
 import { dropKeptBundles } from "./hosts/enrollment";
 import { createLiveChannel, liveChannelKey, liveChannelUrl } from "./live/liveChannel";
 import { createAppQueryClient } from "./screens/queryClient";
+import { signedInUserKey } from "./session/permissions";
 import { type SignedInUser, useSession } from "./session/session";
 
 /**
@@ -21,6 +22,7 @@ const properties = defineProps<{
 }>();
 
 const session = useSession();
+provide(signedInUserKey, toRef(properties, "user"));
 
 const queryClient = createAppQueryClient();
 provide(VUE_QUERY_CLIENT, queryClient);

@@ -5,6 +5,7 @@ import { PanelLoadError, useScreenDataSources } from "../../screens/dataSources"
 import { useOperationSave } from "../../screens/operationSaves";
 import { resolvePointer } from "../../screens/pointer";
 import { asFiniteNumber } from "../../screens/values";
+import { useRoleReason } from "../../session/permissions";
 import ConfirmDialog from "../shared/ConfirmDialog.vue";
 import ToggleSwitch from "../shared/ToggleSwitch.vue";
 
@@ -108,7 +109,12 @@ function move(isOn: boolean) {
   else void askBeforeTurningOff();
 }
 
+const roleReason = useRoleReason("manageHub");
+watch(roleReason, (reason) => {
+  if (reason !== undefined) stopAsking();
+});
 const disabledReason = computed(() => {
+  if (roleReason.value !== undefined) return roleReason.value;
   if (isAskedToBeOn.value !== undefined)
     return isAskedToBeOn.value ? "Turning on developer mode…" : "Turning off developer mode…";
   return countReadController.value === undefined

@@ -609,14 +609,15 @@ type clientMessage struct {
 // parseClientMessage checks a client's message against the schema's
 // ClientMessageEnvelope, and its topic against Topic. An error means the
 // message breaks the protocol; a topic that isn't valid is only marked, to
-// be refused.
+// be refused. The error is for the log, so it says nothing of what was sent,
+// which may be a secret.
 func (channel *Channel) parseClientMessage(message []byte) (clientMessage, error) {
 	instance, parseError := strictjson.Parse(message)
 	if parseError != nil {
-		return clientMessage{}, fmt.Errorf("the message isn't valid JSON: %w", parseError)
+		return clientMessage{}, errors.New("the message isn't valid JSON, or repeats a name")
 	}
-	if schemaError := channel.envelopeSchema.Validate(instance); schemaError != nil {
-		return clientMessage{}, fmt.Errorf("the message doesn't match the schema: %w", schemaError)
+	if channel.envelopeSchema.Validate(instance) != nil {
+		return clientMessage{}, errors.New("the message doesn't match the schema")
 	}
 	// The envelope schema guarantees an object with a string type and an
 	// object topic.

@@ -10,7 +10,7 @@ import StoredFormPanel from "../components/panels/StoredFormPanel.vue";
 import PanelCard, { type PanelStatus } from "../components/screen/PanelCard.vue";
 import { asIdentityColor, IdentityColors } from "../components/shared/identity";
 import { useDocumentTitle } from "../components/shell/documentTitle";
-import { AddHostForm, DefaultAgentPort, DefaultPlatform } from "../hosts/addHost";
+import { AddHostAction, AddHostForm, DefaultAgentPort, DefaultPlatform } from "../hosts/addHost";
 import { asPlatform, keepBundle } from "../hosts/enrollment";
 import {
   type MachineRegistration,
@@ -19,6 +19,7 @@ import {
 } from "../screens/dataSources";
 import { type OperationAnswer, operationKey } from "../screens/operationQueries";
 import { resolvePointer } from "../screens/pointer";
+import { useRoleReason } from "../session/permissions";
 
 /**
  * Add host: the page of a host that doesn't exist yet (style guide §5, the
@@ -28,7 +29,8 @@ import { resolvePointer } from "../screens/pointer";
  * also when the user asked to leave while the hub was at it. Discard goes back
  * to Hosts. The chip color starts as the one that the hub
  * would pick, and is sent only if it was changed, so that two hosts added at
- * once don't get the same.
+ * once don't get the same. For a user whose role doesn't allow it, the page
+ * says so in place of the form.
  */
 const sources = useScreenDataSources();
 const router = useRouter();
@@ -61,6 +63,7 @@ const listFailure = computed(() =>
     : "Something went wrong loading it.",
 );
 
+const roleReason = useRoleReason(AddHostAction.permission);
 const edit = provideObjectEdit();
 /** Once the host is registered, nothing here is unsaved any more, and the page goes to the host's. */
 const isRegistered = ref(false);
@@ -110,7 +113,7 @@ const Breadcrumbs = [{ label: "Hosts", to: "/hosts" }, { label: "Add host" }];
   <ObjectPage
     title="Add host"
     :breadcrumbs="Breadcrumbs"
-    is-creating
+    :is-creating="roleReason === undefined"
     :is-replacing-itself="isRegistered"
     :dirty="!isRegistered && (edit?.isDirty() ?? false)"
     :save-blocked-reason="saveBlockedReason"
@@ -121,7 +124,9 @@ const Breadcrumbs = [{ label: "Hosts", to: "/hosts" }, { label: "Add host" }];
     <template #header>
       <ObjectHeader title="Add host" icon="host" />
     </template>
+    <p v-if="roleReason !== undefined">{{ roleReason }}</p>
     <PanelCard
+      v-else
       :title="AddHostForm.title"
       :status="listStatus"
       :error-reason="listFailure"

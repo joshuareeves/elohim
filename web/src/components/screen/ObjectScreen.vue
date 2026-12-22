@@ -36,7 +36,8 @@ import StaleNotice from "./StaleNotice.vue";
  * place, with what was typed and any dialog. A form for stored values in one of
  * its sections gets the page's Save bar, and a panel that shows something only
  * once can hold the page to it (`registerPageHold`): a question before it's left,
- * and Save waiting. `object` is the screen's own, which the caller has checked is
+ * and Save waiting, for which the form's own reasons go first: the user's role is
+ * among them. `object` is the screen's own, which the caller has checked is
  * there. Its header actions go in the header (`PanelHost`'s `actions` slot). A
  * module's section that the page asks for and the screen doesn't have now
  * (`ModuleSectionGone`) says so in its place, and the focus goes to that if it
@@ -214,7 +215,7 @@ useFocusHandover(
       :sections="listedSections(screen)"
       keeps-module-sections
       :dirty="edit?.isDirty() ?? false"
-      :save-blocked-reason="pageHold?.saveBlockedReason() ?? edit?.saveBlockedReason()"
+      :save-blocked-reason="edit?.saveBlockedReason() ?? pageHold?.saveBlockedReason()"
       :save-failure="edit?.saveFailure()"
       :leave-question="pageHold?.leaveQuestion"
       @save="edit?.save()"

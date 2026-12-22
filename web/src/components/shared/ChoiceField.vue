@@ -22,11 +22,22 @@ import { IdentityTextClass } from "./identity";
  * one that's chosen isn't marked by color alone, and the arrow keys change it.
  * The choice for no value has the empty one, and a line of its own.
  */
-defineProps<{ label: string; choices: Choice[]; error?: string; hint?: string }>();
+const properties = defineProps<{
+  label: string;
+  choices: Choice[];
+  error?: string;
+  hint?: string;
+  isDisabled?: boolean;
+}>();
 
 const value = defineModel<string>({ required: true });
 
 const groupName = useId();
+
+function choiceClass(isChosen: boolean): string {
+  if (properties.isDisabled) return "cursor-not-allowed text-text-secondary";
+  return isChosen ? "text-text" : "text-text-2 hover:border-border-strong";
+}
 </script>
 
 <template>
@@ -44,9 +55,8 @@ const groupName = useId();
         :key="choice.value"
         class="flex min-h-control items-center gap-2 rounded-control border px-2 text-body"
         :class="[
-          choice.value === value
-            ? 'border-border-strong bg-selected text-text'
-            : 'border-border bg-card text-text-2 hover:border-border-strong',
+          choice.value === value ? 'border-border-strong bg-selected' : 'border-border bg-card',
+          choiceClass(choice.value === value),
           choice.value === '' ? 'col-span-full justify-self-start' : '',
         ]"
       >
@@ -55,6 +65,7 @@ const groupName = useId();
           type="radio"
           class="shrink-0 scheme-dark"
           :name="groupName"
+          :disabled="isDisabled"
           :value="choice.value"
         />
         <span v-if="choice.swatch" aria-hidden="true" :class="IdentityTextClass[choice.swatch]"

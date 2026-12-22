@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useTemplateRef } from "vue";
+import { useId, useTemplateRef } from "vue";
 
 import type { FetchedChoices } from "../../api/screen.gen";
 import type { FormFieldModel, FormValues } from "../../screens/formModel";
@@ -22,6 +22,7 @@ export interface FetchedFieldChoices {
  * its kind. A field in `choicesByName` is picked from those, and one in
  * `fetchedChoicesByName` from what the hub has. One that holds a list has a
  * line for each entry. The panel owns the values and the messages in `errors`.
+ * With `disabledReason`, which shows in one line above them, none can be changed.
  */
 const properties = defineProps<{
   fields: FormFieldModel[];
@@ -29,7 +30,10 @@ const properties = defineProps<{
   errors: ReadonlyMap<string, string | undefined>;
   choicesByName?: ReadonlyMap<string, Choice[]>;
   fetchedChoicesByName?: ReadonlyMap<string, FetchedFieldChoices>;
+  disabledReason?: string;
 }>();
+
+const reasonId = useId();
 
 /** The read choices of a field that has them, which only such a field asks for. */
 function fetchedChoicesOf(name: string): FetchedFieldChoices {
@@ -53,7 +57,19 @@ defineExpose({
 </script>
 
 <template>
-  <div ref="container" class="flex flex-col gap-4">
+  <div
+    ref="container"
+    class="flex flex-col gap-4"
+    :role="disabledReason === undefined ? undefined : 'group'"
+    :aria-describedby="disabledReason === undefined ? undefined : reasonId"
+  >
+    <p
+      v-if="disabledReason !== undefined"
+      :id="reasonId"
+      class="text-secondary text-text-secondary"
+    >
+      {{ disabledReason }}
+    </p>
     <template v-for="field in fields" :key="field.name">
       <CheckboxField
         v-if="field.schema.type === 'boolean'"
@@ -61,6 +77,7 @@ defineExpose({
         :label="field.schema.title"
         :hint="field.schema.description"
         :error="errors.get(field.name)"
+        :is-disabled="disabledReason !== undefined"
         @update:model-value="$emit('update', field, $event)"
       />
       <FetchedChoiceField
@@ -70,6 +87,7 @@ defineExpose({
         v-bind="fetchedChoicesOf(field.name)"
         :hint="field.schema.description"
         :error="errors.get(field.name)"
+        :is-disabled="disabledReason !== undefined"
         @update:model-value="$emit('update', field, $event)"
       />
       <ChoiceField
@@ -79,6 +97,7 @@ defineExpose({
         :choices="choicesByName.get(field.name) ?? []"
         :hint="field.schema.description"
         :error="errors.get(field.name)"
+        :is-disabled="disabledReason !== undefined"
         @update:model-value="$emit('update', field, $event)"
       />
       <SelectField
@@ -88,6 +107,7 @@ defineExpose({
         :choices="field.schema.enum"
         :hint="field.schema.description"
         :error="errors.get(field.name)"
+        :is-disabled="disabledReason !== undefined"
         :none-label="field.required ? undefined : 'None'"
         @update:model-value="$emit('update', field, $event)"
       />
@@ -98,6 +118,7 @@ defineExpose({
         :default-entries="field.list.default"
         :hint="field.schema.description"
         :error="errors.get(field.name)"
+        :disabled-reason="disabledReason"
         @update:model-value="$emit('update', field, $event)"
       />
       <TextField
@@ -106,6 +127,7 @@ defineExpose({
         :label="field.schema.title"
         :hint="field.schema.description"
         :error="errors.get(field.name)"
+        :is-disabled="disabledReason !== undefined"
         @update:model-value="$emit('update', field, $event)"
       />
     </template>

@@ -1,4 +1,5 @@
 import type { FetchedChoices, FieldChoices, Panel } from "../api/screen.gen";
+import type { CreateAction } from "../lists/listModel";
 import type { Platform } from "../screens/dataSources";
 import { NoZoneLabel } from "../zones/zone";
 import { PlatformChoices } from "./enrollment";
@@ -7,7 +8,11 @@ import { PlatformChoices } from "./enrollment";
 export const NoHostsMessage = "No hosts yet. Add one to start monitoring.";
 
 /** The link to the page that adds a host. */
-export const AddHostAction = { label: "Add host", to: "/hosts/new" };
+export const AddHostAction: CreateAction = {
+  label: "Add host",
+  to: "/hosts/new",
+  permission: "manageMachines",
+};
 
 /** The port that an agent listens on unless it's told otherwise, as registration has it. */
 export const DefaultAgentPort = 7475;

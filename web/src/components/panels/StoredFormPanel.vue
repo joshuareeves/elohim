@@ -16,6 +16,7 @@ import {
 } from "../../screens/formModel";
 import { optionsOf } from "../../screens/panelOptions";
 import { resolvePointer } from "../../screens/pointer";
+import { permissionToStore, useRoleReason } from "../../session/permissions";
 import { registerObjectEdit } from "../object/objectEdit";
 import type { Choice } from "../shared/ChoiceField.vue";
 import FormFields, { type FetchedFieldChoices } from "./FormFields.vue";
@@ -35,6 +36,8 @@ import FormFields, { type FetchedFieldChoices } from "./FormFields.vue";
  * been changed. A field whose choices are read from the hub
  * (`fetchedChoices`) is a dropdown of those (`FetchedChoiceField`). One that
  * holds a list (`lists`) shows the lines as they're sent, from Save on.
+ * For a user whose role doesn't allow storing it, nothing can be changed. What
+ * was typed before the role changed stays until it's discarded.
  */
 const properties = defineProps<{
   panel: Panel & { type: "form" };
@@ -165,7 +168,10 @@ const unfilledTitles = computed(() => {
   return titles;
 });
 
+const roleReason = useRoleReason(() => permissionToStore(options.value.stored?.operation));
+
 const saveBlockedReason = computed(() => {
+  if (roleReason.value !== undefined) return roleReason.value;
   if (isSaving.value) return "Saving…";
   if (ownErrors.value.size > 0) return "Fix the highlighted fields first.";
   const titles = unfilledTitles.value;
@@ -265,6 +271,7 @@ const choicesByName = computed(() => {
     :errors="shownErrors"
     :choices-by-name="choicesByName"
     :fetched-choices-by-name="fetchedChoicesByName"
+    :disabled-reason="roleReason"
     @update="update"
   />
 </template>

@@ -9,8 +9,9 @@ import StoredFormPanel from "../components/panels/StoredFormPanel.vue";
 import ZoneChipPanel from "../components/panels/ZoneChipPanel.vue";
 import PanelCard from "../components/screen/PanelCard.vue";
 import { useDocumentTitle } from "../components/shell/documentTitle";
+import { useRoleReason } from "../session/permissions";
 import { NewZoneForm } from "../zones/newZone";
-import { zoneLink, ZonesPath } from "../zones/zone";
+import { NewZoneAction, zoneLink, ZonesPath } from "../zones/zone";
 import { useZoneWrites } from "../zones/zoneWrites";
 
 /**
@@ -19,12 +20,14 @@ import { useZoneWrites } from "../zones/zoneWrites";
  * look. Save makes the zone, and its page takes this one's place in the
  * browser's history. An answer after the page was left moves nobody, and one
  * that comes while the question before leaving is open leaves as asked:
- * nothing is lost then. Discard goes back to Zones.
+ * nothing is lost then. Discard goes back to Zones. For a user whose role
+ * doesn't allow it, the page says so in place of the form.
  */
 const router = useRouter();
 const writes = useZoneWrites();
 useDocumentTitle(() => "New zone");
 
+const roleReason = useRoleReason(NewZoneAction.permission);
 const edit = provideObjectEdit();
 /** Once the zone is made, nothing here is unsaved any more. */
 const isCreated = ref(false);
@@ -68,7 +71,7 @@ const Breadcrumbs = [
     ref="page"
     title="New zone"
     :breadcrumbs="Breadcrumbs"
-    is-creating
+    :is-creating="roleReason === undefined"
     :dirty="!isCreated && (edit?.isDirty() ?? false)"
     :save-blocked-reason="edit ? edit.saveBlockedReason() : 'Loading…'"
     :save-failure="edit?.saveFailure()"
@@ -78,7 +81,8 @@ const Breadcrumbs = [
     <template #header>
       <ObjectHeader title="New zone" icon="tag" />
     </template>
-    <div class="flex flex-col gap-4">
+    <p v-if="roleReason !== undefined">{{ roleReason }}</p>
+    <div v-else class="flex flex-col gap-4">
       <PanelCard :title="NewZoneForm.title" status="ready" framed :data-panel="NewZoneForm.id">
         <StoredFormPanel :panel="NewZoneForm" :data="StartingValues" :store="create" />
       </PanelCard>

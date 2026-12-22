@@ -6,9 +6,8 @@ import HostCounts from "../overview/HostCounts.vue";
 import HotSpots from "../overview/HotSpots.vue";
 import ProblemList from "../overview/ProblemList.vue";
 import PanelCard from "../screen/PanelCard.vue";
-import ActionLink from "../shared/ActionLink.vue";
-import IconGlyph from "../shared/IconGlyph.vue";
 import BannerRegion from "../shared/BannerRegion.vue";
+import CreateActionLink from "../shared/CreateActionLink.vue";
 import PageBanner from "../shared/PageBanner.vue";
 
 /**
@@ -26,10 +25,7 @@ defineProps<{ overview: Overview }>();
 <template>
   <div v-if="overview.hostCount === 0" class="flex flex-col items-start gap-3">
     <p class="text-text-secondary">{{ NoHostsMessage }}</p>
-    <ActionLink :to="AddHostAction.to">
-      <IconGlyph name="plus" />
-      {{ AddHostAction.label }}
-    </ActionLink>
+    <CreateActionLink :action="AddHostAction" />
   </div>
   <template v-else>
     <BannerRegion>

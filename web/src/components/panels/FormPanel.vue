@@ -24,6 +24,7 @@ import {
 } from "../../screens/formModel";
 import { optionsOf } from "../../screens/panelOptions";
 import { resolvePointer } from "../../screens/pointer";
+import { useRoleReason } from "../../session/permissions";
 import ActionButton from "../shared/ActionButton.vue";
 import CodeBlock from "../shared/CodeBlock.vue";
 import IconGlyph from "../shared/IconGlyph.vue";
@@ -36,8 +37,9 @@ import FormFields from "./FormFields.vue";
  * under the field in Down red (style guide §2). Submitting a valid form calls
  * `run` with its values (a capability binding), once for each press: never
  * again by itself, and not while a run is under way. Without `run`, or with
- * `runBlockedReason`, the submit button is disabled with the reason. A form for
- * what the hub stores is `StoredFormPanel`.
+ * `runBlockedReason`, the submit button is disabled with the reason, and for a
+ * user whose role doesn't allow it so is the whole form. A form for what the hub
+ * stores is `StoredFormPanel`.
  *
  * One status line says "Running…" and then how it went: "Answered in 23 ms,
  * 16 KiB" with the values that the form declares of the result, or why it
@@ -98,7 +100,10 @@ function update(field: FormFieldModel, value: string | boolean) {
   refusals.delete(field.name);
 }
 
+// Also for a capability that only reads: the declaration doesn't say which do.
+const roleReason = useRoleReason("operateMachines");
 const submitBlockedReason = computed(() => {
+  if (roleReason.value !== undefined) return roleReason.value;
   if (properties.run === undefined) return "This form has nowhere to send its values.";
   if (running.value) return "Running…";
   return properties.runBlockedReason;
@@ -179,6 +184,7 @@ async function submit() {
       :fields="fields"
       :values="values"
       :errors="shownErrors"
+      :disabled-reason="roleReason"
       @update="update"
     />
     <div class="flex">

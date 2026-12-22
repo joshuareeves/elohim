@@ -2,6 +2,7 @@
 import { computed, reactive, ref, type Ref, useId, watch } from "vue";
 
 import {
+  type CreateAction,
   AttentionSortKey,
   type ChosenFilters,
   filterRows,
@@ -20,7 +21,7 @@ import {
 } from "../../lists/listModel";
 import { useAddressFilters } from "../../lists/addressFilters";
 import ActionButton from "../shared/ActionButton.vue";
-import ActionLink from "../shared/ActionLink.vue";
+import CreateActionLink from "../shared/CreateActionLink.vue";
 import DisclosureMenu from "../shared/DisclosureMenu.vue";
 import type { HealthState } from "../shared/healthState";
 import IconGlyph, { type IconName } from "../shared/IconGlyph.vue";
@@ -62,8 +63,8 @@ const properties = withDefaults(
     states?: HealthState[];
     /** The filters beside Status; rows say what they have of each in `filterValues`. */
     filters?: ListFilter[];
-    /** Creating one: a link to the page that does, on the filter row and where the list is empty. */
-    createAction?: { label: string; to: string };
+    /** Creating one: a link to the page that does, on the filter row and where the list is empty (`CreateActionLink`). */
+    createAction?: CreateAction;
     /**
      * Keeps the chosen filters in the page's address, for the list that its
      * page is about: any other one would share them. It can't change while
@@ -252,10 +253,7 @@ const sortOptions = computed(() => {
     <p v-else-if="loading" role="status" class="text-text-secondary">Loading {{ itemName }}…</p>
     <div v-else-if="rows.length === 0" class="flex flex-col items-start gap-3">
       <p class="text-text-secondary">{{ emptyMessage }}</p>
-      <ActionLink v-if="createAction" :to="createAction.to">
-        <IconGlyph name="plus" />
-        {{ createAction.label }}
-      </ActionLink>
+      <CreateActionLink v-if="createAction" :action="createAction" />
     </div>
 
     <template v-else>
@@ -428,10 +426,7 @@ const sortOptions = computed(() => {
             </label>
           </DisclosureMenu>
 
-          <ActionLink v-if="createAction" :to="createAction.to">
-            <IconGlyph name="plus" />
-            {{ createAction.label }}
-          </ActionLink>
+          <CreateActionLink v-if="createAction" :action="createAction" />
         </div>
       </div>
 

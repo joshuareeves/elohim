@@ -1,6 +1,6 @@
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import { h } from "vue";
+import { h, type Ref } from "vue";
 import { createMemoryHistory, createRouter, type Router, RouterView } from "vue-router";
 
 import type { components } from "../api/openapi.gen";
@@ -17,8 +17,10 @@ import {
   type ScreenDataSources,
   type ZoneCreation,
 } from "../screens/dataSources";
+import type { SignedInUser } from "../session/session";
 import { testLiveChannel, type TestLiveChannel, testSources } from "./screenTesting";
 import { SettingsScreen } from "./settingsScreen";
+import { provideSignedInUser } from "./users";
 // The screen as the hub serves it: what it binds to and follows is part of what's tested.
 import declaration from "../../../internal/hub/screens/core/zone.json";
 
@@ -121,11 +123,12 @@ export function zoneSources(hub: ZoneHub): ScreenDataSources {
   });
 }
 
-/** The pages of zones, mounted at `path`: Hosts is a stand-in, and anything else is "elsewhere". */
+/** The pages of zones, mounted at `path`: Hosts is a stand-in, and anything else is "elsewhere". For `user`, or an Admin. */
 export async function mountZonePages(
   path: string,
   hub: ZoneHub,
   live: TestLiveChannel = testLiveChannel(),
+  user?: Ref<SignedInUser>,
 ): Promise<{ wrapper: VueWrapper; router: Router; queryClient: QueryClient }> {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = createRouter({
@@ -146,6 +149,7 @@ export async function mountZonePages(
       provide: {
         [screenDataSourcesKey as symbol]: zoneSources(hub),
         [liveChannelKey as symbol]: live,
+        ...provideSignedInUser(user),
       },
     },
   });

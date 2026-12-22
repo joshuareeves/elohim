@@ -2,7 +2,8 @@ import { flushPromises } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { stubResizeObserver, testSources } from "./testing/screenTesting";
-import { type AppTab, createSessionHub, Maple, openApp, stubWebSocket } from "./testing/sessionHub";
+import { type AppTab, createSessionHub, openApp, stubWebSocket } from "./testing/sessionHub";
+import { Maple } from "./testing/users";
 import { SettingsScreen } from "./testing/settingsScreen";
 
 const OpenTabs: AppTab[] = [];

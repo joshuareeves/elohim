@@ -17,6 +17,7 @@ import { PanelLoadError, useScreenDataSources } from "../screens/dataSources";
 import { operationKey } from "../screens/operationQueries";
 import { resolvePointer } from "../screens/pointer";
 import { asMoment, asText } from "../screens/values";
+import { useRoleReason } from "../session/permissions";
 import { conditionOf, type Host } from "./host";
 import { useNoUpdateReason } from "./hubRelease";
 
@@ -145,9 +146,13 @@ export function useAgentUpdate(machine: () => unknown, host: () => Host): AgentU
   const machineReason = computed(
     () => ownReason.value ?? (isOffered.value ? undefined : noUpdateReason.value),
   );
-  const blockedReason = computed(() =>
-    requests.isRequesting.value ? "Asking the hub to update the agent…" : machineReason.value,
-  );
+  const roleReason = useRoleReason("operateMachines");
+  const blockedReason = computed(() => {
+    if (roleReason.value !== undefined) return roleReason.value;
+    return requests.isRequesting.value
+      ? "Asking the hub to update the agent…"
+      : machineReason.value;
+  });
 
   // A refusal is about how the machine was. The page learns of that right after
   // it, so it's once that has passed that the refusal is old.

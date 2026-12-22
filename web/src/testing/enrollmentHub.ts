@@ -1,6 +1,6 @@
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
-import { h } from "vue";
+import { h, type Ref } from "vue";
 import { createMemoryHistory, createRouter, type Router, RouterView } from "vue-router";
 
 import type { components } from "../api/openapi.gen";
@@ -18,8 +18,10 @@ import {
   type ScreenDataSources,
   screenDataSourcesKey,
 } from "../screens/dataSources";
+import type { SignedInUser } from "../session/session";
 import { FixtureThresholds, hostSources, VerifiedRelease } from "./hostScreen";
 import { never, testLiveChannel, type TestLiveChannel } from "./screenTesting";
+import { provideSignedInUser } from "./users";
 
 type Machine = components["schemas"]["Machine"];
 
@@ -172,12 +174,13 @@ export function enrollmentSources(hub: EnrollmentHub): ScreenDataSources {
   });
 }
 
-/** The app's pages of hosts, mounted at `path`: Hosts is a stand-in, and anything else is "elsewhere". */
+/** The app's pages of hosts, mounted at `path`: Hosts is a stand-in, and anything else is "elsewhere". For `user`, or an Admin. */
 export async function mountHostPages(
   path: string,
   sources: ScreenDataSources,
   live: TestLiveChannel = testLiveChannel(),
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  user?: Ref<SignedInUser>,
 ): Promise<{ wrapper: VueWrapper; router: Router; queryClient: QueryClient }> {
   const router = createRouter({
     history: createMemoryHistory(),
@@ -193,7 +196,11 @@ export async function mountHostPages(
     attachTo: document.body,
     global: {
       plugins: [router, [VueQueryPlugin, { queryClient }]],
-      provide: { [screenDataSourcesKey as symbol]: sources, [liveChannelKey as symbol]: live },
+      provide: {
+        [screenDataSourcesKey as symbol]: sources,
+        [liveChannelKey as symbol]: live,
+        ...provideSignedInUser(user),
+      },
     },
   });
   await flushPromises();

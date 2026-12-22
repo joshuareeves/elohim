@@ -3,6 +3,7 @@ package httpserver
 import (
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 
@@ -55,6 +56,12 @@ var routePermissions = map[string]Permission{
 	// Enough for a read-only capability, which panels run by themselves to show
 	// data. The module registry refuses any other to a user without OperateMachines.
 	"POST /api/v1/machines/{id}/modules/{module}/capabilities/{name}": Read,
+}
+
+// Routes returns the pattern of each of the API's routes, as routePermissions has
+// them. It's for tests outside this package that go through all of them.
+func Routes() []string {
+	return slices.Sorted(maps.Keys(routePermissions))
 }
 
 // rolePermissions has the permissions of each role, in the order in which the API

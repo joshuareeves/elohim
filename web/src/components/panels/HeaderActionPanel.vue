@@ -13,6 +13,7 @@ import { moduleOriginNote } from "../../screens/modulePanels";
 import { optionsOf } from "../../screens/panelOptions";
 import { resolvePointer } from "../../screens/pointer";
 import { asText } from "../../screens/values";
+import { useRoleReason } from "../../session/permissions";
 import ActionButton from "../shared/ActionButton.vue";
 import IconGlyph from "../shared/IconGlyph.vue";
 import type { PanelStatus } from "../screen/PanelCard.vue";
@@ -21,9 +22,10 @@ import type { PanelStatus } from "../screen/PanelCard.vue";
  * The header action panel: a button in the page header, labelled with the
  * panel's title. It runs a capability (`run`, from its binding) with an empty
  * input, or links to another page (its `action` option). An action that doesn't
- * apply is shown disabled with the reason (style guide §5): the reason the data
- * gives, `runBlockedReason`, or that its data is still loading or failed to
- * load; when it failed, a Retry beside it loads it again (`retry`). While it
+ * apply is shown disabled with the reason (style guide §5): the user's role,
+ * which doesn't matter for a link, the reason the data gives,
+ * `runBlockedReason`, or that its data is still loading or failed to load; when
+ * it failed, a Retry beside it loads it again (`retry`). While it
  * runs, and after, a status beside the button says how it went, "Done in 23 ms"
  * or why it failed, until the next press, which is the only way it runs
  * again. The title is cut there as on the button, so a module's can't draw
@@ -50,7 +52,10 @@ const running = ref(false);
 /** How the last run went, until the next press: how long it took, or why it failed. */
 const outcome = ref<{ text: string; isFailure: boolean }>();
 
+// Also for a capability that only reads: the declaration doesn't say which do.
+const roleReason = useRoleReason("operateMachines");
 const disabledReason = computed(() => {
+  if (options.value.action === undefined && roleReason.value !== undefined) return roleReason.value;
   if (properties.status === "loading") return "Checking whether this applies…";
   if (properties.status === "error")
     return `Couldn't check whether this applies. ${properties.errorReason ?? ""}`;

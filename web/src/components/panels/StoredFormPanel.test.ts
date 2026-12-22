@@ -4,6 +4,7 @@ import { defineComponent, h } from "vue";
 
 import type { Panel } from "../../api/screen.gen";
 import { ConflictError } from "../../screens/dataSources";
+import { provideSignedInUser } from "../../testing/users";
 import { provideObjectEdit } from "../object/objectEdit";
 import StoredFormPanel from "./StoredFormPanel.vue";
 
@@ -38,7 +39,7 @@ describe("StoredFormPanel", () => {
             });
         },
       }),
-      { attachTo: document.body },
+      { attachTo: document.body, global: { provide: provideSignedInUser() } },
     );
     await page.get("input").setValue("birch");
     edit?.value?.save();

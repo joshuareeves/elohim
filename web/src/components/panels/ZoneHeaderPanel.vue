@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 
 import { NotFoundError, PanelLoadError } from "../../screens/dataSources";
+import { useRoleReason } from "../../session/permissions";
 import { hostCount, readZone, ZonesPath } from "../../zones/zone";
 import { useZoneWrites } from "../../zones/zoneWrites";
 import { useObjectEdit } from "../object/objectEdit";
@@ -48,7 +49,12 @@ registerPageHold({
   saveBlockedReason: () => (isDeleting.value ? DeletingReason : undefined),
 });
 
+const roleReason = useRoleReason("manageHub");
+watch(roleReason, (reason) => {
+  if (reason !== undefined) isConfirming.value = false;
+});
 const deleteBlockedReason = computed(() => {
+  if (roleReason.value !== undefined) return roleReason.value;
   if (isDeleting.value) return DeletingReason;
   if (edit?.value?.isSaving() === true) return "Wait until the changes are saved.";
   return undefined;

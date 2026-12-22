@@ -1,3 +1,4 @@
+import type { CreateAction } from "../lists/listModel";
 import { resolvePointer } from "../screens/pointer";
 import { asFiniteNumber } from "../screens/values";
 
@@ -52,7 +53,11 @@ export const NoZonesMessage =
 export const NoZoneLabel = "No zone";
 
 /** The link to the page that makes a zone. */
-export const NewZoneAction = { label: "New zone", to: "/settings/zones/new" };
+export const NewZoneAction: CreateAction = {
+  label: "New zone",
+  to: "/settings/zones/new",
+  permission: "manageHub",
+};
 
 /** Where Zones is: a section of Settings. */
 export const ZonesPath = "/settings?section=zones";

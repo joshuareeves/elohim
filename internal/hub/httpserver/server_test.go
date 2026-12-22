@@ -530,12 +530,33 @@ func TestUndeclaredOversizedBodiesFailWhenRead(test *testing.T) {
 
 	handlers := problemErrorHandlers{logger: slog.New(slog.DiscardHandler)}
 	recorder := httptest.NewRecorder()
-	handlers.respondToRequestError(recorder, request, fmt.Errorf("decoding the body: %w", readError))
+	handlers.respondToBodyError(recorder, request, fmt.Errorf("decoding the body: %w", readError))
 	checkProblem(test, recorder, http.StatusRequestEntityTooLarge)
 
 	recorder = httptest.NewRecorder()
-	handlers.respondToRequestError(recorder, request, errors.New("invalid character 'x'"))
+	handlers.respondToBodyError(recorder, request, errors.New("invalid character 'x'"))
 	checkProblem(test, recorder, http.StatusBadRequest)
+}
+
+// m2/accounts-and-sessions AC-16: the log says what kind of error a malformed body
+// gave, and has nothing of the body, whose first character may be a password's.
+func TestMalformedBodiesAreLoggedWithoutTheirContent(test *testing.T) {
+	for body, wantText := range map[string]string{
+		"~words":               "the body isn't valid JSON",
+		`{"password": ~words}`: "the body isn't valid JSON",
+		`{"password": "~words`: "the body ends too early",
+		"":                     "the body is empty",
+	} {
+		test.Run(body, func(test *testing.T) {
+			request := newRequest(http.MethodPost, sessionPath, strings.NewReader(body))
+			request.Header.Set("Content-Type", "application/json")
+			response, logs := serve(operations{}, request)
+			checkProblem(test, response, http.StatusBadRequest)
+			if want := fmt.Sprintf("%q:%q", "error", wantText); !strings.Contains(logs, want) || strings.Contains(logs, "~") {
+				test.Errorf("logged %s, want it to have %s and nothing of the body", logs, want)
+			}
+		})
+	}
 }
 
 // AC-12: the server sets read-header, read and idle timeouts.

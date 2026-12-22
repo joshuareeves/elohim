@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { h, nextTick } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 
-import type { ListColumn, ListFilter, ListRow } from "../../lists/listModel";
+import type { CreateAction, ListColumn, ListFilter, ListRow } from "../../lists/listModel";
+import { provideSignedInUser } from "../../testing/users";
 import ListPage from "./ListPage.vue";
 
 const Columns: ListColumn[] = [
@@ -48,7 +49,7 @@ function mountList(overrides: Record<string, unknown> = {}, slots: Record<string
   });
   const wrapper = mount(ListPage, {
     attachTo: document.body,
-    global: { plugins: [router] },
+    global: { plugins: [router], provide: provideSignedInUser() },
     slots,
     props: {
       listId: "test",
@@ -501,7 +502,11 @@ describe("ListPage", () => {
   });
 
   it("has its create action on the filter row, and where the list is empty", () => {
-    const createAction = { label: "New example", to: "/examples/new" };
+    const createAction: CreateAction = {
+      label: "New example",
+      to: "/examples/new",
+      permission: "manageHub",
+    };
     for (const rows of [Rows, []]) {
       const list = mountList({ rows, createAction });
       const links = list.findAll("a");

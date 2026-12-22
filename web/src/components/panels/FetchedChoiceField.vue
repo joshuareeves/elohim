@@ -32,6 +32,8 @@ const properties = defineProps<{
   storedItem: unknown;
   hint?: string;
   error?: string;
+  /** Whether it can't be changed, whatever there is to choose from. */
+  isDisabled?: boolean;
 }>();
 
 const value = defineModel<string>({ required: true });
@@ -132,8 +134,8 @@ const failure = computed(() => {
     : "Something went wrong loading them.";
 });
 
-// Until the choices are there, the field shows only what is stored.
-const isUnavailable = computed(() => fetchedChoices.value === undefined);
+// Until the choices are there, as with `isDisabled`, the field shows only what is stored.
+const isUnavailable = computed(() => properties.isDisabled || fetchedChoices.value === undefined);
 
 const shownHint = computed(() =>
   fetchedChoices.value?.length === 0 ? properties.choices.emptyHint : properties.hint,
@@ -142,11 +144,17 @@ const shownHint = computed(() =>
 
 <template>
   <div class="flex flex-col gap-2" :data-fetched-choices="choices.operation">
-    <FieldFrame v-slot="control" :label="label" :error="error" :hint="shownHint">
+    <FieldFrame
+      v-slot="control"
+      :label="label"
+      :error="error"
+      :hint="shownHint"
+      :is-disabled="isUnavailable"
+    >
       <select
         :id="control.id"
         v-model="value"
-        :class="[control.controlClass, isUnavailable ? 'text-text-secondary' : '']"
+        :class="control.controlClass"
         :disabled="isUnavailable"
         :aria-invalid="control.invalid"
         :aria-describedby="control.describedBy"

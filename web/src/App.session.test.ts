@@ -14,12 +14,10 @@ import { stubResizeObserver, testSources } from "./testing/screenTesting";
 import {
   type AppTab,
   AskOperation,
-  Birch,
   ChangePasswordOperation,
   createSessionHub,
   heldAnswer,
   jsonAnswer,
-  Maple,
   openApp,
   problemAnswer,
   type SessionHub,
@@ -31,6 +29,7 @@ import {
   unreachable,
   waitAnswer,
 } from "./testing/sessionHub";
+import { Birch, Maple } from "./testing/users";
 import { createZoneHub, holdWrites, zoneSources } from "./testing/zoneHub";
 
 // m2/accounts-and-sessions AC-2 (the UI's part), AC-13 and AC-14, with "Settled
@@ -582,7 +581,7 @@ describe("the end of a session while a page is open (AC-13)", () => {
   it("with another user signed in in another tab starts the page again as that user, without a question", async () => {
     await open(Maple, "/settings/zones/new", zoneSources(createZoneHub()));
     await tab.wrapper.get("[data-panel=new-zone] input").setValue("Lab");
-    hub.signedInUser = Birch;
+    hub.signedInUser = { ...Maple, id: Birch.id, username: Birch.username };
     tab.tabs.announce();
     await flushPromises();
     expect(accountButton().text()).toContain("birch");

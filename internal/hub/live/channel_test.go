@@ -539,17 +539,26 @@ func (recorder *logRecorder) lines() []string {
 }
 
 // Why a connection ended is logged once, with the cause: a protocol
-// violation, and a connection that broke without a close.
+// violation, and a connection that broke without a close. The cause has nothing of
+// what the client sent, which may be a password (m2/accounts-and-sessions AC-16).
 func TestConnectionEndsAreLoggedOnce(test *testing.T) {
 	cases := []struct {
 		name, wantLine string
 		end            func(test *testing.T, connection *websocket.Conn)
 	}{
 		{
-			"an invalid message",
-			`msg="disconnected a live channel client"`,
+			"a message that doesn't match the schema",
+			`msg="disconnected a live channel client" cause="A message doesn't match the live channel's schema. (the message doesn't match the schema)"`,
 			func(test *testing.T, connection *websocket.Conn) {
-				send(test, connection, `{"type": "publish"}`)
+				send(test, connection, `{"type": "publish", "a password": 1}`)
+				expectClosed(test, connection, websocket.StatusPolicyViolation)
+			},
+		},
+		{
+			"a message that isn't JSON",
+			`msg="disconnected a live channel client" cause="A message doesn't match the live channel's schema. (the message isn't valid JSON, or repeats a name)"`,
+			func(test *testing.T, connection *websocket.Conn) {
+				send(test, connection, "a password")
 				expectClosed(test, connection, websocket.StatusPolicyViolation)
 			},
 		},

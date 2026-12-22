@@ -12,7 +12,8 @@ import FieldMessage from "./FieldMessage.vue";
  * every kind of control looks and reads the same. A field of several controls,
  * such as radio buttons, says so with `isGroup`: a label can only be for one, so
  * the group takes its name from `labelledBy`. A control of several lines says so
- * with `isMultiline`, and is as tall as its lines make it.
+ * with `isMultiline`, and is as tall as its lines make it. One that can't be
+ * changed says so with `isDisabled`, and disables itself: its value stays readable.
  */
 const properties = defineProps<{
   label: string;
@@ -20,6 +21,7 @@ const properties = defineProps<{
   hint?: string;
   isGroup?: boolean;
   isMultiline?: boolean;
+  isDisabled?: boolean;
 }>();
 
 defineSlots<{
@@ -39,7 +41,8 @@ const messageId = useId();
 // An empty error shows no message, so the hint shows instead.
 const hasMessage = computed(() => Boolean(properties.error) || Boolean(properties.hint));
 const controlClass = computed(() => [
-  "rounded-control border bg-card px-3 text-body text-text",
+  "rounded-control border bg-card px-3 text-body",
+  properties.isDisabled ? "cursor-not-allowed text-text-secondary" : "text-text",
   properties.isMultiline ? "py-2" : "h-control",
   properties.error ? "border-down" : "border-border",
 ]);
