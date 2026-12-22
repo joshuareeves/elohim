@@ -16,11 +16,20 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"syscall"
 
 	"elohim/internal/hub"
 	"elohim/internal/hub/accounts"
+)
+
+const (
+	// memoryLimitVariable is Go's own variable for the limit that limitMemory sets.
+	memoryLimitVariable = "GOMEMLIMIT"
+	// memoryLimitBytes is what limitMemory sets. The hub normally uses far less,
+	// about 31 MiB when idle.
+	memoryLimitBytes = 400 << 20
 )
 
 const usage = `Usage:
@@ -93,6 +102,7 @@ func run(ctx context.Context, arguments []string, lookupEnvironment func(string)
 // runHub runs the hub with the flags in arguments, and returns the exit code:
 // 0 after a requested stop (or -help) and 1 for an error.
 func runHub(ctx context.Context, arguments []string, lookupEnvironment func(string) string, standardOutput, standardError io.Writer) int {
+	limitMemory(lookupEnvironment)
 	config, configError := hub.LoadConfig(arguments, lookupEnvironment, standardError)
 	if errors.Is(configError, flag.ErrHelp) {
 		writeStandardError(standardError, "\n"+usage)
@@ -110,6 +120,19 @@ func runHub(ctx context.Context, arguments []string, lookupEnvironment func(stri
 	}
 	logger.Info("hub stopped")
 	return 0
+}
+
+// limitMemory has Go's garbage collector keep the program below
+// memoryLimitBytes if it can, unless memoryLimitVariable already sets a limit.
+//
+// By default the collector lets as much garbage pile up as there is memory in
+// use, so clients that keep replacing their requests would take the hub far above
+// what it uses. ARCHITECTURE §9.7 has the peak with this limit. A hub that really
+// needs more still gets it, but spends processor time on collecting.
+func limitMemory(lookupEnvironment func(string) string) {
+	if lookupEnvironment(memoryLimitVariable) == "" {
+		debug.SetMemoryLimit(memoryLimitBytes)
+	}
 }
 
 // resetTLSCertificate is the command "tls reset", with arguments after its

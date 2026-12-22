@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -15,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"testing"
@@ -303,4 +305,41 @@ func TestHubExitsNonZeroOnANewerSchema(test *testing.T) {
 		}
 	}
 	test.Errorf("no ERROR line stating both schema versions; stdout:\n%s", process.standardOutput)
+}
+
+// m2/accounts-and-sessions AC-19: the hub tells Go's garbage collector to stay
+// below 400 MiB, unless GOMEMLIMIT is set. Go has applied that one by itself when
+// the program starts.
+func TestTheHubLimitsItsMemoryUnlessGoIsToldToAlready(test *testing.T) {
+	const limitBefore = 1 << 40
+	cases := []struct {
+		name, variable string
+		wantLimit      int64
+	}{
+		{"without GOMEMLIMIT", "", 400 * 1024 * 1024},
+		{"with GOMEMLIMIT", "1TiB", limitBefore},
+		{"with GOMEMLIMIT off", "off", limitBefore},
+	}
+	originalLimit := debug.SetMemoryLimit(limitBefore)
+	defer debug.SetMemoryLimit(originalLimit)
+	for _, testCase := range cases {
+		test.Run(testCase.name, func(test *testing.T) {
+			debug.SetMemoryLimit(limitBefore)
+			lookupEnvironment := func(name string) string {
+				if name == "GOMEMLIMIT" {
+					return testCase.variable
+				}
+				return ""
+			}
+
+			// It has no data folder, so it stops right after its start.
+			if exitCode := run(context.Background(), nil, lookupEnvironment, io.Discard, io.Discard); exitCode != 1 {
+				test.Errorf("exit code %d, want 1", exitCode)
+			}
+
+			if memoryLimit := debug.SetMemoryLimit(-1); memoryLimit != testCase.wantLimit { // -1 only reads it
+				test.Errorf("the memory limit is %d bytes, want %d", memoryLimit, testCase.wantLimit)
+			}
+		})
+	}
 }

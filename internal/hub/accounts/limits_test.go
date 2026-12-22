@@ -112,7 +112,8 @@ func TestAnAddressHasASlidingWindow(test *testing.T) {
 	checkWait(test, "with 20 in the window again", waitError, 10*time.Minute)
 }
 
-// Decisions: an address is a /64 network for IPv6, and one address for IPv4.
+// Decisions: an address is a /64 network for IPv6, without a zone, and one
+// address for IPv4, also if it's written in IPv6 form.
 func TestIPv6AddressesCountPerNetwork(test *testing.T) {
 	limits := newLimitsClock()
 	for _, testCase := range []struct {
@@ -123,6 +124,11 @@ func TestIPv6AddressesCountPerNetwork(test *testing.T) {
 		{"2001:db8:0:1::1", "2001:db8:0:2::1", false},
 		{"192.0.2.7", "192.0.2.8", false},
 		{"192.0.2.7", "192.0.2.7", true},
+		// As a listener for both kinds of addresses names an IPv4 client.
+		{"::ffff:192.0.2.7", "192.0.2.7", true},
+		{"::ffff:192.0.2.7", "::ffff:192.0.2.8", false},
+		{"fe80::1%eth0", "fe80::2%eth1", true},
+		{"fe80::1%eth0", "fe80:0:0:1::1%eth0", false},
 	} {
 		if isShared := limits.address(testCase.firstAddress) == limits.address(testCase.secondAddress); isShared != testCase.wantShared {
 			test.Errorf("%s and %s share a count: %v, want %v", testCase.firstAddress, testCase.secondAddress, isShared, testCase.wantShared)

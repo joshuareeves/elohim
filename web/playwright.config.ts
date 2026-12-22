@@ -39,7 +39,14 @@ export default defineConfig({
     },
     {
       name: "firefox",
-      use: { ...devices["Desktop Firefox"], storageState: SharedSessionPath },
+      use: {
+        ...devices["Desktop Firefox"],
+        storageState: SharedSessionPath,
+        // Firefox keeps the connections of a finished test open for minutes, and
+        // the hub closes new ones once 64 of one address are open, which all
+        // tests share. So this ends each after a second without a request.
+        launchOptions: { firefoxUserPrefs: { "network.http.http2.timeout": 1 } },
+      },
       dependencies: ["sharedHub"],
     },
   ],

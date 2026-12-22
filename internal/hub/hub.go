@@ -263,7 +263,7 @@ func run(
 
 	return serveUntilDone(ctx, httpserver.New(logger, keys.tlsCertificate.forHandshake, web.BuiltUI(), boundAddress, liveChannel, demoSource,
 		accountStore, machineRegistry, moduleRegistry, zoneRegistry, keys.identity.Pin, settingsStore, metricsStore, releaseFetcher),
-		listener, drainTimeout, logger)
+		limitConnections(listener, hubConnectionLimits, time.Now, logger), drainTimeout, logger)
 }
 
 // startDemo starts the demo's fake live source, publishing to liveChannel,

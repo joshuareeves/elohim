@@ -67,8 +67,8 @@ type problemErrorHandlers struct {
 // respondToRequestError handles a request the generated code couldn't decode
 // or bind: 413 when the body hit the size limit, 400 otherwise.
 func (handlers problemErrorHandlers) respondToRequestError(writer http.ResponseWriter, request *http.Request, requestError error) {
-	if _, isTooLarge := errors.AsType[*http.MaxBytesError](requestError); isTooLarge {
-		writeProblem(writer, http.StatusRequestEntityTooLarge, tooLargeDetail)
+	if tooLargeError, isTooLarge := errors.AsType[*http.MaxBytesError](requestError); isTooLarge {
+		writeProblem(writer, http.StatusRequestEntityTooLarge, tooLargeDetail(tooLargeError.Limit))
 		return
 	}
 	handlers.logger.Info("rejected a malformed API request",
@@ -113,7 +113,7 @@ func problemsForUnmatchedRoutes(routes *http.ServeMux) http.Handler {
 
 // unmatchedRouteWriter rewrites http.ServeMux's own 404 and 405 responses as
 // problem details. The Allow header the mux sets for a 405 is kept. Anything
-// else (such as the mux's redirects to a cleaned path) passes through.
+// else passes through.
 type unmatchedRouteWriter struct {
 	http.ResponseWriter
 	replaced bool

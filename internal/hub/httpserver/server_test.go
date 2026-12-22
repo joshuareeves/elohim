@@ -508,7 +508,9 @@ func TestOversizedBodiesAreRefusedWith413(test *testing.T) {
 		test.Run(path, func(test *testing.T) {
 			body := bytes.NewReader(make([]byte, maxRequestBodyBytes+1))
 			response, _ := serve(operations{}, newRequest(http.MethodPost, path, body))
-			checkProblem(test, response, http.StatusRequestEntityTooLarge)
+			if detail := checkProblem(test, response, http.StatusRequestEntityTooLarge); !strings.Contains(detail, "1 MiB") {
+				test.Errorf("the detail is %q, want it to name the limit of 1 MiB", detail)
+			}
 		})
 	}
 }

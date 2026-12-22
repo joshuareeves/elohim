@@ -34,6 +34,31 @@ const (
 	// idleTimeout closes keep-alive connections nobody is using.
 	idleTimeout = 2 * time.Minute
 
+	// The limits on what one connection can make the hub hold, besides those on
+	// bodies (spec m2/accounts-and-sessions, AC 19). Package hub limits how many
+	// connections there are.
+	//
+	// maximumHeaderBytes is for the headers of one request, its path included.
+	// net/http lets a little more through. Over HTTP/2 it allows as much again for
+	// the names of the trailers in a request's headers, and again for the trailers
+	// themselves, and has no setting against that.
+	maximumHeaderBytes = 16 << 10
+	// maximumHeaderValues is for one request too: many short headers take
+	// several times their size in memory. A browser sends about 20, and over
+	// HTTP/2 one more for each cookie, those of other apps on the hub's machine
+	// included.
+	maximumHeaderValues = 100
+	// maximumConcurrentRequests is for HTTP/2. Over HTTP/1.1 a connection has one
+	// request at a time.
+	maximumConcurrentRequests = 8
+	// maximumFrameBytes and maximumUnreadBodyBytes are the least that HTTP/2
+	// allows. Go's defaults, 1 MiB each, are for fast uploads, which the hub
+	// doesn't have, and a client could make the hub hold both beside its requests.
+	// The second is for all requests of a connection together: a client may send
+	// more only once the hub has read some.
+	maximumFrameBytes      = 16 << 10
+	maximumUnreadBodyBytes = 64 << 10
+
 	// maxErrorLogTextBytes is enough for net/http's own words, and for the
 	// top of the stack when it reports a panic.
 	maxErrorLogTextBytes = 1024
@@ -77,9 +102,10 @@ func (writer errorLogWriter) Write(line []byte) (int, error) {
 // is refused; the rest of the TLS settings are Go's defaults, which prefer
 // TLS 1.3 and post-quantum key exchange.
 //
-// Every response carries the security headers, every request body is
-// size-limited, state-changing cross-origin API requests are refused, a
-// panicking handler gets a 500 problem, and every request is logged to logger.
+// Every response carries the security headers, the number of a connection's
+// requests, their headers and their bodies are limited, state-changing
+// cross-origin API requests are refused, a panicking handler gets a 500 problem,
+// and every request is logged to logger.
 // The caller calls ServeTLS with the listener, without certificate files, and
 // owns Shutdown, and closes liveChannel after it: Shutdown doesn't wait for
 // live connections. Handlers that hijack a connection for long-lived use must
@@ -101,7 +127,12 @@ func New(
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		IdleTimeout:       idleTimeout,
-		ErrorLog:          log.New(errorLogWriter{logger: logger}, "", 0),
+		MaxHeaderBytes:    maximumHeaderBytes, MaxHeaderValueCount: maximumHeaderValues,
+		HTTP2: &http.HTTP2Config{
+			MaxConcurrentStreams: maximumConcurrentRequests, MaxReadFrameSize: maximumFrameBytes,
+			MaxReceiveBufferPerConnection: maximumUnreadBodyBytes,
+		},
+		ErrorLog: log.New(errorLogWriter{logger: logger}, "", 0),
 	}
 }
 
@@ -121,13 +152,16 @@ func newHandler(
 	)
 	apiRoutes.Handle("GET "+liveChannelPath, serveLiveChannel(liveChannel))
 
+	apiHandler := refuseCrossOriginRequests(rememberSourceIP(rememberSession(accountStore, errorHandlers, problemsForUnmatchedRoutes(apiRoutes))))
 	routes := http.NewServeMux()
-	routes.Handle("/api/", refuseCrossOriginRequests(rememberSourceIP(rememberSession(accountStore, errorHandlers, problemsForUnmatchedRoutes(apiRoutes)))))
+	routes.Handle("/api/", apiHandler)
+	// Without this one, the mux redirects to /api/: see refuseUncleanPaths.
+	routes.Handle("/api", apiHandler)
 	routes.Handle("/", serveUI(uiFiles))
 
 	return logRequests(logger,
 		setSecurityHeaders(
 			recoverPanics(logger,
 				requireLocalHost(boundAddress,
-					limitRequestBodies(routes)))))
+					limitRequestBodies(refuseUncleanPaths(routes))))))
 }

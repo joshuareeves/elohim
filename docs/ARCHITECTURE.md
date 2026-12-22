@@ -588,6 +588,10 @@ Agent forwarding is disabled. Windows hosts get PowerShell over OpenSSH.
 
 **Port:** configurable, default 443 (8443 on loopback until the hub is packaged, `m2/first-release`).
 
+**Clients without a session can't use up the hub's memory** (decided 2026-12-22, [m2/accounts-and-sessions](specs/m2/accounts-and-sessions.md) AC 19).
+- **Open connections are limited:** 64 for each address (a /64 network for IPv6) and 260 in total. One above a limit is closed before the TLS handshake. What one connection can make the hub hold is limited too.
+- **Go's garbage collector keeps the hub below 400 MiB if it can,** unless `GOMEMLIMIT` is set. With every connection taken by a client that fills every request's headers and trailers, never reads the answers and leaves thousands of control frames unanswered, the hub peaked at about 460 MiB.
+
 **Recommended topology: don't run a proxy on the hub's host.**
 - **Defense in depth:** the internal proxy parses traffic from every internal client, while the hub holds the crown jewels. Keeping them apart means a proxy compromise isn't a hub compromise.
 - **Ports:** both want 443, and a port in the hub's URL is ugly.

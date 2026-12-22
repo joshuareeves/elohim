@@ -220,14 +220,27 @@ func (limits *loginLimits) username(username string) limitedKey {
 }
 
 // address returns what the failures from an address, as the hub records it,
-// count towards. All callers without a known address share one count.
+// count towards.
 func (limits *loginLimits) address(sourceIP string) limitedKey {
+	return limitedKey{counts: &limits.addresses, key: CountedAddress(sourceIP)}
+}
+
+// CountedAddress returns what a limit for each address counts sourceIP as: an
+// IPv4 address as itself, also if it's written in IPv6 form, and an IPv6 address
+// as its /64 network, without a zone. Any other text counts as itself, so all
+// callers without a known address share one count.
+func CountedAddress(sourceIP string) string {
 	address, parseError := netip.ParseAddr(sourceIP)
-	if parseError != nil || address.Is4() {
-		return limitedKey{counts: &limits.addresses, key: sourceIP}
+	if parseError != nil {
+		return sourceIP
 	}
-	network := netip.PrefixFrom(address, networkPrefixBits).Masked()
-	return limitedKey{counts: &limits.addresses, key: network.String()}
+	// Before the mask, which would put every IPv4 address into one network.
+	address = address.Unmap()
+	if address.Is4() {
+		return address.String()
+	}
+	// PrefixFrom drops the zone.
+	return netip.PrefixFrom(address, networkPrefixBits).Masked().String()
 }
 
 // passwordChange returns what the failures of a user to change their password

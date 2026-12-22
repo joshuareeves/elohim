@@ -8,16 +8,33 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"path"
 	"runtime/debug"
 	"strings"
 	"time"
 )
 
-// maxRequestBodyBytes is the request body limit on every route (1 MiB). An
-// endpoint that needs more states it in its spec.
-const maxRequestBodyBytes = 1 << 20
+const (
+	// maxRequestBodyBytes is the request body limit on every route but those of
+	// publicBodyPaths. An endpoint that needs more states it in its spec.
+	maxRequestBodyBytes = 1 << 20
+	// maximumPublicBodyBytes is the request body limit on publicBodyPaths. The
+	// longest valid body is well under 2 KiB.
+	maximumPublicBodyBytes = 16 << 10
+)
 
-const tooLargeDetail = "The request body is over the 1 MiB limit."
+// publicBodyPaths are the paths of setup and sign-in, whose bodies the hub reads
+// from callers who aren't signed in.
+var publicBodyPaths = map[string]struct{}{"/api/v1/setup": {}, "/api/v1/session": {}}
+
+// tooLargeDetail returns the detail of the 413 for a body over limitBytes.
+func tooLargeDetail(limitBytes int64) string {
+	limit := fmt.Sprintf("%d KiB", limitBytes>>10)
+	if limitBytes%(1<<20) == 0 {
+		limit = fmt.Sprintf("%d MiB", limitBytes>>20)
+	}
+	return fmt.Sprintf("The request body is over the limit of %s.", limit)
+}
 
 // contentSecurityPolicy allows only the hub's own origin, with no inline
 // scripts or styles (the built UI has none). base-uri and form-action don't
@@ -36,16 +53,41 @@ func setSecurityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-// limitRequestBodies caps every request body at maxRequestBodyBytes. A
-// declared length over the limit is refused up front; a body that turns out
-// longer fails when read, with an *http.MaxBytesError the API maps to 413.
+// limitRequestBodies caps every request body, at maximumPublicBodyBytes on
+// publicBodyPaths and at maxRequestBodyBytes on every other path. A declared
+// length over the limit is refused up front; a body that turns out longer fails
+// when read, with an *http.MaxBytesError the API maps to 413.
 func limitRequestBodies(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.ContentLength > maxRequestBodyBytes {
-			writeProblem(writer, http.StatusRequestEntityTooLarge, tooLargeDetail)
+		limitBytes := int64(maxRequestBodyBytes)
+		if _, isPublic := publicBodyPaths[request.URL.Path]; isPublic {
+			limitBytes = maximumPublicBodyBytes
+		}
+		if request.ContentLength > limitBytes {
+			writeProblem(writer, http.StatusRequestEntityTooLarge, tooLargeDetail(limitBytes))
 			return
 		}
-		request.Body = http.MaxBytesReader(writer, request.Body, maxRequestBodyBytes)
+		request.Body = http.MaxBytesReader(writer, request.Body, limitBytes)
+		next.ServeHTTP(writer, request)
+	})
+}
+
+// refuseUncleanPaths refuses requests whose path http.ServeMux would clean, such
+// as one with "//" or "/../", with a 404. The mux redirects them, in an answer
+// that repeats the query several times over. A client that doesn't read the answers
+// could make the hub hold about 140 KiB for each of its requests that way (spec
+// m2/accounts-and-sessions, AC 19). Neither the UI nor the agent uses such paths.
+func refuseUncleanPaths(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		escapedPath := request.URL.EscapedPath()
+		cleanedPath := path.Clean(escapedPath)
+		if strings.HasSuffix(escapedPath, "/") && cleanedPath != "/" {
+			cleanedPath += "/"
+		}
+		if escapedPath != cleanedPath {
+			writeProblem(writer, http.StatusNotFound, "Nothing has this path: it has an empty part, or one that is \".\" or \"..\".")
+			return
+		}
 		next.ServeHTTP(writer, request)
 	})
 }

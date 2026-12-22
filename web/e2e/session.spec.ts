@@ -154,10 +154,9 @@ test("signing in goes on to the address that was opened, never to another site (
     const paths = [
       "/settings?section=zones",
       "/hosts?next=https://evil.example/&redirect=//evil.example",
-      // The hub itself leads this one to /evil.example/hosts.
-      "//evil.example/hosts",
       "/%5Cevil.example/hosts",
-      "/https://evil.example",
+      // Clean, so it goes through the sign-in though it looks like another site.
+      "/https:/evil.example",
       "/hosts#https://evil.example",
     ];
     for (const path of paths) {
@@ -170,7 +169,34 @@ test("signing in goes on to the address that was opened, never to another site (
       await expect(accountButton(page)).toBeVisible();
       expect(page.url()).toBe(address);
     }
+
     expectPageStayedWithinTheHub(watch, hubOrigin);
+  });
+});
+
+test("a path that isn't in its plain form gets a 404 and never reaches the sign-in page (AC-13)", async ({
+  page,
+}) => {
+  await withOwnHub(page, async (hubOrigin) => {
+    const watch = await watchPage(page);
+    // Start on a page of the hub, so "stayed on the hub" is about these paths.
+    await page.context().clearCookies();
+    await page.goto(`${hubOrigin}/`);
+    await expect(heading(page, "Sign in")).toBeVisible();
+    // "//", "/./" and "/../" aren't addresses in the app; the hub answers 404 and
+    // doesn't lead to the sign-in page, so none of these can be an open redirect
+    // to another site. Firefox shows an error page of its own for a problem+json
+    // 404, and page.goto fails, so the answer is caught with waitForResponse.
+    for (const path of ["//evil.example/hosts", "/https://evil.example"]) {
+      const answered = page.waitForResponse(`${hubOrigin}${path}`);
+      await page.goto(`${hubOrigin}${path}`).catch(() => undefined);
+      expect((await answered).status()).toBe(404);
+      expect(new URL(page.url()).origin).toBe(hubOrigin);
+    }
+    // Nothing was requested from another site. The browser's own console error
+    // about the 404 is expected, so expectPageStayedWithinTheHub isn't used here.
+    for (const requested of watch.requestedUrls) expect(new URL(requested).origin).toBe(hubOrigin);
+    expect(watch.contentSecurityPolicyViolations).toEqual([]);
   });
 });
 
