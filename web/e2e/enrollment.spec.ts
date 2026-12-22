@@ -143,7 +143,7 @@ test.describe("Add host (AC-12)", () => {
   test("registers the host on the hub, which can't make a bundle yet, and nothing asks", async ({
     page,
   }) => {
-    await withOwnHub(async (hubOrigin) => {
+    await withOwnHub(page, async (hubOrigin) => {
       await page.goto(`${hubOrigin}/hosts`);
       await page.goto(`${hubOrigin}/hosts/new`);
       await page.getByLabel("Display name").fill("birch");

@@ -10,7 +10,8 @@ import SectionList, { type Section } from "./SectionList.vue";
  * with sections, the section list beside the content. The default slot
  * receives the current section's id (the first one when the URL names none
  * or an unknown one, but see `keepsModuleSections`). Object pages fill `breadcrumbs` and replace the plain
- * title with their own header through `heading`. In a narrow window the section
+ * title with their own header through `heading`. The title can take the focus
+ * from code, as after signing in. In a narrow window the section
  * list stands above the content instead.
  */
 const properties = defineProps<{
@@ -47,7 +48,11 @@ const currentSection = computed(() => {
     <div class="min-w-0 flex-1 p-6">
       <slot name="breadcrumbs" />
       <slot name="heading">
-        <h1 class="text-title font-semibold text-text" :class="$slots.breadcrumbs ? 'mt-2' : ''">
+        <h1
+          tabindex="-1"
+          class="text-title font-semibold text-text"
+          :class="$slots.breadcrumbs ? 'mt-2' : ''"
+        >
           {{ title }}
         </h1>
       </slot>

@@ -25,9 +25,12 @@ import CountBadgeView from "./CountBadgeView.vue";
 
 /**
  * The main nav: an icon rail with tooltips, which a toggle expands to show
- * labels. Items that need attention carry a badge.
+ * labels. Items that need attention carry a badge. The slot is for what stands
+ * at the very bottom, and gets whether the rail is expanded.
  */
 defineProps<{ items: NavigationItem[] }>();
+
+defineSlots<{ default?(rail: { expanded: boolean }): unknown }>();
 
 const expanded = ref(false);
 </script>
@@ -74,5 +77,6 @@ const expanded = ref(false);
         {{ expanded ? "Collapse navigation" : "Expand navigation" }}
       </span>
     </button>
+    <slot :expanded="expanded" />
   </nav>
 </template>

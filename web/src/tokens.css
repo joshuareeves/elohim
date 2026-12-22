@@ -112,6 +112,8 @@
   --spacing-choice: 122px;
   --spacing-menu: 208px;
   --spacing-dialog: 384px;
+  /* The form of a page outside the app shell. */
+  --spacing-entry-form: 280px;
   --spacing-tooltip: 288px;
   --spacing-cell: 240px;
   --spacing-cell-wide: 384px;

@@ -35,7 +35,7 @@ test.describe("Agent distribution", () => {
   test("stores what the hub takes, and shows at its field what the hub refuses", async ({
     page,
   }) => {
-    await withOwnHub(async (hubOrigin) => {
+    await withOwnHub(page, async (hubOrigin) => {
       const watch = await watchPage(page);
       await page.goto(`${hubOrigin}/settings?section=agent-distribution`);
       await expect(page.getByText("This hub is a development build")).toBeVisible();
@@ -68,7 +68,7 @@ test.describe("Agent distribution", () => {
   test("changes the redirect servers, refuses a wrong one, and goes back to the default", async ({
     page,
   }) => {
-    await withOwnHub(async (hubOrigin) => {
+    await withOwnHub(page, async (hubOrigin) => {
       const watch = await watchPage(page);
       await page.goto(`${hubOrigin}/settings?section=agent-distribution`);
       const servers = page.getByRole("textbox", { name: "Redirect servers" });
@@ -162,7 +162,7 @@ test.describe("Developer mode", () => {
   });
 
   test("turns on at once, and asks before turning off", async ({ page }) => {
-    await withOwnHub(async (hubOrigin) => {
+    await withOwnHub(page, async (hubOrigin) => {
       const watch = await watchPage(page);
       await page.goto(`${hubOrigin}/settings?section=developer-mode`);
       const toggle = page.getByRole("switch", { name: "Developer mode" });

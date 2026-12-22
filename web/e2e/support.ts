@@ -5,7 +5,30 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Locator, type Page } from "@playwright/test";
+import { type APIRequestContext, expect, type Locator, type Page } from "@playwright/test";
+
+/** Where the session of the shared hub's user is kept for the run. */
+export const SharedSessionPath = ".e2e/shared-session.json";
+
+/** The first user of every hub of the tests. */
+export const Maple = { username: "maple", password: "correct horse battery" };
+
+/**
+ * Sets a hub up over its API, which signs Maple in: `request` has the session's
+ * cookie from then on, and so has the page whose `page.request` it is. It
+ * replaces the one of any other hub: browsers don't keep cookies apart by port.
+ */
+export async function setUpHub(
+  request: APIRequestContext,
+  hubOrigin: string,
+  setupToken: string,
+): Promise<void> {
+  const response = await request.post(`${hubOrigin}/api/v1/setup`, {
+    data: { token: setupToken, ...Maple },
+  });
+  // Without the answer's body or what was sent: neither belongs in a report.
+  expect(response.status(), "the hub was set up").toBe(201);
+}
 
 /** An error on a page's console; url is the script or the resource it's about. */
 export interface ConsoleError {
@@ -51,9 +74,18 @@ export async function watchPage(page: Page): Promise<PageWatch> {
 }
 
 /**
+ * Whether a console error is the browser's own line about the 401 with which the
+ * hub says that nobody is signed in, which no page can prevent.
+ */
+function isNobodySignedIn({ text, url }: ConsoleError): boolean {
+  return text.includes("status of 401") && url.endsWith("/api/v1/session");
+}
+
+/**
  * Fails if the page, since `watchPage`, requested anything outside the hub's
- * origin, broke the Content Security Policy or logged a console error. Call it
- * at the end of a test, after opening the dialogs, tooltips and menus it covers.
+ * origin, broke the Content Security Policy or logged a console error, other
+ * than the 401 that says that nobody is signed in. Call it at the end of a test,
+ * after opening the dialogs, tooltips and menus it covers.
  */
 export function expectPageStayedWithinTheHub(watch: PageWatch, hubOrigin: string): void {
   const foreign: string[] = [];
@@ -62,7 +94,10 @@ export function expectPageStayedWithinTheHub(watch: PageWatch, hubOrigin: string
 
   expect(foreign).toEqual([]);
   expect(watch.contentSecurityPolicyViolations).toEqual([]);
-  expect(watch.consoleErrors).toEqual([]);
+  const consoleErrors: ConsoleError[] = [];
+  for (const consoleError of watch.consoleErrors)
+    if (!isNobodySignedIn(consoleError)) consoleErrors.push(consoleError);
+  expect(consoleErrors).toEqual([]);
 }
 
 /** Fails if axe-core finds any violation (contrast, labels, roles, focus) on the page as it is now. */
@@ -76,6 +111,9 @@ export async function expectNoAccessibilityViolations(page: Page): Promise<void>
   }
   expect(summaries).toEqual([]);
 }
+
+/** The field of the hub's log that has its setup token. */
+const SetupTokenField = "setup_token";
 
 /** How many of a program's last lines of output a failure shows. */
 const TailLineCount = 100;
@@ -94,8 +132,10 @@ interface Ending {
 interface StartedProgram {
   path: string;
   program: ChildProcess;
-  /** Its last lines on standard output. */
+  /** Its last lines on standard output, without the one with a setup token. */
   tail: string[];
+  /** The setup token that it logged, if it's a hub without users. */
+  setupToken?: string;
   /** Settles once it's gone, or never ran. */
   ended: Promise<Ending>;
 }
@@ -105,9 +145,8 @@ interface StartedProgram {
  * not the test runner's: whatever ELOHIM_* variable the shell that runs the
  * tests has set can't change the program. Waits until it logs `readyMessage`
  * (each program logs JSON lines on standard output), and returns it with that
- * line. Its last lines are kept for a failure to show; neither program logs a
- * token. If it doesn't log the message within the limit, it's killed and the
- * error has its last lines.
+ * line. Its last lines are kept for a failure to show. If it doesn't log the
+ * message within the limit, it's killed and the error has its last lines.
  */
 async function startProgram(
   path: string,
@@ -132,7 +171,9 @@ async function startProgram(
   const readyLine = new Promise<string | undefined>((resolve) => {
     const lines = createInterface({ input: program.stdout });
     lines.on("line", (line) => {
-      started.tail.push(line);
+      if (line.includes(`"${SetupTokenField}":`))
+        started.setupToken = loggedText(line, SetupTokenField);
+      else started.tail.push(line);
       if (started.tail.length > TailLineCount) started.tail.shift();
       if (line.includes(`"msg":"${readyMessage}"`)) resolve(line);
     });
@@ -144,7 +185,7 @@ async function startProgram(
     }, StartLimitMilliseconds).unref();
   });
   const line = await readyLine;
-  if (line !== undefined) return { ...started, readyLine: line };
+  if (line !== undefined) return Object.assign(started, { readyLine: line });
   const ending = await stopWithin(started);
   throw new Error(
     `${path} didn't log "${readyMessage}" (${ending.description}). Its last lines:\n${started.tail.join("\n")}`,
@@ -210,14 +251,21 @@ function loggedText(line: string, field: string): string {
   return value;
 }
 
+/** A hub of a test's own, which has no users yet. */
+export interface OwnHub {
+  origin: string;
+  setupToken: string;
+  /** The line in which it logged that it's ready. */
+  readyLine: string;
+}
+
 /**
- * Runs a hub of the test's own at `listenAddress`, and gives `use` its origin
- * and the line in which it logged that it's ready. `withNothingSet` is
- * `withRelease` before anyone gave it its release.
+ * Runs a hub of the test's own at `listenAddress`, and gives it to `use`.
+ * `withNothingSet` is `withRelease` before anyone gave it its release.
  */
 async function withHub(
   build: HubBuild | "withNothingSet",
-  use: (hubOrigin: string, readyLine: string) => Promise<void>,
+  use: (hub: OwnHub) => Promise<void>,
   // Port 0 is any that's free; the hub logs which.
   listenAddress = "127.0.0.1:0",
 ): Promise<void> {
@@ -241,44 +289,71 @@ async function withHub(
             ],
             "hub ready for the browser tests",
           );
-    await useThenStop(hub, () =>
-      use(`https://${loggedText(hub.readyLine, "address")}`, hub.readyLine),
-    );
+    await useThenStop(hub, () => {
+      const { readyLine, setupToken } = hub;
+      if (setupToken === undefined) throw new Error("the hub logged no setup token");
+      return use({ origin: `https://${loggedText(readyLine, "address")}`, setupToken, readyLine });
+    });
   } finally {
     await rm(dataPath, { recursive: true, force: true });
   }
 }
 
 /**
- * Runs a hub of the test's own, and gives `use` its origin. For a test that
- * stores something: the other tests share a hub, and some need it empty.
+ * Runs a hub of the test's own that `page` is signed in to as Maple, and gives
+ * `use` its origin. For a test that stores something: the other tests share a
+ * hub, and some need it empty. Also for one that signs out, changes the password
+ * or fails on purpose, which the shared session might not survive.
  */
 export function withOwnHub(
+  page: Page,
   use: (hubOrigin: string) => Promise<void>,
   build: HubBuild = "development",
 ): Promise<void> {
-  return withHub(build, use);
+  return withHub(build, async ({ origin, setupToken }) => {
+    await setUpHub(page.request, origin, setupToken);
+    await use(origin);
+  });
+}
+
+/** Runs a hub of the test's own that nobody has set up yet, for a test that does. */
+export function withHubWithoutUsers(use: (hub: OwnHub) => Promise<void>): Promise<void> {
+  return withHub("development", use);
 }
 
 /**
  * Runs a hub of the test's own at `listenAddress`, for a test of something
- * that expects one there.
+ * that expects one there. Maple is its user, but nobody is signed in.
  */
-export function withOwnHubAt(listenAddress: string, use: () => Promise<void>): Promise<void> {
-  return withHub("development", use, listenAddress);
+export function withOwnHubAt(
+  listenAddress: string,
+  request: APIRequestContext,
+  use: () => Promise<void>,
+): Promise<void> {
+  return withHub(
+    "development",
+    async ({ origin, setupToken }) => {
+      await setUpHub(request, origin, setupToken);
+      await use();
+    },
+    listenAddress,
+  );
 }
 
 /**
  * Runs a hub of the test's own that could get its release but has nothing set
- * yet, and gives `use` its origin and the URL of its distribution point. The
- * release is in that one's folder /releases; anything else there is a 404.
+ * yet, with `page` signed in to it as Maple, and gives `use` its origin and the
+ * URL of its distribution point. The release is in that one's folder /releases;
+ * anything else there is a 404.
  */
 export function withHubToSetUp(
+  page: Page,
   use: (hubOrigin: string, distributionPointUrl: string) => Promise<void>,
 ): Promise<void> {
-  return withHub("withNothingSet", (hubOrigin, readyLine) =>
-    use(hubOrigin, loggedText(readyLine, "distributionPointUrl")),
-  );
+  return withHub("withNothingSet", async ({ origin, setupToken, readyLine }) => {
+    await setUpHub(page.request, origin, setupToken);
+    await use(origin, loggedText(readyLine, "distributionPointUrl"));
+  });
 }
 
 /** A port on loopback that nothing listens on now. */

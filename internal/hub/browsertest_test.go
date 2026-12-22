@@ -34,9 +34,10 @@ const (
 // development build has no release, so it can't make a bundle: this one runs as
 // v0.3.0, with a release signed by a test key on a loopback distribution point.
 // Its data directory and address are ELOHIM_DATA_DIR and ELOHIM_LISTEN. Once it's
-// ready, it logs "hub ready for the browser tests" with its address and the
-// URL of the distribution point, whose folder /releases has the release and
-// which answers 404 for anything else. It runs until SIGTERM or SIGINT.
+// ready, it logs "hub ready for the browser tests" with its address, its setup
+// token, in the field that the hub's own log has it in, and the URL of the
+// distribution point, whose folder /releases has the release and which answers
+// 404 for anything else. It runs until SIGTERM or SIGINT.
 func TestHubForBrowserTests(test *testing.T) {
 	startMode := os.Getenv("ELOHIM_BROWSER_TEST_HUB")
 	switch startMode {
@@ -69,7 +70,8 @@ func TestHubForBrowserTests(test *testing.T) {
 		waitForReleaseStatus(test, hub.address, `"status":"verified"`, time.Minute)
 	}
 	slog.New(slog.NewJSONHandler(os.Stdout, nil)).Info("hub ready for the browser tests",
-		"address", hub.address, "distributionPointUrl", distributionPoint.URL)
+		"address", hub.address, "setup_token", loggedField(test, hub.logs.String(), noUsersMessage, "setup_token"),
+		"distributionPointUrl", distributionPoint.URL)
 
 	<-signalContext.Done()
 	if stopError := hub.stop(); stopError != nil {

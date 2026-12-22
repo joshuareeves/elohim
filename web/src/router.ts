@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory, type RouterHistory } from "vue-router";
 
+import AccountPage from "./pages/AccountPage.vue";
 import AddHostPage from "./pages/AddHostPage.vue";
 import HostPage from "./pages/HostPage.vue";
 import HostsPage from "./pages/HostsPage.vue";
@@ -27,6 +28,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
       { path: "/settings", component: SettingsPage },
       { path: "/settings/zones/new", component: NewZonePage },
       { path: "/settings/zones/:zoneId", component: ZonePage },
+      { path: "/account", component: AccountPage },
       { path: "/fixtures/list", component: () => import("./pages/FixtureListPage.vue") },
       { path: "/fixtures/object/:id", component: () => import("./pages/FixtureObjectPage.vue") },
       { path: "/fixtures/screen/:id", component: () => import("./pages/FixtureScreenPage.vue") },

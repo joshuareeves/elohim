@@ -1,11 +1,10 @@
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createMemoryHistory } from "vue-router";
+import { createMemoryHistory, RouterView } from "vue-router";
 
 import type { components } from "../../api/openapi.gen";
 import type { Screen } from "../../api/screen.gen";
-import App from "../../App.vue";
 import { exampleFleet } from "../../fixtures/exampleMachines";
 import { EmptyOverview, exampleOverview } from "../../fixtures/exampleOverview";
 import { fixtureEnd } from "../../fixtures/metricSeries";
@@ -177,7 +176,7 @@ describe("the count card", () => {
       fetchScreen: (id) => Promise.resolve(id === "hosts" ? HostsScreen : OverviewScreen),
       fetchOperation,
     });
-    const app = mount(App, {
+    const app = mount(RouterView, {
       global: {
         plugins: [router, [VueQueryPlugin, { queryClient: new QueryClient() }]],
         provide: { [screenDataSourcesKey as symbol]: sources, [liveChannelKey as symbol]: live },

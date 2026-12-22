@@ -358,7 +358,8 @@ function changeOperationPath(operation: string): string | undefined {
 
 type Problem = components["schemas"]["Problem"];
 
-function isProblem(body: unknown): body is Problem {
+/** Whether a failure's body is the hub's: a proxy in between answers with something else. */
+export function isProblem(body: unknown): body is Problem {
   return (
     typeof body === "object" &&
     body !== null &&
@@ -367,8 +368,16 @@ function isProblem(body: unknown): body is Problem {
   );
 }
 
-/** The reason an API call failed, as a sentence for a panel's error state. */
+const UnauthorizedStatus = 401;
+
+/**
+ * The reason an API call failed, as a sentence for a panel's error state. A 401
+ * only gets as far as a panel while the user is signed in (`createSession`), so
+ * it's never "nobody is signed in".
+ */
 export function failureReason(status: number, body: unknown): string {
+  if (status === UnauthorizedStatus)
+    return "Your session changed while this was sent, so the hub didn't take it. Try again.";
   if (!isProblem(body)) return `The hub answered with status ${String(status)}.`;
   const detail = typeof body.detail === "string" && body.detail !== "" ? `: ${body.detail}` : "";
   const reason = `The hub answered ${String(status)} ${body.title}${detail}`;
@@ -419,7 +428,7 @@ function operationError(status: number, reason: string): PanelLoadError {
 }
 
 /** What the hub says is wrong with each field of a request, by the JSON pointer to it. */
-function fieldDetailsOf(body: unknown): Map<string, string> {
+export function fieldDetailsOf(body: unknown): Map<string, string> {
   const details = new Map<string, string>();
   const entries = isRecord(body) && Array.isArray(body.errors) ? (body.errors as unknown[]) : [];
   for (const entry of entries) {

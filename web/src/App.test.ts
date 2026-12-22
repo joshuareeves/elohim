@@ -1,41 +1,29 @@
-import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
-import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { flushPromises } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createMemoryHistory } from "vue-router";
 
-import App from "./App.vue";
-import { createAppRouter } from "./router";
-import { screenDataSourcesKey } from "./screens/dataSources";
 import { stubResizeObserver, testSources } from "./testing/screenTesting";
+import { type AppTab, createSessionHub, Maple, openApp, stubWebSocket } from "./testing/sessionHub";
 import { SettingsScreen } from "./testing/settingsScreen";
 
-const Mounted: VueWrapper[] = [];
+const OpenTabs: AppTab[] = [];
 
 // Add host has the Save bar of an object's page from the start, which measures itself.
 beforeEach(() => {
   stubResizeObserver();
+  stubWebSocket();
 });
 
 afterEach(() => {
-  for (const wrapper of Mounted) wrapper.unmount();
-  Mounted.length = 0;
+  for (const { close } of OpenTabs) close();
+  OpenTabs.length = 0;
   vi.unstubAllGlobals();
 });
 
+/** The app of a user who is signed in. */
 async function mountAt(path: string, sources = testSources()) {
-  const router = createAppRouter(createMemoryHistory());
-  await router.push(path);
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const wrapper = mount(App, {
-    global: {
-      plugins: [router, [VueQueryPlugin, { queryClient }]],
-      provide: { [screenDataSourcesKey as symbol]: sources },
-    },
-    attachTo: document.body,
-  });
-  Mounted.push(wrapper);
-  await flushPromises();
-  return { wrapper, router };
+  const tab = await openApp(createSessionHub(Maple), path, sources);
+  OpenTabs.push(tab);
+  return tab;
 }
 
 // AC-1: the shell has the nav rail with Overview, Hosts and Settings.

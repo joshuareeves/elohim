@@ -22,7 +22,7 @@ import {
 // page, from made-up answers.
 
 test("zones are made, shown, changed and deleted, and pass axe at every step", async ({ page }) => {
-  await withOwnHub(async (hubOrigin) => {
+  await withOwnHub(page, async (hubOrigin) => {
     const watch = await watchPage(page);
     await page.goto(`${hubOrigin}/settings`);
     await expect(page.getByText("No zones yet.")).toBeVisible();

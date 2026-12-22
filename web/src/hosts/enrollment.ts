@@ -158,6 +158,14 @@ export function dropKeptBundle(machineId: string): void {
 }
 
 /**
+ * Forgets all that is kept for any machine, as a session ends: a bundle that
+ * Add host has just kept has no page yet that would drop it.
+ */
+export function dropKeptBundles(): void {
+  keptBundles.clear();
+}
+
+/**
  * Follows what the hub says of the machine's token, for what is kept for it.
  * A token that was used leaves nothing; one that expired or was refused leaves
  * only that, for the banner to say with Issue new token. A newer token than the

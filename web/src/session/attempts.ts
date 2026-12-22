@@ -1,0 +1,129 @@
+import type { components } from "../api/openapi.gen";
+import { failureReason, fieldDetailsOf, isProblem } from "../screens/dataSources";
+import { placeRefusal } from "../screens/fieldRefusals";
+
+/** A wait that the hub answered with after too many failures. */
+export interface AttemptWait {
+  /** How long it was as it began. */
+  seconds: number;
+  /** Unix milliseconds. */
+  endsAt: number;
+  /** The address that the hub sees this browser at, at sign-in. */
+  address?: string;
+}
+
+/**
+ * Why an attempt to set the hub up, to sign in or to change the password failed,
+ * by where its form says it: at its fields, by their names, or under them.
+ */
+export type AttemptFailure =
+  | { kind: "fields"; errors: ReadonlyMap<string, string> }
+  | { kind: "wait"; wait: AttemptWait }
+  | { kind: "text"; text: string };
+
+/** What the hub answered to a request, or undefined where no answer came. */
+export type HubAnswer = { status: number; data?: unknown; problem?: unknown } | undefined;
+
+/** What a call of the API client resolves with, as far as `answerTo` reads it. */
+interface ClientAnswer {
+  data?: unknown;
+  error?: unknown;
+  response: Response;
+}
+
+/**
+ * The hub's answer to `send`, or undefined if the hub couldn't be reached, took
+ * longer than `timeoutMilliseconds`, or its answer couldn't be read. What was
+ * asked may have been done all the same.
+ */
+export async function answerTo(
+  timeoutMilliseconds: number,
+  send: (signal: AbortSignal) => Promise<ClientAnswer>,
+): Promise<HubAnswer> {
+  try {
+    const { data, error: problem, response } = await send(AbortSignal.timeout(timeoutMilliseconds));
+    return { status: response.status, data, problem };
+  } catch {
+    // Which of the three it was makes no difference to what the user can do. The
+    // browser's own tools show the request, and what became of it.
+    return undefined;
+  }
+}
+
+const UnreachableText = "Couldn't reach the hub.";
+const BusyText = "The hub is busy. Try again in a few seconds.";
+
+/** Why there's no answer that can be used, as a sentence. */
+export function unusableReason(answer: HubAnswer): string {
+  if (answer === undefined) return UnreachableText;
+  return answer.status >= 400
+    ? failureReason(answer.status, answer.problem)
+    : "The hub answered in a shape the UI can't read.";
+}
+
+type SignedInUser = components["schemas"]["SignedInUser"];
+
+/** Each role in words. A role the API gets fails the build until it has its word. */
+export const RoleNames: Record<SignedInUser["role"], string> = {
+  viewer: "Viewer",
+  operator: "Operator",
+  admin: "Admin",
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/** The user in the hub's answer, or undefined for one that can't be read. */
+export function readUser(data: unknown): SignedInUser | undefined {
+  if (!isRecord(data)) return undefined;
+  const { id, username, role } = data;
+  if (
+    typeof id !== "string" ||
+    typeof username !== "string" ||
+    typeof role !== "string" ||
+    !Object.hasOwn(RoleNames, role)
+  )
+    return undefined;
+  return { id, username, role: role as SignedInUser["role"] };
+}
+
+const WaitProblemType = "urn:elohim:problem:too-many-failures";
+/** Only the characters of an IP address, so that no sentence or markup can show in its place. */
+const AddressPattern = /^[0-9A-Fa-f:.]{2,45}$/;
+
+function readWait(problem: unknown): AttemptWait | undefined {
+  if (!isRecord(problem) || problem.type !== WaitProblemType) return undefined;
+  const { retryAfterSeconds: seconds, address } = problem;
+  if (typeof seconds !== "number" || !Number.isSafeInteger(seconds) || seconds <= 0)
+    return undefined;
+  return {
+    seconds,
+    endsAt: Date.now() + seconds * 1000,
+    address: typeof address === "string" && AddressPattern.test(address) ? address : undefined,
+  };
+}
+
+/** Whether the hub had no place to check the password, which is its own word and not a proxy's. */
+export function isHashingBusy(answer: HubAnswer): boolean {
+  return answer?.status === 503 && isProblem(answer.problem);
+}
+
+/**
+ * Why the hub refused an attempt, or why there's no answer to it. `fieldNames`
+ * are the form's, as the API names them: what the hub says about another is
+ * said under the form.
+ */
+export function attemptFailure(answer: HubAnswer, fieldNames: readonly string[]): AttemptFailure {
+  if (answer?.status === 429) {
+    const wait = readWait(answer.problem);
+    if (wait !== undefined) return { kind: "wait", wait };
+  }
+  if (isHashingBusy(answer)) return { kind: "text", text: BusyText };
+  if (answer?.status === 400) {
+    const { atFields, elsewhere } = placeRefusal(fieldDetailsOf(answer.problem), fieldNames);
+    if (atFields.size > 0) return { kind: "fields", errors: atFields };
+    if (elsewhere.length > 0) return { kind: "text", text: elsewhere.join(" ") };
+  }
+  return { kind: "text", text: unusableReason(answer) };
+}

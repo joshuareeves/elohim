@@ -95,7 +95,7 @@ test("the fleet is set up, a host's diagnostics module is used, and both end in 
   // The waits above, the starts and stops of hub and agent (support.ts: 30 s
   // and 15 s at most each), and room for the rest.
   test.setTimeout(360_000);
-  await withHubToSetUp(async (hubOrigin, distributionPointUrl) => {
+  await withHubToSetUp(page, async (hubOrigin, distributionPointUrl) => {
     const watch = await watchPage(page);
 
     // Agent distribution: a URL without the release, then the right one.
@@ -265,7 +265,7 @@ test("what the hub refuses of a capability's input shows at its field (AC-11)", 
   page,
 }) => {
   test.setTimeout(240_000);
-  await withOwnHub(async (hubOrigin) => {
+  await withOwnHub(page, async (hubOrigin) => {
     const watch = await watchPage(page);
     /** Asks the hub's API for what the test needs before its page opens. */
     const ask = async (method: string, path: string, data?: object) => {

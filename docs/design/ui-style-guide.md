@@ -32,7 +32,7 @@ The rules apply to first- and third-party modules alike. Modules don't ship UI c
 | Links and primary actions | Blue | Reserved: nothing else is blue, so blue always means "clickable". |
 | Exposed zone (faces the internet) | Purple | Reserved: only the zone chip of a zone marked exposed. Not a health state. |
 
-- **Status colors mean health and nothing else.** Health includes Elohim's own view: a panel that can't load is in Warning (§5). No label, tag, chip or decoration uses a status hue or blue. The only exceptions are destructive buttons and field validation errors (below), both in Down red, both meaning "something is wrong or irreversible".
+- **Status colors mean health and nothing else.** Health includes Elohim's own view: a panel that can't load is in Warning (§5). No label, tag, chip or decoration uses a status hue or blue. The only exceptions are destructive buttons and field validation errors (below), both in Down red, both meaning "something is wrong or irreversible", and a wait after too many failed attempts to sign in, set the hub up or change the password, in Warning (§5).
 - **A count that links** keeps its status color on the number, and the word beside it is the blue link.
 - **Color is never the only signal.** The state is always written in words too.
 - **Intensity carries meaning:**
@@ -134,6 +134,7 @@ Five earth tones after the banded rock of a painted desert, in default order. Th
 ## 3. Navigation
 
 - **Main nav:** an icon rail on the left, with tooltips and labels that can expand. A nav item can carry a badge for things that need attention.
+- **The user's account** is a person icon at the bottom of the rail, with the name and role beside it when the rail is expanded. It opens a menu with the name, the role, "Your account" and "Sign out". "Your account" is a page of its own, not a part of Settings, which is about the hub.
 - **Sub-navigation:** any page with sub-pages uses a **vertical section list** on the left of the content, never top tabs.
   - Sections can sit in groups under small headings. The catalog defines the groups; modules don't.
   - A section can carry a badge in the status colors: orange for critical, yellow for warning, grey for plain counts.
@@ -196,6 +197,17 @@ Deliberately-off items are grey, show why and since when instead of live data, s
 - **Module settings are catalog forms** rendered from the module's config schema.
 - **No toggles for things that should just work.** If an option is always right, it's automatic, not a setting.
 - **Risky options are off by default** and say plainly what turning them on means.
+
+### Pages outside the app shell
+
+Setup, sign-in, "Connecting to the hub…" and "The hub isn't available" show in place of the app shell while nobody is signed in, or the app can't tell.
+
+- **They share one layout:** a strip on the left with the logo and the name, in the rail's color, and the title and form beside it, 280px wide. Below 768px the strip is a bar above them.
+- **The address stays the one that was opened,** and that page shows once the user is in. The browser tab doesn't name it.
+- **While the app waits for the hub's first answer,** nothing shows, and after a second "Connecting to the hub…". A page that the browser brings back from its memory is hidden in the same way until the hub has said who is signed in. If it's the same user, the page shows again as it was.
+- **These are forms with their own button,** not a Save bar, and so is changing the password on the user's account page. The button stays enabled while an attempt has to wait. Only one is sent at a time.
+- **A hint says from the start what a password must be.** An error shows only after submitting, next to its field, in Down red (§2). What isn't about a field, such as a wait or a hub that can't be reached, shows above the button in the Warning text color with a ⚠ icon.
+- **The focus** is on the first field, after an error on the field it's about, and after signing in on the page's heading. Why the page shows is a line above the form, which screen readers also announce.
 
 ## 6. Visual style
 

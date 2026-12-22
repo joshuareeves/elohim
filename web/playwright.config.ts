@@ -2,6 +2,8 @@ import { resolve } from "node:path";
 
 import { defineConfig, devices } from "@playwright/test";
 
+import { SharedSessionPath } from "./e2e/support";
+
 // task e2e runs the tests in a network of their own, where the port is always
 // free. Playwright run by hand shares the machine's.
 const hubAddress = "127.0.0.1:18475";
@@ -26,9 +28,20 @@ export default defineConfig({
     timezoneId: "UTC",
     locale: "en-US",
   },
+  // Every test begins signed in to the shared hub, with the one session that the
+  // project "sharedHub" gets by setting that hub up.
   projects: [
-    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
-    { name: "firefox", use: { ...devices["Desktop Firefox"] } },
+    { name: "sharedHub", testMatch: "sharedHub.setup.ts" },
+    {
+      name: "chromium",
+      use: { ...devices["Desktop Chrome"], storageState: SharedSessionPath },
+      dependencies: ["sharedHub"],
+    },
+    {
+      name: "firefox",
+      use: { ...devices["Desktop Firefox"], storageState: SharedSessionPath },
+      dependencies: ["sharedHub"],
+    },
   ],
   webServer: {
     command: ".e2e/elohim-hub",
@@ -39,7 +52,10 @@ export default defineConfig({
       ELOHIM_LISTEN: hubAddress,
       ELOHIM_DEMO: "1",
     },
-    url: `${hubOrigin}/api/v1/version`,
+    url: `${hubOrigin}/api/v1/setup`,
+    // Only the log has the setup token. Playwright keeps the group as the
+    // environment variable of its name in capitals, for sharedHub.setup.ts.
+    wait: { stdout: /"setup_token":"(?<elohim_shared_setup_token>[0-9a-f]+)"/ },
     ignoreHTTPSErrors: true,
     reuseExistingServer: false,
     timeout: 30_000,

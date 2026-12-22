@@ -679,7 +679,7 @@ test.describe("host Settings (AC-11)", () => {
 
   // Nothing is made up here: the hub stores the values, and gives them back.
   test("are stored by the hub, and shown after a reload and in Hosts", async ({ page }) => {
-    await withOwnHub(async (hubOrigin) => {
+    await withOwnHub(page, async (hubOrigin) => {
       const addresses = ["192.0.2.10", "192.0.2.11"];
       const machineIds: string[] = [];
       for (const address of addresses) {

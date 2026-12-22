@@ -30,6 +30,13 @@
   body:has([data-save-bar]) [data-live-indicator] {
     margin-bottom: var(--save-bar-height, 0px);
   }
+  /* PageCover.vue hides the page. Not with `display`, which would lose how far it was scrolled. */
+  body[data-covered] {
+    visibility: hidden;
+  }
+  body[data-covered] [data-page-cover] {
+    visibility: visible;
+  }
   :focus-visible {
     outline: 2px solid var(--color-action);
     outline-offset: 2px;

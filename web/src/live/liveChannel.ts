@@ -21,7 +21,7 @@ export type LiveListener = (data: Record<string, unknown>) => void;
 export type SubscribedListener = () => void;
 
 /**
- * The tab's live channel (docs/specs/m1/ui-shell.md): one WebSocket to the
+ * A session's live channel (docs/specs/m1/ui-shell.md): one WebSocket to the
  * hub's /api/v1/live, carrying a subscription for each topic some panel on
  * screen follows. Get it with `useLiveChannel`.
  */
@@ -50,7 +50,7 @@ export interface LiveChannel {
   readonly followedCount: Readonly<Ref<number>>;
 }
 
-/** A live channel its owner can close for good, as tests do. */
+/** A live channel its owner can close for good, as the end of a session does. */
 export interface ClosableLiveChannel extends LiveChannel {
   /** Closes the socket and stops reconnecting; following after it does nothing. */
   close(): void;
@@ -90,8 +90,8 @@ interface Followed {
  * followed and stays open; when it drops (or can't open) it reconnects with
  * backoff, subscribes again to every topic followed, and then tells the
  * `onResubscribed` listeners. A socket that leaves a subscribe unanswered
- * for 10 s is dropped and replaced the same way. The app makes one per tab
- * (`useLiveChannel`).
+ * for 10 s is dropped and replaced the same way. The app makes one for each
+ * session in a tab (`useLiveChannel`).
  */
 export function createLiveChannel(url: string): ClosableLiveChannel {
   const followed = new Map<string, Followed>();
@@ -272,18 +272,12 @@ export function createLiveChannel(url: string): ClosableLiveChannel {
   };
 }
 
-let tabChannel: ClosableLiveChannel | undefined;
-
-/** The tab's one live channel, created on first use; its socket opens once a topic is followed. */
-function tabLiveChannel(): LiveChannel {
-  tabChannel ??= createLiveChannel(liveChannelUrl(window.location));
-  return tabChannel;
-}
-
-/** Overrides the live channel for every component below the one that provides it (tests do). */
+/** Gives the live channel to every component below the one that provides it. */
 export const liveChannelKey: InjectionKey<LiveChannel> = Symbol("liveChannel");
 
-/** The live channel: the one provided under `liveChannelKey`, or the tab's. Call it in a component's setup. */
+/** The session's live channel, which `SignedInApp` provides. Call it in a component's setup. */
 export function useLiveChannel(): LiveChannel {
-  return inject(liveChannelKey, tabLiveChannel, true);
+  const channel = inject(liveChannelKey);
+  if (channel === undefined) throw new Error("nothing here provides a live channel");
+  return channel;
 }

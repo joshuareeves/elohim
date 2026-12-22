@@ -785,6 +785,8 @@ See §9.4.
   - xterm.js.
 - **Design:** the rules every screen follows (principles, color, navigation, lists, editing) are in [the UI style guide](design/ui-style-guide.md). What each screen shows is below.
 - **Screens (from mockup v1):**
+  - **Setup and sign-in** show in place of the app, at whatever address was opened, while nobody is signed in (style guide §5).
+  - **Your account:** a page of its own at `/account`, reached from the user's menu at the bottom of the nav rail, which also has the name, the role and Sign out. It has the password change; the second factor, recovery codes, sessions and preferences go there when they come.
   - **Overview:** the landing page and the only dashboard.
     - Count cards (hosts, alerts, containers, certificates, updates), each linking to its section.
     - **Needs attention:** the problems, worst first, each with a link to fix it.
