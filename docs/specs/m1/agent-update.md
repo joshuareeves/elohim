@@ -8,7 +8,7 @@ Updating agents to the hub's current verified release: the hub tells an agent to
 
 - **Hub-directed pull** ([ARCHITECTURE §7](../../ARCHITECTURE.md#self-update)), replacing the earlier push over the agent connection: the hub picks the target version and sends the agent the signed manifest; the agent verifies it, fetches the artifact from the distribution point (the same one installs use) and checks its hash. Native agents swap the binary and restart the service; container agents are recreated by a helper container that pulls the image by digest. Agents fetch only what the hub names.
   - **Why:** the distribution point already has to be reachable from every zone for first install. Pulling from it removes the hub's artifact store and chunked image transfer over gRPC. The cost: hosts need ongoing access to it, and updates fail (agents stay on their version) while it's down.
-  - **The hub updates itself the same way** (M7): it pulls its own image from the distribution point by digest, through a helper container.
+  - **The hub updates itself the same way** (M2): it pulls its own image from the distribution point by digest, through a helper container.
 
 - **The agent's target is the hub's current release** (lockstep, [m1/release-manifest](release-manifest.md)), but **an agent never compares against the hub's version.** It checks the signature and the hash, so a later move to independent versions needs no agent change.
 - **Agents accept any signed release the hub names, older ones included.** In M1, rolling back a bad release means redeploying the previous hub and updating its agents to that version; a downgrade check would block that. It would only guard against a compromised hub, which can command agents anyway; rollback through the distribution point is already blocked by the hub accepting only its own version's manifest.
@@ -208,7 +208,7 @@ Updating agents to the hub's current verified release: the hub tells an agent to
 ## Out of scope
 
 - Automatic updates, the per-machine auto-update setting, and rollback after a new version has started (M7).
-- Hub self-update (M7).
+- Hub self-update (M2).
 - Module dependencies such as Caddy, and third-party module binaries (M5 and later).
 - Independent hub and agent versions.
 - Any UI for updates (`m1/host-screens`).

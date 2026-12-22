@@ -23,7 +23,7 @@ Signed releases: CI signs a release manifest, and the hub imports and verifies i
 - **The distribution point is two hub settings**, set through the API and audited, because files and images are served from different addresses (for the reference deployment, GitHub Releases and GHCR):
   - the **release files URL** (HTTPS only), with each release's files under its tag, `v<version>/` (GitHub Releases: `https://github.com/<owner>/elohim/releases/download`);
   - the **agent image repository**, a reference with no tag or digest; the digest comes from the manifest.
-  - Neither depends on one forge's URL layout. Install bundles and agent updates use both; the hub image repository comes with self-update (M7).
+  - Neither depends on one forge's URL layout. Install bundles and agent updates use both; the hub image repository comes with self-update (M2).
 - **The hub fetches its own version's manifest from the distribution point at start**, retrying with backoff (up to an hour) until it has a verified one. Each attempt reads the current distribution point setting, so a hub started before the setting was made picks it up without a restart. The verified manifest is stored in the database and never fetched again for that version.
   - **Fetched:** `v<version>/manifest.json` and `v<version>/manifest.json.minisig` under the release files URL. HTTPS only, a size cap, timeouts.
   - **Checked before storing:** the signature against the compiled-in keys, the signed version equals the hub's own, strict parsing.
@@ -81,6 +81,6 @@ Signed releases: CI signs a release manifest, and the hub imports and verifies i
 ## Out of scope
 
 - The CI release workflow and creating the real signing key, which are pre-production infrastructure.
-- Updating agents ([m1/agent-update](agent-update.md)), and hub self-update and the hub image repository setting (M7).
+- Updating agents ([m1/agent-update](agent-update.md)), and hub self-update and the hub image repository setting (M2).
 - Independent hub and agent versions, and module dependencies such as Caddy in the manifest (M5).
 - Any UI for the release status (`m1/host-screens`).
