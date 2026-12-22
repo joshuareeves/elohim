@@ -10,7 +10,7 @@ The split below is a proposal until each spec is agreed.
 |---|---|---|---|---|
 | 1 | [`m2/accounts-and-sessions`](accounts-and-sessions.md) | First admin with a setup token, sign-in with a password, sessions, login limits, roles and a permission check on every endpoint, users in the audit log | M1 | Drafting |
 | 2 | `m2/second-factor` | TOTP, one-time recovery codes, a way back in from the hub's host | 1 | Not started |
-| 3 | `m2/first-release` | Hub image, CI and release workflows, signing key, demo and fixture pages out of release builds, two pre-releases, the trials M1 put off | 1, 2 | Not started |
+| 3 | `m2/first-release` | Hub image, CI and release workflows, signing key, demo and fixture pages out of release builds, two pre-releases, the trials M1 put off. Also checks that a hub in a container sees each visitor's own address and not Docker's, since login limits count by address | 1, 2 | Not started |
 | 4 | `m2/hub-tls` | HTTPS with a self-signed certificate from the first start, imported certificates, confirmed switching, HSTS, `elohim-hub tls reset` | 1 | Not started |
 | 5 | `m2/hub-acme` | `DNSProvider`, ACME over DNS-01 for the hub's own certificate, renewal | 4 | Not started |
 | 6 | `m2/passkeys-and-step-up` | Passkeys and security keys, step-up re-authentication | 2, 4 | Not started |
