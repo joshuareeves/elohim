@@ -1,6 +1,6 @@
 # Spec m2/accounts-and-sessions
 
-**Status:** Agreed · **Milestone:** M2 · **Depends on:** [m2/hub-tls](hub-tls.md) · [M2 index](README.md)
+**Status:** In build · **Milestone:** M2 · **Depends on:** [m2/hub-tls](hub-tls.md) · [M2 index](README.md)
 
 The hub gets users. The first admin is created with a token from the hub's log, people sign in with a password, and every API operation checks a permission. It ends in a hub that shows nothing and does nothing for a caller who isn't signed in, and whose audit log names who did what.
 
@@ -33,6 +33,15 @@ The hub gets users. The first admin is created with a token from the hub's log, 
   - On a narrow screen the strip becomes a bar above the form.
   - Under the password, a sign-in that has to wait says for how long and which address the hub sees. It doesn't name the command that gets past the wait, since anyone on the network can read the page.
   - The style guide gets a section on this when the pages are built.
+- **Tasks.** The API stays open on `main` until task f closes it, so that every task leaves a working app; nothing is released in between.
+  - **a** Users, password hashing, sessions and the first admin, in the hub and the API: ACs 1, 3 and 4, the hub's part of AC 2, the times of AC 6, and the bound on hashing in AC 7.
+  - **b** Signing in and out, the login limits (also for setup) and changing the password, in the hub and the API: ACs 5, 7 and 8, the rest of AC 6 except the live channels, and what AC 15 says about these actions.
+  - **c** The command `login allow`: AC 9.
+  - **d** The field in Settings, and the docs: AC 18. It runs beside task a.
+  - **e** The setup and sign-in pages, the end of a session in the UI, the user in the app shell, and browser tests that sign in: ACs 2, 13 and 14.
+  - **f** A permission for every operation, the live channel tied to its session, and users in the audit log: ACs 10, 11, 15 and 17, and the live channels of AC 6.
+  - **g** What a role can't do in the UI, and the search of all output for secrets: ACs 12 and 16.
+  - **In sequence** except d: a, b, c, e, f, g.
 
 ## Acceptance criteria
 
