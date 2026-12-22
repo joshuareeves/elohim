@@ -852,3 +852,11 @@ Review entries:
 - **Impact:** one fix round; one full check and one test run lost.
 - **Triage:** tooling candidate
 - **Action:** at the spec review: the port in those tests, and whether the developers' brief should name what a token in a test may look like.
+
+### 2026-12-22: m2/accounts-and-sessions task e merged
+- **Spec:** m2/accounts-and-sessions, task e (ACs 13, 14, and the pages of 2)
+- **What happened:** the owner looked at pictures of the pages before the merge, and approved them. Full review: security clean, spec 1 blocking (a message styled against the rule that the same diff adds to the style guide) / 2 questions, quality 3 blocking (missing doc comments on test helpers, three kinds of misleading names) / 3 warnings. The developer's report named a page from the browser's memory that shows after signing out; ruled to be fixed in the same round. Verification round 1: spec and quality clean, security 1 warning; the developer named a case for screen readers that turned out to be real. Round 2: clean.
+- **Orchestrator mistake:** it sent the pictures from the reviews folder, outside the session's folder, and went on as if the owner had seen them. They saw none. Pictures now go to `.task/pages/` in the repository, with links.
+- **Impact:** two fix rounds; the owner was asked twice.
+- **Triage:** lesson for the orchestrator
+- **Action:** noted in the orchestrator's memory. At the spec review: whether `docs/process/orchestration.md` should say where pictures go.
