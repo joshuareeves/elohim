@@ -844,3 +844,11 @@ Review entries:
 - **Impact:** two fix rounds, the second for one line in a test.
 - **Triage:** review later
 - **Action:** none yet. `prealloc` runs in golangci-lint, but didn't report this slice, a named result. The reviews caught it.
+
+### 2026-12-22: m2/accounts-and-sessions task c merged
+- **Spec:** m2/accounts-and-sessions, task c (AC 9)
+- **What happened:** the developer built a ruling by the letter, saw while attacking it that it showed others when the owner had signed in, and proposed the deviation that was then ruled in. Full review: security 1 question, spec 1 blocking (a test that passed without the behavior) / 1 question, quality 3 warnings / 1 question. Verification round 1: all clean.
+- **Checks that failed without a fault of the branch:** `task check` scans all branches for secrets, so a made-up token in a test on another task's branch stopped it. It had to go from that branch's history, too. And two tests of `cmd/elohim-hub` failed once: `freeLoopbackAddress` in `main_test.go` picks a free port and closes it, so another run on the machine can take it first.
+- **Impact:** one fix round; one full check and one test run lost.
+- **Triage:** tooling candidate
+- **Action:** at the spec review: the port in those tests, and whether the developers' brief should name what a token in a test may look like.
