@@ -877,3 +877,17 @@ Review entries:
 - **Impact:** two fix rounds.
 - **Triage:** tooling candidate
 - **Action:** at the spec review: whether ESLint can report a general name such as `error` in a `catch`, since its list only has `err`, and chained array helpers.
+
+### 2026-12-22: m2/accounts-and-sessions task g merged
+- **Spec:** m2/accounts-and-sessions, task g (ACs 12 and 16)
+- **What happened:** the search for secrets found no leak. The developer saw by themself that one character of a malformed body got into the log; closing that showed the same on the live channel. Full review: security 2 warnings (gaps in the search), spec 1 warning (accepted: `Routes()` is exported for a test) and 3 questions (ruled as intended), quality 4 blocking / 6 warnings, nine of the ten in test code. Verification round 1: all three clean. The user saw pictures of the pages before the merge.
+- **Impact:** one fix round.
+- **Triage:** review later
+- **Action:** at the spec review: a request with a value of the wrong type is logged as "the body couldn't be read", which sounds like a connection problem.
+
+### 2026-12-22: a test of task i failed now and then
+- **Spec:** m2/accounts-and-sessions, task i (AC 19)
+- **What happened:** the test of the 8 requests at a time failed my full check of task g, and 5 of 100 runs by itself. It sent 40 requests at once, and net/http's client can send a ninth one on a new connection before it knows the limit. Four review rounds and a green check of task i, and one of task f, hadn't shown it. The rewritten test passed 1,200 runs. Its review: 4 warnings (1 accepted, `pre-existing`: no test sends a ninth request against the limit, which would test net/http), then clean.
+- **Impact:** a second full check, a fix and two short review rounds.
+- **Triage:** review later
+- **Action:** at the spec review: whether a new test that depends on timing or on requests beside each other has to pass many runs in a row before it's handed in.
