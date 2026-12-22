@@ -791,3 +791,10 @@ Review entries:
 - **Impact:** two fix rounds.
 - **Triage:** review later
 - **Action:** briefs for fix rounds ask for the report as a file in the reviews folder.
+
+### 2026-12-22: m2/hub-tls task b merged
+- **Spec:** m2/hub-tls, task b (ACs 4–8, 11 and 12)
+- **What happened:** full review: security 0 blocking / 1 warning (client text in a log message), spec 0 blocking / 2 warnings / 2 questions (ruled, one into the spec), quality 1 blocking (names in tests) / 4 warnings. Verification round 1: all clean. The spec said that a silent HTTP/2 client is dropped after 45 s, taken from reading Go's source in the question pass; the developer measured 2 minutes, and the spec was corrected.
+- **Impact:** one fix round.
+- **Triage:** review later
+- **Action:** –
