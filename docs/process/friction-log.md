@@ -787,7 +787,7 @@ Review entries:
 ### 2026-12-21: m2/hub-tls task a merged
 - **Spec:** m2/hub-tls, task a (ACs 1–3 and 10, and making AC 4's replacement)
 - **What happened:** two question passes before the build (12 and 14 questions), one of which went to the owner (the documented `curl` commands). Full review: security 0 blocking / 1 warning, spec 0 blocking / 1 warning / 2 questions (ruled into the specs), quality 1 blocking (a doc comment) / 2 warnings / 1 question. Asked for others of the same kinds, the developer found five moments at which a certificate just stored by a reset could be overwritten, and an identity record that could name the agent CA's key. Verification round 1: security and quality clean, spec 1 warning (a test made too lenient by the fix that the reviewer itself had suggested); round 2: clean.
-- **Process slip:** the developer's reports on both fix rounds were refused (one report for each agent), and it wrote them to a file when asked.
+- **Process slip:** the developer's reports on both fix rounds were refused, and it wrote them to a file when asked. The likely cause turned up later: a background loop of its own waited for a line that never came in another command's output, so the agent never counted as finished.
 - **Impact:** two fix rounds.
 - **Triage:** review later
 - **Action:** briefs for fix rounds ask for the report as a file in the reviews folder.
