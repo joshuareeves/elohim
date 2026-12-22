@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -125,72 +126,68 @@ func getSetup(test *testing.T, client *http.Client, server httpsServer, header h
 }
 
 // AC-19: over HTTP/2 a connection has at most 8 requests at a time. A client
-// with more of them needs another connection for the rest.
+// with more of them opens other connections for the rest, and gets them all
+// answered.
 func TestAConnectionHasALimitedNumberOfRequestsAtATime(test *testing.T) {
 	const wantLimit, requestCount = 8, 40
+	const wantBody = "the end of the answer"
 	clientAddresses := make(chan string, requestCount)
-	answerSignal := make(chan struct{})
+	endSignal := make(chan struct{})
 	server := startHTTPSServer(test, func(server *http.Server) {
-		server.Handler = http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
-			if request.Method == http.MethodGet {
-				clientAddresses <- request.RemoteAddr
-				select {
-				case <-answerSignal:
-				case <-request.Context().Done(): // the test has failed
-				}
+		server.Handler = http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			clientAddresses <- request.RemoteAddr
+			_ = http.NewResponseController(writer).Flush() // if it fails, the client's request does too
+			select {
+			case <-endSignal:
+				_, _ = io.WriteString(writer, wantBody) // the client checks what it gets
+			case <-request.Context().Done(): // the test has failed
 			}
 		})
 	})
 	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: server.roots}, ForceAttemptHTTP2: true}
 	defer transport.CloseIdleConnections()
-	// So that all requests below find an open connection.
-	server.sendHead(test, transport)
 	timeoutContext, cancel := context.WithTimeout(context.Background(), liveTestTimeout)
 	defer cancel()
-	results := make(chan error, requestCount)
-	for range requestCount {
+
+	// Every request goes out once the answer to the one before has begun, and none
+	// of them ends. So the client knows the limit of each connection, which comes
+	// before the first answer. Until then net/http's client assumes 100, and a
+	// request above the limit can fail with a PROTOCOL_ERROR.
+	requestCounts := map[string]int{}
+	sendResults := make(chan error)
+	answerResults := make(chan error, requestCount)
+	for openCount := range requestCount {
 		request := server.newRequest(timeoutContext, test, http.MethodGet, "/", nil)
 		go func() {
 			response, sendError := transport.RoundTrip(request)
-			if sendError == nil {
-				sendError = response.Body.Close()
+			sendResults <- sendError
+			if sendError != nil {
+				return
 			}
-			results <- sendError
+			body, readError := io.ReadAll(response.Body)
+			var answerError error
+			if response.ProtoMajor != 2 || string(body) != wantBody {
+				answerError = fmt.Errorf("answered over HTTP/%d with %q, want HTTP/2 with %q", response.ProtoMajor, body, wantBody)
+			}
+			answerResults <- errors.Join(readError, answerError, response.Body.Close())
 		}()
+		if sendError := <-sendResults; sendError != nil {
+			test.Fatalf("with %d requests open: %v", openCount, sendError)
+		}
+		requestCounts[<-clientAddresses]++
+	}
+	for clientAddress, openCount := range requestCounts {
+		if openCount > wantLimit {
+			test.Errorf("the connection from %s had %d requests at a time, want at most %d", clientAddress, openCount, wantLimit)
+		}
 	}
 
-	requestCounts := map[string]int{}
-	for startedCount := range requestCount {
-		select {
-		case clientAddress := <-clientAddresses:
-			requestCounts[clientAddress]++
-		case <-timeoutContext.Done():
-			test.Fatalf("%d requests were started, want %d", startedCount, requestCount)
-		}
-	}
-	close(answerSignal)
-	for clientAddress, startedCount := range requestCounts {
-		if startedCount > wantLimit {
-			test.Errorf("the connection from %s had %d requests at a time, want at most %d", clientAddress, startedCount, wantLimit)
-		}
-	}
+	close(endSignal)
 	for range requestCount {
-		if sendError := <-results; sendError != nil {
-			test.Error(sendError)
+		if answerError := <-answerResults; answerError != nil {
+			test.Error(answerError)
 		}
 	}
-}
-
-// sendHead opens a connection of transport to the server.
-func (server httpsServer) sendHead(test *testing.T, transport *http.Transport) {
-	test.Helper()
-	timeoutContext, cancel := context.WithTimeout(context.Background(), liveTestTimeout)
-	defer cancel()
-	response, sendError := transport.RoundTrip(server.newRequest(timeoutContext, test, http.MethodHead, "/", nil))
-	if sendError != nil {
-		test.Fatal(sendError)
-	}
-	readRefusal(test, response)
 }
 
 // http2Setting is the number of a setting that a server tells its client (RFC
