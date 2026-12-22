@@ -579,6 +579,11 @@ Agent forwarding is disabled. Windows hosts get PowerShell over OpenSSH.
 - A broken proxy can never lock you out of the tool that fixes it.
 - Go serves TLS natively.
 
+**No HSTS for the hub** (decided by the owner, 2026-12-21). It would keep the browser from continuing past a certificate problem, just when the owner needs to get in. **Accepted risk:** someone already on the network can show a fake sign-in page to a user who types the address without `https://`, or who continues past a warning that is a real attack.
+
+**The hub answers only to its own name** (decided 2026-12-21). Once a hostname is configured, a request for any other name gets a short error and no sign-in page. `localhost` and any IP address still work; any address, because a hub in a container doesn't know its machine's.
+- This is mostly order, not a defense: whoever reaches the port can use the IP address. What it adds is that nobody signs in under a name that other apps on the machine use too, since browsers share cookies between the ports of one name.
+
 **Port:** configurable, default 443.
 
 **Recommended topology: don't run a proxy on the hub's host.**
@@ -613,7 +618,6 @@ The hub's DNS record is created manually (Elohim doesn't manage local DNS, §8).
   3. If nobody confirms within ~10 minutes, it reverts automatically.
 - **After switching:**
   - HTTP only redirects to HTTPS.
-  - HSTS is enabled.
   - Existing sessions are invalidated.
   - Users are prompted to register passkeys.
 

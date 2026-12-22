@@ -61,7 +61,7 @@
 - **Cookies:** `Secure`, `HttpOnly`, `SameSite=Strict`.
 - **CSRF protection** on every state-changing request.
 - **A strict CSP** (`default-src 'self'`, no inline scripts).
-- **Security headers** are set (HSTS once TLS is confirmed, `X-Content-Type-Options`, frame-ancestors).
+- **Security headers** are set (`X-Content-Type-Options`, frame-ancestors). The hub sends no HSTS, a risk the owner accepted ([ARCHITECTURE.md](../ARCHITECTURE.md) §9.7).
 - **Pre-authentication endpoints** (login, setup, agent enrollment) are rate-limited. They return uniform errors (no user enumeration) and cap request sizes.
 - **Request bodies are size-limited everywhere** (`http.MaxBytesReader`).
 
