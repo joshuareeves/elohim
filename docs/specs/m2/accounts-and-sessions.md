@@ -28,6 +28,7 @@ The hub gets users. The first admin is created with a token from the hub's log, 
   - It is a command of `elohim-hub`, like `tls reset` ([ARCHITECTURE §9.7](../../ARCHITECTURE.md#97-the-hubs-own-tls)), since `elohim` is a client of the API and would have to sign in first. It works on the hub's database while the hub runs, so it needs the same access to the data folder as the hub. Whoever has that already controls the hub.
   - The answer to a sign-in that has to wait names the caller's address as the hub sees it, which is the one to allow.
 - **The cookie is always `Secure`,** since the hub only serves HTTPS ([m2/hub-tls](hub-tls.md)).
+- **`releaseRedirectServers` becomes a field in Settings** (decided by the owner, 2026-12-21). So far only the API changes it, with a `curl` command that can't work once the API needs a session. Until API tokens exist, scripts can't use the API.
 - **The pages outside the app shell** (layout chosen by the owner from pictures, 2026-12-21): a strip on the left in the `rail` grey with the logo and the name, about two fifths of the width, and the form beside it on the `page` grey, at most 280px wide. Sign-in, setup and later the second factor all use it.
   - *Proposed:* on a narrow screen the strip becomes a bar above the form.
   - Under the password, a sign-in that has to wait says for how long and which address the hub sees. It doesn't name the command that gets past the wait, since anyone on the network can read the page.
@@ -67,6 +68,10 @@ The hub gets users. The first admin is created with a token from the hub's log, 
 15. Entries that M1 recorded as `anonymous` now name the user, their session and address. Setup, sign-in, failed sign-in, sign-out and password changes are recorded too. A failed sign-in names the user only if that username exists, because people type passwords into the wrong field.
 16. No log line, error, answer or audit entry holds a password, a session token or a hash of either. The setup token appears only in the one log line that announces it. A test searches all output for them.
 17. The warning for listening on a network address is gone, since the hub now has sign-in and HTTPS.
+
+### Settings
+
+18. Settings → Agent distribution shows the servers that a release download may be redirected to, and an Admin can change the list or go back to the default. It checks entries as the API does. The `curl` command and what else [updating-agents.md](../../updating-agents.md) says about the API are gone, and the message about a refused redirect names the field.
 
 ## Out of scope
 

@@ -40,6 +40,7 @@ The hub serves HTTPS and nothing else, from its first start, with a certificate 
   - **Checking certificates in tests** (AC 11): the hub has no setting that turns it off. Only the tests and the dev server do, and they talk only to hubs on loopback. Playwright can't limit it to an address, but its run has no other network. At least one Go test really verifies, with the hub's certificate as the only root.
   - **The command** is `elohim-hub tls reset`, with only the settings for the data folder and the master key file, as flags or variables. An unknown command is an error and never starts the hub. Plain text on standard output, errors on standard error with a non-zero exit, no question asked. It prints the new fingerprint and: "The hub uses it from its next start. If it is running, restart it."
   - **The reset only changes a hub that has started before.** It never creates a folder, a database or a master key, and never migrates. It refuses, and changes nothing, when one of them is missing, when the folder or the key file is open to others, when the key doesn't fit, when the databases' version isn't its own (an older one: start this version of the hub once first), or when a database stays locked. A mistyped folder must not look like a success. A stored certificate that can't be read doesn't stop it.
+  - **The `curl` commands in updating-agents.md** (decided by the owner, 2026-12-21): the section on updating a machine with the API goes, since the button does the same and the commands would stop working with sign-in anyway. The command that changes `releaseRedirectServers` stays until [m2/accounts-and-sessions](accounts-and-sessions.md) and uses `--insecure`, with a sentence that this is only for the hub's own machine. **Accepted risk:** another program on that machine that took over the hub's port would get the list of server names; no password is sent.
   - **To try in a container while building task c:** a reset run by root for a hub that runs as another user must leave no files that the hub can't open.
 
 ## Acceptance criteria
@@ -66,7 +67,7 @@ The hub serves HTTPS and nothing else, from its first start, with a certificate 
 ### Development and docs
 
 11. The Vite dev server and the browser tests work against the HTTPS hub. Checking of certificates is turned off only there, and only for loopback addresses.
-12. The API examples in [updating-agents.md](../../updating-agents.md) work as written.
+12. [updating-agents.md](../../updating-agents.md) no longer has the section on updating with the API, and nothing links to it. Its one remaining API command works as written against the HTTPS hub, which a test shows by running it from the document.
 
 ## Out of scope
 
