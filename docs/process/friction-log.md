@@ -783,3 +783,11 @@ Review entries:
 - **Improvement for next spec:** when a task sets a limit against hostile input, the developer measures the worst case within it and tries to get round it, before the review. Seen in two specs in a row. Agreed with the user; `orchestration.md` step 3.4.
 - **CLAUDE.md:** no change.
 - **Left open:** `TestHubExitsCleanlyOnSignals` and its race for a free port; the tooltips of the meter labels on host tiles, which the tile's link may cover (unchecked); the orchestrator making renames in tests itself, a deviation in tasks c, e, f, g and h.
+
+### 2026-12-21: m2/hub-tls task a merged
+- **Spec:** m2/hub-tls, task a (ACs 1–3 and 10, and making AC 4's replacement)
+- **What happened:** two question passes before the build (12 and 14 questions), one of which went to the owner (the documented `curl` commands). Full review: security 0 blocking / 1 warning, spec 0 blocking / 1 warning / 2 questions (ruled into the specs), quality 1 blocking (a doc comment) / 2 warnings / 1 question. Asked for others of the same kinds, the developer found five moments at which a certificate just stored by a reset could be overwritten, and an identity record that could name the agent CA's key. Verification round 1: security and quality clean, spec 1 warning (a test made too lenient by the fix that the reviewer itself had suggested); round 2: clean.
+- **Process slip:** the developer's reports on both fix rounds were refused (one report for each agent), and it wrote them to a file when asked.
+- **Impact:** two fix rounds.
+- **Triage:** review later
+- **Action:** briefs for fix rounds ask for the report as a file in the reviews folder.
