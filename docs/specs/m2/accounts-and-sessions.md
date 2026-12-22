@@ -36,7 +36,7 @@ The hub gets users. The first admin is created with a token from the hub's log, 
   - The style guide gets a section on this when the pages are built.
 - **Tasks.** The API stays open on `main` until task f closes it, so that every task leaves a working app; nothing is released in between.
   - **a** Users, password hashing, sessions and the first admin, in the hub and the API: ACs 1, 3 and 4, the hub's part of AC 2, the times of AC 6, the bound on hashing in AC 7, and the operation that says who is signed in.
-  - **b** Signing in and out, the login limits (also for setup) and changing the password, in the hub and the API: ACs 5, 7 and 8, the rest of AC 6 except the live channels, and what AC 15 says about these actions.
+  - **b** Signing in and out, the login limits (also for setup) and changing the password, in the hub and the API: ACs 5, 7 and 8, the first sentence of AC 4, the rest of AC 6 except the live channels, and what AC 15 says about these actions.
   - **c** The command `login allow`: AC 9.
   - **d** The field in Settings, and the docs: AC 18. It runs beside task a.
   - **e** The setup and sign-in pages, the end of a session in the UI, the user in the app shell, and browser tests that sign in: ACs 2, 13 and 14.
@@ -71,7 +71,7 @@ The hub gets users. The first admin is created with a token from the hub's log, 
 
 - **Settled while building task a** *(2026-12-22)*:
   - **A wrong or expired setup token** is a 400 at `/token`, like a wrong current password. A setup that is refused because there is a user isn't audited, or anyone could fill the log with it.
-  - **A successful setup** has one audit entry, `setup.completed`, with the new user as its actor and the session's ID.
+  - **A successful setup** has one audit entry, `setup.completed`, with the new user as its actor and the session's ID. A failed one is `setup.failed`.
   - **Database connections are limited too** (task h). Each request that reads a database could open a connection of its own, without a limit, and clients that cancel made these pile up: 100 of them took the hub to several gigabytes in seconds, with or without passwords. Setup, signing in and the lookup of a session all read the database before anyone is signed in, so closing the API wouldn't end it.
 
 - **Settled before building task d (AC 18)** *(pre-build question pass, 2026-12-22)*:
