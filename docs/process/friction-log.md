@@ -869,3 +869,11 @@ Review entries:
 - **Impact:** four review rounds; about an hour of repeated measurements; limits changed twice (32, 16, 8 requests at a time).
 - **Triage:** review later
 - **Action:** at the spec review: whether `docs/process/orchestration.md` (step 3.4, limits against hostile input) should ask that a measurement proves its own load, before the figures count.
+
+### 2026-12-22: m2/accounts-and-sessions task f merged
+- **Spec:** m2/accounts-and-sessions, task f (ACs 10, 11, 15, 17, and the live channels of 6)
+- **What happened:** a question pass for tasks f and g before the build. Asked to get past the check themselves, the developer found no way to data or an operation. Full review: security 1 question, spec 3 questions (one ruled a warning: a tab left open breaks when an update adds a permission), quality 1 blocking (an empty list that goes out as `null`) / 1 warning. Verification round 1: security and spec clean, quality 2 blocking (two chained array helpers, an error named `error`) / 1 warning, all on the fix lines. Round 2: clean.
+- **Built beside task i,** which touched the same files: one conflict and one failing test after the rebase, a request with a session cookie to a server without a session store.
+- **Impact:** two fix rounds.
+- **Triage:** tooling candidate
+- **Action:** at the spec review: whether ESLint can report a general name such as `error` in a `catch`, since its list only has `err`, and chained array helpers.
