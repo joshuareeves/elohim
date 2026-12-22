@@ -798,3 +798,10 @@ Review entries:
 - **Impact:** one fix round.
 - **Triage:** review later
 - **Action:** –
+
+### 2026-12-22: m2/hub-tls task c merged
+- **Spec:** m2/hub-tls, task c (AC 9, and AC 10 for a reset)
+- **What happened:** one ruling after building, before the review (the reset accepts a newer `audit.db`). Full review: security clean, spec 0 blocking / 1 warning, quality 0 blocking / 2 warnings, all in tests. Verification round 1: all clean.
+- **Impact:** one fix round.
+- **Triage:** review later
+- **Action:** –
