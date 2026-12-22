@@ -1,6 +1,6 @@
 # Spec m2/accounts-and-sessions
 
-**Status:** Drafting · **Milestone:** M2 · **Depends on:** `m2/hub-tls` · [M2 index](README.md)
+**Status:** Drafting · **Milestone:** M2 · **Depends on:** [m2/hub-tls](hub-tls.md) · [M2 index](README.md)
 
 The hub gets users. The first admin is created with a token from the hub's log, people sign in with a password, and every API operation checks a permission. It ends in a hub that shows nothing and does nothing for a caller who isn't signed in, and whose audit log names who did what.
 
@@ -27,7 +27,7 @@ The hub gets users. The first admin is created with a token from the hub's log, 
   - For 2 minutes, sign-ins from that address skip both waits. That ends with the first successful sign-in, or after five failures. The password is still needed. The time is short because its user signs in right after the command, and can run it again.
   - It is a command of `elohim-hub`, like `tls reset` ([ARCHITECTURE §9.7](../../ARCHITECTURE.md#97-the-hubs-own-tls)), since `elohim` is a client of the API and would have to sign in first. It works on the hub's database while the hub runs, so it needs the same access to the data folder as the hub. Whoever has that already controls the hub.
   - The answer to a sign-in that has to wait names the caller's address as the hub sees it, which is the one to allow.
-- **The cookie is `Secure` whenever the connection is HTTPS.** Over plain HTTP it can't be, because browsers may drop it. [security.md](../../standards/security.md) asks for `Secure` always, while [ARCHITECTURE §2.1](../../ARCHITECTURE.md#21-domains-and-tls) allows a hub without TLS; the standard needs that exception written down, with the owner's OK.
+- **The cookie is always `Secure`,** since the hub only serves HTTPS ([m2/hub-tls](hub-tls.md)).
 
 ## Acceptance criteria
 
@@ -39,7 +39,7 @@ The hub gets users. The first admin is created with a token from the hub's log, 
 
 ### Sign-in and sessions
 
-4. Signing in with the right username and password creates a session. Its token is new for each sign-in, 32 bytes from `crypto/rand`, sent only as a cookie with `HttpOnly`, `SameSite=Strict`, no `Domain`, and `Secure` over HTTPS.
+4. Signing in with the right username and password creates a session. Its token is new for each sign-in, 32 bytes from `crypto/rand`, sent only as a cookie with `HttpOnly`, `SameSite=Strict`, no `Domain`, and `Secure`.
 5. An unknown username and a wrong password can't be told apart, by answer or by the work done: the hub hashes in both cases.
 6. A session ends when it is idle or too old (Decisions), at sign-out, and when its user changes their password, except the session that changed it. It is refused from the next request on, and its live channels are closed. The live channel alone doesn't keep a session from going idle.
 7. The login limits hold as decided, with a 429 problem that says when to try again. At most two passwords are hashed at once, and only a small bounded number wait, so sign-in attempts can't use up the hub's memory.
@@ -62,12 +62,11 @@ The hub gets users. The first admin is created with a token from the hub's log, 
 
 15. Entries that M1 recorded as `anonymous` now name the user, their session and address. Setup, sign-in, failed sign-in, sign-out and password changes are recorded too. A failed sign-in names the user only if that username exists, because people type passwords into the wrong field.
 16. No log line, error, answer or audit entry holds a password, a session token or a hash of either. The setup token appears only in the one log line that announces it. A test searches all output for them.
-17. The warning for listening on a network address no longer says that the hub has no authentication; it says that passwords and sessions cross the network unencrypted.
+17. The warning for listening on a network address is gone, since the hub now has sign-in and HTTPS.
 
 ## Open questions
 
-1. Is the `Secure` exception for plain HTTP accepted?
-2. What do the setup and sign-in pages look like? The style guide has no page outside the app shell yet, so these need pictures first.
+1. What do the setup and sign-in pages look like? The style guide has no page outside the app shell yet, so these need pictures first.
 
 ## Out of scope
 

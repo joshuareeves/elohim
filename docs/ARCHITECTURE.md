@@ -79,10 +79,9 @@ The hub is **internal-only**. It's never exposed to the internet. Remote access,
 
 **Without any domain or TLS, Elohim still works:** monitoring, Docker, SSH and alerts don't depend on domains, and proxy hosts can be plain HTTP.
 
-**The hub's own TLS is special.** Browsers allow passkeys and `Secure` cookies only in a secure context. So:
-- **With TLS** (ACME or imported certificate, on a hostname the user picks): all login methods are available.
-- **Without TLS:** passkeys and security keys are **disabled**, and only password + TOTP remain. The UI shows a persistent warning.
-- Accessing the hub via `localhost` counts as secure, but only works on the hub host itself.
+**The hub's own TLS is special: it only ever serves HTTPS** (decided 2026-12-21, §9.7). Browsers allow passkeys and `Secure` cookies only in a secure context. So:
+- **With a trusted certificate** (ACME or imported, on a hostname the user picks): all login methods are available.
+- **With the hub's own self-signed certificate:** the browser warns, passkeys and security keys are **disabled**, and only password + TOTP remain. The UI shows a persistent notice.
 
 ### 2.2 Platforms
 
@@ -574,7 +573,9 @@ Agent forwarding is disabled. Windows hosts get PowerShell over OpenSSH.
 ### 9.7 The hub's own TLS
 
 **The hub terminates its own TLS** and is never behind a proxy (internal or external).
-- HTTPS is needed from M2, before the proxy work in M5.
+- **There is no plain HTTP mode** (decided 2026-12-21). HTTP would send the admin's password in the clear, most likely just when something is already wrong. What makes it unnecessary:
+  - **A bad certificate never stops the hub from serving HTTPS.** It serves an expired one as it is, and uses its self-signed one, which needs no DNS or outside service, when the configured one is missing or broken.
+  - **`https://<ip>` always works,** with a browser warning, whatever hostname is configured and whether or not DNS works.
 - A broken proxy can never lock you out of the tool that fixes it.
 - Go serves TLS natively.
 
@@ -594,30 +595,29 @@ Agent forwarding is disabled. Windows hosts get PowerShell over OpenSSH.
 3. **The user chooses the TLS mode:**
    - **ACME:** hostname plus `DNSProvider` credentials. The hub gets a certificate via DNS-01 and redirects to `https://<hostname>`.
    - **Imported certificate:** upload, then redirect.
-   - **None:** plain HTTP, passkeys disabled, with a permanent warning (§2.1).
-4. **The user creates the first admin:** a passkey (or password + TOTP without TLS), plus **recovery codes that must be saved** before continuing.
+   - **Self-signed:** the hub keeps the certificate it started with; passkeys are disabled (§2.1).
+4. **The user creates the first admin:** a passkey (or password + TOTP with the self-signed certificate), plus **recovery codes that must be saved** before continuing.
 5. **The user saves the master key** (§9.2): it's shown once, with a confirmation that it's stored somewhere safe off-host.
 6. **The setup endpoint is disabled permanently.**
 
 The hub's DNS record is created manually (Elohim doesn't manage local DNS, §8).
 
 **Upgrading later** (Settings → Hub TLS; Admin role and step-up):
-- Available from **None → ACME or imported**, and **laterally between ACME and imported** (e.g. on certificate renewal or a hostname change).
+- Available from **self-signed → ACME or imported**, and **laterally between ACME and imported** (e.g. on certificate renewal or a hostname change).
 - **Validate before switching:**
   - ACME must succeed.
   - An uploaded certificate must match its key, chain correctly, cover the hostname, and have a reasonable remaining lifetime.
 - **Confirm from the new URL, like a display-resolution change.**
-  1. The hub starts the HTTPS listener **alongside** the current one and asks the admin to open `https://<hostname>` and confirm there. That proves DNS, reachability and the certificate.
+  1. The hub serves the new certificate **alongside** the current one and asks the admin to open `https://<hostname>` and confirm there. That proves DNS, reachability and the certificate.
   2. Only then does it switch.
   3. If nobody confirms within ~10 minutes, it reverts automatically.
 - **After switching:**
   - HTTP only redirects to HTTPS.
   - HSTS is enabled.
-  - Existing sessions are invalidated, since cookies are now `Secure`.
+  - Existing sessions are invalidated.
   - Users are prompted to register passkeys.
 
-**No downgrade.**
-- There's no UI or API path from TLS back to plain HTTP.
+**No way to plain HTTP.**
 - **Lockout recovery** (e.g. an expired imported certificate, or a broken DNS record) is a command run on the hub host: `elohim-hub tls reset`. It returns the hub to the **self-signed setup-style certificate**, never to HTTP. Running it requires shell access to the hub host, which is already full control.
 
 ---
@@ -1051,7 +1051,7 @@ The milestone order is **decided**. It was reordered so that passkeys get HTTPS 
   - **The repository is public.** Pull requests from forks get no secrets and outside contributors need approval. Signing runs only on a version tag, in a protected `release` environment that needs the user's approval. Elohim is to be open source; the user's reason: much of the model that writes it was trained on open source.
   - **Signing key in GitHub secrets** (decided 2026-12-17, replacing a key on a self-hosted Pi runner in its own network zone). **Why:** whoever takes over the GitHub account can already change the source, and the next release would sign it, so a key kept off GitHub only delays that attack. The defenses that matter are account security (the account has a passkey) and keeping the key from leaking, hence the minimal signing job (§15). **Accepted trade-offs:** a takeover can publish a signed release directly, though hubs accept only their own version's manifest, so it still needs a hub upgrade to reach hosts; a key leaked from CI stays valid until rotated; the `release` approval rule doesn't stop a takeover, since the user is the only reviewer. **Alternative considered:** signing on the user's own machine at release time, slightly stronger for one manual step per release.
 - *Licence:* **decided, Apache-2.0 for everything** (2026-12-16), including `sdk/`, in `LICENSE` at the root. The user is fine with modified versions not sharing their changes. AGPL-3.0 for hub and agent with an Apache-2.0 SDK was the alternative. Caveat recorded: copyright in heavily AI-generated code is unsettled (US Copyright Office guidance, 2025), so enforcement of any licence is uncertain.
-- *First-run HTTPS bootstrap and hub TLS upgrades:* **decided** (§9.7). The hub terminates its own TLS; setup runs over a self-signed certificate verified by fingerprint; HTTP → TLS upgrades are confirmed from the new HTTPS URL before switching; there is no downgrade path.
+- *First-run HTTPS bootstrap and hub TLS upgrades:* **decided** (§9.7). The hub terminates its own TLS; setup runs over a self-signed certificate verified by fingerprint; certificate changes are confirmed from the new HTTPS URL before switching; there is no downgrade path.
 - *Extra alert rule:* **decided, "automated renewal failed"** (§11.2). It covers all automated renewals and fires on the first failure; "certificate expiring" stays as the backstop.
 - *CLI name:* **decided, `elohim`**, with binaries `elohim-hub` and `elohim-agent`.
 - *Milestone order:* **decided** (§16): M1 Foundation, M2 Access, M3 Alerting, M4 Docker, M5 Proxy + DDNS, M6 SSH, M7 Operations. Incremental cutover.

@@ -8,12 +8,12 @@ The split below is a proposal until each spec is agreed.
 
 | # | Spec | Contents | Depends on | Status |
 |---|---|---|---|---|
-| 1 | `m2/hub-tls` | HTTPS from the first start with a self-signed certificate the hub makes itself, its fingerprint in the log, reachable by IP address, `elohim-hub tls reset` | M1 | Not started |
+| 1 | [`m2/hub-tls`](hub-tls.md) | HTTPS from the first start with a self-signed certificate the hub makes itself, its fingerprint in the log, reachable by IP address, `elohim-hub tls reset` | M1 | Drafting |
 | 2 | [`m2/accounts-and-sessions`](accounts-and-sessions.md) | First admin with a setup token, sign-in with a password, sessions, login limits, roles and a permission check on every endpoint, users in the audit log | 1 | Drafting |
 | 3 | `m2/second-factor` | TOTP, one-time recovery codes, a way back in from the hub's host | 2 | Not started |
 | 4 | `m2/first-release` | Hub image, CI and release workflows, signing key, demo and fixture pages out of release builds, two pre-releases, the trials M1 put off. For a hub that stays running: a tested upgrade from the previous release and the way back, saving the master key off the machine, one command for a consistent backup and tested steps to restore it. Also checks that a hub in a container sees each visitor's own address and not Docker's, since login limits count by address | 1, 2, 3 | Not started |
 | 5 | `m2/hub-update` | The hub shows that a newer release exists and updates itself on request, with the agent beside it; what happens when the new version doesn't start. Automatic updates stay in M7 | 4 | Not started |
-| 6 | `m2/hub-tls-config` | Imported certificates, checks before switching and confirmation from the new address, HSTS, what the hub serves when its certificate is expired or broken | 1, 2 | Not started |
+| 6 | `m2/hub-tls-config` | Imported certificates, the redirect from HTTP, checks before switching and confirmation from the new address, HSTS, what the hub serves when its certificate is expired or broken | 1, 2 | Not started |
 | 7 | `m2/hub-acme` | `DNSProvider`, ACME over DNS-01 for the hub's own certificate, renewal | 6 | Not started |
 | 8 | `m2/passkeys-and-step-up` | Passkeys and security keys, step-up re-authentication | 3, 6 | Not started |
 | 9 | `m2/access-screens` | Managing users, sessions and login policy; viewing and purging the audit log; deleting machines | 8 | Not started |
