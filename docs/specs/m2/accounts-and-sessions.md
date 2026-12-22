@@ -43,6 +43,7 @@ The hub gets users. The first admin is created with a token from the hub's log, 
   - **f** A permission for every operation, the live channel tied to its session, and users in the audit log: ACs 10, 11, 15 and 17, and the live channels of AC 6.
   - **g** What a role can't do in the UI, and the search of all output for secrets: ACs 12 and 16.
   - **h** A limit on open database connections: the part of AC 7 that says that attempts can't use up the hub's memory. Found while building task a, and built beside its review.
+  - **i** A limit on open connections to the hub: AC 19. Found while building task h, which leaves it open, and built beside the others.
   - **In sequence** except d and h: a, b, c, e, f, g.
 
 - **Settled before building tasks a to c (ACs 1–9, part of 15)** *(pre-build question pass, 2026-12-22)*:
@@ -78,6 +79,7 @@ The hub gets users. The first admin is created with a token from the hub's log, 
   - **Opening the app counts as use** (decided by the owner, 2026-12-22), so that a daily look at a page keeps the user signed in. Loading a page counts if the tab is visible and it isn't a reload, so a forgotten tab and a page that reloads itself still don't. A browser that opens its tabs again at its start may count too.
   - **Unsaved changes are lost when a session ends** (decided by the owner, 2026-12-22), and the sign-in page says so. Keeping them would need a way to restore them in every form, and would keep data that has to go away. To be looked at again with the compose editor in M4.
   - **A new password is typed twice** (decided by the owner, 2026-12-22), at setup and when changing it, in a second field "Repeat password". Only the page compares the two; the API takes the password once. Setup signs in at once, so a typo would show only at the next sign-in, and there is no way to reset a password before `m2/second-factor`.
+  - **The user's account** (decided by the owner, 2026-12-22): a person icon at the bottom of the rail, with the name and role beside it when the rail is expanded, opens a menu with the name, the role, "Your account" and "Sign out". "Your account" is a page of its own at `/account`, not a part of Settings, which is about the hub. For now it has one card, "Change password", a form with its own button and not the Save bar. The second factor, recovery codes, the user's sessions and preferences go there when they come. ARCHITECTURE §12 and the style guide get a line on this.
   - **Sign-in and setup show in place of the app shell,** at whatever address was opened. The address doesn't change, so there is no parameter with an address in it to abuse, and signing in, Back and a reload need nothing more. "The page's data goes away" means that the shell is unmounted, and that the query client and the live channel are made anew for each session. An install bundle, which holds a token, goes too.
   - **Only the operation that says who is signed in decides that a session has ended.** The app asks it at the start, every minute while the tab is visible, when the tab becomes visible or comes back from the browser's memory, after any 401, when the live channel drops, and when another tab says that someone signed in or out. If it answers with a user after a 401, reads are fetched again, and a write says that it wasn't saved. No write is ever repeated by itself. An answer from before a sign-in or a sign-out is ignored.
   - **Somebody else signed in in another tab:** the tab drops everything, as at the end of a session, and starts again as the new user. The same user: it carries on. A tab with the sign-in page goes on to its address by itself.
@@ -161,6 +163,10 @@ The hub gets users. The first admin is created with a token from the hub's log, 
 ### Settings
 
 18. Settings → Agent distribution shows the servers that a release download may be redirected to, and an Admin can change the list or go back to the default. It checks entries as the API does. The `curl` command and what else [updating-agents.md](../../updating-agents.md) says about the API are gone, and the message about a refused redirect names the field.
+
+### Connections
+
+19. The hub has a limit on open connections, in total and for each address (IPv6 per /64, as for sign-ins). One above a limit is closed before the TLS handshake, so clients without a session can't use up the hub's memory by opening and dropping connections, and one address can't take every connection. *(Added 2026-12-22, from the measurements of task h.)*
 
 ## Out of scope
 
