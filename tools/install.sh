@@ -26,14 +26,14 @@ mkdir -p "$(dirname "$folder")"
 mkdir "$folder" "$folder/bin"
 folder=$(cd "$folder" && pwd)
 PATH="$folder/bin:$PATH"
-downloads=$(mktemp -d -t elohim-tools.XXXXXX)
-trap 'rm -rf "$downloads"' EXIT
+temporary=$(mktemp -d -t elohim-tools.XXXXXX)
+trap 'rm -rf "$temporary"' EXIT
 
-# download <tool> <SHA-256> <URL>: fetches a file to $downloads/<tool>, and
+# download <tool> <SHA-256> <URL>: fetches a file to $temporary/<tool>, and
 # stops the script if it isn't the one that versions.env describes.
 download() {
-  curl --fail --silent --show-error --location --retry 5 --retry-all-errors --output "$downloads/$1" "$3"
-  echo "$2  $downloads/$1" | sha256sum --check --status || {
+  curl --fail --silent --show-error --location --retry 5 --retry-all-errors --output "$temporary/$1" "$3"
+  echo "$2  $temporary/$1" | sha256sum --check --status || {
     echo "The download of $1 isn't the file whose SHA-256 is in tools/versions.env, so nothing is installed: $3"
     exit 1
   }
@@ -48,11 +48,11 @@ download PSScriptAnalyzer "$scriptAnalyzerSha256" "https://www.powershellgallery
 download Pester "$pesterSha256" "https://www.powershellgallery.com/api/v2/package/Pester/$pesterVersion"
 
 # Go's archive holds a folder go already.
-tar -xf "$downloads/go" -C "$folder"
+tar -xf "$temporary/go" -C "$folder"
 mkdir "$folder/node" "$folder/shellcheck" "$folder/powershell"
-tar -xf "$downloads/node" -C "$folder/node" --strip-components 1
-tar -xf "$downloads/shellcheck" -C "$folder/shellcheck" --strip-components 1
-tar -xf "$downloads/powershell" -C "$folder/powershell"
+tar -xf "$temporary/node" -C "$folder/node" --strip-components 1
+tar -xf "$temporary/shellcheck" -C "$folder/shellcheck" --strip-components 1
+tar -xf "$temporary/powershell" -C "$folder/powershell"
 chmod +x "$folder/powershell/pwsh"
 for program in go/bin/go go/bin/gofmt node/bin/node node/bin/npm node/bin/npx shellcheck/shellcheck powershell/pwsh; do
   ln -s "$folder/$program" "$folder/bin/"
@@ -63,14 +63,16 @@ installModule() {
   module="$HOME/.local/share/powershell/Modules/$1/$2"
   rm -rf "$module"
   mkdir -p "$module"
-  python3 -m zipfile --extract "$downloads/$1" "$module"
+  python3 -m zipfile --extract "$temporary/$1" "$module"
 }
 installModule PSScriptAnalyzer "$scriptAnalyzerVersion"
 installModule Pester "$pesterVersion"
 
 # Built with the Go from above: a tool that needs a newer one fails here
-# instead of fetching it.
+# instead of fetching it. Their source code and what Go keeps of the builds is
+# 6 GB, nearly half of the disk of GitHub's machine, so it goes at the end.
 export GOTOOLCHAIN=local GOBIN="$folder/bin"
+export GOMODCACHE="$temporary/modules" GOCACHE="$temporary/builds" GOFLAGS=-modcacherw
 go install "github.com/go-task/task/v3/cmd/task@v$taskVersion"
 go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$golangciLintVersion"
 go install "golang.org/x/vuln/cmd/govulncheck@v$govulncheckVersion"
@@ -81,5 +83,5 @@ go install "github.com/bufbuild/buf/cmd/buf@v$bufVersion"
 python3 -m venv "$folder/semgrep"
 # Only finished packages: building one would run its code, and fetch the tools
 # for that without a hash.
-"$folder/semgrep/bin/pip" install --quiet --require-hashes --only-binary :all: --requirement "$toolsFolder/semgrep.hashes"
+"$folder/semgrep/bin/pip" install --quiet --no-cache-dir --require-hashes --only-binary :all: --requirement "$toolsFolder/semgrep.hashes"
 ln -s "$folder/semgrep/bin/semgrep" "$folder/bin/"
