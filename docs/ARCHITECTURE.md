@@ -312,7 +312,7 @@ Self-managing appliances (e.g. TrueNAS) run the agent for **monitoring only**. T
 - **Both are updated together** when the hub updates itself (M2).
 - **Docker Desktop** (Windows, macOS): the agent would see Docker's Linux VM, not the computer. The user leaves the service out there and, where there's a native agent, installs that.
 
-It's built with the spec that packages the hub, which settles the details.
+It's built with `m2/hub-machine-agent`, after the first release (decided 2026-12-23), which settles the details. Until then the hub's machine is added like any other.
 
 ### Where an integration lives: agent module or hub provider
 
@@ -597,7 +597,7 @@ Agent forwarding is disabled. Windows hosts get PowerShell over OpenSSH.
 **The hub answers only to its own name** (decided 2026-12-21). Once a hostname is configured, a request for any other name gets a short error and no sign-in page. `localhost` and any IP address still work; any address, because a hub in a container doesn't know its machine's.
 - This is mostly order, not a defense: whoever reaches the port can use the IP address. What it adds is that nobody signs in under a name that other apps on the machine use too, since browsers share cookies between the ports of one name.
 
-**Port:** configurable, default 443 (8443 on loopback until the hub is packaged, `m2/first-release`).
+**Port:** configurable, default 443 (8443 on loopback until the hub is packaged, `m2/hub-image`).
 
 **Clients without a session can't use up the hub's memory** (decided 2026-12-22, [m2/accounts-and-sessions](specs/m2/accounts-and-sessions.md) AC 19).
 - **Open connections are limited:** 64 for each address (a /64 network for IPv6) and 260 in total. One above a limit is closed before the TLS handshake. What one connection can make the hub hold is limited too.

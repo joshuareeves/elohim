@@ -50,7 +50,7 @@ Signing in takes a second step: a code from an authenticator app, or a recovery 
 - **A reload stays at the same step,** and shows the same QR code and key. A phone's browser may reload the page while its user is in the authenticator app.
 - **A wrong code's message** says that the code is wrong or was used already, and to check that the clocks of the phone and the hub are right. During a wait it also says that somebody else may know the password.
 - **The commands print a hint at `login allow`,** since whoever forgot a password has often failed five times by then, and a wait doesn't end with a reset.
-- **A page for users** on getting back in comes with `m2/first-release`.
+- **A page for users** on getting back in comes with `m2/backup-and-upgrade`.
 - **Tasks,** in sequence:
   - **a** The second factor in the hub and the API: codes, recovery codes, their count, the unfinished sign-in, the account's operations. Nobody has to have one yet.
   - **b** The pages for it: the steps after the password and the account page.
@@ -157,7 +157,7 @@ Signing in takes a second step: a code from an authenticator app, or a recovery 
 
 ## Out of scope
 
-- The page for users on getting back in (`m2/first-release`).
+- The page for users on getting back in (`m2/backup-and-upgrade`).
 - Passkeys, security keys and step-up (`m2/passkeys-and-step-up`).
 - The login policy, and what an admin can do for other users: creating them, resetting their second factor or password in the UI, and changing their role, which must end the sessions of a Viewer who becomes an Operator without a second factor (`m2/access-screens`).
 - A notice to a user that somebody tried codes with their password. The audit log has it.
