@@ -935,3 +935,12 @@ Review entries:
 - **Impact:** two fix rounds.
 - **Triage:** none
 - **Action:** none
+
+### 2026-12-23: m2/second-factor task d merged
+- **Spec:** m2/second-factor, task d (ACs 12 and 13, and what 3, 6, 11, 14 and 15 say about the reset commands and the step for a new password)
+- **What happened:** the developer's worst-case measurement found a real hole: with a temporary password, new passwords sent over and over kept the hashing queue full, and 120 of 131 sign-ins of another user got a 503. Now one per user is hashed at a time. It also found that a password change on the account page could undo a reset, in code from before this task. The owner approved the pages and the commands' texts, with one change: no warning about the password right after its reset. Full review: security clean, spec 1 blocking (a refusal that the spec didn't mention, kept and added to the spec) / 1 warning / 1 question, quality 2 blocking (`sync.Map` as a general set, a name) / 1 warning. Verification round 1: all clean.
+- **From task c:** the missing test for a code whose sign-in moves on is there.
+- **`pre-existing`:** for an unknown command, `main.go` repeats all its arguments, which could include a password pasted into the wrong place.
+- **Impact:** one fix round.
+- **Triage:** review later
+- **Action:** at the spec review: whether `main.go` should stop repeating unknown arguments.
