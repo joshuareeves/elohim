@@ -223,6 +223,7 @@ Setup, sign-in and its steps, "Connecting to the hub…" and "The hub isn't avai
 - **Cards** for grouped content, **chips** for labels, **badges** for counts.
 - **Icons:** simple line icons, no emoji. An object's icon shows its kind (e.g. the machine type).
   - **Machine-type icons may be vendor marks** (Raspberry Pi, Windows, TrueNAS), always monochrome in the icon grey, like [Simple Icons](https://simpleicons.org). Never in brand colors: they'd collide with blue and the status hues. Each vendor's trademark rules still apply.
+- **A QR code is dark on light in every theme** (`text` as the background, `page` for the modules): some apps can't scan a light one on dark.
 - **Touch targets:** decided in the phone pass, on a real phone. Desktop controls are 36px tall in mockup v1, short of 44px.
 
 ### Neutrals

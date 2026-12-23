@@ -953,3 +953,11 @@ Review entries:
 - **Impact:** one fix round.
 - **Triage:** none
 - **Action:** none
+
+### 2026-12-23: Review: m2/second-factor
+- **Went well:** all 15 ACs in five tasks, none with more than three fix rounds. Measuring the worst case and trying to get round the limits found two real holes in task d (a temporary password that kept other users from signing in, and a password change that could undo a reset). The owner approved the pages from pictures and scanned the QR code with a real app, which no test could do.
+- **Didn't:** two rulings of the orchestrator contradicted each other, which cost task c a round. It described Cancel at the QR code to the owner as a detail, without seeing that it was a security hole.
+- **Improvement for next spec:** none. Nothing here was both costly and recurring. Agreed with the user.
+- **CLAUDE.md:** no change.
+- **Style guide:** a QR code is dark on light in every theme (§6), as the pages already have it.
+- **Left open:** the three tests that fail only under heavy overload, the missing `defer` in `allowances_test.go`, and what a made-up secret in a test may look like (seen in two specs, minutes each time).
