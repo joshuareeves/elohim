@@ -100,6 +100,10 @@ Signing in takes a second step: a code from an authenticator app, or a recovery 
 - **When the time for a step is over,** the note says which password to use: the temporary one, with the hour it works, or the new one if that was chosen already.
 - **If the answer to the new password gets lost,** the page asks the hub again. If the hub can't be reached, it says: "The hub didn't say whether it saved the new password. If the temporary one is refused now, the new one is in place."
 
+**Decided by the owner while building task c** *(2026-12-23)*:
+
+- **Accepted risk:** someone who has a password but no code can begin sign-ins over and over, which only the hashing slows down (about 39 a second when measured). That fills the audit log, by about 640 MB a day, and up to about 45 MB of `elohim.db` until those sign-ins have run out and another begins. It gives no access, the audit log names the account, and changing the password ends it. There is no limit per address on right passwords.
+
 **Settled before building tasks c to e** *(second question pass, 2026-12-23)*:
 
 - **An operation for another step than the open one** answers 409, and changes, counts and audits nothing; the page then asks which step it is. The hub works the step out in the transaction that claims the row: the code if the second factor is on and none was given, then the new password if the password is temporary, then the setup. Otherwise the temporary password alone could set a new one, without the code. It isn't a 401, since another tab's sign-in hasn't ended, only moved on.
@@ -109,6 +113,7 @@ Signing in takes a second step: a code from an authenticator app, or a recovery 
 - **The commands** find a username without regard to case, as signing in does, and show the stored spelling. The error for an unknown one doesn't repeat what was typed, since people paste passwords into the wrong place. Without a username it is the same list; without users it says that the hub isn't set up yet.
 - **`reset-password` stores first, then prints.** If printing fails, it exits with 1 and says on standard error, without the password, that the old one no longer works and to run the command again.
 - **A temporary password from the future** has run out, like an unfinished sign-in.
+- **The end of all sessions at the update** has no audit entry: nobody did it, and it happens once. The hub's log says that the main database was migrated, and from which version to which.
 - **The search for secrets** (task e) plants the authenticator's key (as text, in groups of four, as raw bytes), recovery codes (with and without dashes, in lower case), a temporary password and the token of an unfinished sign-in, each allowed only where AC 15 or its own cookie puts it, their hashes only in `elohim.db` and its snapshots. It fails too if a secret isn't found where it belongs. A six-digit code is searched as a whole number only, and not in raw database files or the UI's own files, where any six digits turn up by chance; its longer forms and its hash are searched everywhere. Wrong codes are taken at random and searched for too.
 
 ## Acceptance criteria

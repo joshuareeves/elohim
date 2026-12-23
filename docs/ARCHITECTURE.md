@@ -430,6 +430,7 @@ OIDC SSO comes later. Legacy Yubico OTP is not supported.
 **Second factor** (decided 2026-12-22, [m2/second-factor](specs/m2/second-factor.md)): Admins and Operators must have one, Viewers may. A passkey counts as one once passkeys exist.
 - **A session begins only after every step.** The right password alone gives an unfinished sign-in, which opens nothing but the missing steps: entering a code, choosing a new password after a reset, or setting up the second factor.
 - **A code works once.** Wrong codes have a count of their own per user, with waits up to an hour. **Accepted risk:** someone who has the password and guesses codes for a year gets in with a chance of 2 to 3%.
+- **Accepted risk:** someone who has a password but no code can begin sign-ins over and over, which fills the audit log by up to about 640 MB a day. It gives no access, and changing the password ends it.
 - **Ten recovery codes,** shown once and stored as hashes. The authenticator's secret is in the vault.
 - **Changing the second factor** takes a code from it again.
 
