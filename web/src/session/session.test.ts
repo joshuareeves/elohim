@@ -4,8 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotFoundError } from "../screens/dataSources";
 import {
   AskOperation,
+  AskStepOperation,
   ChangePasswordOperation,
   createSessionHub,
+  EnterCodeOperation,
   heldAnswer,
   jsonAnswer,
   openTab,
@@ -14,10 +16,15 @@ import {
   SetupOperation,
   SignInOperation,
   SignOutOperation,
+  StartOverOperation,
+  testSignInStep,
   type TestTab,
   unauthorizedAnswer,
   unreachable,
   waitAnswer,
+  WrongCode,
+  WrongCodeText,
+  WrongRecoveryCodeText,
 } from "../testing/sessionHub";
 import { Birch, Maple } from "../testing/users";
 import type { AttemptFailure } from "./attempts";
@@ -84,6 +91,7 @@ describe("the start (AC-2, AC-13)", () => {
     expect(session.view.value).toEqual({ kind: "signedOut", cause: undefined });
     expect(hub.requests.map(({ operation }) => operation)).toEqual([
       AskOperation,
+      AskStepOperation,
       SetupStatusOperation,
     ]);
 
@@ -409,6 +417,248 @@ describe("a page in the browser's memory", () => {
   });
 });
 
+describe("the step after the password (m2/second-factor AC-1, AC-3)", () => {
+  /** A hub at which the right password only leads to the code. */
+  function hubWithSecondFactor(): SessionHub {
+    const hub = createSessionHub();
+    hub.secondFactor = { isOn: true, isRequired: true, recoveryCodesLeft: 7 };
+    return hub;
+  }
+  const stepOf = ({ session }: TestTab) => {
+    const view = session.view.value;
+    return view.kind === "signInStep" ? view.step : undefined;
+  };
+
+  it("shows after the right password, and the right code signs the user in", async () => {
+    const hub = hubWithSecondFactor();
+    const tab = await start(hub);
+    const endsAt = Date.now() + 300_000;
+    expect(await tab.session.signIn("maple", "right")).toBeUndefined();
+    expect(tab.session.view.value).toEqual({
+      kind: "signInStep",
+      step: { username: "maple", endsAt, wait: undefined },
+    });
+    expect(await tab.session.enterCode({ code: "123456" })).toBeUndefined();
+    expect(hub.requests.at(-1)?.body).toEqual({ code: "123456" });
+    expect(tab.session.view.value).toMatchObject({ kind: "signedIn", user: Maple });
+    expect(tab.session.view.value).toHaveProperty("recoveryCodesLeft", undefined);
+  });
+
+  it("has how many recovery codes are left after a sign-in with one (AC-11)", async () => {
+    const hub = hubWithSecondFactor();
+    const { session } = await start(hub);
+    await session.signIn("maple", "right");
+    await session.enterCode({ recoveryCode: "typed" });
+    expect(session.view.value).toMatchObject({ kind: "signedIn", recoveryCodesLeft: 6 });
+    // For as long as the same user stays signed in.
+    await session.check();
+    expect(session.view.value).toMatchObject({ entry: 1, recoveryCodesLeft: 6 });
+  });
+
+  it("is asked for after the session and before setup, so that a reload stays there", async () => {
+    const hub = createSessionHub();
+    hub.unfinishedSignIn = testSignInStep({
+      remainingSeconds: 100,
+      wait: { retryAfterSeconds: 60, isForCodes: true, address: "192.0.2.10" },
+    });
+    const tab = await start(hub);
+    expect(stepOf(tab)).toEqual({
+      username: "maple",
+      endsAt: Date.now() + 100_000,
+      wait: { seconds: 60, endsAt: Date.now() + 60_000, isForCodes: true, address: "192.0.2.10" },
+    });
+    expect(hub.requests.map(({ operation }) => operation)).toEqual([
+      AskOperation,
+      AskStepOperation,
+    ]);
+  });
+
+  it("gives way to the session of a user who is signed in", async () => {
+    const hub = createSessionHub(Maple);
+    hub.unfinishedSignIn = testSignInStep();
+    const { session } = await start(hub);
+    expect(session.view.value.kind).toBe("signedIn");
+    expect(hub.count(AskStepOperation)).toBe(0);
+  });
+
+  it("goes back to the password when its time is over, also without a hub", async () => {
+    const hub = hubWithSecondFactor();
+    const { session } = await start(hub);
+    await session.signIn("maple", "right");
+    hub.answers.set(AskOperation, unreachable);
+    await vi.advanceTimersByTimeAsync(299_999);
+    expect(session.view.value.kind).toBe("signInStep");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(session.view.value).toEqual({ kind: "signedOut", cause: "stepTimeOver" });
+  });
+
+  it("counts its time from the question, so that it's never over later than at the hub", async () => {
+    const hub = hubWithSecondFactor();
+    const { session } = await start(hub);
+    const answer = heldAnswer();
+    hub.answers.set(SignInOperation, answer.answer);
+    const askedAt = Date.now();
+    const attempt = session.signIn("maple", "right");
+    await vi.advanceTimersByTimeAsync(4000);
+    answer.give(jsonAnswer(200, testSignInStep()));
+    await attempt;
+    expect(session.view.value).toMatchObject({ step: { endsAt: askedAt + 300_000 } });
+  });
+
+  it("says whether its time was over or it ended in another way, once the hub has none", async () => {
+    const hub = hubWithSecondFactor();
+    const { session } = await start(hub);
+    await session.signIn("maple", "right");
+    hub.unfinishedSignIn = undefined;
+    await session.check();
+    expect(session.view.value).toEqual({ kind: "signedOut", cause: "stepEnded" });
+
+    await session.signIn("maple", "right");
+    hub.unfinishedSignIn = undefined;
+    // As after a sleep: the clock went on, and no timer ran.
+    vi.setSystemTime(Date.now() + 10 * MinuteMilliseconds);
+    await session.check();
+    expect(session.view.value).toEqual({ kind: "signedOut", cause: "stepTimeOver" });
+  });
+
+  it("ends with a code that comes too late, whose 401 has the hub asked", async () => {
+    const hub = hubWithSecondFactor();
+    const { session } = await start(hub);
+    await session.signIn("maple", "right");
+    hub.unfinishedSignIn = undefined;
+    expect(await session.enterCode({ code: "123456" })).toMatchObject({ kind: "text" });
+    expect(session.view.value).toEqual({ kind: "signedOut", cause: "stepEnded" });
+  });
+
+  it("stays after a wrong code, and has a wait's reason", async () => {
+    const hub = hubWithSecondFactor();
+    const { session, tabs } = await start(hub);
+    await session.signIn("maple", "right");
+    expect(await session.enterCode({ code: WrongCode })).toEqual({
+      kind: "fields",
+      errors: new Map([["code", WrongCodeText]]),
+    });
+    expect(await session.enterCode({ recoveryCode: WrongCode })).toEqual({
+      kind: "fields",
+      errors: new Map([["recoveryCode", WrongRecoveryCodeText]]),
+    });
+    hub.answers.set(EnterCodeOperation, () => waitAnswer(60, "192.0.2.10", true));
+    expect(await session.enterCode({ code: "123456" })).toMatchObject({
+      kind: "wait",
+      wait: { isForCodes: true, address: "192.0.2.10" },
+    });
+    expect(session.view.value.kind).toBe("signInStep");
+    expect(tabs.announcements()).toBe(1);
+  });
+
+  it("signs the user in if only the answer to the code got lost", async () => {
+    const hub = hubWithSecondFactor();
+    const { session } = await start(hub);
+    await session.signIn("maple", "right");
+    hub.answers.set(EnterCodeOperation, () => {
+      hub.unfinishedSignIn = undefined;
+      hub.signedInUser = Maple;
+      return unreachable();
+    });
+    await session.enterCode({ code: "123456" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.view.value).toMatchObject({ kind: "signedIn", user: Maple });
+  });
+
+  it("is given up at the hub by starting over, which gives no reason", async () => {
+    const hub = hubWithSecondFactor();
+    const { session } = await start(hub);
+    await session.signIn("maple", "right");
+    expect(await session.startOver()).toBeUndefined();
+    expect(hub.unfinishedSignIn).toBeUndefined();
+    expect(session.view.value).toEqual({ kind: "signedOut" });
+  });
+
+  it("stays if starting over didn't reach the hub, and says why", async () => {
+    const hub = hubWithSecondFactor();
+    const { session } = await start(hub);
+    await session.signIn("maple", "right");
+    hub.answers.set(StartOverOperation, unreachable);
+    expect(await session.startOver()).toBe("Couldn't reach the hub.");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.view.value.kind).toBe("signInStep");
+  });
+
+  it("that a code completes while starting over is under way leaves the user signed in", async () => {
+    const hub = hubWithSecondFactor();
+    const { session } = await start(hub);
+    await session.signIn("maple", "right");
+    const answer = heldAnswer();
+    hub.answers.set(StartOverOperation, answer.answer);
+    const startingOver = session.startOver();
+    await session.enterCode({ code: "123456" });
+    answer.give(new Response(null, { status: 204 }));
+    await startingOver;
+    expect(session.view.value).toMatchObject({ kind: "signedIn", user: Maple });
+  });
+
+  it("shows in all tabs, and its end too (AC-13 of m2/accounts-and-sessions)", async () => {
+    const hub = hubWithSecondFactor();
+    const firstTab = await start(hub);
+    const secondTab = await start(hub);
+    const tellSecond = async () => {
+      secondTab.tabs.announce();
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    await firstTab.session.signIn("maple", "right");
+    expect(firstTab.tabs.announcements()).toBe(1);
+    await tellSecond();
+    expect(stepOf(secondTab)?.username).toBe("maple");
+
+    await firstTab.session.startOver();
+    expect(firstTab.tabs.announcements()).toBe(2);
+    await tellSecond();
+    expect(secondTab.session.view.value).toEqual({ kind: "signedOut", cause: "stepEnded" });
+
+    await firstTab.session.signIn("maple", "right");
+    await tellSecond();
+    await firstTab.session.enterCode({ recoveryCode: "typed" });
+    expect(firstTab.tabs.announcements()).toBe(4);
+    await tellSecond();
+    // Only the tab that signed in says something of the recovery code.
+    expect(secondTab.session.view.value).toMatchObject({ kind: "signedIn", user: Maple });
+    expect(secondTab.session.view.value).toHaveProperty("recoveryCodesLeft", undefined);
+  });
+
+  it("takes an ended session's page away at once, before the hub says whether there is one", async () => {
+    const hub = createSessionHub(Maple);
+    const tab = await start(hub);
+    hub.signedInUser = undefined;
+    const answer = heldAnswer();
+    hub.answers.set(AskStepOperation, answer.answer);
+    const check = tab.session.check();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tab.session.view.value).toEqual({ kind: "signedOut", cause: "ended" });
+    answer.give(jsonAnswer(200, { current: testSignInStep() }));
+    await check;
+    expect(stepOf(tab)?.username).toBe("maple");
+  });
+
+  it.each([
+    ["can't be reached", unreachable],
+    ["gives a step that this page doesn't know", () => jsonAnswer(200, { current: { step: "x" } })],
+    ["answers with something else", () => jsonAnswer(200, "code")],
+  ])("isn't guessed at while the hub %s", async (_, answer) => {
+    const hub = createSessionHub();
+    hub.answers.set(AskStepOperation, answer);
+    const { session } = await start(hub);
+    expect(session.view.value.kind).toBe("unreachable");
+    hub.answers.clear();
+    hub.unfinishedSignIn = testSignInStep();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(session.view.value.kind).toBe("signInStep");
+    // Later it leaves the page as it is.
+    hub.answers.set(AskStepOperation, answer);
+    await session.check();
+    expect(session.view.value.kind).toBe("signInStep");
+  });
+});
+
 describe("another tab", () => {
   it("that signs out signs this one out, and one that signs in takes it along", async () => {
     const hub = createSessionHub(Maple);
@@ -537,7 +787,7 @@ describe("a sign-in that fails", () => {
     hub.answers.set(SignInOperation, () => waitAnswer(90, "2001:db8::7"));
     expect(await session.signIn("maple", "right")).toEqual({
       kind: "wait",
-      wait: { seconds: 90, endsAt, address: "2001:db8::7" },
+      wait: { seconds: 90, endsAt, address: "2001:db8::7", isForCodes: false },
     });
     for (const address of ["evil.example", "192.0.2.1 <b>", "a".repeat(46), "1", undefined]) {
       hub.answers.set(SignInOperation, () => waitAnswer(90, address));

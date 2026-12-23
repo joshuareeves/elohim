@@ -520,6 +520,32 @@ func TestTheAccountsOperations(test *testing.T) {
 		[]FieldError{{Pointer: "/recoveryCode", Detail: wrongRecoveryCodeDetail}})
 }
 
+// Decisions: after Cancel the setup is gone, also for a tab that still shows it, whose
+// first code is refused as if the setup had run out.
+func TestCancellingTheSetupOfAnAuthenticator(test *testing.T) {
+	api := newAccountAPI(test)
+	user := api.protectAdmin(test)
+	send := func(method, path, body string) *httptest.ResponseRecorder {
+		return api.sendWith(user.sessionToken, "", method, path, body)
+	}
+	if response := send(http.MethodPost, replacePath, recoveryCodeBody(user.recoveryCodes[0])); response.Code != http.StatusNoContent {
+		test.Fatalf("replacing answers %d %s, want 204", response.Code, response.Body)
+	}
+	key := shownKey(test, send(http.MethodGet, authenticatorSetupPath, ""))
+	for _, situation := range []string{"with a setup", "without one"} {
+		if response := send(http.MethodDelete, authenticatorSetupPath, ""); response.Code != http.StatusNoContent {
+			test.Errorf("cancelling %s answers %d %s, want 204", situation, response.Code, response.Body)
+		}
+	}
+	if fields := jsonFields(test, send(http.MethodGet, authenticatorSetupPath, ""), http.StatusOK); len(fields) != 0 {
+		test.Error("the setup is still there")
+	}
+	detail := checkProblem(test, send(http.MethodPost, firstCodePath, api.currentCodeBody(test, key)), http.StatusConflict)
+	if detail != "No authenticator is being set up, or the time for it is over. Start again." {
+		test.Errorf("the first code then answers %q", detail)
+	}
+}
+
 // AC-9: an Admin or Operator can't turn the second factor off, with a right code either,
 // and a Viewer can.
 func TestOnlyAViewerTurnsTheSecondFactorOff(test *testing.T) {

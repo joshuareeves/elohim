@@ -2,13 +2,14 @@ import { createHash, randomBytes } from "node:crypto";
 
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 
-import { Maple, withHubWithoutUsers } from "./support";
+import { authenticatorCode, Maple, withHubWithoutUsers, withOwnHub } from "./support";
 
 // m2/accounts-and-sessions AC-16, the browser's part: no password, session token or
 // setup token, and no hash of one, is in a page's addresses, in what the browser
 // stores for it or on its console. The session's cookie is the one place for its
 // token, where no script can read it. cmd/elohim-hub/secrets_test.go searches the
-// hub's output.
+// hub's output. The same of m2/second-factor AC-15: the authenticator's key, the
+// codes and the token of a sign-in that isn't finished.
 
 /** What a page had so far where a secret could be left. */
 interface PageTraces {
@@ -131,16 +132,17 @@ function findSecrets(places: Record<PlaceName, string>, secrets: Map<string, str
   return [...findings].sort();
 }
 
-/** The session token that the browser has. */
-async function sessionToken(context: BrowserContext): Promise<string> {
+/** The token that the browser has in the cookie of this name. */
+async function cookieToken(context: BrowserContext, cookieName: string): Promise<string> {
   for (const cookie of await context.cookies()) {
-    if (cookie.name === "__Host-elohim-session") {
+    if (cookie.name === cookieName) {
       expect(cookie.httpOnly).toBe(true);
       return cookie.value;
     }
   }
-  throw new Error("the browser has no session");
+  throw new Error(`the browser has no cookie ${cookieName}`);
 }
+const sessionToken = (context: BrowserContext) => cookieToken(context, "__Host-elohim-session");
 
 /** A password that nobody had before, with characters that an address and JSON escape, and an accent of its own. */
 const newPassword = () => `${randomBytes(12).toString("hex")} "Maple" <&> /+e\u0301`;
@@ -258,5 +260,77 @@ test("a browser keeps no password and no token where a page can read it (AC-16)"
           .toEqual([`${name} in addresses`, `${name} in console`, `${name} in storage`]);
       }
     }
+  });
+});
+
+test("a browser keeps nothing of the second factor where a page can read it, or in its cache (AC-15)", async ({
+  page,
+  context,
+}) => {
+  await withOwnHub(page, async (hubOrigin) => {
+    const secrets = new Map<string, string>();
+    const traces = await followPage(page);
+    const cacheRules = new Map<string, string | undefined>();
+    page.on("response", (response) => {
+      const { pathname } = new URL(response.url());
+      if (pathname.startsWith("/api/"))
+        cacheRules.set(pathname, response.headers()["cache-control"]);
+    });
+    const expectNoSecret = async () => {
+      expect(findSecrets(await readPlaces(page, traces), secrets)).toEqual([]);
+    };
+    const press = (name: string) => page.getByRole("button", { name, exact: true }).click();
+    const code = page.getByRole("textbox", { name: "Code", exact: true });
+    const stepHeading = (name: string) => page.getByRole("heading", { level: 3, name });
+
+    await page.goto(`${hubOrigin}/account`);
+    await press("Turn on the second factor");
+    await page.locator("[data-second-factor]").getByLabel("Current password").fill(Maple.password);
+    await press("Continue");
+    await expect(stepHeading("Scan the QR code")).toBeVisible();
+    const keyElement = page.locator("[data-authenticator-key]");
+    const key = (await keyElement.innerText()).trim();
+    secrets.set("key", key);
+    secrets.set("key in groups", (key.match(/.{4}/g) ?? []).join(" "));
+    const firstCode = authenticatorCode(key);
+    secrets.set("first code", firstCode);
+    await page.reload();
+    await expect(keyElement).toBeVisible();
+    await expectNoSecret();
+    await code.fill(firstCode);
+    await press("Turn on the second factor");
+    await expect(stepHeading("Save your recovery codes")).toBeVisible();
+    const codes = (await page.locator("[data-second-factor] pre").innerText()).trim().split("\n");
+    expect(codes).toHaveLength(10);
+    for (const [index, recoveryCode] of codes.entries()) {
+      secrets.set(`recovery code ${String(index)}`, recoveryCode);
+      secrets.set(`recovery code ${String(index)} bare`, recoveryCode.replaceAll("-", ""));
+    }
+    const download = page.waitForEvent("download");
+    await press("Download recovery codes");
+    await (await download).cancel();
+    await expectNoSecret();
+    await press("Continue");
+    await expect(stepHeading("Your second factor is on")).toBeVisible();
+    await expectNoSecret();
+
+    await context.clearCookies();
+    await page.goto(`${hubOrigin}/hosts`);
+    await page.getByLabel("Username").fill(Maple.username);
+    await page.getByLabel("Password").fill(Maple.password);
+    await press("Sign in");
+    await expect(code).toBeVisible();
+    secrets.set("sign-in token", await cookieToken(context, "__Host-elohim-sign-in"));
+    await page.reload();
+    await press("Use a recovery code");
+    await page.getByRole("textbox", { name: "Recovery code" }).fill(codes[0] ?? "");
+    await expectNoSecret();
+    await press("Sign in");
+    await expect(page.locator("[data-banner]")).toBeVisible();
+    await expectNoSecret();
+
+    // The secrets come in the answers of these two, and the browser stores neither.
+    for (const path of ["setup", "setup/code"])
+      expect(cacheRules.get(`/api/v1/account/second-factor/${path}`), path).toBe("no-store");
   });
 });

@@ -20,6 +20,7 @@ const setupLifetime = 30 * time.Minute
 // The actions of the audit entries for changes of a second factor.
 const (
 	setupStartedAction          = "second_factor.setup_started"
+	setupCancelledAction        = "second_factor.setup_cancelled"
 	secondFactorOnAction        = "second_factor.turned_on"
 	authenticatorReplacedAction = "second_factor.replaced"
 	secondFactorOffAction       = "second_factor.turned_off"
@@ -44,8 +45,8 @@ var (
 	// user's role has to have.
 	ErrSecondFactorRequired = errors.New("the user's role needs a second factor")
 	// ErrNoAuthenticatorSetup is returned if the session has no setup of an
-	// authenticator: none was started, or it ran out, was confirmed or replaced, or
-	// another session of the user confirmed its own.
+	// authenticator: none was started, or it ran out, was confirmed, replaced or
+	// cancelled, or another session of the user confirmed its own.
 	ErrNoAuthenticatorSetup = errors.New("the session has no setup of an authenticator")
 )
 
@@ -325,6 +326,32 @@ func (store *Store) startSetup(ctx context.Context, transaction *sql.Tx, session
 		session.ID, session.User.ID, secretName, store.now().UnixMilli())
 	if insertError != nil {
 		return fmt.Errorf("storing an authenticator's setup: %w", insertError)
+	}
+	return nil
+}
+
+// CancelSetup ends the setup of the session, whose secret goes with it, so that nobody
+// at the same browser can confirm it any more. Other sessions keep theirs. It succeeds
+// without a setup too, for one that has run out or was confirmed meanwhile, but
+// changes and audits nothing then: read SecondFactor to know which. Of this call and
+// ConfirmAuthenticator at the same time, only one has an effect.
+func (store *Store) CancelSetup(ctx context.Context, session Session, sourceIP string) error {
+	now := store.now()
+	cancelError := database.InTransaction(ctx, store.mainDatabase, func(transaction *sql.Tx) error {
+		deleteResult, deleteError := transaction.ExecContext(ctx,
+			"DELETE FROM authenticator_setups WHERE session_id = ? AND created_at > ? AND created_at <= ?",
+			session.ID, now.Add(-setupLifetime).UnixMilli(), now.UnixMilli())
+		setupError := changedOne(deleteResult, deleteError, "deleting the session's setup", ErrNoAuthenticatorSetup)
+		if errors.Is(setupError, ErrNoAuthenticatorSetup) {
+			return nil
+		}
+		if setupError != nil {
+			return setupError
+		}
+		return store.auditLog.Append(ctx, userEntry(session, setupCancelledAction, sourceIP))
+	})
+	if cancelError != nil {
+		return fmt.Errorf("cancelling an authenticator's setup: %w", cancelError)
 	}
 	return nil
 }

@@ -368,6 +368,114 @@ func TestASetupEnds(test *testing.T) {
 	}
 }
 
+// Decisions, AC-14: cancelling ends the session's setup with its secret, and only that
+// one. Without a setup it changes and audits nothing.
+func TestCancellingASetup(test *testing.T) {
+	testContext := context.Background()
+	store := newTestStore(test)
+	user := store.addUser(test, "Vera", RoleViewer)
+	session, otherSession := store.signInAgain(test, user).Session, store.signInAgain(test, user).Session
+	start := func(startedSession Session) {
+		test.Helper()
+		if startError := store.StartTurningOn(testContext, startedSession, testPassword, testSourceIP); startError != nil {
+			test.Fatal(startError)
+		}
+	}
+	cancel := func() {
+		test.Helper()
+		if cancelError := store.CancelSetup(testContext, session, testSourceIP); cancelError != nil {
+			test.Errorf("cancelling gives %v, want success", cancelError)
+		}
+	}
+	start(otherSession)
+	start(session)
+	otherSecret, secret := store.shownSecret(test, otherSession), store.shownSecret(test, session)
+	skippedCount := len(store.auditEntries(test, 0))
+	cancel()
+	cancel()
+	if _, setupError := store.AuthenticatorSetup(testContext, session); !errors.Is(setupError, ErrNoAuthenticatorSetup) {
+		test.Errorf("once cancelled the setup gives %v, want %v", setupError, ErrNoAuthenticatorSetup)
+	}
+	if _, confirmError := store.ConfirmAuthenticator(testContext, session, codeOfSecret(test, secret, store.current), testSourceIP); !errors.Is(confirmError, ErrNoAuthenticatorSetup) {
+		test.Errorf("the first code of a cancelled setup gives %v, want %v", confirmError, ErrNoAuthenticatorSetup)
+	}
+	if !slices.Equal(store.shownSecret(test, otherSession), otherSecret) || store.countRows(test, "secrets") != 1 {
+		test.Error("the setup of the other session is gone, or the cancelled one's secret isn't")
+	}
+	wantEntries := []audit.Entry{accountEntry(session, "second_factor.setup_cancelled", audit.ResultSuccess, map[string]any{})}
+	if entries := store.auditEntries(test, skippedCount); !reflect.DeepEqual(entries, wantEntries) {
+		test.Errorf("audited\n%+v\nwant\n%+v", entries, wantEntries)
+	}
+
+	start(session)
+	skippedCount = len(store.auditEntries(test, 0))
+	store.current = store.current.Add(30 * time.Minute)
+	cancel()
+	if entries := store.auditEntries(test, skippedCount); len(entries) != 0 {
+		test.Errorf("cancelling a setup that has run out audited %+v, want nothing", entries)
+	}
+
+	start(session)
+	store.breakAuditLog(test)
+	if cancelError := store.CancelSetup(testContext, session, testSourceIP); cancelError == nil {
+		test.Error("cancelling succeeds without its audit entry")
+	}
+	if secretCount, setupCount := store.countRows(test, "secrets"), store.countRows(test, "authenticator_setups"); secretCount != 1 || setupCount != 1 {
+		test.Errorf("afterwards %d secrets of %d setups are stored, want the setup as it was", secretCount, setupCount)
+	}
+}
+
+// Decisions: of a Cancel and the right first code at once, one wins, whole: either the
+// setup is gone and the old authenticator still works, or the new one is the user's.
+func TestCancellingAndConfirmingAtOnce(test *testing.T) {
+	testContext := context.Background()
+	store := newTestStore(test)
+	user := store.addProtectedUser(test, "Olga", RoleAdmin)
+	store.openConnections(test, 16)
+	cancelledCount := 0
+	for round := range 40 {
+		if startError := store.StartReplacing(testContext, user.session, store.currentCode(test, user), testSourceIP); startError != nil {
+			test.Fatal(startError)
+		}
+		newAuthenticator := user
+		newAuthenticator.secret = store.shownSecret(test, user.session)
+		firstCode := store.currentCode(test, newAuthenticator)
+		skippedCount := len(store.auditEntries(test, 0))
+		callErrors := runAtOnce(2, func(callIndex int) error {
+			if callIndex == 0 {
+				if round%2 == 1 {
+					// Confirming has more to do before it writes, and would always lose.
+					time.Sleep(time.Duration(round) * 10 * time.Microsecond)
+				}
+				return store.CancelSetup(testContext, user.session, testSourceIP)
+			}
+			_, confirmError := store.ConfirmAuthenticator(testContext, user.session, firstCode, testSourceIP)
+			return confirmError
+		})
+		cancelError, confirmError := callErrors[0], callErrors[1]
+		wantAction := "second_factor.replaced"
+		if errors.Is(confirmError, ErrNoAuthenticatorSetup) {
+			wantAction = "second_factor.setup_cancelled"
+			cancelledCount++
+		} else {
+			user = newAuthenticator
+		}
+		if cancelError != nil || confirmError != nil && !errors.Is(confirmError, ErrNoAuthenticatorSetup) {
+			test.Fatalf("cancelling gives %v and confirming %v, want success and either that or %v", cancelError, confirmError, ErrNoAuthenticatorSetup)
+		}
+		wantEntries := []audit.Entry{accountEntry(user.session, wantAction, audit.ResultSuccess, map[string]any{})}
+		if entries := store.auditEntries(test, skippedCount); !reflect.DeepEqual(entries, wantEntries) {
+			test.Fatalf("audited\n%+v\nwant\n%+v", entries, wantEntries)
+		}
+		if secretCount, setupCount := store.countRows(test, "secrets"), store.countRows(test, "authenticator_setups"); secretCount != 1 || setupCount != 0 {
+			test.Fatalf("%d secrets and %d setups are stored, want only the authenticator's secret", secretCount, setupCount)
+		}
+		// The next round starts with a code of the authenticator that is the user's now.
+		store.current = store.current.Add(time.Minute)
+	}
+	test.Logf("cancelling won %d of 40 rounds", cancelledCount)
+}
+
 // Decisions: when several sessions of a user set up an authenticator at once, the
 // first right code wins and ends the others' setups with their sessions.
 func TestTheFirstRightCodeEndsOtherSetups(test *testing.T) {

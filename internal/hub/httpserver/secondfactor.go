@@ -178,6 +178,16 @@ func (operations operations) GetAuthenticatorSetup(ctx context.Context, _ GetAut
 	}}, nil
 }
 
+// CancelAuthenticatorSetup answers 204 once the session has no setup, also if it had
+// none.
+func (operations operations) CancelAuthenticatorSetup(ctx context.Context, _ CancelAuthenticatorSetupRequestObject) (CancelAuthenticatorSetupResponseObject, error) {
+	session, _ := requestSession(ctx)
+	if cancelError := operations.accounts.CancelSetup(ctx, session, sourceIP(ctx)); cancelError != nil {
+		return nil, cancelError
+	}
+	return CancelAuthenticatorSetup204Response{}, nil
+}
+
 // ConfirmAuthenticator answers with the recovery codes, if the second factor was off,
 // once the new authenticator is the user's.
 func (operations operations) ConfirmAuthenticator(ctx context.Context, request ConfirmAuthenticatorRequestObject) (ConfirmAuthenticatorResponseObject, error) {

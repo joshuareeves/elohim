@@ -173,6 +173,8 @@ func TestEveryOperationNeedsOneConnectionAtATime(test *testing.T) {
 	send(http.MethodPost, turnOnPath, passwordEntryBody("wrong"), http.StatusBadRequest) // audited too
 	api.current = api.current.Add(time.Hour)
 	send(http.MethodPost, turnOnPath, passwordEntryBody(newPassword), http.StatusNoContent)
+	send(http.MethodDelete, authenticatorSetupPath, "", http.StatusNoContent)
+	send(http.MethodPost, turnOnPath, passwordEntryBody(newPassword), http.StatusNoContent)
 	key := shownKey(test, send(http.MethodGet, authenticatorSetupPath, "", http.StatusOK))
 	send(http.MethodPost, firstCodePath, codeBody(accountstest.WrongAuthenticatorCode(test, key, api.current)), http.StatusBadRequest) // audited too
 	recoveryCodes := shownRecoveryCodes(test, send(http.MethodPost, firstCodePath, codeBody(accountstest.AuthenticatorCode(test, key, api.current)), http.StatusOK))

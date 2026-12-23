@@ -165,6 +165,10 @@ func queryTexts(test *testing.T, pool *sql.DB, query string) (rowTexts []string)
 // factor. They have the permission, so that isn't logged as a missing one.
 const turnOffRoute = "POST /api/v1/account/second-factor/turn-off"
 
+// cancelSetupRoute is the operation that has nothing to change, or to audit, for a
+// session that isn't setting up an authenticator.
+const cancelSetupRoute = "DELETE /api/v1/account/second-factor/setup"
+
 // expectedResult is what a request to a route answers to each kind of caller.
 type expectedResult struct {
 	route, path, body                  string
@@ -219,6 +223,7 @@ func expectedResults(test *testing.T, api wholeAPI) []expectedResult {
 		{"POST /api/v1/account/second-factor/turn-on", turnOnPath, passwordEntryBody(accountstest.Password), 401, 204, 204, 204, ""},
 		// Their second factor is off, and nothing is being set up.
 		{"POST /api/v1/account/second-factor/replace", replacePath, codeBody("123456"), 401, 409, 409, 409, ""},
+		{cancelSetupRoute, authenticatorSetupPath, "", 401, 204, 204, 204, ""},
 		{"POST /api/v1/account/second-factor/setup/code", firstCodePath, codeBody("123456"), 401, 409, 409, 409, ""},
 		{"POST /api/v1/account/second-factor/recovery-codes", recoveryCodesPath, codeBody("123456"), 401, 409, 409, 409, ""},
 		{turnOffRoute, turnOffPath, codeBody("123456"), 401, 409, 403, 403, ""},
@@ -285,6 +290,11 @@ func TestEveryOperationForEveryRole(test *testing.T) {
 		for userIndex, wantStatus := range []int{row.viewer, row.operator, row.admin} {
 			user := users[userIndex]
 			signIn := api.signInAs(test, user)
+			if row.route == cancelSetupRoute {
+				if startError := api.accountStore.StartTurningOn(context.Background(), signIn.Session, accountstest.Password, "192.0.2.44"); startError != nil {
+					test.Fatal(startError)
+				}
+			}
 			auditedCount := len(api.auditRecords(test))
 			check(user.Username, signIn.Token, wantStatus)
 			isWrite := row.missing != "" || method != http.MethodGet && routePermissions[row.route] == OwnAccount

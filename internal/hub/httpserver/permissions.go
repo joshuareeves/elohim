@@ -57,6 +57,7 @@ var routePermissions = map[string]Permission{
 	"PUT /api/v1/account/password":                      OwnAccount,
 	"POST /api/v1/account/second-factor/turn-on":        OwnAccount,
 	"POST /api/v1/account/second-factor/replace":        OwnAccount,
+	"DELETE /api/v1/account/second-factor/setup":        OwnAccount,
 	"POST /api/v1/account/second-factor/setup/code":     OwnAccount,
 	"POST /api/v1/account/second-factor/recovery-codes": OwnAccount,
 	// Refused by the operation itself to a user whose role needs a second factor.

@@ -6,11 +6,19 @@ import {
   answerTo,
   type AttemptFailure,
   attemptFailure,
+  type AttemptWait,
   type HubAnswer,
-  isHashingBusy,
+  isAnswerLost,
+  isRecord,
   readUser,
+  readWait,
   unusableReason,
 } from "./attempts";
+import {
+  type CodeEntry,
+  createSecondFactorOperations,
+  type SecondFactorOperations,
+} from "./secondFactor";
 import type { UserPresence } from "./userPresence";
 
 /** Who is signed in, as the hub says it. */
@@ -18,10 +26,21 @@ export type SignedInUser = components["schemas"]["SignedInUser"];
 
 /**
  * Why the sign-in page shows, where there is a reason to say: a session ended
- * while the app was open, the user signed out here, or the hub was set up by
- * someone while the setup page showed.
+ * while the app was open, the user signed out here, the hub was set up by
+ * someone while the setup page showed, or the time for the step after the
+ * password was over, or that sign-in ended in some other way.
  */
-export type SignedOutCause = "ended" | "signedOut" | "alreadySetUp";
+export type SignedOutCause = "ended" | "signedOut" | "alreadySetUp" | "stepTimeOver" | "stepEnded";
+
+/** The step that signing in is at after the right password: a code is missing. */
+export interface SignInStep {
+  /** Who is signing in. */
+  username: string;
+  /** Until when there is time for it, in Unix milliseconds. */
+  endsAt: number;
+  /** The wait that a code would run into, if there was one as the hub answered. */
+  wait?: AttemptWait;
+}
 
 /** What shows for as long as the hub hasn't said who is signed in. */
 export type WaitingView = { kind: "connecting" } | { kind: "unreachable"; reason: string };
@@ -32,6 +51,7 @@ export type SessionView =
   | WaitingView
   | { kind: "needsSetup" }
   | { kind: "signedOut"; cause?: SignedOutCause }
+  | { kind: "signInStep"; step: SignInStep }
   | {
       kind: "signedIn";
       user: SignedInUser;
@@ -39,6 +59,8 @@ export type SessionView =
       entry: number;
       /** Whether another page of the app was there before, whose focus went with it. */
       replacesPage: boolean;
+      /** After signing in here with a recovery code: how many the user had left then. */
+      recoveryCodesLeft?: number;
       /**
        * What hides the app: the browser puts the page into its memory ("stored"), or
        * brought it back and the hub has yet to say that it's still this user's.
@@ -58,8 +80,18 @@ export interface Session {
    * the hub gave after the call, or once there is none.
    */
   check(): Promise<void>;
-  /** Signs in. Resolves with undefined once the user is in, or with why not. */
+  /**
+   * Signs in. Resolves with undefined once the user is in or a step is missing,
+   * which `view` then has, or with why not.
+   */
   signIn(username: string, password: string): Promise<AttemptFailure | undefined>;
+  /** Completes the step after the password. Resolves with undefined once the user is in, or with why not. */
+  enterCode(entry: CodeEntry): Promise<AttemptFailure | undefined>;
+  /**
+   * Gives up the step after the password, for the hub too. Resolves with undefined, or
+   * with why the step is still there, as a sentence.
+   */
+  startOver(): Promise<string | undefined>;
   /** Makes the first user. Resolves with undefined once they're signed in, or with why not. */
   completeSetup(
     token: string,
@@ -73,6 +105,8 @@ export interface Session {
    * with undefined once it's changed, or with why it isn't, or may not be.
    */
   changePassword(currentPassword: string, newPassword: string): Promise<AttemptFailure | undefined>;
+  /** What can be done about the second factor of the user who is signed in. */
+  readonly secondFactor: SecondFactorOperations;
 }
 
 /** The session of the tab, which its owner starts and tests also stop. */
@@ -94,11 +128,32 @@ const CheckTimeoutMilliseconds = 10_000;
 const AttemptTimeoutMilliseconds = 30_000;
 
 const SessionPath = "/api/v1/session";
+const StepPath = "/api/v1/session/step";
 const UnauthorizedStatus = 401;
 
 const WrongCredentialsText = "The username or the password is wrong.";
 const LostChangeText =
   "The hub didn't say whether it changed the password, so it may have. If it refuses the current password now, the new one is in place.";
+
+/**
+ * The step in the hub's answer to a question from `askedAt`, or undefined for one that
+ * can't be read. Its time counts from the question, so that it's never over later here
+ * than at the hub.
+ */
+function readStep(data: unknown, askedAt: number): SignInStep | undefined {
+  if (!isRecord(data)) return undefined;
+  const { step, username, remainingSeconds, wait } = data;
+  if (step !== "code" || typeof username !== "string" || typeof remainingSeconds !== "number")
+    return undefined;
+  return { username, endsAt: askedAt + remainingSeconds * 1000, wait: readWait(wait) };
+}
+
+/** How many recovery codes are left after a sign-in with one, or undefined after any other. */
+function readCodesLeft(data: unknown): number | undefined {
+  if (!isRecord(data) || data.usedCode !== "recoveryCode") return undefined;
+  const { recoveryCodesLeft } = data;
+  return typeof recoveryCodesLeft === "number" ? recoveryCodesLeft : undefined;
+}
 
 /**
  * Makes the tab's session, which `client` is used with: it follows each 401 that
@@ -119,9 +174,10 @@ export function createSession(
   let changeCount = 0;
   let lastRequestTime = 0;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let stepTimer: ReturnType<typeof setTimeout> | undefined;
   const stopController = new AbortController();
 
-  function showUser(user: SignedInUser) {
+  function showUser(user: SignedInUser, recoveryCodesLeft?: number) {
     const shownView = view.value;
     if (shownView.kind === "signedIn" && shownView.user.id === user.id) {
       view.value = { ...shownView, user, cover: undefined };
@@ -133,7 +189,18 @@ export function createSession(
       user,
       entry: entryCount,
       replacesPage: shownView.kind !== "connecting",
+      recoveryCodesLeft,
     };
+  }
+
+  /** Shows the step until its time is over. The hub needn't be asked then, nor be there. */
+  function showStep(step: SignInStep) {
+    view.value = { kind: "signInStep", step };
+    clearTimeout(stepTimer);
+    stepTimer = setTimeout(() => {
+      if (view.value.kind === "signInStep")
+        view.value = { kind: "signedOut", cause: "stepTimeOver" };
+    }, step.endsAt - Date.now());
   }
 
   function showUnreachable(answer: HubAnswer) {
@@ -159,8 +226,33 @@ export function createSession(
     const user = answer?.status === 200 ? readUser(answer.data) : undefined;
     if (user !== undefined) showUser(user);
     else if (answer?.status !== UnauthorizedStatus) showUnreachable(answer);
-    else if (view.value.kind === "signedIn") view.value = { kind: "signedOut", cause: "ended" };
-    else if (view.value.kind !== "signedOut") await askForSetup(changeCountBefore);
+    else {
+      // At once: nothing of the user's may show until the next answer.
+      if (view.value.kind === "signedIn") view.value = { kind: "signedOut", cause: "ended" };
+      await askForStep(changeCountBefore);
+    }
+  }
+
+  /** Shows the step that signing in is at, or what comes before the password was right. */
+  async function askForStep(changeCountBefore: number) {
+    const askedAt = Date.now();
+    const answer = await answerTo(CheckTimeoutMilliseconds, (signal) =>
+      client.GET(StepPath, { signal }),
+    );
+    if (changeCountBefore !== changeCount) return;
+    if (answer?.status !== 200 || !isRecord(answer.data)) {
+      showUnreachable(answer);
+      return;
+    }
+    const { current } = answer.data;
+    const step = readStep(current, askedAt);
+    const shownView = view.value;
+    if (step !== undefined) showStep(step);
+    else if (current !== undefined) showUnreachable(answer);
+    else if (shownView.kind === "signInStep") {
+      const isTimeOver = Date.now() >= shownView.step.endsAt;
+      view.value = { kind: "signedOut", cause: isTimeOver ? "stepTimeOver" : "stepEnded" };
+    } else if (shownView.kind !== "signedOut") await askForSetup(changeCountBefore);
   }
 
   /** Decides between the setup page and the sign-in page, for a hub that nobody is signed in to. */
@@ -211,7 +303,7 @@ export function createSession(
     const user = answer?.status === 201 ? readUser(answer.data) : undefined;
     if (user === undefined) return attemptFailure(answer, fieldNames);
     showChange(() => {
-      showUser(user);
+      showUser(user, readCodesLeft(answer?.data));
     });
     return undefined;
   }
@@ -241,14 +333,48 @@ export function createSession(
   return {
     view: shallowReadonly(view),
     check,
+    secondFactor: createSecondFactorOperations(client),
     async signIn(username, password) {
+      const askedAt = Date.now();
       const answer = await answerTo(AttemptTimeoutMilliseconds, (signal) =>
         client.POST(SessionPath, { body: { username, password }, signal }),
       );
+      const step = answer?.status === 200 ? readStep(answer.data, askedAt) : undefined;
+      if (step !== undefined) {
+        showChange(() => {
+          showStep(step);
+        });
+        return undefined;
+      }
       // The hub doesn't say which of the two was wrong.
       return answer?.status === 400
         ? { kind: "fields", errors: new Map([["password", WrongCredentialsText]]) }
         : enter(answer, ["username", "password"]);
+    },
+    async enterCode(entry) {
+      const answer = await answerTo(AttemptTimeoutMilliseconds, (signal) =>
+        client.POST("/api/v1/session/step/code", { body: entry, signal }),
+      );
+      // The code may have worked, and only the answer got lost.
+      if (isAnswerLost(answer)) void check();
+      return enter(answer, ["code", "recoveryCode"]);
+    },
+    async startOver() {
+      const answer = await answerTo(CheckTimeoutMilliseconds, (signal) =>
+        client.DELETE(StepPath, { signal }),
+      );
+      if (answer?.status === 204) {
+        // Unless a code that was under way was faster, and signed the user in.
+        if (view.value.kind === "signInStep") {
+          showChange(() => {
+            view.value = { kind: "signedOut" };
+          });
+        }
+        return undefined;
+      }
+      // It may have worked, and only the answer got lost.
+      void check();
+      return view.value.kind === "signInStep" ? unusableReason(answer) : undefined;
     },
     async completeSetup(token, username, password) {
       const answer = await answerTo(AttemptTimeoutMilliseconds, (signal) =>
@@ -277,9 +403,7 @@ export function createSession(
         client.PUT("/api/v1/account/password", { body: { currentPassword, newPassword }, signal }),
       );
       if (answer?.status === 204) return undefined;
-      // A 5xx can be a proxy's, for a hub whose answer got lost.
-      const isLost = answer === undefined || (answer.status >= 500 && !isHashingBusy(answer));
-      return isLost
+      return isAnswerLost(answer)
         ? { kind: "text", text: LostChangeText }
         : attemptFailure(answer, ["currentPassword", "newPassword"]);
     },
@@ -325,6 +449,7 @@ export function createSession(
     stop() {
       stopController.abort();
       clearTimeout(retryTimer);
+      clearTimeout(stepTimer);
       tabs.close();
     },
   };

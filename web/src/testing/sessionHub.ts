@@ -3,11 +3,13 @@ import { vi } from "vitest";
 import { createMemoryHistory, type Router } from "vue-router";
 
 import { createHubClient } from "../api/client";
+import type { components } from "../api/openapi.gen";
 import App from "../App.vue";
 import { createAppRouter } from "../router";
 import { createHubDataSources, screenDataSourcesKey } from "../screens/dataSources";
 import type { ScreenDataSources } from "../screens/dataSources";
 import { createSession, sessionKey, type SignedInUser, type TabSession } from "../session/session";
+import type { SecondFactor } from "../session/secondFactor";
 import type { UserPresence } from "../session/userPresence";
 import { Maple } from "./users";
 
@@ -22,11 +24,20 @@ interface ReceivedRequest {
 
 type Answer = Response | Promise<Response>;
 
+type SignInStepAnswer = components["schemas"]["SignInStep"];
+type AuthenticatorSetupAnswer = components["schemas"]["AuthenticatorSetup"];
+
 /** What the browser's tabs share: the fake hub, as their one cookie has them signed in to it. */
 export interface SessionHub {
   isSetUp: boolean;
   /** Whom the browser's cookie stands for now. */
   signedInUser: SignedInUser | undefined;
+  /** Of whoever signs in. With one that is on, the password only leads to the code. */
+  secondFactor: SecondFactor;
+  /** What the browser's cookie of an unfinished sign-in stands for now. */
+  unfinishedSignIn: SignInStepAnswer | undefined;
+  /** The authenticator that the browser's session is setting up. */
+  authenticatorSetup: AuthenticatorSetupAnswer | undefined;
   requests: ReceivedRequest[];
   /** Answers in place of the hub's own, by operation. */
   answers: Map<string, () => Answer>;
@@ -46,6 +57,64 @@ export const SignOutOperation = "DELETE /api/v1/session";
 export const SetupOperation = "POST /api/v1/setup";
 /** Changing the password of the user who is signed in. */
 export const ChangePasswordOperation = "PUT /api/v1/account/password";
+/** The question which step an unfinished sign-in is at. */
+export const AskStepOperation = "GET /api/v1/session/step";
+/** Entering the code after the password. */
+export const EnterCodeOperation = "POST /api/v1/session/step/code";
+/** Starting over, instead of the code. */
+export const StartOverOperation = "DELETE /api/v1/session/step";
+/** How the second factor of the user who is signed in stands. */
+export const ReadSecondFactorOperation = "GET /api/v1/account/second-factor";
+/** The authenticator that is being set up, with its secret. */
+export const ReadAuthenticatorSetupOperation = "GET /api/v1/account/second-factor/setup";
+/** Turning the second factor on, up to the setup. */
+export const TurnOnOperation = "POST /api/v1/account/second-factor/turn-on";
+/** Replacing the authenticator, up to the setup. */
+export const ReplaceOperation = "POST /api/v1/account/second-factor/replace";
+/** Giving up the setup of an authenticator. */
+export const CancelSetupOperation = "DELETE /api/v1/account/second-factor/setup";
+/** The first code of a new authenticator. */
+export const ConfirmOperation = "POST /api/v1/account/second-factor/setup/code";
+/** Making new recovery codes. */
+export const RenewOperation = "POST /api/v1/account/second-factor/recovery-codes";
+/** Turning the second factor off. */
+export const TurnOffOperation = "POST /api/v1/account/second-factor/turn-off";
+
+/** The one code, of either kind, that `createSessionHub`'s hub refuses. */
+export const WrongCode = "000000";
+/** What the hub says of a wrong code from the app. */
+export const WrongCodeText =
+  "This code is wrong or was used already. Check that the clocks of your phone and of the hub are right.";
+/** What the hub says of a wrong recovery code. */
+export const WrongRecoveryCodeText = "This recovery code is wrong or was used already.";
+
+/** The ten recovery codes that the fake hub gives out: one letter each, so that nobody takes them for real ones. */
+export function testRecoveryCodes(): string[] {
+  const codes: string[] = [];
+  for (const letter of "ABCDEFGHIJ") {
+    const group = letter.repeat(4);
+    codes.push(`${group}-${group}-${group}-${group}`);
+  }
+  return codes;
+}
+
+/** An authenticator that is being set up, with a key that is no secret and a QR code that is only a pattern. */
+export function testAuthenticatorSetup(): AuthenticatorSetupAnswer {
+  const rows: string[] = [];
+  for (let row = 0; row < 21; row += 1)
+    rows.push(row % 2 === 0 ? "101".repeat(7) : "010".repeat(7));
+  return {
+    key: "ABCDEFGH".repeat(4),
+    qrCode: rows,
+    accountName: "maple",
+    remainingSeconds: 1800,
+  };
+}
+
+/** The step after the password, at its start. */
+export function testSignInStep(more: Partial<SignInStepAnswer> = {}): SignInStepAnswer {
+  return { step: "code", username: Maple.username, remainingSeconds: 300, ...more };
+}
 
 /** An answer with a JSON body. */
 export function jsonAnswer(status: number, body: unknown): Response {
@@ -62,9 +131,18 @@ export function problemAnswer(
 }
 
 /** The hub's answer to an attempt that has to wait. */
-export function waitAnswer(retryAfterSeconds: number, address?: string): Response {
+export function waitAnswer(
+  retryAfterSeconds: number,
+  address?: string,
+  isForCodes?: boolean,
+): Response {
   const type = "urn:elohim:problem:too-many-failures";
-  return problemAnswer(429, "Too Many Requests", { type, retryAfterSeconds, address });
+  return problemAnswer(429, "Too Many Requests", { type, retryAfterSeconds, address, isForCodes });
+}
+
+/** The hub's answer to a body with one wrong field. */
+export function fieldAnswer(pointer: string, detail: string): Response {
+  return problemAnswer(400, "Bad Request", { errors: [{ pointer, detail }] });
 }
 
 /** What the hub answers to a request without a session. */
@@ -85,9 +163,29 @@ export function heldAnswer(): {
   return { answer: () => answer, give };
 }
 
-/** A fake hub that is set up, with `signedInUser` signed in. Any password but "wrong" is right. */
+/** The refusal of `WrongCode`, or undefined for any other code. */
+function codeRefusal(entry: unknown): Response | undefined {
+  const { code, recoveryCode } = entry as { code?: string; recoveryCode?: string };
+  if (code === WrongCode) return fieldAnswer("/code", WrongCodeText);
+  return recoveryCode === WrongCode
+    ? fieldAnswer("/recoveryCode", WrongRecoveryCodeText)
+    : undefined;
+}
+
+/**
+ * A fake hub that is set up, with `signedInUser` signed in and no second factor. Any
+ * password is right, and any code but `WrongCode`.
+ */
 export function createSessionHub(signedInUser?: SignedInUser): SessionHub {
-  const ownAnswer = (operation: string): Response => {
+  const doneAnswer = () => new Response(null, { status: 204 });
+  /** Uses up what the entry has, if it's right. */
+  const useCode = (entry: unknown, answer: () => Response): Response => {
+    const refusal = codeRefusal(entry);
+    if (refusal !== undefined) return refusal;
+    if ("recoveryCode" in (entry as object)) hub.secondFactor.recoveryCodesLeft -= 1;
+    return answer();
+  };
+  const ownAnswer = (operation: string, body: unknown): Response => {
     switch (operation) {
       case AskOperation:
         return hub.signedInUser === undefined
@@ -101,13 +199,65 @@ export function createSessionHub(signedInUser?: SignedInUser): SessionHub {
         hub.signedInUser = Maple;
         return jsonAnswer(201, Maple);
       case SignInOperation:
+        if (hub.secondFactor.isOn) {
+          hub.unfinishedSignIn = testSignInStep();
+          return jsonAnswer(200, hub.unfinishedSignIn);
+        }
         hub.signedInUser = Maple;
         return jsonAnswer(201, Maple);
+      case AskStepOperation:
+        return jsonAnswer(200, { current: hub.unfinishedSignIn });
+      case EnterCodeOperation:
+        if (hub.unfinishedSignIn === undefined) return unauthorizedAnswer();
+        return useCode(body, () => {
+          hub.unfinishedSignIn = undefined;
+          hub.signedInUser = Maple;
+          const usedCode = "code" in (body as object) ? "authenticator" : "recoveryCode";
+          const { recoveryCodesLeft } = hub.secondFactor;
+          return jsonAnswer(201, { ...Maple, usedCode, recoveryCodesLeft });
+        });
+      case StartOverOperation:
+        if (hub.unfinishedSignIn === undefined) return unauthorizedAnswer();
+        hub.unfinishedSignIn = undefined;
+        return doneAnswer();
+      case ReadSecondFactorOperation:
+        return jsonAnswer(200, hub.secondFactor);
+      case ReadAuthenticatorSetupOperation:
+        return jsonAnswer(200, { current: hub.authenticatorSetup });
+      case TurnOnOperation:
+        hub.authenticatorSetup = testAuthenticatorSetup();
+        return doneAnswer();
+      case ReplaceOperation:
+        return useCode(body, () => {
+          hub.authenticatorSetup = testAuthenticatorSetup();
+          return doneAnswer();
+        });
+      case CancelSetupOperation:
+        hub.authenticatorSetup = undefined;
+        return doneAnswer();
+      case ConfirmOperation:
+        return useCode(body, () => {
+          const recoveryCodes = hub.secondFactor.isOn ? [] : testRecoveryCodes();
+          hub.authenticatorSetup = undefined;
+          if (!hub.secondFactor.isOn)
+            hub.secondFactor = { ...hub.secondFactor, isOn: true, recoveryCodesLeft: 10 };
+          return jsonAnswer(200, { recoveryCodes });
+        });
+      case RenewOperation:
+        return useCode(body, () => {
+          hub.secondFactor.recoveryCodesLeft = 10;
+          return jsonAnswer(200, { recoveryCodes: testRecoveryCodes() });
+        });
+      case TurnOffOperation:
+        return useCode(body, () => {
+          hub.secondFactor = { ...hub.secondFactor, isOn: false, recoveryCodesLeft: 0 };
+          return doneAnswer();
+        });
       case SignOutOperation:
         hub.signedInUser = undefined;
-        return new Response(null, { status: 204 });
+        return doneAnswer();
       case ChangePasswordOperation:
-        return new Response(null, { status: 204 });
+        return doneAnswer();
       default:
         return problemAnswer(404, "Not Found");
     }
@@ -115,18 +265,22 @@ export function createSessionHub(signedInUser?: SignedInUser): SessionHub {
   const hub: SessionHub = {
     isSetUp: true,
     signedInUser,
+    secondFactor: { isOn: false, isRequired: false, recoveryCodesLeft: 0 },
+    unfinishedSignIn: undefined,
+    authenticatorSetup: undefined,
     requests: [],
     answers: new Map(),
     async send(request) {
       const operation = `${request.method} ${new URL(request.url).pathname}`;
       const text = await request.clone().text();
+      const body: unknown = text === "" ? undefined : JSON.parse(text);
       hub.requests.push({
         operation,
-        body: text === "" ? undefined : JSON.parse(text),
+        body,
         isUserPresent: request.headers.get("Elohim-User-Present") === "true",
         signal: request.signal,
       });
-      return (hub.answers.get(operation) ?? (() => ownAnswer(operation)))();
+      return (hub.answers.get(operation) ?? (() => ownAnswer(operation, body)))();
     },
     count: (operation) => {
       let count = 0;

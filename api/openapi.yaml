@@ -372,6 +372,22 @@ paths:
           $ref: "#/components/responses/NotSignedIn"
         default:
           $ref: "#/components/responses/Problem"
+    delete:
+      operationId: cancelAuthenticatorSetup
+      summary: Give up setting up the authenticator.
+      description: >-
+        Ends the session's setup, and deletes its secret. confirmAuthenticator
+        answers as for one that has run out then. The setups of other sessions
+        stay. Audited. Without a setup it is a 204 too, which changes nothing
+        and isn't audited; so is it when the first code was faster, which
+        getSecondFactor tells.
+      responses:
+        "204":
+          description: The session has no setup.
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        default:
+          $ref: "#/components/responses/Problem"
   /api/v1/account/second-factor/setup/code:
     post:
       operationId: confirmAuthenticator
@@ -382,7 +398,7 @@ paths:
         time that the recovery codes are given out: if it gets lost, the second
         factor may be on all the same. A wrong code is a 400 at /code, is
         audited and counts for the address only, whose limit gives a 429. 409 if
-        the session has no setup, or it has run out. A body with an unknown
+        the session has no setup, or it has run out or was cancelled. A body with an unknown
         field or a repeated name is refused.
       requestBody:
         required: true

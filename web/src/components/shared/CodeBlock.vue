@@ -11,7 +11,8 @@ import IconGlyph from "./IconGlyph.vue";
  * always exact; text holding characters that don't show (control and format
  * characters other than tab and line endings: bidi, zero-width, tags...;
  * separators, Hangul fillers, variation selectors) is flagged, since what's
- * pasted could differ from what was read.
+ * pasted could differ from what was read. The slot is for another way to take the
+ * text along, beside Copy.
  */
 const properties = defineProps<{ text: string; label: string }>();
 
@@ -86,6 +87,7 @@ onBeforeUnmount(() => {
     ><code>{{ text }}</code></pre>
     <div class="flex items-center gap-2">
       <ActionButton :aria-label="`Copy ${label}`" @click="copy">Copy</ActionButton>
+      <slot />
       <span class="text-secondary text-text-secondary" aria-live="polite">{{ copyMessage }}</span>
     </div>
   </div>

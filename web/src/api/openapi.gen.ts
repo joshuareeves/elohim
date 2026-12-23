@@ -202,7 +202,11 @@ export interface paths {
         get: operations["getAuthenticatorSetup"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Give up setting up the authenticator.
+         * @description Ends the session's setup, and deletes its secret. confirmAuthenticator answers as for one that has run out then. The setups of other sessions stay. Audited. Without a setup it is a 204 too, which changes nothing and isn't audited; so is it when the first code was faster, which getSecondFactor tells.
+         */
+        delete: operations["cancelAuthenticatorSetup"];
         options?: never;
         head?: never;
         patch?: never;
@@ -219,7 +223,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm the new authenticator with the first code that it shows.
-         * @description Turns the second factor on, or replaces the authenticator, and ends the user's other sessions and unfinished sign-ins. The answer is the only time that the recovery codes are given out: if it gets lost, the second factor may be on all the same. A wrong code is a 400 at /code, is audited and counts for the address only, whose limit gives a 429. 409 if the session has no setup, or it has run out. A body with an unknown field or a repeated name is refused.
+         * @description Turns the second factor on, or replaces the authenticator, and ends the user's other sessions and unfinished sign-ins. The answer is the only time that the recovery codes are given out: if it gets lost, the second factor may be on all the same. A wrong code is a 400 at /code, is audited and counts for the address only, whose limit gives a 429. 409 if the session has no setup, or it has run out or was cancelled. A body with an unknown field or a repeated name is refused.
          */
         post: operations["confirmAuthenticator"];
         delete?: never;
@@ -1978,6 +1982,26 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CurrentAuthenticatorSetup"];
                 };
+            };
+            401: components["responses"]["NotSignedIn"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    cancelAuthenticatorSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session has no setup. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: components["responses"]["NotSignedIn"];
             default: components["responses"]["Problem"];

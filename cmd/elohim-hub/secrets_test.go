@@ -568,7 +568,13 @@ func (recording *hubRecording) useSecondFactor(viewer caller) {
 	codeBody := func(recoveryCode string) string { return jsonBody(map[string]any{"recoveryCode": recoveryCode}) }
 	password := signInBody("viewer", accountstest.Password)
 
-	recording.call(viewer, http.MethodPost, secondFactorPath+"/turn-on", jsonBody(map[string]any{"currentPassword": accountstest.Password}), http.StatusNoContent)
+	turnOn := func() {
+		recording.call(viewer, http.MethodPost, secondFactorPath+"/turn-on", jsonBody(map[string]any{"currentPassword": accountstest.Password}), http.StatusNoContent)
+	}
+	turnOn()
+	recording.call(viewer, http.MethodGet, secondFactorPath+"/setup", "", http.StatusOK)
+	recording.call(viewer, http.MethodDelete, secondFactorPath+"/setup", "", http.StatusNoContent)
+	turnOn()
 	recoveryCodes := setUp()
 	checkRecoveryCodes(recoveryCodes)
 	recording.call(viewer, http.MethodGet, secondFactorPath, "", http.StatusOK)
@@ -596,7 +602,7 @@ func (recording *hubRecording) useSecondFactor(viewer caller) {
 // hub's own start and the agent's.
 var expectedAuditActions = []string{
 	"setup.failed", "setup.completed", "sign_in.failed", "sign_in.completed", "sign_out.completed",
-	"sign_in.password_accepted", "second_factor.setup_started", "second_factor.first_code_refused", "second_factor.turned_on",
+	"sign_in.password_accepted", "second_factor.setup_started", "second_factor.setup_cancelled", "second_factor.first_code_refused", "second_factor.turned_on",
 	"second_factor.replaced", "recovery_codes.renewed", "second_factor.change_refused", "code.wait_started", "second_factor.turned_off",
 	"password.changed", "password.change_failed", "username.wait_started", "address.wait_started", "address.allowed",
 	"tls_certificate.reset", "setting.changed", "machine.registered", "machine.changed", "machine.token_issued",

@@ -73,6 +73,10 @@
   --color-dusty-sandstone: #c0ae95;
   --color-dusty-scrub: #808b71;
 
+  /* A QR code, for the camera of a phone: dark on light in every theme. */
+  --color-qr-tile: #ebecef;
+  --color-qr-module: #111214;
+
   /* Type scale: size, line height (§6). Weights come from the font-* utilities. */
   --text-metric: 26px;
   --text-metric--line-height: 32px;

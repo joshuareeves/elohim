@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { createHmac } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -31,6 +32,81 @@ export async function setUpHub(
   });
   // Without the answer's body or what was sent: neither belongs in a report.
   expect(response.status(), "the hub was set up").toBe(201);
+}
+
+/** The five bits that each character of an authenticator's key stands for (RFC 4648). */
+const base32Bits = new Map<string, string>();
+for (const character of "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
+  base32Bits.set(character, base32Bits.size.toString(2).padStart(5, "0"));
+
+/** How long an authenticator app shows each code. */
+const TimeStepSeconds = 30;
+
+/**
+ * The code that an authenticator app with this key shows now, or `stepsFromNow` codes
+ * later (RFC 6238). The hub accepts the next one already, and each only once.
+ */
+export function authenticatorCode(key: string, stepsFromNow = 0): string {
+  const bitGroups: string[] = [];
+  for (const character of key) {
+    const group = base32Bits.get(character);
+    // Without the key, which belongs in no report.
+    if (group === undefined) throw new Error("the authenticator's key isn't base32");
+    bitGroups.push(group);
+  }
+  const bits = bitGroups.join("");
+  const secret: number[] = [];
+  for (let start = 0; start + 8 <= bits.length; start += 8)
+    secret.push(Number.parseInt(bits.slice(start, start + 8), 2));
+  const counter = Buffer.alloc(8);
+  const timeStep = Math.floor(Date.now() / 1000 / TimeStepSeconds) + stepsFromNow;
+  counter.writeBigUInt64BE(BigInt(timeStep));
+  const digest = createHmac("sha1", Buffer.from(secret)).update(counter).digest();
+  const offset = (digest.at(-1) ?? 0) & 0xf;
+  const truncatedDigest = digest.readUInt32BE(offset) & 0x7fffffff;
+  return String(truncatedDigest % 1_000_000).padStart(6, "0");
+}
+
+/** A code that an authenticator app with this key doesn't show within two minutes of now. */
+export function wrongAuthenticatorCode(key: string): string {
+  const shownCodes = new Set<string>();
+  for (let distance = -4; distance <= 4; distance += 1)
+    shownCodes.add(authenticatorCode(key, distance));
+  for (let guess = 0; ; guess += 1) {
+    const code = String(guess).padStart(6, "0");
+    if (!shownCodes.has(code)) return code;
+  }
+}
+
+/** What a user keeps of their second factor. */
+export interface KeptSecondFactor {
+  /** What their authenticator app has, which has shown its first code. */
+  key: string;
+  /** Ten codes. A test that signs in repeatedly uses one each time, so that it needn't wait for the app's next code. */
+  recoveryCodes: string[];
+}
+
+/** Turns on the second factor of Maple, whom `request` is signed in as, over the API. */
+export async function turnOnSecondFactor(
+  request: APIRequestContext,
+  hubOrigin: string,
+): Promise<KeptSecondFactor> {
+  const account = `${hubOrigin}/api/v1/account/second-factor`;
+  const started = await request.post(`${account}/turn-on`, {
+    data: { currentPassword: Maple.password },
+  });
+  // Without the answers' bodies: neither belongs in a report.
+  expect(started.status(), "the setup started").toBe(204);
+  const setup = (await (
+    await request.get(`${account}/setup`)
+  ).json()) as components["schemas"]["CurrentAuthenticatorSetup"];
+  const key = setup.current?.key ?? "";
+  const confirmed = await request.post(`${account}/setup/code`, {
+    data: { code: authenticatorCode(key) },
+  });
+  expect(confirmed.status(), "the second factor is on").toBe(200);
+  const { recoveryCodes } = (await confirmed.json()) as components["schemas"]["RecoveryCodes"];
+  return { key, recoveryCodes };
 }
 
 /** An error on a page's console; url is the script or the resource it's about. */
@@ -262,7 +338,12 @@ export interface OwnHub {
   readyLine: string;
   /** Gives Maple another role in the hub's database: no page of the UI can do that yet. */
   changeRole: (role: components["schemas"]["Role"]) => void;
+  /** Makes the time since the password longer, for every sign-in that a step is missing of. */
+  passSignInTime: (seconds: number) => void;
 }
+
+/** A hub of a test's own that is set up, with Maple as its admin: how a test finds and changes it. */
+type HubInUse = Pick<OwnHub, "origin" | "changeRole" | "passSignInTime">;
 
 /**
  * Runs a hub of the test's own at `listenAddress`, and gives it to `use`.
@@ -297,18 +378,22 @@ async function withHub(
     await useThenStop(hub, () => {
       const { readyLine, setupToken } = hub;
       if (setupToken === undefined) throw new Error("the hub logged no setup token");
-      const changeRole: OwnHub["changeRole"] = (role) => {
+      const changeStored = (statement: string, ...values: (string | number)[]) => {
         const mainDatabase = new DatabaseSync(join(dataPath, "elohim.db"), { timeout: 5000 });
         try {
-          mainDatabase
-            .prepare("UPDATE users SET role = ? WHERE username = ?")
-            .run(role, Maple.username);
+          mainDatabase.prepare(statement).run(...values);
         } finally {
           mainDatabase.close();
         }
       };
+      const changeRole: OwnHub["changeRole"] = (role) => {
+        changeStored("UPDATE users SET role = ? WHERE username = ?", role, Maple.username);
+      };
+      const passSignInTime: OwnHub["passSignInTime"] = (seconds) => {
+        changeStored("UPDATE unfinished_sign_ins SET created_at = created_at - ?", seconds * 1000);
+      };
       const origin = `https://${loggedText(readyLine, "address")}`;
-      return use({ origin, setupToken, readyLine, changeRole });
+      return use({ origin, setupToken, readyLine, changeRole, passSignInTime });
     });
   } finally {
     await rm(dataPath, { recursive: true, force: true });
@@ -330,6 +415,22 @@ export function withOwnHub(
   return withHub(build, async ({ origin, setupToken, changeRole }) => {
     await setUpHub(page.request, origin, setupToken);
     await use(origin, changeRole);
+  });
+}
+
+/** What a test of the second factor gets: Maple's is on, and the page is signed in to the hub. */
+export interface HubWithSecondFactor extends HubInUse {
+  secondFactor: KeptSecondFactor;
+}
+
+/** Runs a hub of the test's own that `page` is signed in to as Maple, whose second factor is on. */
+export function withSecondFactor(
+  page: Page,
+  use: (hub: HubWithSecondFactor) => Promise<void>,
+): Promise<void> {
+  return withHub("development", async (hub) => {
+    await setUpHub(page.request, hub.origin, hub.setupToken);
+    await use({ ...hub, secondFactor: await turnOnSecondFactor(page.request, hub.origin) });
   });
 }
 

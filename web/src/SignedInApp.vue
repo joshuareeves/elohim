@@ -19,6 +19,8 @@ const properties = defineProps<{
   user: SignedInUser;
   /** Whether it takes the place of a page outside the shell, and the focus with it. */
   replacesPage: boolean;
+  /** How many recovery codes the user had left after signing in here with one. */
+  recoveryCodesLeft?: number;
 }>();
 
 const session = useSession();
@@ -47,7 +49,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <AppShell :user="user">
+  <AppShell :user="user" :recovery-codes-left="recoveryCodesLeft">
     <RouterView />
   </AppShell>
 </template>

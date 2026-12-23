@@ -123,7 +123,8 @@ describe("without a session (AC-13)", () => {
       expect(sockets).toEqual([]);
 
       await signIn();
-      expect(hub.requests.at(-1)?.body).toEqual({ username: "maple", password: RightPassword });
+      const signInRequest = hub.requests.find(({ operation }) => operation === SignInOperation);
+      expect(signInRequest?.body).toEqual({ username: "maple", password: RightPassword });
       expect(hasShell()).toBe(true);
       expect(tab.router.currentRoute.value.fullPath).toBe(path);
     },

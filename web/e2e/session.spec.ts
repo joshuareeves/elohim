@@ -108,7 +108,11 @@ test.describe("without a session (AC-13)", () => {
         const { pathname } = new URL(url);
         if (pathname.startsWith("/api/")) readPaths.add(pathname);
       }
-      expect([...readPaths].sort()).toEqual(["/api/v1/session", "/api/v1/setup"]);
+      expect([...readPaths].sort()).toEqual([
+        "/api/v1/session",
+        "/api/v1/session/step",
+        "/api/v1/setup",
+      ]);
     }
     expectPageStayedWithinTheHub(watch, new URL(baseURL ?? "").origin);
   });

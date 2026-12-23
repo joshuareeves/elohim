@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { computed, onMounted, ref, useTemplateRef, watch } from "vue";
 import { isNavigationFailure, NavigationFailureType, useRouter } from "vue-router";
 
 import { type SignedInUser, useSession } from "../../session/session";
+import ActionButton from "../shared/ActionButton.vue";
 import BannerRegion from "../shared/BannerRegion.vue";
 import PageBanner from "../shared/PageBanner.vue";
 import AccountMenu from "./AccountMenu.vue";
@@ -11,10 +12,15 @@ import NavigationRail, { type NavigationItem } from "./NavigationRail.vue";
 
 /**
  * The frame around every page: skip link, nav rail with the user's menu, the page
- * itself, and the note that live updates have paused. Signing out goes to the
+ * itself, and the note that live updates have paused. After a sign-in with a
+ * recovery code a banner says so until it's dismissed. Signing out goes to the
  * Overview first, so that a page with something to lose asks as it always does.
  */
-defineProps<{ user: SignedInUser }>();
+const properties = defineProps<{
+  user: SignedInUser;
+  /** How many recovery codes the user had left after signing in here with one. */
+  recoveryCodesLeft?: number;
+}>();
 
 const NavigationItems: NavigationItem[] = [
   { label: "Overview", to: "/", icon: "overview" },
@@ -50,6 +56,25 @@ watch(
     signOutFailure.value = undefined;
   },
 );
+
+const recoveryCodeMessage = computed(() => {
+  const count = properties.recoveryCodesLeft;
+  if (count === undefined) return undefined;
+  return count === 0
+    ? "You signed in with your last recovery code."
+    : `You signed in with a recovery code, which left you with ${String(count)}.`;
+});
+const isRecoveryCodeNoticeShown = ref(false);
+onMounted(() => {
+  // Only now, so that the region that a screen reader says it from is there before it.
+  isRecoveryCodeNoticeShown.value = recoveryCodeMessage.value !== undefined;
+});
+const main = useTemplateRef("main");
+function dismissRecoveryCodeNotice() {
+  isRecoveryCodeNoticeShown.value = false;
+  // The button that had the focus goes with it.
+  main.value?.focus();
+}
 </script>
 
 <template>
@@ -63,8 +88,19 @@ watch(
     <NavigationRail v-slot="{ expanded }" :items="NavigationItems">
       <AccountMenu :user="user" :expanded="expanded" @sign-out="signOut" />
     </NavigationRail>
-    <main id="main" class="min-w-0 flex-1 overflow-y-auto" tabindex="-1">
+    <main id="main" ref="main" class="min-w-0 flex-1 overflow-y-auto" tabindex="-1">
       <BannerRegion class="px-6 pt-6">
+        <PageBanner
+          v-if="isRecoveryCodeNoticeShown && recoveryCodeMessage !== undefined"
+          severity="informational"
+          :message="recoveryCodeMessage"
+          detail="If you no longer have your authenticator app, replace the authenticator."
+        >
+          <RouterLink to="/account" class="text-link hover:text-link-hover hover:underline"
+            >Your account</RouterLink
+          >
+          <ActionButton @click="dismissRecoveryCodeNotice">Dismiss</ActionButton>
+        </PageBanner>
         <PageBanner
           v-if="signOutFailure !== undefined"
           severity="warning"

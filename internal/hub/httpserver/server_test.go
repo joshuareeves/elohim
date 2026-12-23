@@ -88,6 +88,10 @@ func (failingOperations) GetAuthenticatorSetup(context.Context, GetAuthenticator
 	return nil, errors.New(internalErrorText)
 }
 
+func (failingOperations) CancelAuthenticatorSetup(context.Context, CancelAuthenticatorSetupRequestObject) (CancelAuthenticatorSetupResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
 func (failingOperations) ConfirmAuthenticator(context.Context, ConfirmAuthenticatorRequestObject) (ConfirmAuthenticatorResponseObject, error) {
 	return nil, errors.New(internalErrorText)
 }
@@ -257,6 +261,10 @@ func (panickingOperations) ReplaceAuthenticator(context.Context, ReplaceAuthenti
 }
 
 func (panickingOperations) GetAuthenticatorSetup(context.Context, GetAuthenticatorSetupRequestObject) (GetAuthenticatorSetupResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) CancelAuthenticatorSetup(context.Context, CancelAuthenticatorSetupRequestObject) (CancelAuthenticatorSetupResponseObject, error) {
 	panic(internalErrorText)
 }
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { AttemptFailure } from "../../session/attempts";
+import type { AttemptFailure, AttemptWait } from "../../session/attempts";
 
 /** A field of an `AccountForm`. */
 export interface AccountField<TFieldName extends string> {
@@ -9,6 +9,8 @@ export interface AccountField<TFieldName extends string> {
   /** What the browser and password managers may fill in: a token of HTML's `autocomplete`. */
   autocomplete: string;
   type?: "password";
+  /** Which keys a phone shows for it, unless they're those for text. */
+  inputMode?: "numeric";
   hint?: string;
   /** What it says when it's empty, as a sentence. */
   emptyError: string;
@@ -18,7 +20,7 @@ export interface AccountField<TFieldName extends string> {
 </script>
 
 <script setup lang="ts" generic="TFieldName extends string">
-import { computed, nextTick, onMounted, ref, shallowReactive, shallowRef } from "vue";
+import { computed, nextTick, onMounted, ref, shallowReactive, shallowRef, watch } from "vue";
 
 import { useFailureText } from "../../session/failureText";
 import ActionButton from "../shared/ActionButton.vue";
@@ -26,14 +28,16 @@ import IconGlyph from "../shared/IconGlyph.vue";
 import TextField from "../shared/TextField.vue";
 
 /**
- * The form for setup, for signing in and for changing the password: a real one,
- * with a button of its own, so that password managers know it. What's wrong
- * with a field shows only after submitting, and until it's changed; the first
- * such field gets the focus. Any other failure of `send` shows under the
- * fields, a wait with the time that's left. The button works all the while,
- * since another username may not have to wait. A success empties the fields.
- * The default slot is for what a password manager needs beside them, and
- * `after` for what shows after a success.
+ * The form for setup, for each step of signing in and for changing something of
+ * the account: a real one, with a button of its own, so that password managers
+ * know it. What's wrong with a field shows only after submitting, and until it's
+ * changed; the first such field gets the focus. Any other failure of `send`
+ * shows under the fields, a wait with the time that's left. The button works all
+ * the while, since another username may not have to wait. A success empties the
+ * fields.
+ * The default slot is for what a password manager needs beside them, `after` for
+ * what shows between them and the button, such as after a success, and `actions`
+ * for what else can be done, beside the button.
  */
 const properties = defineProps<{
   fields: readonly AccountField<TFieldName>[];
@@ -43,6 +47,8 @@ const properties = defineProps<{
   send: (values: Readonly<Record<TFieldName, string>>) => Promise<AttemptFailure | undefined>;
   /** Whether the first field gets the focus as the form comes. */
   takesFocus?: boolean;
+  /** A wait that is known without sending anything. A new one shows in place of any other failure. */
+  knownWait?: AttemptWait;
 }>();
 
 const emit = defineEmits<{ change: [] }>();
@@ -119,7 +125,14 @@ async function submit() {
   else if (failure.value.kind === "fields") await showErrors(failure.value.errors);
 }
 
+function showWait(wait: AttemptWait | undefined) {
+  if (wait !== undefined) failure.value = { kind: "wait", wait };
+}
+watch(() => properties.knownWait, showWait);
+
 onMounted(() => {
+  // Only now, so that the region that a screen reader says it from is there before it.
+  showWait(properties.knownWait);
   const [firstField] = properties.fields;
   if (properties.takesFocus && firstField !== undefined) fieldViews.get(firstField.name)?.focus();
 });
@@ -139,6 +152,7 @@ onMounted(() => {
       :name="field.name"
       :type="field.type ?? 'text'"
       :autocomplete="field.autocomplete"
+      :inputmode="field.inputMode"
       autocapitalize="none"
       spellcheck="false"
       @update:model-value="update(field.name, $event)"
@@ -155,7 +169,7 @@ onMounted(() => {
       <span class="min-w-0 wrap-anywhere">{{ failureText.shownText.value }}</span>
     </p>
     <slot name="after" />
-    <div class="flex">
+    <div class="flex flex-wrap gap-2">
       <ActionButton
         variant="primary"
         type="submit"
@@ -163,6 +177,7 @@ onMounted(() => {
       >
         {{ submitLabel }}
       </ActionButton>
+      <slot name="actions" />
     </div>
   </form>
 </template>

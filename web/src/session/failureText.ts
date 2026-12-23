@@ -1,6 +1,6 @@
 import { computed, type ComputedRef, onScopeDispose, ref, type Ref, watch } from "vue";
 
-import type { AttemptFailure } from "./attempts";
+import type { AttemptFailure, AttemptWait } from "./attempts";
 
 const RetryNowText = "You can try again now.";
 
@@ -28,9 +28,14 @@ function formatWait(seconds: number): string {
     : `${wholeMinutes} ${formatCount(remainingSeconds, "second")}`;
 }
 
-function waitText(seconds: number, address: string | undefined): string {
-  const sentence = `Too many attempts have failed. Try again in ${formatWait(seconds)}.`;
-  return address === undefined ? sentence : `${sentence} The hub sees your address as ${address}.`;
+function waitText(seconds: number, { address, isForCodes }: AttemptWait): string {
+  const sentences = [
+    isForCodes ? "Too many codes were wrong." : "Too many attempts have failed.",
+    `Try again in ${formatWait(seconds)}.`,
+  ];
+  if (isForCodes) sentences.push("If you didn't enter them, somebody else may know your password.");
+  if (address !== undefined) sentences.push(`The hub sees your address as ${address}.`);
+  return sentences.join(" ");
 }
 
 /**
@@ -65,11 +70,11 @@ export function useFailureText(failure: Readonly<Ref<AttemptFailure | undefined>
   return {
     shownText: computed(() => {
       if (wait.value === undefined) return text.value;
-      return isWaitOver.value ? RetryNowText : waitText(secondsLeft.value, wait.value.address);
+      return isWaitOver.value ? RetryNowText : waitText(secondsLeft.value, wait.value);
     }),
     announcedText: computed(() => {
       if (wait.value === undefined) return text.value ?? "";
-      return isWaitOver.value ? RetryNowText : waitText(wait.value.seconds, wait.value.address);
+      return isWaitOver.value ? RetryNowText : waitText(wait.value.seconds, wait.value);
     }),
     isWaitOver,
   };

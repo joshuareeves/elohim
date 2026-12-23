@@ -1939,6 +1939,9 @@ type ServerInterface interface {
 	// ReplaceAuthenticator Start replacing the user's authenticator.
 	// (POST /api/v1/account/second-factor/replace)
 	ReplaceAuthenticator(w http.ResponseWriter, r *http.Request)
+	// CancelAuthenticatorSetup Give up setting up the authenticator.
+	// (DELETE /api/v1/account/second-factor/setup)
+	CancelAuthenticatorSetup(w http.ResponseWriter, r *http.Request)
 	// GetAuthenticatorSetup The authenticator that the session is setting up, with its secret.
 	// (GET /api/v1/account/second-factor/setup)
 	GetAuthenticatorSetup(w http.ResponseWriter, r *http.Request)
@@ -2111,6 +2114,20 @@ func (siw *ServerInterfaceWrapper) ReplaceAuthenticator(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ReplaceAuthenticator(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelAuthenticatorSetup operation middleware
+func (siw *ServerInterfaceWrapper) CancelAuthenticatorSetup(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelAuthenticatorSetup(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3112,6 +3129,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/account/second-factor", wrapper.GetSecondFactor)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/second-factor/turn-on", wrapper.TurnOnSecondFactor)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/second-factor/replace", wrapper.ReplaceAuthenticator)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/account/second-factor/setup", wrapper.CancelAuthenticatorSetup)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/account/second-factor/setup", wrapper.GetAuthenticatorSetup)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/second-factor/setup/code", wrapper.ConfirmAuthenticator)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/second-factor/recovery-codes", wrapper.RenewRecoveryCodes)
@@ -3544,6 +3562,54 @@ type ReplaceAuthenticatordefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response ReplaceAuthenticatordefaultApplicationProblemPlusJSONResponse) VisitReplaceAuthenticatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelAuthenticatorSetupRequestObject struct {
+}
+
+type CancelAuthenticatorSetupResponseObject interface {
+	VisitCancelAuthenticatorSetupResponse(w http.ResponseWriter) error
+}
+
+type CancelAuthenticatorSetup204Response struct {
+}
+
+func (response CancelAuthenticatorSetup204Response) VisitCancelAuthenticatorSetupResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type CancelAuthenticatorSetup401ApplicationProblemPlusJSONResponse struct {
+	NotSignedInApplicationProblemPlusJSONResponse
+}
+
+func (response CancelAuthenticatorSetup401ApplicationProblemPlusJSONResponse) VisitCancelAuthenticatorSetupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotSignedInApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelAuthenticatorSetupdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response CancelAuthenticatorSetupdefaultApplicationProblemPlusJSONResponse) VisitCancelAuthenticatorSetupResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -6781,6 +6847,9 @@ type StrictServerInterface interface {
 	// ReplaceAuthenticator Start replacing the user's authenticator.
 	// (POST /api/v1/account/second-factor/replace)
 	ReplaceAuthenticator(ctx context.Context, request ReplaceAuthenticatorRequestObject) (ReplaceAuthenticatorResponseObject, error)
+	// CancelAuthenticatorSetup Give up setting up the authenticator.
+	// (DELETE /api/v1/account/second-factor/setup)
+	CancelAuthenticatorSetup(ctx context.Context, request CancelAuthenticatorSetupRequestObject) (CancelAuthenticatorSetupResponseObject, error)
 	// GetAuthenticatorSetup The authenticator that the session is setting up, with its secret.
 	// (GET /api/v1/account/second-factor/setup)
 	GetAuthenticatorSetup(ctx context.Context, request GetAuthenticatorSetupRequestObject) (GetAuthenticatorSetupResponseObject, error)
@@ -7049,6 +7118,30 @@ func (sh *strictHandler) ReplaceAuthenticator(w http.ResponseWriter, r *http.Req
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ReplaceAuthenticatorResponseObject); ok {
 		if err := validResponse.VisitReplaceAuthenticatorResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CancelAuthenticatorSetup operation middleware
+func (sh *strictHandler) CancelAuthenticatorSetup(w http.ResponseWriter, r *http.Request) {
+	var request CancelAuthenticatorSetupRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CancelAuthenticatorSetup(ctx, request.(CancelAuthenticatorSetupRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelAuthenticatorSetup")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CancelAuthenticatorSetupResponseObject); ok {
+		if err := validResponse.VisitCancelAuthenticatorSetupResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

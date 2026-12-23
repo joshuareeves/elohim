@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 
 import AccountForm, { type AccountField } from "../components/account/AccountForm.vue";
+import SecondFactorCard from "../components/account/SecondFactorCard.vue";
 import PanelCard from "../components/screen/PanelCard.vue";
 import { useDocumentTitle } from "../components/shell/documentTitle";
 import PageFrame from "../components/shell/PageFrame.vue";
@@ -11,6 +12,7 @@ import { useSession } from "../session/session";
 /**
  * The account of the user who is signed in. Changing the password is a form with
  * its own button, not the Save bar: it's one act, and nothing of it is stored to show.
+ * The second factor has a card of its own.
  */
 const session = useSession();
 useDocumentTitle(() => "Your account");
@@ -89,5 +91,6 @@ async function change({
         </template>
       </AccountForm>
     </PanelCard>
+    <SecondFactorCard :username="username" />
   </PageFrame>
 </template>

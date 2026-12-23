@@ -6,6 +6,7 @@ import ConnectingPage from "./pages/ConnectingPage.vue";
 import HubUnreachablePage from "./pages/HubUnreachablePage.vue";
 import SetupPage from "./pages/SetupPage.vue";
 import SignInPage from "./pages/SignInPage.vue";
+import SignInStepPage from "./pages/SignInStepPage.vue";
 import { type SignedOutCause, useSession } from "./session/session";
 import SignedInApp from "./SignedInApp.vue";
 
@@ -23,6 +24,8 @@ const SignedOutNotes: Record<SignedOutCause, string> = {
   signedOut: "You're signed out.",
   alreadySetUp:
     "This hub is set up already. If that wasn't you, somebody else did it, with the setup token from its log.",
+  stepTimeOver: "The time to enter a code is over. Sign in with your password again.",
+  stepEnded: "That sign-in has ended. Sign in with your password again.",
 };
 const signedOutNote = computed(() =>
   view.value.kind === "signedOut" && view.value.cause !== undefined
@@ -37,8 +40,15 @@ const signedOutNote = computed(() =>
     :key="view.entry"
     :user="view.user"
     :replaces-page="view.replacesPage"
+    :recovery-codes-left="view.recoveryCodesLeft"
   />
   <SetupPage v-else-if="view.kind === 'needsSetup'" />
+  <!-- Another one for another user, so that nothing typed for one is sent for the other. -->
+  <SignInStepPage
+    v-else-if="view.kind === 'signInStep'"
+    :key="view.step.username"
+    :step="view.step"
+  />
   <SignInPage v-else-if="view.kind === 'signedOut'" :note="signedOutNote" />
   <HubUnreachablePage v-else-if="view.kind === 'unreachable'" :reason="view.reason" />
   <ConnectingPage v-else />
