@@ -32,6 +32,7 @@ var routePermissions = map[string]Permission{
 
 	"DELETE /api/v1/session/step":          signInStepAccess,
 	"POST /api/v1/session/step/code":       signInStepAccess,
+	"POST /api/v1/session/step/password":   signInStepAccess,
 	"GET /api/v1/session/step/setup":       signInStepAccess,
 	"POST /api/v1/session/step/setup/code": signInStepAccess,
 

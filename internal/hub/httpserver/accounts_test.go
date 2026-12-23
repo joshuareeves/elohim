@@ -542,13 +542,11 @@ func TestChangingThePassword(test *testing.T) {
 	}
 }
 
-// AC-7, decisions: when the hashing queue is full, changing the password is a 503
-// with when to try again, and counts as no failure.
-func TestAPasswordChangeFindsTheQueueFull(test *testing.T) {
-	api := newAccountAPI(test)
-	sessionToken := api.signIn(test)
+// fillHashingQueue fills the hashing queue until the returned function is called.
+func (api *accountAPI) fillHashingQueue(test *testing.T) (release func()) {
+	test.Helper()
 	// Wrong sign-ins keep their places until they are audited. Ten fill the queue.
-	release := holdConnections(test, api.auditDatabase, api.auditDatabase.Stats().MaxOpenConnections)
+	giveBack := holdConnections(test, api.auditDatabase, api.auditDatabase.Stats().MaxOpenConnections)
 	waitCountBefore := api.auditDatabase.Stats().WaitCount
 	const signInCount = 10
 	var signIns sync.WaitGroup
@@ -561,6 +559,18 @@ func TestAPasswordChangeFindsTheQueueFull(test *testing.T) {
 		})
 	}
 	waitForWaiting(test, api.auditDatabase, waitCountBefore+signInCount)
+	return func() {
+		giveBack()
+		signIns.Wait()
+	}
+}
+
+// AC-7, decisions: when the hashing queue is full, changing the password is a 503
+// with when to try again, and counts as no failure.
+func TestAPasswordChangeFindsTheQueueFull(test *testing.T) {
+	api := newAccountAPI(test)
+	sessionToken := api.signIn(test)
+	release := api.fillHashingQueue(test)
 	changeBody := passwordChangeBody(fixturePassword, "another long password")
 	for range 6 {
 		response := api.send(http.MethodPut, accountChangePath, changeBody, sessionToken, false)
@@ -570,7 +580,6 @@ func TestAPasswordChangeFindsTheQueueFull(test *testing.T) {
 		}
 	}
 	release()
-	signIns.Wait()
 	if response := api.send(http.MethodPut, accountChangePath, changeBody, sessionToken, false); response.Code != http.StatusNoContent {
 		test.Errorf("changing the password then answers %d %s, want 204", response.Code, response.Body)
 	}

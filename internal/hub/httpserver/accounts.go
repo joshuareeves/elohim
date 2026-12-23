@@ -151,6 +151,8 @@ func (operations operations) ChangePassword(ctx context.Context, request ChangeP
 	switch {
 	case errors.Is(changeError, accounts.ErrWrongPassword):
 		return refusePasswordChange(currentPasswordField, wrongCurrentPasswordDetail), nil
+	case errors.Is(changeError, accounts.ErrNoSession): // since the check of the route
+		return ChangePassword401ApplicationProblemPlusJSONResponse{newNotSignedInResponse()}, nil
 	case errors.Is(changeError, accounts.ErrHashingBusy):
 		return ChangePassword503ApplicationProblemPlusJSONResponse{newHashingBusyResponse()}, nil
 	case changeError != nil:

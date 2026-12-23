@@ -33,25 +33,34 @@ export type SignedInUser = components["schemas"]["SignedInUser"];
  * while the app was open, the user signed out here, the hub was set up by
  * someone while the setup page showed, or the time for a step after the password
  * was over, or that sign-in ended in some other way, for which the lost answer to
- * a first code may be the reason.
+ * a first code or to a new password may be the reason.
  */
 export type SignedOutCause =
   | "ended"
   | "signedOut"
   | "alreadySetUp"
   | "codeTimeOver"
+  | "codeTimeOverWithTemporaryPassword"
+  | "newPasswordTimeOver"
   | "setupTimeOver"
+  | "setupTimeOverWithNewPassword"
   | "stepEnded"
-  | "firstCodeAnswerLost";
+  | "firstCodeAnswerLost"
+  | "newPasswordAnswerLost";
 
 /** The step that signing in is at after the right password. */
 export interface SignInStep {
-  /** What is missing: a code, or setting up the second factor that the user's role needs. */
-  name: "code" | "setup";
+  /**
+   * What is missing: a code, a password in place of the temporary one, or setting up the
+   * second factor that the user's role needs.
+   */
+  name: "code" | "newPassword" | "setup";
   /** Who is signing in. */
   username: string;
   /** Until when there is time for it, in Unix milliseconds. */
   endsAt: number;
+  /** Which password works now, unless it's the one that the user had before. */
+  passwordKind?: "temporary" | "new";
   /** The wait that a code would run into, a first one too, if there was one as the hub answered. */
   wait?: AttemptWait;
 }
@@ -106,8 +115,17 @@ export interface Session {
    * which `view` then has, or with why not.
    */
   signIn(username: string, password: string): Promise<AttemptFailure | undefined>;
-  /** Completes the step "code". Resolves with undefined once the user is in, or with why not. */
+  /**
+   * Completes the step "code". Resolves with undefined once the user is in or another step
+   * is missing, which `view` then has, or with why not.
+   */
   enterCode(entry: CodeEntry): Promise<AttemptFailure | undefined>;
+  /**
+   * Completes the step "newPassword". Resolves with undefined once the user is in, another
+   * step is missing, or the sign-in has ended, as `view` then says, or with why the step is
+   * still there.
+   */
+  chooseNewPassword(newPassword: string): Promise<AttemptFailure | undefined>;
   /**
    * The authenticator of the step "setup". Read it as the step comes and with each new
    * `step` in `view`, since another tab may have begun another sign-in, with another secret.
@@ -171,14 +189,25 @@ const UnauthorizedStatus = 401;
 const WrongCredentialsText = "The username or the password is wrong.";
 const LostChangeText =
   "The hub didn't say whether it changed the password, so it may have. If it refuses the current password now, the new one is in place.";
+const UnsavedText = "The hub hasn't saved the new password. Try again.";
 const LostFirstCodeText =
   "The hub's answer got lost, so your second factor may be on. If it is, make new recovery codes on your account page once you're signed in: the first ones can't be shown again.";
 
-/** The cause to say when the time for a step is over. */
-const TimeOverCauses: Record<SignInStep["name"], SignedOutCause> = {
-  code: "codeTimeOver",
-  setup: "setupTimeOver",
-};
+/** What to say for as long as nobody knows whether the hub saved the new password. */
+export const LostNewPasswordText =
+  "The hub didn't say whether it saved the new password. If the temporary one is refused now, the new one is in place.";
+
+/** The cause to say when the time for the step is over, by the password to sign in with then. */
+function timeOverCause({ name, passwordKind }: SignInStep): SignedOutCause {
+  switch (name) {
+    case "code":
+      return passwordKind === "temporary" ? "codeTimeOverWithTemporaryPassword" : "codeTimeOver";
+    case "newPassword":
+      return "newPasswordTimeOver";
+    case "setup":
+      return passwordKind === "new" ? "setupTimeOverWithNewPassword" : "setupTimeOver";
+  }
+}
 
 /**
  * The step in the hub's answer to a question from `askedAt`, or undefined for one that
@@ -187,14 +216,20 @@ const TimeOverCauses: Record<SignInStep["name"], SignedOutCause> = {
  */
 function readStep(data: unknown, askedAt: number): SignInStep | undefined {
   if (!isRecord(data)) return undefined;
-  const { step: name, username, remainingSeconds, wait } = data;
+  const { step: name, username, remainingSeconds, passwordKind, wait } = data;
   if (
-    (name !== "code" && name !== "setup") ||
+    (name !== "code" && name !== "newPassword" && name !== "setup") ||
     typeof username !== "string" ||
     typeof remainingSeconds !== "number"
   )
     return undefined;
-  return { name, username, endsAt: askedAt + remainingSeconds * 1000, wait: readWait(wait) };
+  return {
+    name,
+    username,
+    endsAt: askedAt + remainingSeconds * 1000,
+    passwordKind: passwordKind === "temporary" || passwordKind === "new" ? passwordKind : undefined,
+    wait: readWait(wait),
+  };
 }
 
 /** How many recovery codes are left after a sign-in with one, or undefined after any other. */
@@ -226,9 +261,10 @@ export function createSession(
   // while the browser kept the page: an answer to a question from before the last
   // time says nothing any more.
   let changeCount = 0;
-  // Whether the answer to a first code got lost, so that the second factor may be on
-  // without its recovery codes having shown. Until this sign-in has ended.
-  let hasLostFirstCodeAnswer = false;
+  // What the hub's answer got lost to, if it did: a first code, so that the second factor
+  // may be on without its recovery codes having shown, or a new password, which may be in
+  // place. Until this sign-in has ended, or gone on.
+  let lostAnswer: "firstCode" | "newPassword" | undefined;
   let lastRequestTime = 0;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let stepTimer: ReturnType<typeof setTimeout> | undefined;
@@ -253,23 +289,24 @@ export function createSession(
       replacesPage: shownView.kind !== "connecting",
       recoveryCodesLeft: readCodesLeft(signInAnswer),
       recoveryCodes,
-      hasLostRecoveryCodes: hasLostFirstCodeAnswer,
+      hasLostRecoveryCodes: lostAnswer === "firstCode",
     };
-    hasLostFirstCodeAnswer = false;
+    lostAnswer = undefined;
   }
 
   /** Goes back to the password from a step that isn't there any more. */
   function showStepEnded(step: SignInStep, isTimeOver: boolean) {
-    const endCause = isTimeOver ? TimeOverCauses[step.name] : "stepEnded";
-    view.value = {
-      kind: "signedOut",
-      cause: hasLostFirstCodeAnswer ? "firstCodeAnswerLost" : endCause,
-    };
-    hasLostFirstCodeAnswer = false;
+    let cause = isTimeOver ? timeOverCause(step) : "stepEnded";
+    if (lostAnswer === "firstCode") cause = "firstCodeAnswerLost";
+    else if (lostAnswer === "newPassword") cause = "newPasswordAnswerLost";
+    view.value = { kind: "signedOut", cause };
+    lostAnswer = undefined;
   }
 
   /** Shows the step until its time is over. The hub needn't be asked then, nor be there. */
   function showStep(step: SignInStep) {
+    // The hub saved it, if signing in is past it.
+    if (lostAnswer === "newPassword" && step.name !== "newPassword") lostAnswer = undefined;
     view.value = { kind: "signInStep", step };
     clearTimeout(stepTimer);
     stepTimer = setTimeout(() => {
@@ -368,7 +405,7 @@ export function createSession(
   /** Shows what the hub answered to a sign-in or a sign-out here, and tells the other tabs. */
   function showChange(show: () => void) {
     changeCount += 1;
-    hasLostFirstCodeAnswer = false;
+    lostAnswer = undefined;
     show();
     tabs.postMessage("changed");
   }
@@ -434,6 +471,7 @@ export function createSession(
         : advance(answer, askedAt, ["username", "password"]);
     },
     async enterCode(entry) {
+      const askedAt = Date.now();
       const answer = await answerTo(AttemptTimeoutMilliseconds, (signal) =>
         client.POST("/api/v1/session/step/code", { body: entry, signal }),
       );
@@ -441,7 +479,28 @@ export function createSession(
       if (isAnswerLost(answer)) void check();
       // Another tab went on to another step: the check finds out which.
       if (answer?.status === 409) await check();
-      return enter(answer, ["code", "recoveryCode"]);
+      return advance(answer, askedAt, ["code", "recoveryCode"]);
+    },
+    async chooseNewPassword(newPassword) {
+      const askedAt = Date.now();
+      const answer = await answerTo(AttemptTimeoutMilliseconds, (signal) =>
+        client.POST("/api/v1/session/step/password", { body: { newPassword }, signal }),
+      );
+      const isUnreadable =
+        (answer?.status === 200 && readStep(answer.data, askedAt) === undefined) ||
+        (answer?.status === 201 && readUser(answer.data) === undefined);
+      if (isAnswerLost(answer) || isUnreadable) {
+        lostAnswer = "newPassword";
+        const viewBefore = view.value;
+        await check();
+        const shownView = view.value;
+        if (shownView.kind !== "signInStep" || shownView.step.name !== "newPassword")
+          return undefined;
+        // Each answer of the hub gives another view, also if the step is the same.
+        return { kind: "text", text: shownView === viewBefore ? LostNewPasswordText : UnsavedText };
+      }
+      if (answer?.status === 409) await check();
+      return advance(answer, askedAt, ["newPassword"]);
     },
     async readSignInSetup() {
       const askedAt = Date.now();
@@ -462,7 +521,7 @@ export function createSession(
         answer?.status === 201 &&
         (readUser(answer.data) === undefined || readRecoveryCodes(answer.data) === undefined);
       if (isAnswerLost(answer) || isUnreadable) {
-        hasLostFirstCodeAnswer = true;
+        lostAnswer = "firstCode";
         void check();
         return { kind: "text", text: LostFirstCodeText };
       }
@@ -560,7 +619,7 @@ export function createSession(
       tabs.addEventListener("message", () => {
         changeCount += 1;
         // If the second factor was turned on over there, its recovery codes showed there.
-        hasLostFirstCodeAnswer = false;
+        if (lostAnswer === "firstCode") lostAnswer = undefined;
         void check();
       });
       void check();

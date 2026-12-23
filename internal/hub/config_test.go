@@ -290,3 +290,30 @@ func TestLoadLoginAllowConfig(test *testing.T) {
 		}
 	}
 }
+
+// AC-12 of m2/second-factor: the username is taken as it was given, from before or after
+// the flag, which counts for more than the variable. Without one there is no error yet.
+func TestLoadLoginResetConfig(test *testing.T) {
+	variables := map[string]string{"ELOHIM_DATA_DIR": "/srv/elohim"}
+	for _, testCase := range []struct {
+		name      string
+		arguments []string
+		want      LoginResetConfig
+	}{
+		{"a username", []string{"Maple"}, LoginResetConfig{"/srv/elohim", "Maple"}},
+		{"none", nil, LoginResetConfig{"/srv/elohim", ""}},
+		{"the flag before the username", []string{"--data-dir", "/srv/flag/", "maple"}, LoginResetConfig{"/srv/flag", "maple"}},
+		{"the flag after the username", []string{"maple", "--data-dir=/srv/flag"}, LoginResetConfig{"/srv/flag", "maple"}},
+		{"a username like a flag", []string{"--", "-maple", "--data-dir=/srv/flag"}, LoginResetConfig{"/srv/flag", "-maple"}},
+	} {
+		test.Run(testCase.name, func(test *testing.T) {
+			config, loadError := LoadLoginResetConfig("login reset-password", testCase.arguments, environment(variables), io.Discard)
+			if loadError != nil || config != testCase.want {
+				test.Errorf("LoadLoginResetConfig gives %+v, %v, want %+v", config, loadError, testCase.want)
+			}
+		})
+	}
+	if _, loadError := LoadLoginResetConfig("login reset-password", []string{"maple"}, environment(nil), io.Discard); loadError == nil || !strings.Contains(loadError.Error(), "ELOHIM_DATA_DIR") {
+		test.Errorf("without a data folder the error is %v, want one that names ELOHIM_DATA_DIR", loadError)
+	}
+}

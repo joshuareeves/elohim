@@ -25,6 +25,7 @@ import (
 const (
 	stepPath               = "/api/v1/session/step"
 	stepCodePath           = "/api/v1/session/step/code"
+	stepChangePath         = "/api/v1/session/step/password"
 	signInSetupPath        = "/api/v1/session/step/setup"
 	signInSetupCodePath    = "/api/v1/session/step/setup/code"
 	secondFactorPath       = "/api/v1/account/second-factor"
@@ -329,8 +330,10 @@ func TestAnOperationForAnotherStepIsAConflict(test *testing.T) {
 			test.Errorf("the step is %+v, want %s", step, want)
 		}
 	}
-	if detail := checkProblem(test, api.sendWith("", setupToken, http.MethodPost, stepCodePath, codeBody("123456")), http.StatusConflict); detail != otherStepDetail {
-		test.Errorf("a code while setting up answers %q, want %q", detail, otherStepDetail)
+	for path, body := range map[string]string{stepCodePath: codeBody("123456"), stepChangePath: newPasswordBody("too short")} {
+		if detail := checkProblem(test, api.sendWith("", setupToken, http.MethodPost, path, body), http.StatusConflict); detail != otherStepDetail {
+			test.Errorf("%s while setting up answers %q, want %q", path, detail, otherStepDetail)
+		}
 	}
 	checkStep(setupToken, "setup")
 	key := decodeResponse[AuthenticatorSetup](test, api.sendWith("", setupToken, http.MethodGet, signInSetupPath, "")).Key
@@ -351,15 +354,31 @@ func TestAnOperationForAnotherStepIsAConflict(test *testing.T) {
 	for _, response := range []*httptest.ResponseRecorder{
 		api.sendWith("", codeToken, http.MethodGet, signInSetupPath, ""),
 		api.sendWith("", codeToken, http.MethodPost, signInSetupCodePath, api.currentCodeBody(test, user.key)),
+		api.sendWith("", codeToken, http.MethodPost, stepChangePath, newPasswordBody("another long password")),
 	} {
 		if detail := checkProblem(test, response, http.StatusConflict); detail != otherStepDetail {
-			test.Errorf("the setup at the code's step answers %q, want %q", detail, otherStepDetail)
+			test.Errorf("another step's operation at the code's step answers %q, want %q", detail, otherStepDetail)
 		}
 	}
 	checkStep(codeToken, "code")
 	if records := api.records(test); len(records) != auditedCount {
 		test.Errorf("audited %+v, want nothing", records[auditedCount:])
 	}
+
+	newPasswordToken := api.beginWithTemporaryPassword(test)
+	if response := api.sendWith("", newPasswordToken, http.MethodPost, stepCodePath, api.currentCodeBody(test, user.key)); response.Code != http.StatusOK {
+		test.Fatalf("the code answers %d %s, want 200", response.Code, response.Body)
+	}
+	for _, response := range []*httptest.ResponseRecorder{
+		api.sendWith("", newPasswordToken, http.MethodPost, stepCodePath, recoveryCodeBody(user.recoveryCodes[0])),
+		api.sendWith("", newPasswordToken, http.MethodGet, signInSetupPath, ""),
+		api.sendWith("", newPasswordToken, http.MethodPost, signInSetupCodePath, codeBody("123456")),
+	} {
+		if detail := checkProblem(test, response, http.StatusConflict); detail != otherStepDetail {
+			test.Errorf("another step's operation at the new password answers %q, want %q", detail, otherStepDetail)
+		}
+	}
+	checkStep(newPasswordToken, "newPassword")
 }
 
 // AC-14: whatever can't be audited is a 500 and an error in the log, never the ordinary
@@ -430,6 +449,15 @@ func TestWhatCannotBeAuditedIsAnInternalError(test *testing.T) {
 		{"a right password that the setup follows", sessionPath, signInBody("Admin", fixturePassword)},
 		{"a wrong first code while signing in", signInSetupCodePath, codeBody(accountstest.WrongAuthenticatorCode(test, key, setupAPI.current))},
 		{"the first code while signing in", signInSetupCodePath, setupAPI.currentCodeBody(test, key)},
+	})
+
+	resetAPI := newAccountAPI(test)
+	resetAPI.addViewer(test)
+	temporaryPassword := resetAPI.resetPassword(test, "Vera")
+	resetToken := cookieValue(test, resetAPI.sendWith("", "", http.MethodPost, sessionPath, signInBody("Vera", temporaryPassword)), signInCookieName)
+	check(resetAPI, "", resetToken, []unauditedCase{
+		{"a temporary password", sessionPath, signInBody("Vera", temporaryPassword)},
+		{"a new password", stepChangePath, newPasswordBody("another long password")},
 	})
 }
 

@@ -462,9 +462,9 @@ Roles are built on a permission set, so custom roles can come later, and the dat
 - **The way past a wait** is a command run on the hub host: `elohim-hub login allow <address>`, with the address that the sign-in page shows. For 2 minutes, sign-ins from that address don't wait, until one succeeds or five fail. The password is still needed.
 - It works while the hub runs, needs the hub's setting for the data folder, and runs as the hub's user or root, in a container with `docker exec`, like `tls reset` (§9.7).
 
-**The way back in** (decided 2026-12-22) is two commands of the same kind, one for each part that was lost, so that the other still protects the account. Both end the user's sessions.
-- `elohim-hub login reset-second-factor <username>` removes the authenticator and the recovery codes.
-- `elohim-hub login reset-password <username>` prints a temporary password, valid for one hour, which leads only to choosing a new one.
+**The way back in** (decided 2026-12-22) is two commands of the same kind, one for each part that was lost, so that the other still protects the account. Both end the user's sessions, unfinished sign-ins and open setups. A running hub refuses these at once, and closes their live connections within 30 seconds.
+- `elohim-hub login reset-second-factor <username>` removes the authenticator and the recovery codes. Until an Admin or Operator has set up new ones, the password alone is enough to do that.
+- `elohim-hub login reset-password <username>` prints a temporary password, once and only on standard output. It is valid for one hour and leads only to choosing a new one, after a code if the second factor is on. The old password stops working at once.
 
 ### 9.2 Secrets vault
 

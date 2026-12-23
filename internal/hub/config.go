@@ -174,6 +174,57 @@ func LoadLoginAllowConfig(arguments []string, lookupEnvironment func(string) str
 	return LoginAllowConfig{DataDirectory: absoluteDataDirectory, Address: address.Unmap().WithZone("").String()}, nil
 }
 
+// LoginResetConfig is what ResetPassword and ResetSecondFactor need.
+type LoginResetConfig struct {
+	// DataDirectory is the hub's data folder. Always absolute.
+	DataDirectory string
+	// Username is what was given as the user's, or "" for nothing. It may be anything,
+	// also a password that was pasted into the wrong place.
+	Username string
+}
+
+// errUnexpectedArgument is returned for what a command that resets something doesn't
+// take. It doesn't repeat it, for the reason that LoginResetConfig.Username has.
+var errUnexpectedArgument = errors.New("unexpected flag or argument: give one username and, unless ELOHIM_DATA_DIR is set, --data-dir with the hub's data folder")
+
+// LoadLoginResetConfig is LoadConfig for the commands "login reset-password" and "login
+// reset-second-factor", with commandName as the one it's for and arguments after its
+// name: the username, and before or after it the flag for the hub's data folder, the only
+// setting they need. Without a username it returns no error: the reset then says which
+// there are.
+func LoadLoginResetConfig(
+	commandName string, arguments []string, lookupEnvironment func(string) string, usageOutput io.Writer,
+) (LoginResetConfig, error) {
+	flags := flag.NewFlagSet(fmt.Sprintf("elohim-hub %s <username>", commandName), flag.ContinueOnError)
+	flags.SetOutput(io.Discard) // its errors repeat what was typed
+	dataDirectory := flags.String("data-dir", lookupEnvironment("ELOHIM_DATA_DIR"),
+		"the hub's data folder, which must exist (env ELOHIM_DATA_DIR, required)")
+	var username string
+	parseError := flags.Parse(arguments)
+	if parseError == nil && flags.NArg() > 0 {
+		// Parse stops at the username, so what follows it is parsed on its own.
+		username = flags.Arg(0)
+		parseError = flags.Parse(flags.Args()[1:])
+	}
+	if errors.Is(parseError, flag.ErrHelp) {
+		flags.SetOutput(usageOutput)
+		flags.Usage()
+		if _, writeError := fmt.Fprintln(usageOutput, "Put -- before a username that begins with a hyphen."); writeError != nil {
+			return LoginResetConfig{}, fmt.Errorf("writing the help: %w", writeError)
+		}
+		return LoginResetConfig{}, flag.ErrHelp
+	}
+	if parseError != nil || flags.NArg() > 0 {
+		return LoginResetConfig{}, errUnexpectedArgument
+	}
+	// It needs no master key, so that file's path isn't used.
+	absoluteDataDirectory, _, pathsError := absolutePaths(*dataDirectory, "")
+	if pathsError != nil {
+		return LoginResetConfig{}, pathsError
+	}
+	return LoginResetConfig{DataDirectory: absoluteDataDirectory, Username: username}, nil
+}
+
 // absolutePaths returns the settings for the data folder and the master key
 // file as absolute paths, with the key file's default if that one is empty.
 func absolutePaths(dataDirectory, masterKeyFile string) (absoluteDataDirectory, absoluteMasterKeyFile string, pathsError error) {

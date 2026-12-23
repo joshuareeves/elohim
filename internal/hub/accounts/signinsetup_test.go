@@ -251,25 +251,41 @@ func TestAnOperationForAnotherStepDoesNothing(test *testing.T) {
 	store := newTestStore(test)
 	protected, user := store.addProtectedUser(test, "Olga", RoleAdmin), store.addUser(test, "Omar", RoleOperator)
 	atCode, atSetup := store.beginSignIn(test, protected), store.beginSetup(test, user)
+	// Both of them could choose a new password in a later step.
+	atNewPassword := store.beginWithTemporaryPassword(test, store.addUser(test, "Vera", RoleOperator))
+	atCodeBefore := store.beginWithTemporaryPassword(test, store.addProtectedUser(test, "Oleg", RoleAdmin).User)
+	choose := func(unfinished StartedSignIn, chosenPassword string) error {
+		_, chooseError := store.chooseNewPassword(unfinished, chosenPassword)
+		return chooseError
+	}
+	showSetup := func(unfinished StartedSignIn) error {
+		_, setupError := store.SignInSetup(testContext, unfinished.UnfinishedSignIn)
+		return setupError
+	}
 	store.failFrom(test, testSourceIP, 18)
 	store.allow(test, testSourceIP)
 	skippedCount := len(store.auditEntries(test, 0))
 	operations := map[string]func() error{
-		"a code while setting up": func() error { return store.enterCode(atSetup, wrongRecoveryCode) },
-		"the setup at the code": func() error {
-			_, setupError := store.SignInSetup(testContext, atCode.UnfinishedSignIn)
-			return setupError
-		},
-		"a first code at the code": func() error { return store.confirmSetupFrom(testSourceIP, atCode, store.currentCode(test, protected)) },
+		"a code while setting up":                         func() error { return store.enterCode(atSetup, wrongRecoveryCode) },
+		"the setup at the code":                           func() error { return showSetup(atCode) },
+		"a first code at the code":                        func() error { return store.confirmSetupFrom(testSourceIP, atCode, store.currentCode(test, protected)) },
+		"a new password at the code":                      func() error { return choose(atCode, newPassword) },
+		"a new password at the code before that step":     func() error { return choose(atCodeBefore, newPassword) },
+		"a new password that breaks the rules":            func() error { return choose(atCodeBefore, "too short") },
+		"a new password while setting up":                 func() error { return choose(atSetup, newPassword) },
+		"a code at the new password":                      func() error { return store.enterCode(atNewPassword, wrongRecoveryCode) },
+		"the setup at the new password, which comes next": func() error { return showSetup(atNewPassword) },
+		"a first code at the new password":                func() error { return store.confirmSetupFrom(testSourceIP, atNewPassword, wrongRecoveryCode) },
 	}
+	valuesBefore := store.allValues(test)
 	for name, act := range operations {
 		if stepError := act(); !errors.Is(stepError, ErrOtherStep) {
 			test.Errorf("%s gives %v, want %v", name, stepError, ErrOtherStep)
 		}
 	}
-	store.checkRowCounts(test, "afterwards", map[string]int{
-		"unfinished_sign_ins": 2, "authenticator_setups": 1, "code_guesses": 0, "sessions": 1, "recovery_codes": 10, "authenticators": 1,
-	})
+	if store.allValues(test) != valuesBefore {
+		test.Error("the operations changed what is stored, want nothing changed")
+	}
 	if entries := store.auditEntries(test, skippedCount); len(entries) != 0 {
 		test.Errorf("audited %+v, want nothing", entries)
 	}

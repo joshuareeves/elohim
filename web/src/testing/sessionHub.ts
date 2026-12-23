@@ -34,6 +34,8 @@ export interface SessionHub {
   signedInUser: SignedInUser | undefined;
   /** Of whoever signs in. The password only leads to the code with one that is on, and to setting it up with one that is required. */
   secondFactor: SecondFactor;
+  /** Whether the password of whoever signs in is a temporary one, which leads to choosing a new one. */
+  hasTemporaryPassword: boolean;
   /** What the browser's cookie of an unfinished sign-in stands for now. */
   unfinishedSignIn: SignInStepAnswer | undefined;
   /** The authenticator that the browser's session is setting up. */
@@ -61,6 +63,8 @@ export const ChangePasswordOperation = "PUT /api/v1/account/password";
 export const AskStepOperation = "GET /api/v1/session/step";
 /** Entering the code after the password. */
 export const EnterCodeOperation = "POST /api/v1/session/step/code";
+/** Choosing a new password after a temporary one, while signing in. */
+export const ChooseNewPasswordOperation = "POST /api/v1/session/step/password";
 /** The authenticator that an unfinished sign-in is setting up, with its secret. */
 export const ReadSignInSetupOperation = "GET /api/v1/session/step/setup";
 /** The first code of that authenticator. */
@@ -89,6 +93,10 @@ export const WrongCode = "000000";
 /** What the hub says of a wrong code from the app. */
 export const WrongCodeText =
   "This code is wrong or was used already. Check that the clocks of your phone and of the hub are right.";
+/** The one new password that `createSessionHub`'s hub refuses. */
+export const TemporaryPassword = "a temporary password";
+/** What the hub says of it. */
+export const SameAsTemporaryText = "Must be different from the temporary password.";
 /** What the hub says of a wrong recovery code. */
 export const WrongRecoveryCodeText = "This recovery code is wrong or was used already.";
 
@@ -118,6 +126,16 @@ export function testAuthenticatorSetup(): AuthenticatorSetupAnswer {
 /** The step after the password, at its start. */
 export function testSignInStep(more: Partial<SignInStepAnswer> = {}): SignInStepAnswer {
   return { step: "code", username: Maple.username, remainingSeconds: 300, ...more };
+}
+
+/** The step after a temporary password, at its start. */
+export function testNewPasswordStep(more: Partial<SignInStepAnswer> = {}): SignInStepAnswer {
+  return testSignInStep({
+    step: "newPassword",
+    remainingSeconds: 1800,
+    passwordKind: "temporary",
+    ...more,
+  });
 }
 
 /** The step that sets the second factor up, at its start. */
@@ -183,7 +201,8 @@ function codeRefusal(entry: unknown): Response | undefined {
 
 /**
  * A fake hub that is set up, with `signedInUser` signed in and no second factor. Any
- * password is right, and any code but `WrongCode`.
+ * password is right, and any code but `WrongCode`. A new password may be any but
+ * `TemporaryPassword`.
  */
 export function createSessionHub(signedInUser?: SignedInUser): SessionHub {
   const doneAnswer = () => new Response(null, { status: 204 });
@@ -199,6 +218,18 @@ export function createSessionHub(signedInUser?: SignedInUser): SessionHub {
     hub.unfinishedSignIn === undefined
       ? unauthorizedAnswer()
       : problemAnswer(409, "Conflict", { detail: "Signing in is at another step." });
+  /** The code that the unfinished sign-in was given at an earlier step. */
+  let givenCode: { usedCode?: "authenticator" | "recoveryCode" } = {};
+  const signInAnswer = () => {
+    hub.unfinishedSignIn = undefined;
+    hub.signedInUser = Maple;
+    const { recoveryCodesLeft } = hub.secondFactor;
+    return jsonAnswer(201, { ...Maple, ...givenCode, recoveryCodesLeft });
+  };
+  const stepAnswer = (step: SignInStepAnswer) => {
+    hub.unfinishedSignIn = step;
+    return jsonAnswer(200, step);
+  };
   const ownAnswer = (operation: string, body: unknown): Response => {
     switch (operation) {
       case AskOperation:
@@ -214,10 +245,13 @@ export function createSessionHub(signedInUser?: SignedInUser): SessionHub {
         hub.unfinishedSignIn = testSetupStep();
         return jsonAnswer(200, hub.unfinishedSignIn);
       case SignInOperation:
-        if (hub.secondFactor.isOn || hub.secondFactor.isRequired) {
-          hub.unfinishedSignIn = hub.secondFactor.isOn ? testSignInStep() : testSetupStep();
-          return jsonAnswer(200, hub.unfinishedSignIn);
+        givenCode = {};
+        if (hub.secondFactor.isOn) {
+          const passwordKind = hub.hasTemporaryPassword ? "temporary" : undefined;
+          return stepAnswer(testSignInStep({ passwordKind }));
         }
+        if (hub.hasTemporaryPassword) return stepAnswer(testNewPasswordStep());
+        if (hub.secondFactor.isRequired) return stepAnswer(testSetupStep());
         hub.signedInUser = Maple;
         return jsonAnswer(201, Maple);
       case AskStepOperation:
@@ -225,12 +259,19 @@ export function createSessionHub(signedInUser?: SignedInUser): SessionHub {
       case EnterCodeOperation:
         if (hub.unfinishedSignIn?.step !== "code") return otherStepAnswer();
         return useCode(body, () => {
-          hub.unfinishedSignIn = undefined;
-          hub.signedInUser = Maple;
-          const usedCode = "code" in (body as object) ? "authenticator" : "recoveryCode";
-          const { recoveryCodesLeft } = hub.secondFactor;
-          return jsonAnswer(201, { ...Maple, usedCode, recoveryCodesLeft });
+          givenCode = { usedCode: "code" in (body as object) ? "authenticator" : "recoveryCode" };
+          return hub.hasTemporaryPassword ? stepAnswer(testNewPasswordStep()) : signInAnswer();
         });
+      case ChooseNewPasswordOperation: {
+        if (hub.unfinishedSignIn?.step !== "newPassword") return otherStepAnswer();
+        const { newPassword } = body as { newPassword: string };
+        if (newPassword === TemporaryPassword)
+          return fieldAnswer("/newPassword", SameAsTemporaryText);
+        hub.hasTemporaryPassword = false;
+        return hub.secondFactor.isRequired && !hub.secondFactor.isOn
+          ? stepAnswer(testSetupStep({ passwordKind: "new" }))
+          : signInAnswer();
+      }
       case ReadSignInSetupOperation:
         return hub.unfinishedSignIn?.step === "setup"
           ? jsonAnswer(200, testAuthenticatorSetup())
@@ -293,6 +334,7 @@ export function createSessionHub(signedInUser?: SignedInUser): SessionHub {
     isSetUp: true,
     signedInUser,
     secondFactor: { isOn: false, isRequired: false, recoveryCodesLeft: 0 },
+    hasTemporaryPassword: false,
     unfinishedSignIn: undefined,
     authenticatorSetup: undefined,
     requests: [],

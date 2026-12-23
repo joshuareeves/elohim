@@ -91,7 +91,8 @@ type countedGuess struct {
 // and returns ErrWrongCode. It returns a *WaitError, and neither counts the attempt
 // nor reads the authenticator's secret, if the user's codes have to wait, or at a
 // sign-in the address. The secret of a setup is the exception: the caller has read it
-// already. A right code clears the user's count.
+// already. A right code clears the user's count, and doesn't count for the address or an
+// allowance.
 //
 // Whatever else keeps the attempt from completing is recorded as a failure too,
 // also with a right code: it stays counted, and each guess has an entry. If that
@@ -111,6 +112,8 @@ func (store *Store) runCodeAttempt(ctx context.Context, attempt codeAttempt) err
 	isRight, completeError := store.completeCodeAttempt(ctx, attempt, current, guess.hasSkippedWait)
 	if completeError == nil {
 		guess.addressAttempt.takeBack()
+		// The allowance has ended if a session began. If another step follows, it goes on.
+		store.takeBackAllowance(ctx, guess.allowanceID, attempt.sourceIP)
 		return nil
 	}
 	if auditError := store.recordWrongCode(ctx, attempt, guess, isRight, completeError); auditError != nil {

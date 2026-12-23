@@ -72,6 +72,10 @@ func (failingOperations) EnterSignInCode(context.Context, EnterSignInCodeRequest
 	return nil, errors.New(internalErrorText)
 }
 
+func (failingOperations) ChooseNewPassword(context.Context, ChooseNewPasswordRequestObject) (ChooseNewPasswordResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
 func (failingOperations) GetSignInSetup(context.Context, GetSignInSetupRequestObject) (GetSignInSetupResponseObject, error) {
 	return nil, errors.New(internalErrorText)
 }
@@ -253,6 +257,10 @@ func (panickingOperations) StartSignInOver(context.Context, StartSignInOverReque
 }
 
 func (panickingOperations) EnterSignInCode(context.Context, EnterSignInCodeRequestObject) (EnterSignInCodeResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) ChooseNewPassword(context.Context, ChooseNewPasswordRequestObject) (ChooseNewPasswordResponseObject, error) {
 	panic(internalErrorText)
 }
 

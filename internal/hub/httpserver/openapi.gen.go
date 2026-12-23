@@ -102,24 +102,6 @@ func (e ChipColor) Valid() bool {
 	}
 }
 
-// Defines values for CodeSignInUsedCode.
-const (
-	Authenticator CodeSignInUsedCode = "authenticator"
-	RecoveryCode  CodeSignInUsedCode = "recoveryCode"
-)
-
-// Valid indicates whether the value is a known member of the CodeSignInUsedCode enum.
-func (e CodeSignInUsedCode) Valid() bool {
-	switch e {
-	case Authenticator:
-		return true
-	case RecoveryCode:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for MachineConditionCode.
 const (
 	MachineConditionCodeCertificateExpired  MachineConditionCode = "certificateExpired"
@@ -687,10 +669,29 @@ func (e Role) Valid() bool {
 	}
 }
 
+// Defines values for SignInStepPasswordKind.
+const (
+	PasswordNew       SignInStepPasswordKind = "new"
+	PasswordTemporary SignInStepPasswordKind = "temporary"
+)
+
+// Valid indicates whether the value is a known member of the SignInStepPasswordKind enum.
+func (e SignInStepPasswordKind) Valid() bool {
+	switch e {
+	case PasswordNew:
+		return true
+	case PasswordTemporary:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SignInStepStep.
 const (
-	Code  SignInStepStep = "code"
-	Setup SignInStepStep = "setup"
+	Code        SignInStepStep = "code"
+	NewPassword SignInStepStep = "newPassword"
+	Setup       SignInStepStep = "setup"
 )
 
 // Valid indicates whether the value is a known member of the SignInStepStep enum.
@@ -698,7 +699,27 @@ func (e SignInStepStep) Valid() bool {
 	switch e {
 	case Code:
 		return true
+	case NewPassword:
+		return true
 	case Setup:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for StepSignInUsedCode.
+const (
+	Authenticator StepSignInUsedCode = "authenticator"
+	RecoveryCode  StepSignInUsedCode = "recoveryCode"
+)
+
+// Valid indicates whether the value is a known member of the StepSignInUsedCode enum.
+func (e StepSignInUsedCode) Valid() bool {
+	switch e {
+	case Authenticator:
+		return true
+	case RecoveryCode:
 		return true
 	default:
 		return false
@@ -945,27 +966,6 @@ type ChipColor string
 // CodeEntry Either of the two codes, and not both.
 type CodeEntry = json.RawMessage
 
-// CodeSignIn defines model for CodeSignIn.
-type CodeSignIn struct {
-	Id string `json:"id"`
-
-	// Permissions What the user may do now. Go by these, not by the role: which role has which permission can change.
-	Permissions []Permission `json:"permissions"`
-
-	// RecoveryCodesLeft How many recovery codes the user still has.
-	RecoveryCodesLeft int `json:"recoveryCodesLeft"`
-
-	// Role What a user may do. viewer: see everything and change nothing. operator: also work with the machines and modules that are set up. admin: also decide what is set up.
-	Role Role `json:"role"`
-
-	// UsedCode Which kind of code the user signed in with.
-	UsedCode CodeSignInUsedCode `json:"usedCode"`
-	Username string             `json:"username"`
-}
-
-// CodeSignInUsedCode Which kind of code the user signed in with.
-type CodeSignInUsedCode string
-
 // CurrentAuthenticatorSetup defines model for CurrentAuthenticatorSetup.
 type CurrentAuthenticatorSetup struct {
 	Current *AuthenticatorSetup `json:"current,omitempty"`
@@ -973,7 +973,7 @@ type CurrentAuthenticatorSetup struct {
 
 // CurrentSignInStep defines model for CurrentSignInStep.
 type CurrentSignInStep struct {
-	// Current A step that is missing before an unfinished sign-in becomes a session. code: enter one from the authenticator app, or a recovery code, with enterSignInCode, within five minutes of the password. setup: set up the second factor, which the user's role needs, with getSignInSetup and confirmSignInSetup, within 30 minutes of the password.
+	// Current A step that is missing before an unfinished sign-in becomes a session. code: enter one from the authenticator app, or a recovery code, with enterSignInCode, within five minutes of the password. newPassword: replace the temporary password that a command on the hub's host made, with chooseNewPassword, within 30 minutes of it. setup: set up the second factor, which the user's role needs, with getSignInSetup and confirmSignInSetup, within 30 minutes of the password.
 	Current *SignInStep `json:"current,omitempty"`
 }
 
@@ -1518,6 +1518,9 @@ type ModuleProblem struct {
 // ModuleProblemCode machineNotUp: the machine isn't up. moduleNotReported: its agent doesn't report the module, or hasn't reported any on this connection yet. moduleNotAvailable: the module can't run on the machine. developerModeOff: the module is offered only while the setting developerMode is on. When running a capability also moduleDisabled: the module isn't enabled; moduleNotApplied: it is, but the agent hasn't applied its latest settings; and unknownCapability: the module doesn't declare the capability.
 type ModuleProblemCode string
 
+// NewPasswordEntry defines model for NewPasswordEntry.
+type NewPasswordEntry = json.RawMessage
+
 // Overview defines model for Overview.
 type Overview struct {
 	// Counts How many machines are in each state. Down, critical and warning count the machines with at least one condition of that severity, so one with conditions of two severities counts in both, and the counts can add up to more than the total. Informational and healthy count the machines of that health. The total has each machine once.
@@ -1696,8 +1699,11 @@ type SetupStatus struct {
 // SignInRequest defines model for SignInRequest.
 type SignInRequest = json.RawMessage
 
-// SignInStep A step that is missing before an unfinished sign-in becomes a session. code: enter one from the authenticator app, or a recovery code, with enterSignInCode, within five minutes of the password. setup: set up the second factor, which the user's role needs, with getSignInSetup and confirmSignInSetup, within 30 minutes of the password.
+// SignInStep A step that is missing before an unfinished sign-in becomes a session. code: enter one from the authenticator app, or a recovery code, with enterSignInCode, within five minutes of the password. newPassword: replace the temporary password that a command on the hub's host made, with chooseNewPassword, within 30 minutes of it. setup: set up the second factor, which the user's role needs, with getSignInSetup and confirmSignInSetup, within 30 minutes of the password.
 type SignInStep struct {
+	// PasswordKind Which password that is. temporary: the one that a command on the hub's host made, which signing in accepts for one hour. new: the one that was chosen in its place at an earlier step. It's left out for a password that the user had before.
+	PasswordKind *SignInStepPasswordKind `json:"passwordKind,omitempty"`
+
 	// RemainingSeconds How long there is time for the step. Then sign-in starts at the password again.
 	RemainingSeconds int            `json:"remainingSeconds"`
 	Step             SignInStepStep `json:"step"`
@@ -1708,6 +1714,9 @@ type SignInStep struct {
 	// Wait How long the step has to wait after too many failures. It's there only while it does.
 	Wait *StepWait `json:"wait,omitempty"`
 }
+
+// SignInStepPasswordKind Which password that is. temporary: the one that a command on the hub's host made, which signing in accepts for one hour. new: the one that was chosen in its place at an earlier step. It's left out for a password that the user had before.
+type SignInStepPasswordKind string
 
 // SignInStepStep defines model for SignInStep.Step.
 type SignInStepStep string
@@ -1723,6 +1732,27 @@ type SignedInUser struct {
 	Role     Role   `json:"role"`
 	Username string `json:"username"`
 }
+
+// StepSignIn defines model for StepSignIn.
+type StepSignIn struct {
+	Id string `json:"id"`
+
+	// Permissions What the user may do now. Go by these, not by the role: which role has which permission can change.
+	Permissions []Permission `json:"permissions"`
+
+	// RecoveryCodesLeft How many recovery codes the user still has.
+	RecoveryCodesLeft int `json:"recoveryCodesLeft"`
+
+	// Role What a user may do. viewer: see everything and change nothing. operator: also work with the machines and modules that are set up. admin: also decide what is set up.
+	Role Role `json:"role"`
+
+	// UsedCode Which kind of code the user signed in with, at this step or an earlier one. It's left out if they needed none.
+	UsedCode *StepSignInUsedCode `json:"usedCode,omitempty"`
+	Username string              `json:"username"`
+}
+
+// StepSignInUsedCode Which kind of code the user signed in with, at this step or an earlier one. It's left out if they needed none.
+type StepSignInUsedCode string
 
 // StepWait How long the step has to wait after too many failures. It's there only while it does.
 type StepWait struct {
@@ -1931,6 +1961,9 @@ type SignInJSONRequestBody = SignInRequest
 // EnterSignInCodeJSONRequestBody defines body for EnterSignInCode for application/json ContentType.
 type EnterSignInCodeJSONRequestBody = CodeEntry
 
+// ChooseNewPasswordJSONRequestBody defines body for ChooseNewPassword for application/json ContentType.
+type ChooseNewPasswordJSONRequestBody = NewPasswordEntry
+
 // ConfirmSignInSetupJSONRequestBody defines body for ConfirmSignInSetup for application/json ContentType.
 type ConfirmSignInSetupJSONRequestBody = FirstCodeEntry
 
@@ -2044,9 +2077,12 @@ type ServerInterface interface {
 	// GetSignInStep Which step the request's unfinished sign-in is at.
 	// (GET /api/v1/session/step)
 	GetSignInStep(w http.ResponseWriter, r *http.Request)
-	// EnterSignInCode Complete the request's unfinished sign-in with a code.
+	// EnterSignInCode Give the request's unfinished sign-in a code.
 	// (POST /api/v1/session/step/code)
 	EnterSignInCode(w http.ResponseWriter, r *http.Request)
+	// ChooseNewPassword Replace the temporary password that the request's unfinished sign-in began with.
+	// (POST /api/v1/session/step/password)
+	ChooseNewPassword(w http.ResponseWriter, r *http.Request)
 	// GetSignInSetup The authenticator that the request's unfinished sign-in is setting up, with its secret.
 	// (GET /api/v1/session/step/setup)
 	GetSignInSetup(w http.ResponseWriter, r *http.Request)
@@ -2847,6 +2883,20 @@ func (siw *ServerInterfaceWrapper) EnterSignInCode(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// ChooseNewPassword operation middleware
+func (siw *ServerInterfaceWrapper) ChooseNewPassword(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ChooseNewPassword(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetSignInSetup operation middleware
 func (siw *ServerInterfaceWrapper) GetSignInSetup(w http.ResponseWriter, r *http.Request) {
 
@@ -3180,6 +3230,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/session/step", wrapper.StartSignInOver)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/session/step", wrapper.GetSignInStep)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/session/step/code", wrapper.EnterSignInCode)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/session/step/password", wrapper.ChooseNewPassword)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/session/step/setup", wrapper.GetSignInSetup)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/session/step/setup/code", wrapper.ConfirmSignInSetup)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/account/password", wrapper.ChangePassword)
@@ -6005,12 +6056,26 @@ type EnterSignInCodeResponseObject interface {
 	VisitEnterSignInCodeResponse(w http.ResponseWriter) error
 }
 
+type EnterSignInCode200JSONResponse SignInStep
+
+func (response EnterSignInCode200JSONResponse) VisitEnterSignInCodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type EnterSignInCode201ResponseHeaders struct {
 	SetCookie string
 }
 
 type EnterSignInCode201JSONResponse struct {
-	Body    CodeSignIn
+	Body    StepSignIn
 	Headers EnterSignInCode201ResponseHeaders
 }
 
@@ -6108,6 +6173,142 @@ type EnterSignInCodedefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response EnterSignInCodedefaultApplicationProblemPlusJSONResponse) VisitEnterSignInCodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChooseNewPasswordRequestObject struct {
+	Body *ChooseNewPasswordJSONRequestBody
+}
+
+type ChooseNewPasswordResponseObject interface {
+	VisitChooseNewPasswordResponse(w http.ResponseWriter) error
+}
+
+type ChooseNewPassword200JSONResponse SignInStep
+
+func (response ChooseNewPassword200JSONResponse) VisitChooseNewPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChooseNewPassword201ResponseHeaders struct {
+	SetCookie string
+}
+
+type ChooseNewPassword201JSONResponse struct {
+	Body    StepSignIn
+	Headers ChooseNewPassword201ResponseHeaders
+}
+
+func (response ChooseNewPassword201JSONResponse) VisitChooseNewPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Set-Cookie", response.Headers.SetCookie, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Set-Cookie: %w", err)
+		}
+		w.Header().Set("Set-Cookie", v)
+	}
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChooseNewPassword400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response ChooseNewPassword400ApplicationProblemPlusJSONResponse) VisitChooseNewPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChooseNewPassword401ApplicationProblemPlusJSONResponse struct {
+	NotSignedInApplicationProblemPlusJSONResponse
+}
+
+func (response ChooseNewPassword401ApplicationProblemPlusJSONResponse) VisitChooseNewPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotSignedInApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChooseNewPassword409ApplicationProblemPlusJSONResponse Problem
+
+func (response ChooseNewPassword409ApplicationProblemPlusJSONResponse) VisitChooseNewPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChooseNewPassword503ApplicationProblemPlusJSONResponse struct {
+	HashingBusyApplicationProblemPlusJSONResponse
+}
+
+func (response ChooseNewPassword503ApplicationProblemPlusJSONResponse) VisitChooseNewPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Retry-After: %w", err)
+		}
+		w.Header().Set("Retry-After", v)
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChooseNewPassworddefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ChooseNewPassworddefaultApplicationProblemPlusJSONResponse) VisitChooseNewPasswordResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -7194,9 +7395,12 @@ type StrictServerInterface interface {
 	// GetSignInStep Which step the request's unfinished sign-in is at.
 	// (GET /api/v1/session/step)
 	GetSignInStep(ctx context.Context, request GetSignInStepRequestObject) (GetSignInStepResponseObject, error)
-	// EnterSignInCode Complete the request's unfinished sign-in with a code.
+	// EnterSignInCode Give the request's unfinished sign-in a code.
 	// (POST /api/v1/session/step/code)
 	EnterSignInCode(ctx context.Context, request EnterSignInCodeRequestObject) (EnterSignInCodeResponseObject, error)
+	// ChooseNewPassword Replace the temporary password that the request's unfinished sign-in began with.
+	// (POST /api/v1/session/step/password)
+	ChooseNewPassword(ctx context.Context, request ChooseNewPasswordRequestObject) (ChooseNewPasswordResponseObject, error)
 	// GetSignInSetup The authenticator that the request's unfinished sign-in is setting up, with its secret.
 	// (GET /api/v1/session/step/setup)
 	GetSignInSetup(ctx context.Context, request GetSignInSetupRequestObject) (GetSignInSetupResponseObject, error)
@@ -8183,6 +8387,37 @@ func (sh *strictHandler) EnterSignInCode(w http.ResponseWriter, r *http.Request)
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(EnterSignInCodeResponseObject); ok {
 		if err := validResponse.VisitEnterSignInCodeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ChooseNewPassword operation middleware
+func (sh *strictHandler) ChooseNewPassword(w http.ResponseWriter, r *http.Request) {
+	var request ChooseNewPasswordRequestObject
+
+	var body ChooseNewPasswordJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ChooseNewPassword(ctx, request.(ChooseNewPasswordRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ChooseNewPassword")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ChooseNewPasswordResponseObject); ok {
+		if err := validResponse.VisitChooseNewPasswordResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

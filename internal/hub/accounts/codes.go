@@ -17,8 +17,8 @@ const (
 	// recoveryCodeBytes is how many random bytes one has: as text they are 16
 	// characters.
 	recoveryCodeBytes = 10
-	// recoveryCodeGroupLength is how many characters stand between two dashes.
-	recoveryCodeGroupLength = 4
+	// secretGroupLength is how many characters stand between two dashes.
+	secretGroupLength = 4
 )
 
 // CodeKind is where a user has a code from.
@@ -93,11 +93,11 @@ func replaceRecoveryCodes(ctx context.Context, transaction *sql.Tx, userID strin
 	return shownCodes, nil
 }
 
-// inGroups returns the text of a recovery code with its dashes.
+// inGroups returns the text of a recovery code or a temporary password with its dashes.
 func inGroups(text string) string {
-	groups := make([]string, 0, len(text)/recoveryCodeGroupLength)
-	for start := 0; start < len(text); start += recoveryCodeGroupLength {
-		groups = append(groups, text[start:start+recoveryCodeGroupLength])
+	groups := make([]string, 0, len(text)/secretGroupLength)
+	for start := 0; start < len(text); start += secretGroupLength {
+		groups = append(groups, text[start:start+secretGroupLength])
 	}
 	return strings.Join(groups, "-")
 }

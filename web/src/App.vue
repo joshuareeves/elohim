@@ -8,7 +8,7 @@ import RecoveryCodesPage from "./pages/RecoveryCodesPage.vue";
 import SetupPage from "./pages/SetupPage.vue";
 import SignInPage from "./pages/SignInPage.vue";
 import SignInStepPage from "./pages/SignInStepPage.vue";
-import { type SignedOutCause, useSession } from "./session/session";
+import { LostNewPasswordText, type SignedOutCause, useSession } from "./session/session";
 import SignedInApp from "./SignedInApp.vue";
 
 /**
@@ -27,16 +27,26 @@ const SignedOutNotes: Record<SignedOutCause, string> = {
   alreadySetUp:
     "This hub is set up already. If that wasn't you, somebody else did it, with the setup token from its log.",
   codeTimeOver: "The time to enter a code is over. Sign in with your password again.",
+  codeTimeOverWithTemporaryPassword:
+    "The time to enter a code is over. Sign in with the temporary password again. It works for one hour after it was made.",
+  newPasswordTimeOver:
+    "The time to choose a new password is over. Sign in with the temporary password again. It works for one hour after it was made.",
   setupTimeOver: "The time to set up your second factor is over. Sign in with your password again.",
+  setupTimeOverWithNewPassword:
+    "The time to set up your second factor is over. Sign in with your new password.",
   stepEnded: "That sign-in has ended. Sign in with your password again.",
   firstCodeAnswerLost:
     "The hub's answer got lost, so your second factor may be on. Sign in with your password again. If you're asked for a code, make new recovery codes on your account page afterwards: the first ones can't be shown again.",
+  newPasswordAnswerLost: LostNewPasswordText,
 };
-const signedOutNote = computed(() =>
-  view.value.kind === "signedOut" && view.value.cause !== undefined
-    ? SignedOutNotes[view.value.cause]
-    : undefined,
-);
+/** Why the page shows that is there in place of the app, if there's a reason to say. */
+const entryNote = computed(() => {
+  if (view.value.kind === "signedOut" && view.value.cause !== undefined)
+    return SignedOutNotes[view.value.cause];
+  return view.value.kind === "signInStep" && view.value.step.name === "newPassword"
+    ? "You signed in with a temporary password. Choose a new one to go on."
+    : undefined;
+});
 </script>
 
 <template>
@@ -60,8 +70,9 @@ const signedOutNote = computed(() =>
     v-else-if="view.kind === 'signInStep'"
     :key="`${view.step.name} ${view.step.username}`"
     :step="view.step"
+    :note="entryNote"
   />
-  <SignInPage v-else-if="view.kind === 'signedOut'" :note="signedOutNote" />
+  <SignInPage v-else-if="view.kind === 'signedOut'" :note="entryNote" />
   <HubUnreachablePage v-else-if="view.kind === 'unreachable'" :reason="view.reason" />
   <ConnectingPage v-else />
   <PageCover v-if="cover">
@@ -69,5 +80,5 @@ const signedOutNote = computed(() =>
     <ConnectingPage v-else-if="cover.kind === 'connecting'" />
   </PageCover>
   <!-- There before any note, or a screen reader might not say one that comes with its page. -->
-  <p role="status" class="sr-only">{{ signedOutNote }}</p>
+  <p role="status" class="sr-only">{{ entryNote }}</p>
 </template>

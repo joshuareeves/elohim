@@ -554,8 +554,9 @@ func schemaOf(test *testing.T, path string) string {
 
 // checkRefusal runs the command in arguments on dataDirectory, and fails the test
 // unless it fails, says wantTexts on standard error and nothing
-// on standard output, and leaves everything in directories as it was.
-func checkRefusal(test *testing.T, dataDirectory string, directories, arguments, wantTexts []string) {
+// on standard output, and leaves everything in directories as it was. It returns what is
+// on standard error.
+func checkRefusal(test *testing.T, dataDirectory string, directories, arguments, wantTexts []string) (message string) {
 	test.Helper()
 	before := make([]map[string]string, 0, len(directories))
 	for _, directory := range directories {
@@ -570,7 +571,7 @@ func checkRefusal(test *testing.T, dataDirectory string, directories, arguments,
 	if len(command.standardOutput.Bytes()) != 0 {
 		test.Errorf("standard output %q, want nothing", command.standardOutput)
 	}
-	message := command.standardError.String()
+	message = command.standardError.String()
 	for _, want := range wantTexts {
 		if !strings.Contains(message, want) {
 			test.Errorf("standard error %q, want it to say %q", message, want)
@@ -581,6 +582,7 @@ func checkRefusal(test *testing.T, dataDirectory string, directories, arguments,
 			test.Errorf("%s holds\n%v\nwant what it held before the refusal:\n%v", directory, after, before[directoryIndex])
 		}
 	}
+	return message
 }
 
 // AC-9: with a database that another program keeps locked, the reset gives up
@@ -623,6 +625,7 @@ func TestUnknownCommandsDoNothing(test *testing.T) {
 		{"tls", "reset", "--listen", "127.0.0.1:0"},
 		{"login"}, {"login", "192.0.2.7"}, {"allow", "192.0.2.7"}, {"login", "", "allow", "192.0.2.7"}, {"login", "allow"}, {"login", "allow", "nas"},
 		{"login", "allow", "192.0.2.7", "now"}, {"login", "allow", "192.0.2.7", "192.0.2.8"},
+		{"login", "reset"}, {"login", "maple", "reset-password"}, {"login", "", "reset-password", "maple"}, {"reset-second-factor", "maple"},
 	} {
 		test.Run(strings.Join(arguments, " "), func(test *testing.T) {
 			process := startProcess(test, arguments, "ELOHIM_DATA_DIR="+dataDirectory, "ELOHIM_LISTEN=127.0.0.1:0")

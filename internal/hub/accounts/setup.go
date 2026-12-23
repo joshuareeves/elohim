@@ -147,7 +147,7 @@ func (store *Store) createFirstAdmin(ctx context.Context, username string, hash 
 			return ErrAlreadySetUp
 		}
 		var beginError error
-		if signIn, beginError = store.beginUnfinishedSignIn(ctx, transaction, admin); beginError != nil {
+		if signIn, beginError = store.beginUnfinishedSignIn(ctx, transaction, admin, StepSetup); beginError != nil {
 			return beginError
 		}
 		// It stands for the password's entry too, which other sign-ins have.

@@ -6,6 +6,7 @@ import {
   type AppTab,
   AskOperation,
   CancelSetupOperation,
+  ChooseNewPasswordOperation,
   ConfirmOperation,
   ConfirmSignInSetupOperation,
   createSessionHub,
@@ -19,11 +20,14 @@ import {
   ReadSignInSetupOperation,
   RenewOperation,
   ReplaceOperation,
+  SameAsTemporaryText,
   type SessionHub,
   SignInOperation,
   StartOverOperation,
   stubWebSocket,
+  TemporaryPassword,
   testAuthenticatorSetup,
+  testNewPasswordStep,
   testRecoveryCodes,
   testSetupStep,
   testSignInStep,
@@ -37,7 +41,7 @@ import {
 } from "./testing/sessionHub";
 import { Birch, Maple } from "./testing/users";
 
-// m2/second-factor, the UI's part of AC-1, 3, 4, 6, 7, 9, 10 and 11: the steps after the
+// m2/second-factor, the UI's part of AC-1, 3, 4, 6, 7, 9, 10, 11 and 13: the steps after the
 // password, the card on the account page, and the banner after a recovery code.
 
 const Code = "123456";
@@ -521,6 +525,113 @@ describe("setting the second factor up while signing in (AC-6, AC-7)", () => {
   });
 });
 
+describe("choosing a new password while signing in (AC-3, AC-6, AC-13)", () => {
+  const ChosenPassword = "a password of the user's own";
+  const ReasonText = "You signed in with a temporary password. Choose a new one to go on.";
+  const LostText =
+    "The hub didn't say whether it saved the new password. If the temporary one is refused now, the new one is in place.";
+  const noteText = () => tab.wrapper.get("[data-entry-note]").text();
+
+  async function openAt(step = testNewPasswordStep()) {
+    hub = createSessionHub();
+    hub.hasTemporaryPassword = true;
+    hub.unfinishedSignIn = step;
+    tab = await openApp(hub, "/hosts", testSources());
+  }
+
+  /** Types the password twice, the second time as `repeatedPassword`, and submits it. */
+  async function choose(newPassword: string, repeatedPassword = newPassword) {
+    await field("newPassword").setValue(newPassword);
+    await submit("repeatPassword", repeatedPassword);
+  }
+
+  it("says why and who, takes the password twice, and goes on to the address", async () => {
+    await openAt();
+    expect(heading()).toBe("Choose a new password");
+    expect(document.title).toBe("Choose a new password · Elohim");
+    expect(hasShell()).toBe(false);
+    expect(tab.wrapper.get("main").text()).toContain("Signing in as maple");
+    expect(noteText()).toBe(ReasonText);
+    expect(announcedTexts()).toEqual([ReasonText]);
+    expect(document.activeElement).toBe(field("newPassword").element);
+    for (const name of ["newPassword", "repeatPassword"]) {
+      expect(field(name).attributes()).toMatchObject({
+        type: "password",
+        autocomplete: "new-password",
+      });
+    }
+    expect(field("username").element.value).toBe("maple");
+    expect(field("username").attributes("hidden")).toBeDefined();
+    expect(tab.wrapper.get("main").text()).toContain("15 to 128 characters.");
+
+    await choose(ChosenPassword);
+    expect(lastBodyOf(ChooseNewPasswordOperation)).toEqual({ newPassword: ChosenPassword });
+    expect(hasShell()).toBe(true);
+    expect(tab.router.currentRoute.value.path).toBe("/hosts");
+  });
+
+  it("says at the field what is wrong, and stays", async () => {
+    await openAt();
+    await choose("too short");
+    expect(errorOf("newPassword")).toBe("Must be at least 15 characters.");
+    await choose(ChosenPassword, "another password");
+    expect(errorOf("repeatPassword")).toBe("This isn't the same password.");
+    expect(hub.count(ChooseNewPasswordOperation)).toBe(0);
+    await choose(TemporaryPassword);
+    expect(errorOf("newPassword")).toBe(SameAsTemporaryText);
+    expect(document.activeElement).toBe(field("newPassword").element);
+  });
+
+  it("is there again after a reload, and gone with Start over", async () => {
+    await openAt();
+    tab.close();
+    tab = await openApp(hub, "/hosts", testSources());
+    expect(heading()).toBe("Choose a new password");
+    await press("Start over");
+    expect(hub.count(StartOverOperation)).toBe(1);
+    expect(heading()).toBe("Sign in");
+    expect(tab.wrapper.find("[data-entry-note]").exists()).toBe(false);
+  });
+
+  it.each([
+    [
+      testSignInStep({ passwordKind: "temporary" }),
+      "The time to enter a code is over. Sign in with the temporary password again. It works for one hour after it was made.",
+    ],
+    [
+      testNewPasswordStep(),
+      "The time to choose a new password is over. Sign in with the temporary password again. It works for one hour after it was made.",
+    ],
+    [
+      testSetupStep({ passwordKind: "new" }),
+      "The time to set up your second factor is over. Sign in with your new password.",
+    ],
+  ])("says which password to use when the time for %o is over", async (step, note) => {
+    await openAt(step);
+    // The fake hub's time doesn't run, so it mustn't be asked for the step again.
+    hub.answers.set(AskOperation, unreachable);
+    await pass(step.remainingSeconds * 1000);
+    expect(heading()).toBe("Sign in");
+    expect(noteText()).toBe(note);
+    expect(announcedTexts()).toEqual([note]);
+  });
+
+  it("says above the button, or on the sign-in page, that the answer got lost", async () => {
+    await openAt();
+    for (const operation of [ChooseNewPasswordOperation, AskOperation])
+      hub.answers.set(operation, unreachable);
+    await choose(ChosenPassword);
+    expect(failureText()).toBe(LostText);
+    expect(field("newPassword").element.value).toBe(ChosenPassword);
+    hub.unfinishedSignIn = undefined;
+    hub.answers.clear();
+    await tab.session.check();
+    await flushPromises();
+    expect(heading()).toBe("Sign in");
+    expect(noteText()).toBe(LostText);
+  });
+});
+
 describe("the banner after a sign-in with a recovery code (AC-11)", () => {
   async function signInWithRecoveryCode(recoveryCodesLeft: number) {
     hub = createSessionHub();
@@ -551,6 +662,21 @@ describe("the banner after a sign-in with a recovery code (AC-11)", () => {
     await press("Dismiss");
     expect(banner().exists()).toBe(false);
     expect(document.activeElement).toBe(tab.wrapper.get("main").element);
+  });
+
+  it("comes too when a new password had to follow the code", async () => {
+    hub = createSessionHub();
+    hub.secondFactor = { isOn: true, isRequired: true, recoveryCodesLeft: 8 };
+    hub.hasTemporaryPassword = true;
+    hub.unfinishedSignIn = testSignInStep({ passwordKind: "temporary" });
+    tab = await openApp(hub, "/", testSources());
+    await press("Use a recovery code");
+    await submit("recoveryCode", TypedRecoveryCode);
+    expect(heading()).toBe("Choose a new password");
+    expect(banner().exists()).toBe(false);
+    await field("newPassword").setValue("a password of the user's own");
+    await submit("repeatPassword", "a password of the user's own");
+    expect(banner().text()).toContain("You signed in with a recovery code, which left you with 7.");
   });
 
   it("says so of the last one", async () => {

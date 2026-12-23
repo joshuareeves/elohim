@@ -1,8 +1,8 @@
 // Package accounts is the hub's record of its users and their sessions (specs
 // m2/accounts-and-sessions and m2/second-factor): the setup token and the first
 // admin, password hashes, the second factor with its recovery codes, signing in and
-// out with the limits on failed attempts and the allowances to skip them, and which
-// user a session's token belongs to. It audits what it changes. What a user may do is
+// out with the limits on failed attempts and the allowances to skip them, the resets that
+// let a user back in, and which user a session's token belongs to. It audits what it changes. What a user may do is
 // for its callers to decide, by the user's role.
 package accounts
 
@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"elohim/internal/hub/audit"
@@ -58,6 +59,10 @@ type Store struct {
 	reportEnded func(sessionIDs []string)
 	// hashing is where every password is hashed, whatever for.
 	hashing *hashingQueue
+	// choosingUserIDs has the users of whom a new password is being hashed while they
+	// sign in (ChooseNewPassword). choosingMutex guards it.
+	choosingUserIDs map[string]struct{}
+	choosingMutex   sync.Mutex
 	// limits makes whoever fails too often wait.
 	limits *loginLimits
 	// setupTokenHash is the hash of the setup token, which is valid until
@@ -83,7 +88,7 @@ func NewStore(
 ) *Store {
 	return &Store{
 		mainDatabase: mainDatabase, keyVault: keyVault, auditLog: auditLog, now: now, logger: logger, reportEnded: reportEnded,
-		hashing: newHashingQueue(), limits: newLoginLimits(now),
+		hashing: newHashingQueue(), limits: newLoginLimits(now), choosingUserIDs: map[string]struct{}{},
 	}
 }
 

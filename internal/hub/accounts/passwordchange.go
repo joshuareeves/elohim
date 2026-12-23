@@ -12,6 +12,7 @@ import (
 
 // The actions of the audit entries for changes of a password.
 const (
+	// passwordChangedAction is for the account page and for ChooseNewPassword.
 	passwordChangedAction      = "password.changed"
 	passwordChangeFailedAction = "password.change_failed"
 )
@@ -30,7 +31,8 @@ type PasswordChange struct {
 // ErrWrongPassword, which is audited and counts towards the login limits too. A
 // *WaitError comes only after such failures of this user, and never because of
 // failed sign-ins: otherwise anyone could keep a user from changing their
-// password. It returns ErrHashingBusy as SignIn does.
+// password. It returns ErrHashingBusy as SignIn does, and ErrNoSession, with nothing
+// changed, if the session has ended in the meantime.
 func (store *Store) ChangePassword(ctx context.Context, session Session, change PasswordChange, sourceIP string) error {
 	if detail := checkPassword(change.NewPassword); detail != "" {
 		return &InvalidInputError{PasswordDetail: detail}
@@ -71,23 +73,21 @@ func (store *Store) beginOwnPassword(user User, sourceIP string) (*countedAttemp
 // replacePassword stores newHash for the session's user and ends their other
 // sessions and their unfinished sign-ins. It returns errPasswordReplaced if
 // currentHash, which the current password was checked against, is no longer the
-// user's.
+// user's, and ErrNoSession if the session has ended.
 func (store *Store) replacePassword(ctx context.Context, session Session, currentHash, newHash passwordHash, sourceIP string) error {
 	var endedSessionIDs []string
 	replaceError := database.InTransaction(ctx, store.mainDatabase, func(transaction *sql.Tx) error {
-		updateResult, updateError := transaction.ExecContext(ctx, `
-			UPDATE users SET password_hash = ?, password_salt = ?, password_memory_kibibytes = ?, password_passes = ?, password_lanes = ?
-			WHERE id = ? AND password_hash = ?`,
-			newHash.key, newHash.salt, newHash.cost.memoryKibibytes, newHash.cost.passes, newHash.cost.lanes, session.User.ID, currentHash.key)
-		if updateError != nil {
-			return fmt.Errorf("storing the password: %w", updateError)
+		// It begins with a write, so neither the hash nor the session can change after
+		// it's looked at.
+		claimResult, claimError := transaction.ExecContext(ctx, "UPDATE users SET id = id WHERE id = ? AND password_hash = ?", session.User.ID, currentHash.key)
+		if hashError := changedOne(claimResult, claimError, "comparing the password's hash", errPasswordReplaced); hashError != nil {
+			return hashError
 		}
-		updatedRows, countError := updateResult.RowsAffected()
-		if countError != nil {
-			return fmt.Errorf("storing the password: %w", countError)
+		if sessionError := checkSessionStored(ctx, transaction, session.ID); sessionError != nil {
+			return sessionError
 		}
-		if updatedRows == 0 {
-			return errPasswordReplaced
+		if storeError := storePassword(ctx, transaction, session.User.ID, newHash); storeError != nil {
+			return storeError
 		}
 		var deleteError error
 		if endedSessionIDs, deleteError = endOtherSignIns(ctx, transaction, session); deleteError != nil {
@@ -99,6 +99,19 @@ func (store *Store) replacePassword(ctx context.Context, session Session, curren
 		return fmt.Errorf("changing a password: %w", replaceError)
 	}
 	store.reportEnded(endedSessionIDs)
+	return nil
+}
+
+// storePassword makes the password with this hash the user's, in place of any other.
+func storePassword(ctx context.Context, transaction *sql.Tx, userID string, hash passwordHash) error {
+	resetAt := sql.NullInt64{Int64: hash.resetAt.UnixMilli(), Valid: hash.isTemporary()}
+	_, updateError := transaction.ExecContext(ctx, `
+		UPDATE users SET password_hash = ?, password_salt = ?, password_memory_kibibytes = ?, password_passes = ?, password_lanes = ?,
+			temporary_password_at = ?
+		WHERE id = ?`, hash.key, hash.salt, hash.cost.memoryKibibytes, hash.cost.passes, hash.cost.lanes, resetAt, userID)
+	if updateError != nil {
+		return fmt.Errorf("storing the password: %w", updateError)
+	}
 	return nil
 }
 

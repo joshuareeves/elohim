@@ -6,6 +6,7 @@ import {
   AskOperation,
   AskStepOperation,
   ChangePasswordOperation,
+  ChooseNewPasswordOperation,
   ConfirmSignInSetupOperation,
   createSessionHub,
   EnterCodeOperation,
@@ -14,12 +15,15 @@ import {
   openTab,
   problemAnswer,
   ReadSignInSetupOperation,
+  SameAsTemporaryText,
   type SessionHub,
   SetupOperation,
   SignInOperation,
   SignOutOperation,
   StartOverOperation,
+  TemporaryPassword,
   testAuthenticatorSetup,
+  testNewPasswordStep,
   testRecoveryCodes,
   testSetupStep,
   testSignInStep,
@@ -844,11 +848,23 @@ describe("setting the second factor up while signing in (m2/second-factor AC-3, 
       testSetupStep(),
       (session: TabSession) => session.enterCode({ code: Code }),
     ],
-  ])(
+    [
+      "the code of a temporary password",
+      "code",
+      testNewPasswordStep(),
+      (session: TabSession) => session.enterCode({ code: Code }),
+    ],
+    [
+      "the new password",
+      "newPassword",
+      testSetupStep(),
+      (session: TabSession) => session.chooseNewPassword("a password of the user's own"),
+    ],
+  ] as const)(
     "asks which step it is when the hub is at another one than %s",
     async (_, shownStep, openStep, send) => {
       const hub = createSessionHub();
-      hub.unfinishedSignIn = testSignInStep({ step: shownStep === "setup" ? "setup" : "code" });
+      hub.unfinishedSignIn = testSignInStep({ step: shownStep });
       const { session } = await start(hub);
       expect(session.view.value).toMatchObject({ step: { name: shownStep } });
       hub.unfinishedSignIn = openStep;
@@ -879,6 +895,177 @@ describe("setting the second factor up while signing in (m2/second-factor AC-3, 
     window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
     await vi.advanceTimersByTimeAsync(0);
     expect(session.view.value).toMatchObject({ kind: "signInStep", step: { name: "setup" } });
+  });
+});
+
+describe("choosing a new password while signing in (m2/second-factor AC-3, AC-6, AC-11, AC-13)", () => {
+  const ChosenPassword = "a password of the user's own";
+  const LostText =
+    "The hub didn't say whether it saved the new password. If the temporary one is refused now, the new one is in place.";
+
+  /** A tab at the step, of a user whose role needs a second factor, or not. */
+  async function startAtNewPassword(isRequired = false) {
+    const hub = createSessionHub();
+    hub.hasTemporaryPassword = true;
+    hub.secondFactor.isRequired = isRequired;
+    const tab = await start(hub);
+    expect(await tab.session.signIn("maple", "right")).toBeUndefined();
+    return { hub, ...tab };
+  }
+  /** Answers the new password as `answer` does, after the hub has saved it, which leads to `follow`. */
+  function saveThen(
+    hub: SessionHub,
+    follow: () => void,
+    answer: () => Response | Promise<Response> = unreachable,
+  ) {
+    hub.answers.set(ChooseNewPasswordOperation, () => {
+      hub.hasTemporaryPassword = false;
+      hub.unfinishedSignIn = undefined;
+      follow();
+      return answer();
+    });
+  }
+
+  it("comes after a temporary password, for 30 minutes, and lets a viewer in", async () => {
+    const { hub, session, tabs } = await startAtNewPassword();
+    expect(session.view.value).toEqual({
+      kind: "signInStep",
+      step: {
+        name: "newPassword",
+        username: "maple",
+        endsAt: Date.now() + 1_800_000,
+        passwordKind: "temporary",
+        wait: undefined,
+      },
+    });
+    expect(await session.chooseNewPassword(ChosenPassword)).toBeUndefined();
+    expect(hub.requests.at(-1)?.body).toEqual({ newPassword: ChosenPassword });
+    expect(session.view.value).toMatchObject({ kind: "signedIn", user: Maple });
+    expect(session.view.value).toHaveProperty("recoveryCodesLeft", undefined);
+    expect(tabs.announcements()).toBe(2);
+  });
+
+  it("leads to setting up a second factor that the role needs", async () => {
+    const { session } = await startAtNewPassword(true);
+    expect(await session.chooseNewPassword(ChosenPassword)).toBeUndefined();
+    expect(session.view.value).toMatchObject({
+      kind: "signInStep",
+      step: { name: "setup", passwordKind: "new" },
+    });
+  });
+
+  it.each([
+    ["a recovery code", { recoveryCode: "typed" }, 6],
+    ["a code from the app", { code: "123456" }, undefined],
+  ])("comes after %s, which the app still tells of", async (_, entry, recoveryCodesLeft) => {
+    const hub = createSessionHub();
+    hub.hasTemporaryPassword = true;
+    hub.secondFactor = { isOn: true, isRequired: true, recoveryCodesLeft: 7 };
+    const { session, tabs } = await start(hub);
+    await session.signIn("maple", "right");
+    expect(session.view.value).toMatchObject({ step: { name: "code", passwordKind: "temporary" } });
+    expect(await session.enterCode(entry)).toBeUndefined();
+    expect(session.view.value).toMatchObject({ step: { name: "newPassword" } });
+    expect(tabs.announcements()).toBe(2);
+    await session.chooseNewPassword(ChosenPassword);
+    expect(session.view.value).toMatchObject({ kind: "signedIn" });
+    expect(session.view.value).toHaveProperty("recoveryCodesLeft", recoveryCodesLeft);
+  });
+
+  it("stays after a password that the hub refuses, or has no place to hash", async () => {
+    const { hub, session } = await startAtNewPassword();
+    expect(await session.chooseNewPassword(TemporaryPassword)).toEqual({
+      kind: "fields",
+      errors: new Map([["newPassword", SameAsTemporaryText]]),
+    });
+    hub.answers.set(ChooseNewPasswordOperation, () => problemAnswer(503, "Service Unavailable"));
+    expect(await session.chooseNewPassword(ChosenPassword)).toEqual({
+      kind: "text",
+      text: "The hub is busy. Try again in a few seconds.",
+    });
+    expect(session.view.value).toMatchObject({ step: { name: "newPassword" } });
+  });
+
+  it.each([
+    [testSignInStep(), "codeTimeOver"],
+    [testSignInStep({ passwordKind: "temporary" }), "codeTimeOverWithTemporaryPassword"],
+    [testNewPasswordStep(), "newPasswordTimeOver"],
+    [testSetupStep(), "setupTimeOver"],
+    [testSetupStep({ passwordKind: "new" }), "setupTimeOverWithNewPassword"],
+  ])("tells the password that works once the time for %o is over", async (step, cause) => {
+    const hub = createSessionHub();
+    hub.unfinishedSignIn = step;
+    const { session } = await start(hub);
+    hub.answers.set(AskOperation, unreachable);
+    await vi.advanceTimersByTimeAsync(step.remainingSeconds * 1000 - 1);
+    expect(session.view.value.kind).toBe("signInStep");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(session.view.value).toEqual({ kind: "signedOut", cause });
+  });
+
+  it.each([
+    ["no answer comes", unreachable],
+    ["a proxy answers for the hub", () => new Response("", { status: 502 })],
+    ["the answer can't be read", () => jsonAnswer(201, { id: 1 })],
+    ["the next step can't be read", () => jsonAnswer(200, { step: "another" })],
+  ])("asks the hub again if %s, and shows how it stands", async (_, answer) => {
+    const viewer = await startAtNewPassword();
+    saveThen(viewer.hub, () => (viewer.hub.signedInUser = Maple), answer);
+    expect(await viewer.session.chooseNewPassword(ChosenPassword)).toBeUndefined();
+    expect(viewer.session.view.value).toMatchObject({
+      kind: "signedIn",
+      hasLostRecoveryCodes: false,
+    });
+
+    const admin = await startAtNewPassword(true);
+    const setupStep = testSetupStep({ passwordKind: "new" });
+    saveThen(admin.hub, () => (admin.hub.unfinishedSignIn = setupStep), answer);
+    expect(await admin.session.chooseNewPassword(ChosenPassword)).toBeUndefined();
+    expect(admin.session.view.value).toMatchObject({ step: { name: "setup" } });
+    // It's known by now that it was saved.
+    admin.hub.unfinishedSignIn = undefined;
+    await admin.session.check();
+    expect(admin.session.view.value).toEqual({ kind: "signedOut", cause: "stepEnded" });
+
+    const { hub, session } = await startAtNewPassword();
+    hub.answers.set(ChooseNewPasswordOperation, answer);
+    expect(await session.chooseNewPassword(ChosenPassword)).toEqual({
+      kind: "text",
+      text: "The hub hasn't saved the new password. Try again.",
+    });
+    hub.answers.clear();
+    expect(await session.chooseNewPassword(ChosenPassword)).toBeUndefined();
+    expect(session.view.value).toMatchObject({ kind: "signedIn" });
+  });
+
+  it("says that nobody knows if the hub can't be asked, or the sign-in went with the answer", async () => {
+    const { hub, session, tabs } = await startAtNewPassword();
+    saveThen(hub, () => undefined);
+    hub.answers.set(AskOperation, unreachable);
+    expect(await session.chooseNewPassword(ChosenPassword)).toEqual({
+      kind: "text",
+      text: LostText,
+    });
+    expect(session.view.value).toMatchObject({ step: { name: "newPassword" } });
+    // Also when another tab brings it out.
+    hub.answers.clear();
+    tabs.announce();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.view.value).toEqual({ kind: "signedOut", cause: "newPasswordAnswerLost" });
+
+    // It's about that sign-in only.
+    hub.hasTemporaryPassword = true;
+    await session.signIn("maple", "right");
+    hub.unfinishedSignIn = undefined;
+    await session.check();
+    expect(session.view.value).toEqual({ kind: "signedOut", cause: "stepEnded" });
+  });
+
+  it("ends with a reset meanwhile, whose 401 has the hub asked", async () => {
+    const { hub, session } = await startAtNewPassword();
+    hub.unfinishedSignIn = undefined;
+    await session.chooseNewPassword(ChosenPassword);
+    expect(session.view.value).toEqual({ kind: "signedOut", cause: "stepEnded" });
   });
 });
 

@@ -203,6 +203,7 @@ func expectedResults(test *testing.T, api wholeAPI) []expectedResult {
 		// A session is no help there: they need an unfinished sign-in.
 		{"DELETE /api/v1/session/step", stepPath, "", 401, 401, 401, 401, ""},
 		{"POST /api/v1/session/step/code", stepCodePath, codeBody("123456"), 401, 401, 401, 401, ""},
+		{"POST /api/v1/session/step/password", stepChangePath, newPasswordBody("another long password"), 401, 401, 401, 401, ""},
 		{"GET /api/v1/session/step/setup", signInSetupPath, "", 401, 401, 401, 401, ""},
 		{"POST /api/v1/session/step/setup/code", signInSetupCodePath, codeBody("123456"), 401, 401, 401, 401, ""},
 

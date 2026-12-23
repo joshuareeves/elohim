@@ -4,10 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"encoding/base32"
 	"errors"
 	"fmt"
 	"regexp"
 	"runtime"
+	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
@@ -22,6 +25,13 @@ const (
 
 	saltBytes = 16
 	keyBytes  = 32
+
+	// TemporaryPasswordLifetime is how long signing in accepts a temporary password
+	// (ResetPassword).
+	TemporaryPasswordLifetime = time.Hour
+	// temporaryPasswordBytes is how many random bytes one has: as text they are 16
+	// characters.
+	temporaryPasswordBytes = 10
 
 	// maximumHashings and maximumWaitingHashings bound the memory that passwords
 	// take, however many arrive at once: each being hashed takes
@@ -78,6 +88,27 @@ type passwordHash struct {
 	key  []byte
 	salt []byte
 	cost hashCost
+	// resetAt is when ResetPassword made the password, if it's a temporary one, and
+	// otherwise zero.
+	resetAt time.Time
+}
+
+// isTemporary says whether the password leads only to choosing a new one.
+func (hash passwordHash) isTemporary() bool { return !hash.resetAt.IsZero() }
+
+// hasRunOut says whether the password is a temporary one whose time is over at now. One
+// from the future has run out too: the clock was set back, and it could last for long.
+func (hash passwordHash) hasRunOut(now time.Time) bool {
+	return hash.isTemporary() && (now.Before(hash.resetAt) || now.Sub(hash.resetAt) >= TemporaryPasswordLifetime)
+}
+
+// newTemporaryPassword returns a random password that is easy to type: lower-case
+// letters and digits from 2 to 7, in groups.
+func newTemporaryPassword() string {
+	secret := make([]byte, temporaryPasswordBytes)
+	// It never returns an error: without random numbers it ends the program.
+	_, _ = rand.Read(secret)
+	return inGroups(strings.ToLower(base32.StdEncoding.EncodeToString(secret)))
 }
 
 // hashNewPassword returns the hash to store for a password that checkPassword

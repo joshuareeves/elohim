@@ -14,8 +14,9 @@ info:
     operation's permission too, or gets a 403 (Permission says which it is).
     Both come before anything of the request's body is read. A session is a
     cookie, which the last step of signing in sets. It ends 24 hours after its last use,
-    14 days after sign-in at the latest, at sign-out, and when its user changes
-    their password in another session. Only a request with the header
+    14 days after sign-in at the latest, at sign-out, when its user changes
+    their password in another session, and when a command on the hub's host
+    resets their password or second factor. Only a request with the header
     "Elohim-User-Present: true" counts as use: a client sends it when its user
     did something within the last minute.
 servers:
@@ -111,11 +112,11 @@ paths:
       summary: Sign in with a username and a password.
       description: >-
         Begins a session, and ends the one that the request came with. If the
-        user's second factor is on, or their role needs one, it begins an
-        unfinished sign-in instead,
+        user's second factor is on, their password is a temporary one, or their
+        role needs a second factor, it begins an unfinished sign-in instead,
         which ends the unfinished one that the request came with, and answers
         with the step that is missing. A wrong username and a wrong password give the same 400, which has no field
-        errors. Five failures for one username make it wait one minute, and
+        errors, and so does a temporary password after its hour. Five failures for one username make it wait one minute, and
         each one after that longer, up to 15 minutes; an address may fail 20
         times in 15 minutes. Then the answer is a 429, whether or not the
         username exists. 503, which counts as no failure, while the hub is
@@ -207,9 +208,10 @@ paths:
   /api/v1/session/step/code:
     post:
       operationId: enterSignInCode
-      summary: Complete the request's unfinished sign-in with a code.
+      summary: Give the request's unfinished sign-in a code.
       description: >-
-        Begins the session, and ends the one that the request came with. The
+        If no other step follows, begins the session, and ends the one that the
+        request came with. The
         code comes from the authenticator app or is a recovery code, and works
         once. A 400 points at /code or /recoveryCode. A wrong one is audited;
         one that can't be a code isn't, and doesn't count. Five wrong ones in a
@@ -227,6 +229,12 @@ paths:
             schema:
               $ref: "#/components/schemas/CodeEntry"
       responses:
+        "200":
+          description: The code is right, and another step is missing.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignInStep"
         "201":
           description: The user, who is signed in.
           headers:
@@ -238,7 +246,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/CodeSignIn"
+                $ref: "#/components/schemas/StepSignIn"
         "400":
           $ref: "#/components/responses/Problem"
         "401":
@@ -247,6 +255,57 @@ paths:
           $ref: "#/components/responses/Problem"
         "429":
           $ref: "#/components/responses/TooManyFailures"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/session/step/password:
+    post:
+      operationId: chooseNewPassword
+      summary: Replace the temporary password that the request's unfinished sign-in began with.
+      description: >-
+        Ends the user's other unfinished sign-ins. If no other step follows,
+        begins the session, and ends the one that the request came with. If the
+        answer gets lost, the password may be stored all the same. A 400 at
+        /newPassword says which rule the password breaks, or that it's the
+        temporary one. It isn't counted or audited, and nothing makes this step
+        wait. 503 while the hub is checking as many passwords as it can, or
+        another new password of the same user. 401 without an unfinished
+        sign-in, which also ends 30 minutes after the password. 409 if it's at
+        another step than newPassword, which comes before the password is looked
+        at: getSignInStep says which one. A body with an unknown field or a
+        repeated name is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewPasswordEntry"
+      responses:
+        "200":
+          description: The password is stored, and another step is missing.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignInStep"
+        "201":
+          description: The user, who is signed in.
+          headers:
+            Set-Cookie:
+              description: The cookie of the new session.
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StepSignIn"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/HashingBusy"
         default:
           $ref: "#/components/responses/Problem"
   /api/v1/session/step/setup:
@@ -1471,6 +1530,16 @@ components:
         newPassword:
           description: By the rules for the password in SetupRequest.
           type: string
+    NewPasswordEntry:
+      type: object
+      additionalProperties: false
+      required: [newPassword]
+      # Decoded strictly by the hub, like MachineRegistration.
+      x-go-type: json.RawMessage
+      properties:
+        newPassword:
+          description: By the rules for the password in SetupRequest, and not the temporary one.
+          type: string
     WaitProblem:
       description: RFC 9457 problem details with status 429, and how long to wait.
       type: object
@@ -1516,7 +1585,9 @@ components:
       description: >-
         A step that is missing before an unfinished sign-in becomes a session.
         code: enter one from the authenticator app, or a recovery code, with
-        enterSignInCode, within five minutes of the password. setup: set up the
+        enterSignInCode, within five minutes of the password. newPassword:
+        replace the temporary password that a command on the hub's host made,
+        with chooseNewPassword, within 30 minutes of it. setup: set up the
         second factor, which the user's role needs, with getSignInSetup and
         confirmSignInSetup, within 30 minutes of the password.
       type: object
@@ -1524,13 +1595,22 @@ components:
       properties:
         step:
           type: string
-          enum: [code, setup]
+          enum: [code, newPassword, setup]
         username:
           description: Who is signing in.
           type: string
         remainingSeconds:
           description: How long there is time for the step. Then sign-in starts at the password again.
           type: integer
+        passwordKind:
+          description: >-
+            Which password that is. temporary: the one that a command on the
+            hub's host made, which signing in accepts for one hour. new: the one
+            that was chosen in its place at an earlier step. It's left out for a
+            password that the user had before.
+          type: string
+          enum: [temporary, new]
+          x-enum-varnames: [PasswordTemporary, PasswordNew]
         wait:
           $ref: "#/components/schemas/StepWait"
     StepWait:
@@ -1566,14 +1646,16 @@ components:
         recoveryCode:
           description: 16 characters from A to Z and 2 to 7, in any case, with or without dashes.
           type: string
-    CodeSignIn:
+    StepSignIn:
       allOf:
         - $ref: "#/components/schemas/SignedInUser"
         - type: object
-          required: [usedCode, recoveryCodesLeft]
+          required: [recoveryCodesLeft]
           properties:
             usedCode:
-              description: Which kind of code the user signed in with.
+              description: >-
+                Which kind of code the user signed in with, at this step or an
+                earlier one. It's left out if they needed none.
               type: string
               enum: [authenticator, recoveryCode]
             recoveryCodesLeft:

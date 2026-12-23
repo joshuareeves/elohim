@@ -2,11 +2,11 @@
 import { computed, ref } from "vue";
 
 import AccountForm, { type AccountField } from "../components/account/AccountForm.vue";
+import { newPasswordFields } from "../components/account/newPasswordFields";
 import SecondFactorCard from "../components/account/SecondFactorCard.vue";
 import PanelCard from "../components/screen/PanelCard.vue";
 import { useDocumentTitle } from "../components/shell/documentTitle";
 import PageFrame from "../components/shell/PageFrame.vue";
-import { newPasswordError, newPasswordHint } from "../session/newPassword";
 import { useSession } from "../session/session";
 
 /**
@@ -21,7 +21,7 @@ const username = computed(() =>
   session.view.value.kind === "signedIn" ? session.view.value.user.username : "",
 );
 
-const fields: AccountField<"currentPassword" | "newPassword" | "repeatPassword">[] = [
+const Fields: AccountField<"currentPassword" | "newPassword" | "repeatPassword">[] = [
   {
     name: "currentPassword",
     label: "Current password",
@@ -29,24 +29,7 @@ const fields: AccountField<"currentPassword" | "newPassword" | "repeatPassword">
     autocomplete: "current-password",
     emptyError: "Enter your current password.",
   },
-  {
-    name: "newPassword",
-    label: "New password",
-    type: "password",
-    autocomplete: "new-password",
-    hint: newPasswordHint,
-    emptyError: "Enter a new password.",
-    check: newPasswordError,
-  },
-  {
-    name: "repeatPassword",
-    label: "Repeat password",
-    type: "password",
-    autocomplete: "new-password",
-    emptyError: "Enter the new password again.",
-    check: (repeatedPassword, { newPassword }) =>
-      repeatedPassword === newPassword ? undefined : "This isn't the same password.",
-  },
+  ...newPasswordFields,
 ];
 
 const isChanged = ref(false);
@@ -67,7 +50,7 @@ async function change({
     <PanelCard title="Change password" status="ready" framed>
       <AccountForm
         class="max-w-lg"
-        :fields="fields"
+        :fields="Fields"
         submit-label="Change password"
         sending-label="Changing the password…"
         :send="change"

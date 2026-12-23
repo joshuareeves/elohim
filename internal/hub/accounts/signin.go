@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"time"
 
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
@@ -20,6 +21,15 @@ const (
 	// after it.
 	signInFailedAction     = "sign_in.failed"
 	signOutCompletedAction = "sign_out.completed"
+)
+
+// The details of the audit entries for a sign-in with a temporary password.
+const (
+	// temporaryPasswordDetail is on the entry for a right one.
+	temporaryPasswordDetail = "temporaryPassword"
+	// temporaryPasswordRanOutDetail is on the failure of one that would have been right
+	// within its hour. Nobody else is told.
+	temporaryPasswordRanOutDetail = "temporaryPasswordRanOut"
 )
 
 // Credentials are what someone signs in with, as they were typed.
@@ -48,18 +58,18 @@ type PasswordResult struct {
 }
 
 // SignIn begins a session of the user with these credentials, or an unfinished
-// sign-in if their second factor is on or their role needs one (Step says what then
-// begins the session). The session that the request came with ends only when the new one
-// begins. sourceIP is the caller's address ("" if unknown): it's what the limit per
-// address goes by.
+// sign-in if a step is missing: their second factor is on, their password is a temporary
+// one, or their role needs a second factor (Step says which step is next). The session
+// that the request came with ends only when the new one begins. sourceIP is the caller's
+// address ("" if unknown): it's what the limit per address goes by.
 //
-// It returns ErrWrongPassword for a wrong username or password, without saying
-// which, after the same work for both, a *WaitError if the username or the
-// address has to wait, and ErrHashingBusy. Failures are audited, those that a
-// *WaitError or ErrHashingBusy refused aren't. An allowance for the address
-// (AllowSignIns) skips the waits, but its failures count towards them as any
-// other. A right password that a step follows counts for nothing, and leaves the
-// allowance as it was.
+// It returns ErrWrongPassword for a wrong username or password, or a temporary password
+// that has run out, without saying which, after the same work for each, a *WaitError if
+// the username or the address has to wait, and ErrHashingBusy. Failures are audited,
+// those that a *WaitError or ErrHashingBusy refused aren't. An allowance for the address
+// (AllowSignIns) skips the waits, but its failures count towards them as any other. A
+// right password that a step follows counts for nothing, and leaves the allowance as it
+// was.
 func (store *Store) SignIn(ctx context.Context, credentials Credentials, replaced Replaced, sourceIP string) (PasswordResult, error) {
 	allowanceID, allowanceError := store.useAllowance(ctx, sourceIP)
 	if allowanceError != nil {
@@ -69,11 +79,11 @@ func (store *Store) SignIn(ctx context.Context, credentials Credentials, replace
 	attempt, waitError := store.limits.begin(limitingKeys)
 	hasSkippedWait := waitError != nil && allowanceID != ""
 	var skippedKeys []limitedKey
-	var failureDetails map[string]any
+	failureDetails := map[string]any{}
 	switch {
 	case hasSkippedWait:
 		attempt, skippedKeys = &countedAttempt{limits: store.limits}, limitingKeys
-		failureDetails = map[string]any{waitSkippedDetail: true}
+		failureDetails[waitSkippedDetail] = true
 	case waitError != nil:
 		return PasswordResult{}, waitError
 	}
@@ -84,8 +94,17 @@ func (store *Store) SignIn(ctx context.Context, credentials Credentials, replace
 		failureEntry: audit.Entry{
 			ActorType: audit.ActorAnonymous, Action: signInFailedAction, Result: audit.ResultFailure, SourceIP: sourceIP, Details: failureDetails,
 		},
-		failureMessage:  "a sign-in failed",
-		isPasswordRight: func(hash passwordHash) bool { return hash.isOf(credentials.Password) },
+		failureMessage: "a sign-in failed",
+		isPasswordRight: func(hash passwordHash) bool {
+			if !hash.isOf(credentials.Password) {
+				return false
+			}
+			if hash.hasRunOut(store.now()) {
+				failureDetails[temporaryPasswordRanOutDetail] = true
+				return false
+			}
+			return true
+		},
 		complete: func(user User, hash passwordHash) error {
 			var startError error
 			result, startError = store.followPassword(ctx, user, hash, replaced, sourceIP, hasSkippedWait)
@@ -104,15 +123,19 @@ func (store *Store) SignIn(ctx context.Context, credentials Credentials, replace
 func (store *Store) userWithHash(ctx context.Context, username string) (User, passwordHash, error) {
 	var user User
 	var hash passwordHash
+	var temporaryPasswordAt sql.NullInt64
 	readError := store.mainDatabase.QueryRowContext(ctx, `
-		SELECT id, username, role, password_hash, password_salt, password_memory_kibibytes, password_passes, password_lanes
+		SELECT id, username, role, password_hash, password_salt, password_memory_kibibytes, password_passes, password_lanes, temporary_password_at
 		FROM users WHERE username = ?`, username).
-		Scan(&user.ID, &user.Username, &user.Role, &hash.key, &hash.salt, &hash.cost.memoryKibibytes, &hash.cost.passes, &hash.cost.lanes)
+		Scan(&user.ID, &user.Username, &user.Role, &hash.key, &hash.salt, &hash.cost.memoryKibibytes, &hash.cost.passes, &hash.cost.lanes, &temporaryPasswordAt)
 	if errors.Is(readError, sql.ErrNoRows) {
 		return User{}, passwordHash{key: make([]byte, keyBytes), salt: make([]byte, saltBytes), cost: newHashCost}, nil
 	}
 	if readError != nil {
 		return User{}, passwordHash{}, fmt.Errorf("reading a user: %w", readError)
+	}
+	if temporaryPasswordAt.Valid {
+		hash.resetAt = time.UnixMilli(temporaryPasswordAt.Int64)
 	}
 	return user, hash, nil
 }
@@ -139,17 +162,21 @@ func (store *Store) followPassword(
 		if hashError := checkCurrentHash(ctx, transaction, user.ID, hash); hashError != nil {
 			return hashError
 		}
-		needsStep, readError := isStepMissing(ctx, transaction, user.ID)
+		step, readError := missingStep(ctx, transaction, user.ID, "")
 		if readError != nil {
 			return readError
 		}
 		var entry audit.Entry
 		var beginError error
-		if needsStep {
-			if result.UnfinishedSignIn, beginError = store.beginUnfinishedSignIn(ctx, transaction, user); beginError != nil {
+		if step != "" {
+			if result.UnfinishedSignIn, beginError = store.beginUnfinishedSignIn(ctx, transaction, user, step); beginError != nil {
 				return beginError
 			}
 			entry = result.UnfinishedSignIn.auditEntry(passwordAcceptedAction, audit.ResultSuccess, sourceIP)
+			if hash.isTemporary() {
+				result.UnfinishedSignIn.passwordKind = PasswordTemporary
+				details[temporaryPasswordDetail] = true
+			}
 			maps.Copy(entry.Details, details)
 		} else if result.SignIn, entry, beginError = store.beginSession(ctx, transaction, user, replaced.SessionID, sourceIP, details); beginError != nil {
 			return beginError

@@ -3,8 +3,9 @@
 // ELOHIM_* environment variables or the matching flags (elohim-hub -help), and
 // its logs are JSON lines on stdout. "elohim-hub tls reset" replaces the hub's
 // TLS certificate and its key, and "elohim-hub login allow" lets an address sign
-// in in spite of too many failed attempts. Both write plain text (elohim-hub tls
-// reset -help, elohim-hub login allow -help).
+// in in spite of too many failed attempts. "elohim-hub login reset-password" and
+// "elohim-hub login reset-second-factor" let a user back in who has lost one of these.
+// All of them write plain text (elohim-hub tls reset -help, for example).
 package main
 
 import (
@@ -45,9 +46,18 @@ const usage = `Usage:
       for a short time. The sign-in page shows the address to allow. Run it on
       the hub's machine, while the hub runs, with the hub's setting for its data
       folder.
+  elohim-hub login reset-password <username> --data-dir <folder>
+      Give a user a temporary password, which is valid for one hour and leads
+      to choosing a new one. All their sessions end. Their second factor stays.
+  elohim-hub login reset-second-factor <username> --data-dir <folder>
+      Remove a user's authenticator and recovery codes. All their sessions end.
+      Their password stays.
+
+Run the last two on the hub's machine, with the hub's setting for its data
+folder. The hub may be running. Without a username they list the hub's users.
 
 Every flag is also an ELOHIM_* variable: elohim-hub -help,
-elohim-hub tls reset -help, or elohim-hub login allow -help.
+elohim-hub tls reset -help, or elohim-hub login allow -help, for example.
 `
 
 // resetMessage is what a reset prints, with the new fingerprint for %s.
@@ -95,6 +105,12 @@ func run(ctx context.Context, arguments []string, lookupEnvironment func(string)
 	}
 	if len(arguments) >= 2 && arguments[0] == "login" && arguments[1] == "allow" {
 		return allowSignIns(ctx, arguments[2:], lookupEnvironment, standardOutput, standardError)
+	}
+	if len(arguments) >= 2 && arguments[0] == "login" && arguments[1] == "reset-password" {
+		return resetPassword(ctx, arguments[2:], lookupEnvironment, standardOutput, standardError)
+	}
+	if len(arguments) >= 2 && arguments[0] == "login" && arguments[1] == "reset-second-factor" {
+		return resetSecondFactor(ctx, arguments[2:], lookupEnvironment, standardOutput, standardError)
 	}
 	writeStandardError(standardError, fmt.Sprintf("elohim-hub: unknown command %q\n\n%s", strings.Join(arguments, " "), usage))
 	return 2

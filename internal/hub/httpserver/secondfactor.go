@@ -48,6 +48,10 @@ func (operations operations) signInStep(ctx context.Context, signIn accounts.Unf
 		return SignInStep{}, stepError
 	}
 	answer := SignInStep{Step: SignInStepStep(step.Name), Username: step.User.Username, RemainingSeconds: wholeSecondsLeft(step.Remaining)}
+	if step.PasswordKind != "" {
+		passwordKind := SignInStepPasswordKind(step.PasswordKind)
+		answer.PasswordKind = &passwordKind
+	}
 	if step.Wait.Remaining > 0 {
 		answer.Wait = &StepWait{RetryAfterSeconds: step.Wait.Seconds(), IsForCodes: step.Wait.IsForCodes}
 		if callerAddress != "" {
@@ -69,8 +73,8 @@ func (operations operations) StartSignInOver(ctx context.Context, _ StartSignInO
 	return StartSignInOver204Response{}, nil
 }
 
-// EnterSignInCode answers 201 with the user, whom the cookie it sets signs in, and
-// with what the app says after a sign-in with a recovery code.
+// EnterSignInCode answers 200 with the next step if one follows, and otherwise 201 with
+// the user, whom the cookie it sets signs in.
 func (operations operations) EnterSignInCode(ctx context.Context, request EnterSignInCodeRequestObject) (EnterSignInCodeResponseObject, error) {
 	code, problem := decodeCode(*request.Body)
 	if problem != nil {
@@ -78,7 +82,7 @@ func (operations operations) EnterSignInCode(ctx context.Context, request EnterS
 	}
 	replacedSession, _ := requestSession(ctx) // without a session its ID is ""
 	callerAddress := sourceIP(ctx)
-	signIn, signInError := operations.accounts.EnterCode(ctx, requestSignIn(ctx), code, replacedSession.ID, callerAddress)
+	result, signInError := operations.accounts.EnterCode(ctx, requestSignIn(ctx), code, replacedSession.ID, callerAddress)
 	if waitError, isWait := errors.AsType[*accounts.WaitError](signInError); isWait {
 		return EnterSignInCode429ApplicationProblemPlusJSONResponse{newWaitResponse(waitError, callerAddress)}, nil
 	}
@@ -92,13 +96,63 @@ func (operations operations) EnterSignInCode(ctx context.Context, request EnterS
 	case signInError != nil:
 		return nil, signInError
 	}
-	user := signedInUser(signIn.Session.User)
+	if result.Next != nil {
+		step, stepError := operations.signInStep(ctx, *result.Next)
+		if stepError != nil {
+			return nil, stepError
+		}
+		return EnterSignInCode200JSONResponse(step), nil
+	}
 	return EnterSignInCode201JSONResponse{
-		Body: CodeSignIn{
-			Id: user.Id, Username: user.Username, Role: user.Role, Permissions: user.Permissions,
-			UsedCode: CodeSignInUsedCode(signIn.UsedKind), RecoveryCodesLeft: signIn.RecoveryCodesLeft,
-		},
-		Headers: EnterSignInCode201ResponseHeaders{SetCookie: sessionCookie(signIn.Token)},
+		Body: newStepSignIn(result), Headers: EnterSignInCode201ResponseHeaders{SetCookie: sessionCookie(result.Token)},
+	}, nil
+}
+
+// newStepSignIn returns the answer for a session that a step has begun, with what the app
+// says after a sign-in with a recovery code.
+func newStepSignIn(result accounts.StepResult) StepSignIn {
+	user := signedInUser(result.Session.User)
+	answer := StepSignIn{
+		Id: user.Id, Username: user.Username, Role: user.Role, Permissions: user.Permissions, RecoveryCodesLeft: result.RecoveryCodesLeft,
+	}
+	if result.UsedKind != "" {
+		usedCode := StepSignInUsedCode(result.UsedKind)
+		answer.UsedCode = &usedCode
+	}
+	return answer
+}
+
+// ChooseNewPassword answers 200 with the next step if one follows, and otherwise 201 with
+// the user, whom the cookie it sets signs in, once the new password is stored.
+func (operations operations) ChooseNewPassword(ctx context.Context, request ChooseNewPasswordRequestObject) (ChooseNewPasswordResponseObject, error) {
+	texts, problem := decodeTexts(*request.Body, newPasswordField)
+	if problem != nil {
+		return ChooseNewPassword400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse(*problem)}, nil
+	}
+	replacedSession, _ := requestSession(ctx) // without a session its ID is ""
+	result, chooseError := operations.accounts.ChooseNewPassword(ctx, requestSignIn(ctx), texts[newPasswordField], replacedSession.ID, sourceIP(ctx))
+	if invalid, isInvalid := errors.AsType[*accounts.InvalidInputError](chooseError); isInvalid {
+		return ChooseNewPassword400ApplicationProblemPlusJSONResponse{newFieldResponse(newPasswordField, invalid.PasswordDetail)}, nil
+	}
+	switch {
+	case errors.Is(chooseError, accounts.ErrNoUnfinishedSignIn): // since the check of the route
+		return ChooseNewPassword401ApplicationProblemPlusJSONResponse{newNotSignedInResponse()}, nil
+	case errors.Is(chooseError, accounts.ErrOtherStep):
+		return ChooseNewPassword409ApplicationProblemPlusJSONResponse(newOtherStepProblem()), nil
+	case errors.Is(chooseError, accounts.ErrHashingBusy):
+		return ChooseNewPassword503ApplicationProblemPlusJSONResponse{newHashingBusyResponse()}, nil
+	case chooseError != nil:
+		return nil, chooseError
+	}
+	if result.Next != nil {
+		step, stepError := operations.signInStep(ctx, *result.Next)
+		if stepError != nil {
+			return nil, stepError
+		}
+		return ChooseNewPassword200JSONResponse(step), nil
+	}
+	return ChooseNewPassword201JSONResponse{
+		Body: newStepSignIn(result), Headers: ChooseNewPassword201ResponseHeaders{SetCookie: sessionCookie(result.Token)},
 	}, nil
 }
 

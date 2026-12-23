@@ -215,6 +215,17 @@ func TestEveryOperationNeedsOneConnectionAtATime(test *testing.T) {
 	send(http.MethodPost, turnOnPath, passwordEntryBody(newPassword), http.StatusNoContent)
 	key = shownKey(test, send(http.MethodGet, authenticatorSetupPath, "", http.StatusOK))
 	shownRecoveryCodes(test, send(http.MethodPost, firstCodePath, codeBody(accountstest.AuthenticatorCode(test, key, api.current)), http.StatusOK))
+
+	reset, resetError := api.accountStore.ResetPassword(context.Background(), "admin")
+	if resetError != nil {
+		test.Fatal(resetError)
+	}
+	if _, resetError := api.accountStore.ResetSecondFactor(context.Background(), "admin"); resetError != nil {
+		test.Fatal(resetError)
+	}
+	signInToken = cookieValue(test, send(http.MethodPost, sessionPath, signInBody("admin", reset.TemporaryPassword), http.StatusOK), signInCookieName)
+	send(http.MethodPost, stepChangePath, newPasswordBody(reset.TemporaryPassword), http.StatusBadRequest)
+	send(http.MethodPost, stepChangePath, newPasswordBody(newPassword), http.StatusCreated)
 	for route := range uncalledRoutes {
 		test.Errorf("nothing was sent to %s", route)
 	}

@@ -54,7 +54,7 @@ export interface paths {
         put?: never;
         /**
          * Sign in with a username and a password.
-         * @description Begins a session, and ends the one that the request came with. If the user's second factor is on, or their role needs one, it begins an unfinished sign-in instead, which ends the unfinished one that the request came with, and answers with the step that is missing. A wrong username and a wrong password give the same 400, which has no field errors. Five failures for one username make it wait one minute, and each one after that longer, up to 15 minutes; an address may fail 20 times in 15 minutes. Then the answer is a 429, whether or not the username exists. 503, which counts as no failure, while the hub is checking as many passwords as it can. Audited, except a 429 and a 503. A body with an unknown field or a repeated name is refused.
+         * @description Begins a session, and ends the one that the request came with. If the user's second factor is on, their password is a temporary one, or their role needs a second factor, it begins an unfinished sign-in instead, which ends the unfinished one that the request came with, and answers with the step that is missing. A wrong username and a wrong password give the same 400, which has no field errors, and so does a temporary password after its hour. Five failures for one username make it wait one minute, and each one after that longer, up to 15 minutes; an address may fail 20 times in 15 minutes. Then the answer is a 429, whether or not the username exists. 503, which counts as no failure, while the hub is checking as many passwords as it can. Audited, except a 429 and a 503. A body with an unknown field or a repeated name is refused.
          */
         post: operations["signIn"];
         /**
@@ -101,10 +101,30 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Complete the request's unfinished sign-in with a code.
-         * @description Begins the session, and ends the one that the request came with. The code comes from the authenticator app or is a recovery code, and works once. A 400 points at /code or /recoveryCode. A wrong one is audited; one that can't be a code isn't, and doesn't count. Five wrong ones in a row, of either kind and also on the account page, make the user's codes wait one minute, and each one after that twice as long, up to an hour. They count for the address too. Then the answer is a 429. 401 without an unfinished sign-in, which also ends five minutes after the password. 409 if it's at another step than code: then nothing counts, and getSignInStep says which one. A body with an unknown field or a repeated name is refused.
+         * Give the request's unfinished sign-in a code.
+         * @description If no other step follows, begins the session, and ends the one that the request came with. The code comes from the authenticator app or is a recovery code, and works once. A 400 points at /code or /recoveryCode. A wrong one is audited; one that can't be a code isn't, and doesn't count. Five wrong ones in a row, of either kind and also on the account page, make the user's codes wait one minute, and each one after that twice as long, up to an hour. They count for the address too. Then the answer is a 429. 401 without an unfinished sign-in, which also ends five minutes after the password. 409 if it's at another step than code: then nothing counts, and getSignInStep says which one. A body with an unknown field or a repeated name is refused.
          */
         post: operations["enterSignInCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/session/step/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace the temporary password that the request's unfinished sign-in began with.
+         * @description Ends the user's other unfinished sign-ins. If no other step follows, begins the session, and ends the one that the request came with. If the answer gets lost, the password may be stored all the same. A 400 at /newPassword says which rule the password breaks, or that it's the temporary one. It isn't counted or audited, and nothing makes this step wait. 503 while the hub is checking as many passwords as it can, or another new password of the same user. 401 without an unfinished sign-in, which also ends 30 minutes after the password. 409 if it's at another step than newPassword, which comes before the password is looked at: getSignInStep says which one. A body with an unknown field or a repeated name is refused.
+         */
+        post: operations["chooseNewPassword"];
         delete?: never;
         options?: never;
         head?: never;
@@ -736,6 +756,10 @@ export interface components {
             /** @description By the rules for the password in SetupRequest. */
             newPassword: string;
         };
+        NewPasswordEntry: {
+            /** @description By the rules for the password in SetupRequest, and not the temporary one. */
+            newPassword: string;
+        };
         /** @description RFC 9457 problem details with status 429, and how long to wait. */
         WaitProblem: {
             /**
@@ -760,14 +784,19 @@ export interface components {
             /** @description What the user may do now. Go by these, not by the role: which role has which permission can change. */
             permissions: components["schemas"]["Permission"][];
         };
-        /** @description A step that is missing before an unfinished sign-in becomes a session. code: enter one from the authenticator app, or a recovery code, with enterSignInCode, within five minutes of the password. setup: set up the second factor, which the user's role needs, with getSignInSetup and confirmSignInSetup, within 30 minutes of the password. */
+        /** @description A step that is missing before an unfinished sign-in becomes a session. code: enter one from the authenticator app, or a recovery code, with enterSignInCode, within five minutes of the password. newPassword: replace the temporary password that a command on the hub's host made, with chooseNewPassword, within 30 minutes of it. setup: set up the second factor, which the user's role needs, with getSignInSetup and confirmSignInSetup, within 30 minutes of the password. */
         SignInStep: {
             /** @enum {string} */
-            step: "code" | "setup";
+            step: "code" | "newPassword" | "setup";
             /** @description Who is signing in. */
             username: string;
             /** @description How long there is time for the step. Then sign-in starts at the password again. */
             remainingSeconds: number;
+            /**
+             * @description Which password that is. temporary: the one that a command on the hub's host made, which signing in accepts for one hour. new: the one that was chosen in its place at an earlier step. It's left out for a password that the user had before.
+             * @enum {string}
+             */
+            passwordKind?: "temporary" | "new";
             wait?: components["schemas"]["StepWait"];
         };
         /** @description How long the step has to wait after too many failures. It's there only while it does. */
@@ -788,12 +817,12 @@ export interface components {
             /** @description 16 characters from A to Z and 2 to 7, in any case, with or without dashes. */
             recoveryCode?: string;
         };
-        CodeSignIn: components["schemas"]["SignedInUser"] & {
+        StepSignIn: components["schemas"]["SignedInUser"] & {
             /**
-             * @description Which kind of code the user signed in with.
+             * @description Which kind of code the user signed in with, at this step or an earlier one. It's left out if they needed none.
              * @enum {string}
              */
-            usedCode: "authenticator" | "recoveryCode";
+            usedCode?: "authenticator" | "recoveryCode";
             /** @description How many recovery codes the user still has. */
             recoveryCodesLeft: number;
         };
@@ -1885,6 +1914,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description The code is right, and another step is missing. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInStep"];
+                };
+            };
             /** @description The user, who is signed in. */
             201: {
                 headers: {
@@ -1893,13 +1931,53 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CodeSignIn"];
+                    "application/json": components["schemas"]["StepSignIn"];
                 };
             };
             400: components["responses"]["Problem"];
             401: components["responses"]["NotSignedIn"];
             409: components["responses"]["Problem"];
             429: components["responses"]["TooManyFailures"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    chooseNewPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPasswordEntry"];
+            };
+        };
+        responses: {
+            /** @description The password is stored, and another step is missing. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInStep"];
+                };
+            };
+            /** @description The user, who is signed in. */
+            201: {
+                headers: {
+                    /** @description The cookie of the new session. */
+                    "Set-Cookie": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepSignIn"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
+            409: components["responses"]["Problem"];
+            503: components["responses"]["HashingBusy"];
             default: components["responses"]["Problem"];
         };
     };

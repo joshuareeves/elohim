@@ -167,13 +167,8 @@ func (store *Store) TurnOffSecondFactor(ctx context.Context, session Session, co
 	}
 	var endedSessionIDs []string
 	changeError := store.changeWithCode(ctx, session, code, secondFactorOffAction, sourceIP, func(transaction *sql.Tx, _ map[string]any) error {
-		// The secrets go with their rows.
-		for _, statement := range []string{
-			"DELETE FROM authenticators WHERE user_id = ?", "DELETE FROM authenticator_setups WHERE user_id = ?", "DELETE FROM recovery_codes WHERE user_id = ?",
-		} {
-			if _, deleteError := transaction.ExecContext(ctx, statement, session.User.ID); deleteError != nil {
-				return fmt.Errorf("removing the second factor: %w", deleteError)
-			}
+		if removeError := removeSecondFactor(ctx, transaction, session.User.ID); removeError != nil {
+			return removeError
 		}
 		var endError error
 		endedSessionIDs, endError = endOtherSignIns(ctx, transaction, session)
@@ -183,6 +178,19 @@ func (store *Store) TurnOffSecondFactor(ctx context.Context, session Session, co
 		return changeError
 	}
 	store.reportEnded(endedSessionIDs)
+	return nil
+}
+
+// removeSecondFactor deletes the user's authenticator, their setups of others, and their
+// recovery codes. The authenticators' secrets go with their rows, without the master key.
+func removeSecondFactor(ctx context.Context, transaction *sql.Tx, userID string) error {
+	for _, statement := range []string{
+		"DELETE FROM authenticators WHERE user_id = ?", "DELETE FROM authenticator_setups WHERE user_id = ?", "DELETE FROM recovery_codes WHERE user_id = ?",
+	} {
+		if _, deleteError := transaction.ExecContext(ctx, statement, userID); deleteError != nil {
+			return fmt.Errorf("removing the second factor: %w", deleteError)
+		}
+	}
 	return nil
 }
 

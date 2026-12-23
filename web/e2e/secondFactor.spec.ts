@@ -14,13 +14,16 @@ import {
   wrongAuthenticatorCode,
 } from "./support";
 
-// m2/second-factor, the UI's part of AC-1, 3, 4, 6, 7, 9, 10 and 11, against real hubs.
+// m2/second-factor, the UI's part of AC-1, 3, 4, 6, 7, 9, 10, 11, 12 and 13, against real hubs.
 // A code from the app works once, and the hub has no clock to set: what signs in
 // repeatedly uses recovery codes, and at most one code is the app's next one.
 
 const SessionPath = "/api/v1/session";
 const EnterCodePath = "/api/v1/session/step/code";
+const ChoosePasswordPath = "/api/v1/session/step/password";
 const ConfirmSetupPath = "/api/v1/session/step/setup/code";
+
+const ChosenPassword = "a password of maple's own";
 
 const heading = (page: Page, name: string) => page.getByRole("heading", { level: 1, name });
 const stepHeading = (page: Page, name: string) => page.getByRole("heading", { level: 3, name });
@@ -30,11 +33,20 @@ const press = (page: Page, name: string) => page.getByRole("button", { name, exa
 const setupKey = async (page: Page) =>
   (await page.locator("[data-authenticator-key]").innerText()).trim();
 
+const newPasswordField = (page: Page) => page.getByLabel("New password", { exact: true });
+
+/** Types the new password twice, and submits it. */
+async function choosePassword(page: Page, newPassword: string) {
+  await newPasswordField(page).fill(newPassword);
+  await page.getByLabel("Repeat password").fill(newPassword);
+  await press(page, "Save new password");
+}
+
 /** Opens the hub without a session, and signs in up to the code. */
-async function goToCodeStep(page: Page, address: string) {
+async function goToCodeStep(page: Page, address: string, password = Maple.password) {
   await page.context().clearCookies();
   await page.goto(address);
-  await enterPassword(page);
+  await enterPassword(page, password);
   await expect(codeField(page)).toBeFocused();
 }
 
@@ -558,5 +570,160 @@ test("a viewer turns the second factor off, and signs in with the password alone
     await enterPassword(page);
     expect((await answered).status()).toBe(201);
     await expect(heading(page, "Overview")).toBeVisible();
+  });
+});
+
+test("an admin who lost both gets back in with the two commands (AC-6, AC-12, AC-13)", async ({
+  page,
+}) => {
+  await withSecondFactor(page, async ({ origin, resetPassword, resetSecondFactor }) => {
+    const watch = await watchPage(page);
+    const temporaryPassword = resetPassword();
+    resetSecondFactor();
+    await page.context().clearCookies();
+    await page.goto(`${origin}/hosts`);
+    await enterPassword(page);
+    await expect(page.getByLabel("Password")).toHaveAccessibleDescription(
+      "The username or the password is wrong.",
+    );
+    await enterPassword(page, temporaryPassword);
+    await expect(heading(page, "Choose a new password")).toBeVisible();
+    await expect(page).toHaveTitle("Choose a new password · Elohim");
+    await expect(page.getByText("Signing in as maple")).toBeVisible();
+    await expect(newPasswordField(page)).toBeFocused();
+    await expectNoAccessibilityViolations(page);
+    await expect(page).toHaveScreenshot("new-password-step.png");
+
+    await choosePassword(page, temporaryPassword);
+    await expect(newPasswordField(page)).toHaveAccessibleDescription(
+      "Must be different from the temporary password.",
+    );
+    await expect(newPasswordField(page)).toBeFocused();
+    await expectNoAccessibilityViolations(page);
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.reload();
+    await expect(newPasswordField(page)).toBeFocused();
+    await expectNoAccessibilityViolations(page);
+    await expect(page).toHaveScreenshot("new-password-step-narrow.png");
+
+    await choosePassword(page, ChosenPassword);
+    await expect(heading(page, "Set up your second factor")).toBeFocused();
+    await codeField(page).fill(authenticatorCode(await setupKey(page)));
+    await press(page, "Turn on and sign in");
+    await expect(heading(page, "Save your recovery codes")).toBeFocused();
+    const [recoveryCode] = (await page.locator("pre").innerText()).trim().split("\n");
+    await press(page, "Continue");
+    await expect(heading(page, "Hosts")).toBeFocused();
+
+    // Leaves the page first, whose live channel would be refused without the cookie.
+    await page.goto("about:blank");
+    await page.context().clearCookies();
+    await page.goto(`${origin}/hosts`);
+    await signInWithRecoveryCode(page, recoveryCode, ChosenPassword);
+    await expect(heading(page, "Hosts")).toBeVisible();
+    forgetRefusals(watch);
+    expectPageStayedWithinTheHub(watch, origin);
+  });
+});
+
+test("a reset password still takes a code, then a new password in any tab, and signs out other browsers (AC-3, AC-11, AC-12, AC-13)", async ({
+  page,
+  context,
+  browser,
+}) => {
+  await withSecondFactor(page, async ({ origin, secondFactor, resetPassword }) => {
+    const [otherCode, recoveryCode = ""] = secondFactor.recoveryCodes;
+    await withOtherBrowser(browser, origin, otherCode, async (otherBrowserPage) => {
+      const temporaryPassword = resetPassword();
+      await lookAt(otherBrowserPage);
+      await expect(heading(otherBrowserPage, "Sign in")).toBeVisible();
+
+      await goToCodeStep(page, `${origin}/hosts`, temporaryPassword);
+      await press(page, "Use a recovery code");
+      await recoveryCodeField(page).fill(recoveryCode);
+      await press(page, "Sign in");
+      await expect(newPasswordField(page)).toBeFocused();
+      await expect(page.locator("[data-banner]")).toHaveCount(0);
+      const secondTab = await context.newPage();
+      await secondTab.goto(`${origin}/settings`);
+      await expect(newPasswordField(secondTab)).toBeFocused();
+
+      await choosePassword(page, ChosenPassword);
+      await expect(heading(page, "Hosts")).toBeFocused();
+      await expect(page.locator("[data-banner]")).toContainText(
+        "You signed in with a recovery code, which left you with 8.",
+      );
+      await expect(heading(secondTab, "Settings")).toBeVisible();
+      await expect(secondTab.locator("[data-banner]")).toHaveCount(0);
+
+      await enterPassword(otherBrowserPage, temporaryPassword);
+      await expect(otherBrowserPage.getByLabel("Password")).toHaveAccessibleDescription(
+        "The username or the password is wrong.",
+      );
+    });
+  });
+});
+
+test("the step for a new password ends with its time or a reset (AC-3, AC-6)", async ({ page }) => {
+  test.setTimeout(90_000);
+  await withSecondFactor(page, async (hub) => {
+    const { origin, resetPassword, resetSecondFactor, passSignInTime } = hub;
+    const note = page.locator("[data-entry-note]");
+    resetSecondFactor();
+    const temporaryPassword = resetPassword();
+    await page.context().clearCookies();
+    await page.goto(origin);
+    await enterPassword(page, temporaryPassword);
+    await expect(newPasswordField(page)).toBeFocused();
+    // Of the 30 minutes 20 seconds are left, as at the code step above.
+    passSignInTime(1780);
+    await page.reload();
+    await expect(newPasswordField(page)).toBeFocused();
+    await expect(heading(page, "Sign in")).toBeVisible({ timeout: 40_000 });
+    await expect(note).toHaveText(
+      "The time to choose a new password is over. Sign in with the temporary password again. It works for one hour after it was made.",
+    );
+
+    await enterPassword(page, temporaryPassword);
+    await expect(newPasswordField(page)).toBeFocused();
+    const newestPassword = resetPassword();
+    await choosePassword(page, ChosenPassword);
+    await expect(note).toHaveText("That sign-in has ended. Sign in with your password again.");
+    await enterPassword(page, newestPassword);
+    await expect(newPasswordField(page)).toBeFocused();
+  });
+});
+
+test("if the answer to the new password gets lost, the page asks the hub, and says so if it can't (AC-3)", async ({
+  page,
+}) => {
+  await withSecondFactor(page, async (hub) => {
+    const { origin, changeRole, resetPassword, resetSecondFactor } = hub;
+    changeRole("viewer");
+    resetSecondFactor();
+    const goToStep = async () => {
+      const temporaryPassword = resetPassword();
+      await page.context().clearCookies();
+      await page.goto(`${origin}/hosts`);
+      await enterPassword(page, temporaryPassword);
+      await expect(newPasswordField(page)).toBeFocused();
+    };
+    await goToStep();
+    await page.route(`**${ChoosePasswordPath}`, async (route) => {
+      await route.fetch();
+      await route.abort();
+    });
+    await choosePassword(page, ChosenPassword);
+    // The page's own cookie didn't get lost with the answer.
+    await expect(heading(page, "Hosts")).toBeVisible();
+
+    await page.goto("about:blank");
+    await goToStep();
+    await page.route(`**${SessionPath}`, (route) => route.abort());
+    await choosePassword(page, ChosenPassword);
+    await expect(page.locator("[data-attempt-failure]")).toHaveText(
+      "The hub didn't say whether it saved the new password. If the temporary one is refused now, the new one is in place.",
+    );
+    await expectNoAccessibilityViolations(page);
   });
 });

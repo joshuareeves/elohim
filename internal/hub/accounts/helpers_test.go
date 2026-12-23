@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,8 +36,10 @@ type testStore struct {
 	current       time.Time
 	auditDatabase *sql.DB
 	logs          *bytes.Buffer
-	// reportedSessionIDs are the sessions that the store has reported as ended.
+	// reportedSessionIDs are the sessions that the store has reported as ended. Calls at
+	// the same time add to them under reporting.
 	reportedSessionIDs []string
+	reporting          sync.Mutex
 }
 
 func newTestStore(test *testing.T) *testStore {
@@ -71,6 +74,8 @@ func (store *testStore) recordEnded(test *testing.T, sessionIDs []string) {
 			test.Errorf("the session %s is reported as ended, but is open: %v (%v)", sessionID, isOpen, lookupError)
 		}
 	}
+	store.reporting.Lock()
+	defer store.reporting.Unlock()
 	store.reportedSessionIDs = append(store.reportedSessionIDs, sessionIDs...)
 }
 

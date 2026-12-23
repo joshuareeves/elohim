@@ -3,6 +3,7 @@ import { ref } from "vue";
 
 import CodeForm from "../components/account/CodeForm.vue";
 import EntryFrame from "../components/account/EntryFrame.vue";
+import NewPasswordStep from "../components/account/NewPasswordStep.vue";
 import SignInSetupStep from "../components/account/SignInSetupStep.vue";
 import IconGlyph from "../components/shared/IconGlyph.vue";
 import TextButton from "../components/shared/TextButton.vue";
@@ -10,15 +11,18 @@ import { type SignInStep, useSession } from "../session/session";
 
 /**
  * The step after the password, in place of the sign-in page: a code from the
- * authenticator app or a recovery code, or setting up the second factor. "Start over" ends the sign-in at the hub too
- * and goes back to the password, as the session does by itself when the time is over.
+ * authenticator app or a recovery code, a new password in place of a temporary one, or
+ * setting up the second factor. "Start over" ends the sign-in at the hub too and goes
+ * back to the password, as the session does by itself when the time is over. `note` says
+ * why the page shows, if there's a reason to; the app also announces it.
  */
-defineProps<{ step: SignInStep }>();
+defineProps<{ step: SignInStep; note?: string }>();
 
 const session = useSession();
 
 const Titles: Record<SignInStep["name"], string> = {
   code: "Enter a code",
+  newPassword: "Choose a new password",
   setup: "Set up your second factor",
 };
 
@@ -54,7 +58,9 @@ async function startOver() {
         <span class="min-w-0 wrap-anywhere">Couldn't start over. {{ startOverFailure }}</span>
       </template>
     </p>
+    <p v-if="note" data-entry-note>{{ note }}</p>
     <SignInSetupStep v-if="step.name === 'setup'" :step="step" />
+    <NewPasswordStep v-else-if="step.name === 'newPassword'" :username="step.username" />
     <CodeForm
       v-else
       submit-label="Sign in"

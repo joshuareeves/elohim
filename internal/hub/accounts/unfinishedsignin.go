@@ -23,17 +23,32 @@ type StepName string
 const (
 	// StepCode is entering a code of the user's second factor (EnterCode).
 	StepCode StepName = "code"
+	// StepNewPassword is choosing a password in place of a temporary one
+	// (ChooseNewPassword).
+	StepNewPassword StepName = "newPassword"
 	// StepSetup is setting up the second factor, for a user who has none and whose role
 	// needs one (SignInSetup, ConfirmSignInSetup).
 	StepSetup StepName = "setup"
 )
 
 // stepTimes has how long after the password there is time for each step.
-var stepTimes = map[StepName]time.Duration{StepCode: 5 * time.Minute, StepSetup: UnfinishedSignInMaximumAge}
+var stepTimes = map[StepName]time.Duration{
+	StepCode: 5 * time.Minute, StepNewPassword: UnfinishedSignInMaximumAge, StepSetup: UnfinishedSignInMaximumAge,
+}
+
+// PasswordKind is what the password that a sign-in began with is worth by now.
+type PasswordKind string
+
+const (
+	// PasswordTemporary is one that ResetPassword made and that is to be replaced.
+	PasswordTemporary PasswordKind = "temporary"
+	// PasswordNew is one that this sign-in has put in place of a temporary one.
+	PasswordNew PasswordKind = "new"
+)
 
 // ErrNoUnfinishedSignIn is returned for a token that no unfinished sign-in has, or one
 // whose sign-in has ended: it ran out, was completed or started over, or the user's
-// password or second factor was changed.
+// password or second factor was changed or reset.
 var ErrNoUnfinishedSignIn = errors.New("no unfinished sign-in has this token")
 
 // ErrOtherStep is returned for a step that the unfinished sign-in isn't at: Step says
@@ -47,8 +62,13 @@ type UnfinishedSignIn struct {
 	// ID names it in the audit log. It is no secret, unlike the token.
 	ID   string
 	User User
-	// step is the one it's at.
+	// step is the one it's at. It's "" if none is missing, which only a change of the
+	// user's role from outside leaves behind: the sign-in leads nowhere then.
 	step StepName
+	// givenCode is the kind of the code that was given, or "" while none was.
+	givenCode CodeKind
+	// passwordKind is "" for a password that is neither temporary nor new.
+	passwordKind PasswordKind
 	// startedAt is when the password was right.
 	startedAt time.Time
 }
@@ -67,54 +87,53 @@ type SignInStep struct {
 	User User
 	// Remaining is how long there is still time for it.
 	Remaining time.Duration
+	// PasswordKind says with which password to start again, once the time is over. It's
+	// "" for the one that the user has had all along.
+	PasswordKind PasswordKind
 	// Wait is how long a code has to wait, and why. Its Remaining is 0 if one can be
 	// entered now.
 	Wait WaitError
 }
 
-// isStepMissing says whether the user's right password isn't enough for a session,
-// which goes by the role that is stored. Ask it in the transaction that would begin the
-// session, once that has written.
-func isStepMissing(ctx context.Context, transaction *sql.Tx, userID string) (bool, error) {
+// missingStep returns the next step between the user's right password and a session, or ""
+// if there is none. It goes by what is stored of the user, and by the kind of the code
+// that their sign-in was given, or "". To act on it, ask in the transaction that does,
+// once that has written.
+func missingStep(ctx context.Context, querier rowQuerier, userID string, givenCode CodeKind) (StepName, error) {
 	var role Role
-	var isOn bool
-	readError := transaction.QueryRowContext(ctx,
-		"SELECT role, EXISTS (SELECT 1 FROM authenticators WHERE user_id = users.id) FROM users WHERE id = ?", userID).Scan(&role, &isOn)
+	var isOn, isPasswordTemporary bool
+	readError := querier.QueryRowContext(ctx, `
+		SELECT role, temporary_password_at IS NOT NULL, EXISTS (SELECT 1 FROM authenticators WHERE user_id = users.id)
+		FROM users WHERE id = ?`, userID).Scan(&role, &isPasswordTemporary, &isOn)
 	if readError != nil {
-		return false, fmt.Errorf("looking for the missing steps: %w", readError)
+		return "", fmt.Errorf("looking for the missing step: %w", readError)
 	}
-	return isOn || isSecondFactorRequired(role), nil
-}
-
-// openStep returns the step that an unfinished sign-in of the user is at.
-func openStep(ctx context.Context, querier rowQuerier, userID string) (StepName, error) {
-	isOn, readError := hasSecondFactor(ctx, querier, userID)
-	if readError != nil {
-		return "", readError
-	}
-	if isOn {
+	switch {
+	case isOn && givenCode == "":
+		// Before the new password: otherwise the temporary one alone could set it.
 		return StepCode, nil
+	case isPasswordTemporary:
+		return StepNewPassword, nil
+	case !isOn && isSecondFactorRequired(role):
+		return StepSetup, nil
+	default:
+		return "", nil
 	}
-	return StepSetup, nil
 }
 
-// beginUnfinishedSignIn stores an unfinished sign-in of the user, for whom a step is
-// missing, in the transaction that has found their password right, and deletes every one
-// that has run out. A setup of the second factor begins with it if that is the step. It
-// audits nothing: that is for the caller.
-func (store *Store) beginUnfinishedSignIn(ctx context.Context, transaction *sql.Tx, user User) (*StartedSignIn, error) {
+// beginUnfinishedSignIn stores an unfinished sign-in of the user, at step, which is the
+// missing one, in the transaction that has found their password right, and deletes every
+// one that has run out. A setup of the second factor begins with it if that is the step.
+// It audits nothing: that is for the caller.
+func (store *Store) beginUnfinishedSignIn(ctx context.Context, transaction *sql.Tx, user User, step StepName) (*StartedSignIn, error) {
 	now := store.now()
 	// Also one from the future: the clock was set back, and it could last for long.
 	_, deleteError := transaction.ExecContext(ctx, `
 		DELETE FROM unfinished_sign_ins WHERE created_at <= ? OR created_at > ?
-			OR created_at <= ? AND user_id IN (SELECT user_id FROM authenticators)`,
+			OR created_at <= ? AND code_kind = '' AND user_id IN (SELECT user_id FROM authenticators)`,
 		now.Add(-UnfinishedSignInMaximumAge).UnixMilli(), now.UnixMilli(), now.Add(-stepTimes[StepCode]).UnixMilli())
 	if deleteError != nil {
 		return nil, fmt.Errorf("deleting the sign-ins that have run out: %w", deleteError)
-	}
-	step, readError := openStep(ctx, transaction, user.ID)
-	if readError != nil {
-		return nil, readError
 	}
 	signIn := &StartedSignIn{
 		UnfinishedSignIn: UnfinishedSignIn{ID: strings.ToLower(rand.Text()), User: user, step: step, startedAt: now}, Token: newToken(),
@@ -125,12 +144,19 @@ func (store *Store) beginUnfinishedSignIn(ctx context.Context, transaction *sql.
 	if insertError != nil {
 		return nil, fmt.Errorf("storing an unfinished sign-in: %w", insertError)
 	}
-	if step == StepSetup {
-		if setupError := store.storeSetup(ctx, transaction, setupOwner{signInID: signIn.ID}, user.ID, now); setupError != nil {
-			return nil, setupError
-		}
+	if setupError := store.beginStep(ctx, transaction, signIn.UnfinishedSignIn); setupError != nil {
+		return nil, setupError
 	}
 	return signIn, nil
+}
+
+// beginStep stores what the step that the sign-in has just come to needs: for StepSetup
+// an authenticator to set up, which runs out with the sign-in.
+func (store *Store) beginStep(ctx context.Context, transaction *sql.Tx, signIn UnfinishedSignIn) error {
+	if signIn.step != StepSetup {
+		return nil
+	}
+	return store.storeSetup(ctx, transaction, setupOwner{signInID: signIn.ID}, signIn.User.ID, signIn.startedAt)
 }
 
 // auditEntry returns the audit entry for what happens in the sign-in before it's a
@@ -149,19 +175,27 @@ func (store *Store) UnfinishedSignIn(ctx context.Context, token string) (Unfinis
 	hash := hashToken(token)
 	var signIn UnfinishedSignIn
 	var createdAt int64
+	var hasNewPassword, isPasswordTemporary bool
 	// As for a session's token, the time to find a hash gives nothing away.
 	readError := store.mainDatabase.QueryRowContext(ctx, `
-		SELECT unfinished_sign_ins.id, unfinished_sign_ins.created_at, users.id, users.username, users.role
+		SELECT unfinished_sign_ins.id, unfinished_sign_ins.created_at, unfinished_sign_ins.code_kind, unfinished_sign_ins.has_new_password,
+			users.id, users.username, users.role, users.temporary_password_at IS NOT NULL
 		FROM unfinished_sign_ins JOIN users ON users.id = unfinished_sign_ins.user_id
 		WHERE unfinished_sign_ins.token_hash = ? AND unfinished_sign_ins.created_at <= ?`, hash[:], now.UnixMilli()).
-		Scan(&signIn.ID, &createdAt, &signIn.User.ID, &signIn.User.Username, &signIn.User.Role)
+		Scan(&signIn.ID, &createdAt, &signIn.givenCode, &hasNewPassword, &signIn.User.ID, &signIn.User.Username, &signIn.User.Role, &isPasswordTemporary)
 	if errors.Is(readError, sql.ErrNoRows) {
 		return UnfinishedSignIn{}, ErrNoUnfinishedSignIn
 	}
 	if readError != nil {
 		return UnfinishedSignIn{}, fmt.Errorf("reading an unfinished sign-in: %w", readError)
 	}
-	step, stepError := openStep(ctx, store.mainDatabase, signIn.User.ID)
+	switch {
+	case isPasswordTemporary:
+		signIn.passwordKind = PasswordTemporary
+	case hasNewPassword:
+		signIn.passwordKind = PasswordNew
+	}
+	step, stepError := missingStep(ctx, store.mainDatabase, signIn.User.ID, signIn.givenCode)
 	if stepError != nil {
 		return UnfinishedSignIn{}, stepError
 	}
@@ -184,12 +218,17 @@ func (signIn UnfinishedSignIn) remainingTime(now time.Time) time.Duration {
 // returns ErrNoUnfinishedSignIn or ErrOtherStep.
 func (store *Store) claimSignIn(ctx context.Context, transaction *sql.Tx, signIn UnfinishedSignIn) error {
 	now := store.now()
-	updateResult, updateError := transaction.ExecContext(ctx, "UPDATE unfinished_sign_ins SET id = id WHERE id = ? AND created_at > ? AND created_at <= ?",
-		signIn.ID, now.Add(-stepTimes[signIn.step]).UnixMilli(), now.UnixMilli())
-	if claimError := changedOne(updateResult, updateError, "looking for the unfinished sign-in", ErrNoUnfinishedSignIn); claimError != nil {
-		return claimError
+	var givenCode CodeKind
+	claimError := transaction.QueryRowContext(ctx,
+		"UPDATE unfinished_sign_ins SET id = id WHERE id = ? AND created_at > ? AND created_at <= ? RETURNING code_kind",
+		signIn.ID, now.Add(-stepTimes[signIn.step]).UnixMilli(), now.UnixMilli()).Scan(&givenCode)
+	if errors.Is(claimError, sql.ErrNoRows) {
+		return ErrNoUnfinishedSignIn
 	}
-	step, readError := openStep(ctx, transaction, signIn.User.ID)
+	if claimError != nil {
+		return fmt.Errorf("looking for the unfinished sign-in: %w", claimError)
+	}
+	step, readError := missingStep(ctx, transaction, signIn.User.ID, givenCode)
 	if readError != nil {
 		return readError
 	}
@@ -201,9 +240,14 @@ func (store *Store) claimSignIn(ctx context.Context, transaction *sql.Tx, signIn
 
 // Step returns the step that the unfinished sign-in is at, for a request from
 // sourceIP, whose address may have to wait too. A wait that an allowance of the address
-// skips isn't one.
+// skips isn't one. StepNewPassword has none.
 func (store *Store) Step(ctx context.Context, signIn UnfinishedSignIn, sourceIP string) (SignInStep, error) {
-	step := SignInStep{Name: signIn.step, User: signIn.User, Remaining: max(0, signIn.remainingTime(store.now()))}
+	step := SignInStep{
+		Name: signIn.step, User: signIn.User, Remaining: max(0, signIn.remainingTime(store.now())), PasswordKind: signIn.passwordKind,
+	}
+	if signIn.step == StepNewPassword {
+		return step, nil // nothing is guessed there
+	}
 	addressKeys := []limitedKey{store.limits.address(sourceIP)}
 	// The first code of a new authenticator doesn't wait for the user's wrong ones.
 	wait := WaitError{Remaining: store.limits.longestWait(addressKeys)}
@@ -224,67 +268,6 @@ func (store *Store) Step(ctx context.Context, signIn UnfinishedSignIn, sourceIP 
 		step.Wait = wait
 	}
 	return step, nil
-}
-
-// CodeSignIn is a session that a code has just begun.
-type CodeSignIn struct {
-	SignIn
-	// UsedKind is which kind of code it was.
-	UsedKind CodeKind
-	// RecoveryCodesLeft is how many recovery codes the user still has.
-	RecoveryCodesLeft int
-}
-
-// EnterCode completes the unfinished sign-in with a code of its user: it begins the
-// session, and ends the one with replacedSessionID, the one that the request came
-// with, unless that is "".
-//
-// It returns ErrWrongCode for a wrong or a used code, which is audited, and a
-// *WaitError if the user's codes or the address have to wait, which isn't. An
-// allowance for the address (AllowSignIns) skips both waits. It returns
-// ErrNoUnfinishedSignIn if the sign-in has ended in the meantime, and ErrOtherStep if its
-// step isn't StepCode. A code whose sign-in moves on while it's being checked gets that
-// too, but is counted and audited like a wrong one. Of calls at the same time only one
-// succeeds.
-func (store *Store) EnterCode(ctx context.Context, unfinished UnfinishedSignIn, code Code, replacedSessionID, sourceIP string) (CodeSignIn, error) {
-	if unfinished.step != StepCode {
-		return CodeSignIn{}, ErrOtherStep
-	}
-	user := unfinished.User
-	signIn := CodeSignIn{UsedKind: code.kind}
-	attemptError := store.runCodeAttempt(ctx, codeAttempt{
-		user: user, code: code, sourceIP: sourceIP, isSignIn: true,
-		failureEntry:   unfinished.auditEntry(signInFailedAction, audit.ResultFailure, sourceIP),
-		failureMessage: "a sign-in failed at the code",
-		claim:          func(transaction *sql.Tx) error { return store.claimSignIn(ctx, transaction, unfinished) },
-		complete: func(transaction *sql.Tx, hasSkippedWait bool) error {
-			if _, deleteError := transaction.ExecContext(ctx, "DELETE FROM unfinished_sign_ins WHERE id = ?", unfinished.ID); deleteError != nil {
-				return fmt.Errorf("ending the unfinished sign-in: %w", deleteError)
-			}
-			var countError error
-			if signIn.RecoveryCodesLeft, countError = countRecoveryCodes(ctx, transaction, user.ID); countError != nil {
-				return countError
-			}
-			details := map[string]any{unfinishedSignInDetail: unfinished.ID, codeDetail: string(code.kind)}
-			if hasSkippedWait {
-				details[waitSkippedDetail] = true
-			}
-			var completedEntry audit.Entry
-			var beginError error
-			if signIn.SignIn, completedEntry, beginError = store.beginSession(ctx, transaction, user, replacedSessionID, sourceIP, details); beginError != nil {
-				return beginError
-			}
-			return store.auditLog.Append(ctx, completedEntry)
-		},
-	})
-	if errors.Is(attemptError, ErrSecondFactorOff) {
-		return CodeSignIn{}, ErrNoUnfinishedSignIn // it ended when the second factor was turned off
-	}
-	if attemptError != nil {
-		return CodeSignIn{}, attemptError
-	}
-	store.reportReplaced(replacedSessionID)
-	return signIn, nil
 }
 
 // StartOver ends the unfinished sign-in: its token leads to nothing from then on, and the

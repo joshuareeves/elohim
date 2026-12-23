@@ -37,8 +37,8 @@ type hubRecording struct {
 	address       string
 	places        []place
 	secrets       []secret
-	// sent has the bodies of the requests and the messages to the live channel, to show
-	// that they had the secrets.
+	// sent has the bodies of the requests, the messages to the live channel, and a password
+	// that a command was given, to show that they had the secrets.
 	sent bytes.Buffer
 	// routes has every route of the hub, and uncalledRoutes those that no request
 	// has reached yet, by their patterns.
@@ -130,8 +130,9 @@ func (recording *hubRecording) addHubOutput(name string, process *hubProcess) {
 	recording.add(errorOutputPlace, name, process.standardError.Bytes())
 }
 
-// runCommand runs the program with arguments beside the hub and adds what it wrote.
-func (recording *hubRecording) runCommand(wantExitCode int, arguments ...string) {
+// runCommand runs the program with arguments beside the hub, adds what it wrote, and
+// returns what of that is its standard output.
+func (recording *hubRecording) runCommand(wantExitCode int, arguments ...string) string {
 	recording.test.Helper()
 	name := strings.Join(arguments, " ")
 	command := startProcess(recording.test, arguments, "ELOHIM_DATA_DIR="+recording.dataDirectory)
@@ -140,6 +141,7 @@ func (recording *hubRecording) runCommand(wantExitCode int, arguments ...string)
 	}
 	recording.add(commandOutputPlace, name, command.standardOutput.Bytes())
 	recording.add(errorOutputPlace, name, command.standardError.Bytes())
+	return command.standardOutput.String()
 }
 
 // addDataFolder adds every file of the hub's data folder.
@@ -249,7 +251,7 @@ func (recording *hubRecording) call(from caller, method, path, body string, want
 		recording.markCalled(request)
 	}
 	name := fmt.Sprintf("%s %s: %d", method, path, response.StatusCode)
-	startsSession := method == http.MethodPost && response.StatusCode == http.StatusCreated && (path == sessionPath || path == stepCodePath || path == firstCodePath)
+	startsSession := method == http.MethodPost && response.StatusCode == http.StatusCreated && slices.Contains([]string{sessionPath, stepCodePath, stepChangePath, firstCodePath}, path)
 	if startsSession {
 		cookies := response.Cookies()
 		if len(cookies) != 1 {
@@ -387,6 +389,7 @@ const (
 	sessionPath       = "/api/v1/session"
 	stepPath          = "/api/v1/session/step"
 	stepCodePath      = "/api/v1/session/step/code"
+	stepChangePath    = "/api/v1/session/step/password"
 	signInSetupPath   = "/api/v1/session/step/setup"
 	firstCodePath     = "/api/v1/session/step/setup/code"
 	accountChangePath = "/api/v1/account/password"
@@ -626,12 +629,34 @@ func (recording *hubRecording) useSecondFactor(viewer caller) {
 	recording.call(viewer, http.MethodPost, secondFactorPath+"/turn-off", codeBody(recoveryCodes[1]), http.StatusNoContent)
 }
 
+// resetAdminAndViewer runs the commands that let a user back in: the admin gives the
+// temporary password, the recovery code and a new password, and the viewer has nothing to
+// set up.
+func (recording *hubRecording) resetAdminAndViewer(nobody caller, recoveryCode string) {
+	recording.test.Helper()
+	temporaryPassword := printedPassword(recording.test, recording.runCommand(0, "login", "reset-password", "admin"))
+	_, unfinished := recording.call(nobody, http.MethodPost, sessionPath, signInBody("admin", temporaryPassword), http.StatusOK)
+	recording.call(unfinished, http.MethodPost, stepCodePath, jsonBody(map[string]any{"recoveryCode": recoveryCode}), http.StatusOK)
+	recording.call(unfinished, http.MethodPost, stepChangePath, jsonBody(map[string]any{"newPassword": temporaryPassword}), http.StatusBadRequest)
+	recording.call(unfinished, http.MethodPost, stepChangePath, jsonBody(map[string]any{"newPassword": recording.newPassword()}), http.StatusCreated)
+	recording.addStoredHashes()
+	recording.runCommand(0, "login", "reset-second-factor", "viewer")
+	pastedPassword := recording.newPlainPassword()
+	recording.sent.WriteString(pastedPassword)
+	command := startProcess(recording.test, []string{"login", "reset-second-factor", pastedPassword}, "ELOHIM_DATA_DIR="+recording.dataDirectory)
+	if exitCode := command.wait(recording.test); exitCode != 1 {
+		recording.test.Errorf("a password for the username: exit code %d, want 1; stderr:\n%s", exitCode, command.standardError)
+	}
+	recording.add(errorOutputPlace, "a password for the username", command.standardError.Bytes())
+}
+
 // expectedAuditActions are the actions that the test causes, but for those of the
 // hub's own start and the agent's.
 var expectedAuditActions = []string{
 	"setup.failed", "setup.completed", "sign_in.failed", "sign_in.completed", "sign_out.completed",
 	"sign_in.password_accepted", "second_factor.setup_started", "second_factor.setup_cancelled", "second_factor.first_code_refused", "second_factor.turned_on",
 	"second_factor.replaced", "recovery_codes.renewed", "second_factor.change_refused", "code.wait_started", "second_factor.turned_off",
+	"sign_in.code_accepted", "password.reset", "second_factor.reset",
 	"password.changed", "password.change_failed", "username.wait_started", "address.wait_started", "address.allowed",
 	"tls_certificate.reset", "setting.changed", "machine.registered", "machine.changed", "machine.token_issued",
 	"machine.update_requested", "module.enabled", "module.configured", "module.disabled", "zone.created", "zone.changed", "zone.deleted",
@@ -699,6 +724,7 @@ func recordHub(test *testing.T) *hubRecording {
 	recording.runCommand(1, "tls", "reset", "--data-dir", filepath.Join(recording.dataDirectory, "missing"))
 	recording.runCommand(2, "no", "command")
 	recording.runCommand(0, "-help")
+	recording.resetAdminAndViewer(nobody, recoveryCodes[2])
 
 	recording.addDataFolder("while the hub runs")
 	secondRun.stop(test)

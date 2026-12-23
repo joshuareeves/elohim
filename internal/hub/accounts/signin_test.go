@@ -390,8 +390,7 @@ func TestAnUnauditedSignInFails(test *testing.T) {
 func TestASignInWithTheOldPasswordCannotOutliveTheChange(test *testing.T) {
 	testContext := context.Background()
 	store := newTestStore(test)
-	user := store.addUser(test, "Olga", RoleAdmin)
-	changingSession := Session{ID: "changing", User: user}
+	changingSession := store.signInAgain(test, store.addUser(test, "Olga", RoleAdmin)).Session
 	for range 5 {
 		attemptError := store.runAttempt(testContext, passwordAttempt{
 			countedAttempt: store.beginAttempt(test, store.limits.username("Olga")), username: "Olga", sourceIP: testSourceIP,
@@ -410,8 +409,8 @@ func TestASignInWithTheOldPasswordCannotOutliveTheChange(test *testing.T) {
 			test.Errorf("a sign-in checked against the old hash gives %v, want %v", attemptError, ErrWrongPassword)
 		}
 	}
-	if _, sessionCount := store.count(test); sessionCount != 0 {
-		test.Errorf("%d sessions are stored, want none", sessionCount)
+	if _, sessionCount := store.count(test); sessionCount != 1 {
+		test.Errorf("%d sessions are stored, want only the one that changed the password", sessionCount)
 	}
 	checkWait(test, "after five such sign-ins", store.signIn("Olga", testPassword), time.Minute)
 }

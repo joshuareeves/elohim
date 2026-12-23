@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -350,10 +350,14 @@ export interface OwnHub {
   removeSecondFactor: () => void;
   /** Makes the time since the password longer, for every sign-in that a step is missing of. */
   passSignInTime: (seconds: number) => void;
+  /** Runs `login reset-password` for Maple beside the hub, and gives the temporary password. */
+  resetPassword: () => string;
+  /** Runs `login reset-second-factor` for Maple beside the hub. */
+  resetSecondFactor: () => void;
 }
 
 /** A hub of a test's own that is set up, with Maple as its admin: how a test finds and changes it. */
-type HubInUse = Pick<OwnHub, "origin" | "changeRole" | "removeSecondFactor" | "passSignInTime">;
+type HubInUse = Omit<OwnHub, "setupToken" | "readyLine">;
 
 /**
  * Runs a hub of the test's own at `listenAddress`, and gives it to `use`.
@@ -406,6 +410,23 @@ async function withHub(
       const passSignInTime: OwnHub["passSignInTime"] = (seconds) => {
         changeStored("UPDATE unfinished_sign_ins SET created_at = created_at - ?", seconds * 1000);
       };
+      const runLoginCommand = (name: string): string => {
+        const { status, stdout } = spawnSync(
+          ".e2e/elohim-hub",
+          ["login", name, Maple.username, "--data-dir", dataPath],
+          { env: {}, encoding: "utf8", timeout: StartLimitMilliseconds },
+        );
+        // Without what it printed, which may have the temporary password.
+        if (status !== 0) throw new Error(`login ${name} ended with ${String(status)}`);
+        return stdout;
+      };
+      const resetPassword = () => {
+        const printedPassword = /^[a-z2-7]{4}(?:-[a-z2-7]{4}){3}$/m.exec(
+          runLoginCommand("reset-password"),
+        );
+        if (printedPassword === null) throw new Error("no temporary password was printed");
+        return printedPassword[0];
+      };
       const origin = `https://${loggedText(readyLine, "address")}`;
       return use({
         origin,
@@ -414,6 +435,10 @@ async function withHub(
         changeRole,
         removeSecondFactor,
         passSignInTime,
+        resetPassword,
+        resetSecondFactor: () => {
+          runLoginCommand("reset-second-factor");
+        },
       });
     });
   } finally {
