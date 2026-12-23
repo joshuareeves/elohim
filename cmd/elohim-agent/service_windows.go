@@ -10,8 +10,8 @@ import (
 	"golang.org/x/sys/windows/svc/eventlog"
 )
 
-// Nothing in this file has a test: it takes a real service. Keep it to what only
-// Windows can do, and the rest in service.go and eventlog.go.
+// Nothing in this file has a test: it takes a real service. Keep it to what
+// only Windows can do, and the rest in service.go and eventlog.go.
 
 // serviceName names the service and its source in the Event Log, as the
 // installer registers both.

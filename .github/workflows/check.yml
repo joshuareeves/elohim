@@ -1,7 +1,8 @@
-# The full check (task check) on a fresh machine of GitHub's: for every push to
-# main, and for every pull request, which may come from a stranger. So the
-# workflow may only read the repository and has no secrets (docs/specs/m2/ci.md).
-# The rules in .semgrep/workflow.yml hold every workflow to that.
+# The full check (task check) on a fresh machine of GitHub's, and the Go tests of
+# every package outside the hub on a Windows one: for every push to main, and for
+# every pull request, which may come from a stranger. So the workflow may only read
+# the repository and has no secrets (docs/specs/m2/ci.md). The rules in
+# .semgrep/workflow.yml hold every workflow to that.
 name: check
 
 on:
@@ -63,3 +64,14 @@ jobs:
           path: web/test-results/
           if-no-files-found: ignore # when something else failed
           retention-days: 7
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30 # an estimate: becomes twice the slowest measured run
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Go tests of every package outside the hub
+        run: tools/test-windows.sh
+        shell: bash # Git's, which comes with the machine
