@@ -39,6 +39,16 @@ GitHub runs the full check on its own machines for every push to `main` and ever
   - **One draft pull request as a test** (decided by the owner, 2026-12-23), from `m2/ci` to `main`: a pull request runs differently from a push. The owner opens it once the branch's run is green, and closes it without merging.
   - **While this is built,** the workflow also starts on a push to the branch `m2/ci`. That trigger goes before the merge.
 
+- **Settled before building task b (ACs 8, 9)** *(pre-build question pass, 2026-12-23)*:
+  - **"Outside the hub"** (AC 8) leaves out `internal/hub`, `cmd/elohim-hub` and `web`, which is the hub's UI and would need Node there. Every other package of the module is tested, with the same build tag as here (`faultinjection`), without which the module host's tests silently wouldn't exist. An empty list of packages is a failure.
+  - **Skips:** AC 8 is about tests skipped because of Windows; the entry point of the browser tests skips on every system and stays as it is. The run prints each skipped test with its reason, and the reviewers judge them. The files that are only for Linux already (`_linux_test.go`) stay, since they test code that is only for Linux. No test moves into one: a new exception is a skip with its reason.
+  - **Tests about something that Windows does differently,** such as file modes or who creates the state folder, are kept, and only the part that differs changes. What the agent itself does on Windows doesn't change to make a test pass. A real fault in it that the tests find is fixed here if it is small, and reported either way.
+  - **The Windows job** is a second one in the same workflow. It runs a script in `tools/` with Git Bash, which `shellcheck` covers. Go comes in the version of `versions.env`: the machine's own Go fetches it, checked by Go's checksum database, and the script stops if another version answers. Nothing else of the tools is needed.
+  - **The figures** (AC 9) are read by a test in the collector's package, which uses the real Windows calls and collects when it wants to. The agent only passes on rates, and a counter that falls merely drops out of them, so the counters themselves are compared. There must be at least one disk and one network adapter, and their sums must have risen after some writing and traffic, since a counter that stays at 0 never falls either. An adapter that is missing from one of two readings isn't compared.
+  - **The processor's load** is measured in a run of its own after the other tests, which would keep the machine busy: first at rest, then with every processor at work, when it must be at least 90 % and clearly above the first.
+  - **Tolerances:** none for the size of the memory and of the system drive. Used memory within 10 % of the total, used space within 1 GB. The time since the start lies between two readings of the agent's, one before and one after Windows' own, give or take 2 seconds; Windows' figure is its uptime counter, not the time of the last start, which moves when the clock is corrected.
+  - **Two entries for one network adapter,** a known limit of the collector on virtual machines ([metrics-collection.md](../m1/metrics-collection.md)), are shown in the test's output if they occur, and not fixed here.
+
 ## Acceptance criteria
 
 ### The check on GitHub
