@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -46,11 +47,18 @@ type storedFile struct {
 func readStoredFile(test *testing.T, stateDirectory string) storedFile {
 	test.Helper()
 	path := filepath.Clean(filepath.Join(stateDirectory, stateFileName))
-	details, inspectError := os.Stat(path)
+	file, openError := os.Open(path)
+	if openError != nil {
+		test.Fatal(openError)
+	}
+	defer func() { _ = file.Close() }() // only read from
+	// Not os.Stat: on Windows that only keeps the path, and os.SameFile would
+	// look up later which file is there.
+	details, inspectError := file.Stat()
 	if inspectError != nil {
 		test.Fatal(inspectError)
 	}
-	content, readError := os.ReadFile(path)
+	content, readError := io.ReadAll(file)
 	if readError != nil {
 		test.Fatal(readError)
 	}
@@ -150,7 +158,7 @@ func (testCase enrollmentTestCase) check(test *testing.T, enrollment EnrollConfi
 // and the state file, if there is one.
 func (testCase enrollmentTestCase) store(test *testing.T) (string, *storedFile) {
 	test.Helper()
-	stateDirectory := filepath.Join(test.TempDir(), "state")
+	stateDirectory := unenrolledStateDirectory(test)
 	if testCase.stored == nil {
 		return stateDirectory, nil
 	}
@@ -264,7 +272,7 @@ func TestRunEnrollsWithTheHubAndKeepsItsCertificate(test *testing.T) {
 	agentCA := newTestAgentCA(test)
 	token, _ := newToken(test)
 	otherToken, _ := newToken(test)
-	stateDirectory := filepath.Join(test.TempDir(), "state")
+	stateDirectory := unenrolledStateDirectory(test)
 	configWith := func(token Token) RunConfig {
 		return RunConfig{
 			StateDirectory: stateDirectory, ListenAddress: "127.0.0.1:0", HostRoot: test.TempDir(),

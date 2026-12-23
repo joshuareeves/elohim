@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -151,6 +152,11 @@ func answerPull(lines ...string) func(docker *standInDocker, writer http.Respons
 // container as it is and no helper behind.
 func TestContainerUpdateFailsWithoutAChange(test *testing.T) {
 	const pullPath = "/images/create"
+	missingSocketCause := "no such file"
+	if runtime.GOOS == "windows" {
+		// Windows says that the connection was refused, in words of its own.
+		missingSocketCause = "docker.sock.none"
+	}
 	for name, testCase := range map[string]struct {
 		// prepare changes the machine.
 		prepare func(docker *standInDocker)
@@ -167,7 +173,7 @@ func TestContainerUpdateFailsWithoutAChange(test *testing.T) {
 	}{
 		"Docker isn't there": {
 			prepare: func(docker *standInDocker) { docker.socketPath = fmt.Sprintf("%s.none", docker.socketPath) },
-			want:    agentprotocol.UpdateFailure_UPDATE_FAILURE_DOCKER_UNREACHABLE, wantCause: "no such file",
+			want:    agentprotocol.UpdateFailure_UPDATE_FAILURE_DOCKER_UNREACHABLE, wantCause: missingSocketCause,
 		},
 		"Docker 20.03": {
 			prepare: func(docker *standInDocker) { docker.apiVersion = "1.40" },

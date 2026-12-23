@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -67,6 +68,11 @@ func newTestInstallation(test *testing.T, operatingSystem string, client *http.C
 // path returns the program's path with suffix after it.
 func (installation *testInstallation) path(suffix string) string {
 	return filepath.Join(installation.folder, fmt.Sprintf("elohim-agent%s", suffix))
+}
+
+// fileText is what files returns for a file that was given mode.
+func fileText(mode fs.FileMode, content string) string {
+	return fmt.Sprintf("%04o %s", fileModeOnThisSystem(mode), content)
 }
 
 // files returns what is in the folder: each name with its mode and content.
@@ -158,19 +164,19 @@ func TestNativeUpdateReplacesTheProgram(test *testing.T) {
 	}{
 		"linux": {
 			leftovers: []string{".new.update"},
-			want:      map[string]string{"elohim-agent": fmt.Sprintf("0755 %s", newProgramContent)},
+			want:      map[string]string{"elohim-agent": fileText(0o755, newProgramContent)},
 		},
 		"windows": {
 			leftovers: []string{".new", ".old"},
 			want: map[string]string{
 				// Modes are Linux' own: this one shows that none was set.
-				"elohim-agent": fmt.Sprintf("0600 %s", newProgramContent), "elohim-agent.old": fmt.Sprintf("0755 %s", oldProgramContent),
+				"elohim-agent": fileText(0o600, newProgramContent), "elohim-agent.old": fileText(0o755, oldProgramContent),
 			},
 		},
 	} {
 		test.Run(operatingSystem, func(test *testing.T) {
 			installation := newTestInstallation(test, operatingSystem, server.Client())
-			testCase.want["elohim-agent.new.aB3dE6"] = "0600 an installer is writing this"
+			testCase.want["elohim-agent.new.aB3dE6"] = fileText(0o600, "an installer is writing this")
 			for _, suffix := range testCase.leftovers {
 				writeProgramFile(test, installation.path(suffix), strings.Repeat("from an earlier update", 10), 0o755)
 			}
@@ -438,9 +444,17 @@ func TestNativeUpdateThatFailsChangesNothing(test *testing.T) {
 			},
 			want: agentprotocol.UpdateFailure_UPDATE_FAILURE_FILE_WRITE_FAILED,
 		},
-		// A pipe can be written to, but not synced.
+		// A pipe can be written to, but not synced. On Windows syncing one may
+		// wait for its reader, but NUL is refused.
 		"a sync that fails": {
 			prepare: func(test *testing.T, installation *testInstallation) {
+				if runtime.GOOS == "windows" {
+					installation.installer.createFile = func(path string) (*os.File, error) {
+						writeProgramFile(test, path, "", 0o600)
+						return os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+					}
+					return
+				}
 				reader := pipeInPlaceOfTheFile(test, installation)
 				test.Cleanup(func() { _ = reader.Close() }) // nothing was written to lose
 			},
@@ -647,6 +661,9 @@ func TestCreateNewFileTakesNoFileThatIsThere(test *testing.T) {
 // once the new program is in place. If that fails the update goes on, with a
 // warning.
 func TestLinuxSwapSyncsTheFolder(test *testing.T) {
+	if runtime.GOOS == "windows" {
+		test.Skip("Windows can't sync a folder")
+	}
 	installation := newTestInstallation(test, "linux", newProgramClient())
 	installation.installer.rename = func(from, to string) error {
 		if renameError := os.Rename(from, to); renameError != nil {
@@ -793,8 +810,8 @@ func TestWindowsAgentStaysUntilThereIsAProgramAgain(test *testing.T) {
 		installerComesAfter time.Duration
 		wantProgram         string
 	}{
-		"the old one":    {time.Hour, fmt.Sprintf("0755 %s", oldProgramContent)},
-		"an installer's": {3 * time.Minute, "0700 an installer's program"},
+		"the old one":    {time.Hour, fileText(0o755, oldProgramContent)},
+		"an installer's": {3 * time.Minute, fileText(0o700, "an installer's program")},
 	} {
 		test.Run(name, func(test *testing.T) {
 			synctest.Test(test, func(test *testing.T) {
@@ -901,8 +918,8 @@ func TestNewNativeInstallerIsForThisProgram(test *testing.T) {
 	if installerError != nil {
 		test.Fatal(installerError)
 	}
-	if installer.program != program || installer.operatingSystem != "linux" || installer.maximumBytes != 200<<20 {
-		test.Errorf("the installer is for %s on %s and takes %d bytes, want %s on linux and 200 MiB",
-			installer.program, installer.operatingSystem, installer.maximumBytes, program)
+	if installer.program != program || installer.operatingSystem != runtime.GOOS || installer.maximumBytes != 200<<20 {
+		test.Errorf("the installer is for %s on %s and takes %d bytes, want %s on %s and 200 MiB",
+			installer.program, installer.operatingSystem, installer.maximumBytes, program, runtime.GOOS)
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"maps"
 	"net"
 	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -293,7 +292,7 @@ func (recorder *eventRecorder) listeningAddress(test *testing.T) string {
 // stops when asked.
 func TestServiceRunsTheRealAgent(test *testing.T) {
 	variables := map[string]string{
-		"ELOHIM_AGENT_STATE_DIR": filepath.Join(test.TempDir(), "state"), "ELOHIM_AGENT_LISTEN": "127.0.0.1:0", "ELOHIM_AGENT_HOST_ROOT": test.TempDir(),
+		"ELOHIM_AGENT_STATE_DIR": unenrolledStateDirectory(test), "ELOHIM_AGENT_LISTEN": "127.0.0.1:0", "ELOHIM_AGENT_HOST_ROOT": test.TempDir(),
 		"ELOHIM_AGENT_HUB_PIN": testPin, "ELOHIM_AGENT_TOKEN": testToken(),
 	}
 	eventLog := &eventRecorder{}

@@ -44,11 +44,17 @@ func writeStoredState(test *testing.T, stateDirectory string, stored map[string]
 	}
 }
 
+// wantMode fails the test unless path has the mode want, or on Windows, which
+// has no modes, unless it can be written.
 func wantMode(test *testing.T, path string, want os.FileMode) {
 	test.Helper()
 	details, inspectError := os.Stat(path)
 	if inspectError != nil {
 		test.Fatal(inspectError)
+	}
+	want = fileModeOnThisSystem(want)
+	if details.IsDir() && runtime.GOOS == "windows" {
+		want = 0o777
 	}
 	if mode := details.Mode().Perm(); mode != want {
 		test.Errorf("%s has mode %04o, want %04o", path, mode, want)
@@ -59,7 +65,7 @@ func wantMode(test *testing.T, path string, want os.FileMode) {
 // the state folder, in one versioned file of mode 0600 with the key as
 // PKCS #8, creating the folder with mode 0700.
 func TestEnrollStoresANewKeyWithThePinAndToken(test *testing.T) {
-	stateDirectory := filepath.Join(test.TempDir(), "nested", "state")
+	stateDirectory := unenrolledStateDirectory(test)
 	token, _ := newToken(test)
 
 	if enrollError := Enroll(EnrollConfig{StateDirectory: stateDirectory, HubPin: validPin, Token: token}, discardLogger()); enrollError != nil {

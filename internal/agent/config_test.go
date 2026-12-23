@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"errors"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -209,24 +211,31 @@ func TestLoadRunConfigListenAddress(test *testing.T) {
 	}
 }
 
+// absolutePath returns path as this system writes it when it's absolute: on
+// Windows, /host is a folder on the current drive.
+func absolutePath(test *testing.T, path string) string {
+	test.Helper()
+	absolute, absoluteError := filepath.Abs(path)
+	if absoluteError != nil {
+		test.Fatal(absoluteError)
+	}
+	return absolute
+}
+
 // m1/metrics-collection AC-6: the host root is / unless
 // ELOHIM_AGENT_HOST_ROOT or --host-root says otherwise, the flag wins, and a
 // relative folder is made absolute.
 func TestLoadRunConfigHostRoot(test *testing.T) {
-	absoluteFolder, absoluteError := filepath.Abs("host")
-	if absoluteError != nil {
-		test.Fatal(absoluteError)
-	}
 	cases := map[string]struct {
 		arguments []string
 		variable  string
 		want      string
 	}{
-		"default":                 {want: "/"},
-		"variable":                {variable: "/host", want: "/host"},
-		"flag":                    {arguments: []string{"--host-root", "/mnt/host"}, want: "/mnt/host"},
-		"flag overrides variable": {arguments: []string{"--host-root", "/mnt/host"}, variable: "/host", want: "/mnt/host"},
-		"relative":                {variable: "host", want: absoluteFolder},
+		"default":                 {want: absolutePath(test, "/")},
+		"variable":                {variable: "/host", want: absolutePath(test, "/host")},
+		"flag":                    {arguments: []string{"--host-root", "/mnt/host"}, want: absolutePath(test, "/mnt/host")},
+		"flag overrides variable": {arguments: []string{"--host-root", "/mnt/host"}, variable: "/host", want: absolutePath(test, "/mnt/host")},
+		"relative":                {variable: "host", want: absolutePath(test, "host")},
 	}
 	for name, testCase := range cases {
 		test.Run(name, func(test *testing.T) {
@@ -320,7 +329,7 @@ func TestLoadRunConfigReadsTheEnrollmentFromVariables(test *testing.T) {
 	if configError != nil {
 		test.Fatal(configError)
 	}
-	if config.Enrollment == nil || config.Enrollment.StateDirectory != "/state" || config.Enrollment.HubPin != validPin ||
+	if config.Enrollment == nil || config.Enrollment.StateDirectory != absolutePath(test, "/state") || config.Enrollment.HubPin != validPin ||
 		!bytes.Equal(config.Enrollment.Token, token) {
 		test.Errorf("enrollment = %+v, want the variables' pin and token for /state", config.Enrollment)
 	}
@@ -378,20 +387,26 @@ func TestLoadRunConfigHelp(test *testing.T) {
 
 // AC-8: a state folder or host root that can't be made absolute is reported without its
 // value, which a mistyped command line could make the token. A relative
-// path can't be made absolute when the working directory no longer exists.
+// path can't be made absolute when the working directory no longer exists, or on
+// Windows, which doesn't delete that one, when it has a NUL character in it.
 func TestFolderErrorsNeverEchoTheValue(test *testing.T) {
 	token, tokenText := newToken(test)
-	removedDirectory := filepath.Join(test.TempDir(), "removed")
-	if createError := os.Mkdir(removedDirectory, 0o700); createError != nil {
-		test.Fatal(createError)
-	}
-	test.Chdir(removedDirectory)
-	if removeError := os.Remove(removedDirectory); removeError != nil {
-		test.Fatal(removeError)
+	invalidFolder := tokenText
+	if runtime.GOOS == "windows" {
+		invalidFolder = fmt.Sprintf("%s\x00", tokenText)
+	} else {
+		removedDirectory := filepath.Join(test.TempDir(), "removed")
+		if createError := os.Mkdir(removedDirectory, 0o700); createError != nil {
+			test.Fatal(createError)
+		}
+		test.Chdir(removedDirectory)
+		if removeError := os.Remove(removedDirectory); removeError != nil {
+			test.Fatal(removeError)
+		}
 	}
 
-	_, enrollError := LoadEnrollConfig([]string{"--state-dir", tokenText, "--hub-pin", validPin, "--token", tokenText}, environment(nil), &bytes.Buffer{})
-	_, runError := LoadRunConfig([]string{"--state-dir", tokenText}, environment(nil), &bytes.Buffer{})
+	_, enrollError := LoadEnrollConfig([]string{"--state-dir", invalidFolder, "--hub-pin", validPin, "--token", tokenText}, environment(nil), &bytes.Buffer{})
+	_, runError := LoadRunConfig([]string{"--state-dir", invalidFolder}, environment(nil), &bytes.Buffer{})
 	for command, configError := range map[string]error{"enroll": enrollError, "run": runError} {
 		if configError == nil || !strings.Contains(configError.Error(), "ELOHIM_AGENT_STATE_DIR (--state-dir)") {
 			test.Fatalf("%s: error = %v, want one naming --state-dir", command, configError)
@@ -399,7 +414,7 @@ func TestFolderErrorsNeverEchoTheValue(test *testing.T) {
 		wantNoSecret(test, command+"'s error", configError.Error(), token)
 	}
 
-	_, hostRootError := LoadRunConfig([]string{"--state-dir", "/state", "--host-root", tokenText}, environment(nil), &bytes.Buffer{})
+	_, hostRootError := LoadRunConfig([]string{"--state-dir", "/state", "--host-root", invalidFolder}, environment(nil), &bytes.Buffer{})
 	if hostRootError == nil || !strings.Contains(hostRootError.Error(), "ELOHIM_AGENT_HOST_ROOT (--host-root)") {
 		test.Fatalf("error = %v, want one naming --host-root", hostRootError)
 	}

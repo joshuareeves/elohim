@@ -6,11 +6,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -197,7 +199,7 @@ func TestEnrollCommandStoresTheEnrollment(test *testing.T) {
 	}
 	for name, testCase := range cases {
 		test.Run(name, func(test *testing.T) {
-			stateDirectory := filepath.Join(test.TempDir(), "state")
+			stateDirectory := unenrolledStateDirectory(test)
 			result := runCommand(testCase.variables(stateDirectory), testCase.arguments(stateDirectory)...)
 			if result.exitCode != 0 {
 				test.Fatalf("exit code %d; standard output %s, standard error %s", result.exitCode, result.standardOutput, result.standardError)
@@ -213,8 +215,13 @@ func TestEnrollCommandStoresTheEnrollment(test *testing.T) {
 			if inspectError != nil {
 				test.Fatal(inspectError)
 			}
-			if details.Mode().Perm() != 0o600 {
-				test.Errorf("the state file has mode %04o, want 0600", details.Mode().Perm())
+			wantMode := fs.FileMode(0o600)
+			if runtime.GOOS == "windows" {
+				// Windows has no modes: Go makes up this one for a file that isn't read-only.
+				wantMode = 0o666
+			}
+			if details.Mode().Perm() != wantMode {
+				test.Errorf("the state file has mode %04o, want %04o", details.Mode().Perm(), wantMode)
 			}
 			if !strings.Contains(result.standardOutput, `"msg":"enrollment stored`) || !strings.Contains(result.standardOutput, `"level":"INFO"`) {
 				test.Errorf("standard output %q, want a JSON log line about the stored enrollment", result.standardOutput)
@@ -224,6 +231,20 @@ func TestEnrollCommandStoresTheEnrollment(test *testing.T) {
 			}
 		})
 	}
+}
+
+// unenrolledStateDirectory returns the path of a state folder before the first
+// enrollment: a missing one, except on Windows, where only the installer may
+// create it.
+func unenrolledStateDirectory(test *testing.T) string {
+	test.Helper()
+	stateDirectory := filepath.Join(test.TempDir(), "state")
+	if runtime.GOOS == "windows" {
+		if createError := os.Mkdir(stateDirectory, 0o700); createError != nil {
+			test.Fatal(createError)
+		}
+	}
+	return stateDirectory
 }
 
 // AC-8: "elohim-agent enroll" with an invalid pin or token exits non-zero,
@@ -300,7 +321,7 @@ func TestRunCommandRefusesIncompleteOrMalformedVariables(test *testing.T) {
 // the same bundle twice runs "elohim-agent enroll" twice with one token. The
 // second says that nothing changes and succeeds.
 func TestEnrollCommandTwiceWithOneToken(test *testing.T) {
-	arguments := []string{"enroll", "--state-dir", filepath.Join(test.TempDir(), "state"), "--hub-pin", testPin, "--token", testToken()}
+	arguments := []string{"enroll", "--state-dir", unenrolledStateDirectory(test), "--hub-pin", testPin, "--token", testToken()}
 	for _, wantMessage := range []string{`"msg":"enrollment stored`, `"msg":"nothing to enroll`} {
 		result := runCommand(nil, arguments...)
 		if result.exitCode != 0 || !strings.Contains(result.standardOutput, wantMessage) {
@@ -348,6 +369,9 @@ func freeLoopbackAddress(test *testing.T) string {
 // listens on ELOHIM_AGENT_LISTEN and, on SIGTERM or SIGINT, stops and exits
 // 0.
 func TestRunCommandListensAndStopsOnSignals(test *testing.T) {
+	if runtime.GOOS == "windows" {
+		test.Skip("Windows has no SIGTERM or SIGINT to send to a process; TestServiceRunsTheRealAgent stops the agent as its services do")
+	}
 	executable, executableError := os.Executable()
 	if executableError != nil {
 		test.Fatal(executableError)

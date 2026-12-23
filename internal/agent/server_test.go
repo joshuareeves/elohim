@@ -16,6 +16,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -537,7 +538,8 @@ func TestHandshakeTimeoutIsTenSeconds(test *testing.T) {
 
 // startRun runs the run command's Run on a loopback port until the test
 // ends, and returns the address it logged that it listens on. Its host root
-// is empty, so that no metrics are read from the machine the tests run on.
+// is empty, so that no metrics are read from the machine the tests run on
+// (Windows has no host root: there they are).
 func startRun(test *testing.T, stateDirectory string) string {
 	test.Helper()
 	return startRunUnder(test, stateDirectory, test.TempDir())
@@ -633,6 +635,9 @@ func TestRunServesThePinnedHubWhenPendingOrEnrolled(test *testing.T) {
 // doing so when it returns. This host root has a folder in a file's place,
 // which the collector logs.
 func TestRunCollectsMetricsUnderTheHostRoot(test *testing.T) {
+	if runtime.GOOS == "windows" {
+		test.Skip("Windows has no host root: its metrics come from system calls")
+	}
 	stateDirectory := test.TempDir()
 	if saveError := SaveState(stateDirectory, pendingState(test, validPin)); saveError != nil {
 		test.Fatal(saveError)

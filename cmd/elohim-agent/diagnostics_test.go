@@ -158,7 +158,7 @@ func startEnrolledAgent(test *testing.T, stateDirectory string) agentprotocol.Ag
 
 	address := freeLoopbackAddress(test)
 	// An empty host root, so that no metrics are read from the machine the
-	// tests run on.
+	// tests run on (Windows has no host root: there they are).
 	arguments := []string{"--state-dir", stateDirectory, "--listen", address, "--host-root", test.TempDir()}
 	runContext, stopAgent := context.WithCancel(context.Background())
 	listening := make(chan struct{})
