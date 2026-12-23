@@ -298,13 +298,13 @@ tasks:
 
         # Pull requests on GitHub (spec m2/ci AC 2): the checkout is the commit
         # that merges one into main, here called trunk, without a local main.
-        commit() {
+        gitAsTest() {
           git -c user.name=test -c user.email=test@example.com -c commit.gpgSign=false "$@" --quiet --no-verify
         }
         mergeBranchAsGitHub() {
-          commit commit --all --message "a pull request"
+          gitAsTest commit --all --message "a pull request"
           git checkout --quiet --detach trunk
-          commit merge --no-ff --message "merged by GitHub" branch > /dev/null
+          gitAsTest merge --no-ff --message "merged by GitHub" branch > /dev/null
         }
         sed -i 's/^message HeartbeatRequest {}/message HeartbeatRequest { string note = 1; }/' {{.AGENT_PROTO_PATH}}
         mergeBranchAsGitHub
@@ -312,7 +312,7 @@ tasks:
         (
           cd "$repository"
           echo 'message AddedLater {}' >> {{.AGENT_PROTO_PATH}}
-          commit commit --all --message "a message added later"
+          gitAsTest commit --all --message "a message added later"
           git update-ref refs/remotes/origin/main trunk
         )
         sh -c "$nameMain"
