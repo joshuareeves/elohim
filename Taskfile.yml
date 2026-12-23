@@ -74,7 +74,8 @@ tasks:
         result=0
         output=$(task --silent check 2>&1) || result=1
         failed=0
-        [ "$result" -eq 1 ] || failed=1
+        # Task names the step that failed.
+        echo "$output" | grep --quiet --fixed-strings 'Failed to run task "tool-versions"' || failed=1
         for tool in Go Node Task golangci-lint govulncheck osv-scanner gitleaks buf shellcheck PowerShell PSScriptAnalyzer Pester Semgrep; do
           echo "$output" | grep --quiet "^$tool 0\.0\.0 is required, but the installed version is: [0-9]" || { echo "Not reported: $tool"; failed=1; }
         done
