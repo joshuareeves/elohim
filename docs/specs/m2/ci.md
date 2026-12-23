@@ -34,6 +34,7 @@ GitHub runs the full check on its own machines for every push to `main` and ever
   - **Nothing is cached** between runs, since a cache would bring back files that skip the checks of AC 4. The job's time limit is about twice the slowest measured run, and `task check` has a shorter one, so that the pictures are still kept when it runs out.
   - **The ten runs** (AC 7) are repeats of one run, which keep the commit. Any red one starts the count again, whatever the cause. A download may be retried, a test may not. Task a shows ten on Linux, and task c ten with everything.
   - **The container tests get no further rights** to make them pass on GitHub.
+  - **One draft pull request as a test** (decided by the owner, 2026-12-23), from `m2/ci` to `main`: a pull request runs differently from a push. The owner opens it once the branch's run is green, and closes it without merging.
   - **While this is built,** the workflow also starts on a push to the branch `m2/ci`. That trigger goes before the merge.
 
 ## Acceptance criteria
