@@ -60,7 +60,7 @@ Signing in takes a second step: a code from an authenticator app, or a recovery 
 
 **Decided by the owner after the question pass** *(2026-12-22)*:
 
-- **On the account page the proof comes first:** a code (or, to turn it on, the password), then the QR code, then the first code from the new app. Each step asks for one thing. It all happens inside the card on `/account`. The setup belongs to the session, lasts 30 minutes, survives a reload, and is replaced by starting again. The other sessions end only when the first code is right. A recovery code used as the proof is spent, also if the user then gives up.
+- **On the account page the proof comes first:** a code (or, to turn it on, the password), then the QR code, then the first code from the new app. Each step asks for one thing. It all happens inside the card on `/account`. The setup belongs to the session, lasts 30 minutes, survives a reload, and is replaced by starting again. Cancel ends it in the hub too, so that nobody at the same browser can finish it without a proof of their own. The other sessions end only when the first code is right. A recovery code used as the proof is spent, also if the user then gives up.
 - **Each step of signing in** shows who is signing in, and has a text button "Start over", which ends the unfinished sign-in in the hub too.
 - **The recovery codes stay on the screen until Continue,** also when the user changes tabs to save them. Only the end of the session or another user takes them away. Leaving the page asks nothing; the sentence about it stands above the codes.
 - **If the answer with the recovery codes doesn't arrive,** the page says that the second factor may be on, and to make new codes on the account page after signing in.
