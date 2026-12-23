@@ -531,7 +531,8 @@ tasks:
       # when it's killed: every hub, agent and browser of the run ends with it.
       # Ctrl-C reaches every process of the run, as without the namespace:
       # Playwright stops its tests, which stop their hubs and agents.
-      - cd web && TMPDIR="$PWD/.e2e/tmp" unshare --map-root-user --net --pid --fork --kill-child sh -c 'ip link set lo up && exec npx --no-install playwright test {{.PLAYWRIGHT_FLAGS}}'
+      # e2e/fonts.conf has the same letters drawn on every Linux.
+      - cd web && FONTCONFIG_FILE="$PWD/e2e/fonts.conf" TMPDIR="$PWD/.e2e/tmp" unshare --map-root-user --net --pid --fork --kill-child sh -c 'ip link set lo up && exec npx --no-install playwright test {{.PLAYWRIGHT_FLAGS}}'
 
   depguard-test:
     desc: Verify that depguard fails each import the module contract forbids (ARCHITECTURE.md §8).
