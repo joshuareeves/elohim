@@ -954,13 +954,13 @@ Agents are defined in `.claude/agents/`.
 
 ### Branching (decided: trunk-based)
 
-- **`main` is always green and releasable.** It's protected: nothing lands without the check script and reviewer sign-off.
+- **`main` is always green and releasable.** Nothing lands without the check script and reviewer sign-off, and a rule on GitHub refuses deleting it and force pushes.
 - **Short-lived branches, one per spec or task,** e.g. `m1/agent-enrollment`. Each is worked in its own git worktree, so parallel developer agents don't collide.
 - **Squash-merge into `main`:** one commit per feature, with a message that references the spec.
 - **Releases are tags on `main`** (`vX.Y.Z`). CI builds, signs the release manifest and publishes on the tag. "What's released" is the latest tag.
 - **Hotfix:** fix on `main`, then tag.
 - **No `develop` branch and no standing release branches** (gitflow was considered and rejected as ceremony for a single-team project with no stabilization phase). If an old version ever needs patching after distribution, cut `release/vX.Y` from its tag **on demand**.
-- **Before the GitHub repository exists:** the same flow runs locally, with the orchestrator merging after the gates pass. Afterwards: pull requests with required checks.
+- **No pull requests for our own changes** (decided 2026-12-23, [m2/ci](specs/m2/ci.md); to be looked at again later). The orchestrator merges locally after the gates pass and pushes to `main`, and CI checks each push afterwards. So `main` can be red on GitHub for a while, but nothing broken is released, since the release workflow runs the check itself. Pull requests from Dependabot and outsiders are checked too, and merged only when green.
 - **Architecture and documentation changes** before development starts may be committed directly to `main`.
 
 ### Specs
