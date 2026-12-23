@@ -907,3 +907,14 @@ Review entries:
 - **Improvement for next spec:** a new or changed test that depends on timing or on things that happen at the same time runs 200 times under load before it's handed in. Unreliable tests came up in at least four earlier specs. Agreed with the user; `orchestration.md` step 3.4. It found its first fault the same day.
 - **CLAUDE.md:** no change.
 - **Left open:** seen once, so not a rule yet: a measurement that proves its own load, what a made-up token in a test may look like, and where pictures for the user go. From earlier reviews, the tooltips of the meter labels on host tiles (unchecked).
+
+### 2026-12-22: m2/second-factor task a merged
+- **Spec:** m2/second-factor, task a (ACs 1–5, 9, 10, the hub's part of 7 and 11, and what 14 and 15 say about it)
+- **What happened:** a question pass for tasks a to c gave 23 questions, all settled in the spec before the build. The first check failed on a made-up secret in a test (the second time, see task d of m2/accounts-and-sessions); the developer amended the unpushed commit. Full review: security 1 blocking (a wrong code was answered normally when its audit entry couldn't be written) / 1 warning, spec 1 question (ruled a warning), quality 4 blocking / 3 warnings / 2 questions. Asked for other cases of the same kind, the developer found two more hidden audit errors, one of them in code from before this task. Verification round 1: security and spec clean, quality 1 warning (a name in a new test). Round 2: clean.
+- **Not checked:** no real authenticator app has read the QR code. Auto mode refused the developer the installation of a decoder. The user is asked to scan it with the pictures of task b.
+- **Two existing tests fail under overload, on `main` too:** `TestManyRequestsShareTheConnections` (a lock longer than the busy timeout) and `TestAPasswordChangeFindsTheQueueFull` (ten hashes take longer than its 20 seconds). `TestManySetupsAtOnce` fails about once in 600 runs there. All pass in `task check`.
+- **`pre-existing` warning:** `allowances_test.go:452-464` closes its connection only at the end of the test, not with `defer`.
+- **Owner's decision:** `QR` is on the list of initialisms.
+- **Impact:** two fix rounds.
+- **Triage:** review later
+- **Action:** at the spec review: the three tests, the `defer`, and what a made-up secret in a test may look like, now seen twice.
