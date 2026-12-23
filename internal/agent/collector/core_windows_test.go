@@ -130,29 +130,24 @@ func TestRealFiguresAgreeWithWindows(test *testing.T) {
 	}
 }
 
-// transferSum returns what all of devices have moved together.
-func transferSum(devices map[string]transferredBytes) transferredBytes {
-	var sum transferredBytes
-	for _, transferred := range devices {
-		sum.inbound += transferred.inbound
-		sum.outbound += transferred.outbound
-	}
-	return sum
-}
-
-// wantNoneFallen fails the test if a device's counter is lower than before. One
-// that wasn't there before isn't compared.
-func wantNoneFallen(test *testing.T, before, after map[string]transferredBytes) {
+// riseOf returns by how much the counters of all devices together have risen, and
+// fails the test if one of them has fallen. A device that is missing before or
+// after, or whose name another one has now, isn't compared.
+func riseOf(test *testing.T, before, after map[string]transferredBytes) transferredBytes {
 	test.Helper()
+	var rise transferredBytes
 	for name, transferred := range after {
 		earlier, wasPresent := before[name]
 		if !wasPresent || earlier.device != transferred.device {
 			continue
 		}
 		if transferred.inbound < earlier.inbound || transferred.outbound < earlier.outbound {
-			test.Errorf("the counters of %s fell from %+v to %+v", name, earlier, transferred)
+			test.Fatalf("the counters of %s fell from %+v to %+v", name, earlier, transferred)
 		}
+		rise.inbound += transferred.inbound - earlier.inbound
+		rise.outbound += transferred.outbound - earlier.outbound
 	}
+	return rise
 }
 
 // AC-9: the counters of the disks never fall, and what is written to a disk
@@ -182,14 +177,16 @@ func TestRealDiskCountersOnlyRise(test *testing.T) {
 	collect(test, reader)
 	after := reader.previousDisks
 	test.Logf("after writing: %+v", after)
-	wantNoneFallen(test, before, after)
-	sumBefore, sumAfter := transferSum(before), transferSum(after)
-	if sumAfter.outbound < sumBefore.outbound+writtenBytes {
-		test.Errorf("the disks have written %d bytes, before it was %d; want at least the file's %d more", sumAfter.outbound, sumBefore.outbound, writtenBytes)
+	if rise := riseOf(test, before, after); rise.outbound < writtenBytes {
+		test.Errorf("the disks have written %d bytes meanwhile, want at least the file's %d", rise.outbound, writtenBytes)
 	}
 	// Reading the file back would only show whether Windows still had it in
 	// memory. But the system was started from a disk.
-	if sumAfter.inbound == 0 {
+	var readBytes uint64
+	for _, transferred := range after {
+		readBytes += transferred.inbound
+	}
+	if readBytes == 0 {
 		test.Error("the disks have read nothing, want at least what Windows needed to start")
 	}
 }
@@ -221,20 +218,21 @@ func TestRealAdapterCountersOnlyRise(test *testing.T) {
 	if len(first) == 0 {
 		test.Fatal("no network adapter is counted, want at least one")
 	}
-	sumBefore, sumAfter := transferSum(first), transferSum(first)
+	var rise transferredBytes
 	timeoutContext, cancel := context.WithTimeout(test.Context(), time.Minute)
 	defer cancel()
-	for sumAfter.inbound <= sumBefore.inbound || sumAfter.outbound <= sumBefore.outbound {
+	for rise.inbound == 0 || rise.outbound == 0 {
 		if timeoutContext.Err() != nil {
-			test.Fatalf("the adapters have moved %+v, before it was %+v; want more in both directions", sumAfter, sumBefore)
+			test.Fatalf("the adapters have received %d bytes and sent %d, want some of each", rise.inbound, rise.outbound)
 		}
 		makeTraffic(timeoutContext)
 		// Windows doesn't update the counters with every packet.
 		time.Sleep(100 * time.Millisecond)
 		previous := reader.previousAdapters
 		collect(test, reader)
-		wantNoneFallen(test, previous, reader.previousAdapters)
-		sumAfter = transferSum(reader.previousAdapters)
+		latestRise := riseOf(test, previous, reader.previousAdapters)
+		rise.inbound += latestRise.inbound
+		rise.outbound += latestRise.outbound
 	}
 	test.Logf("before the traffic: %+v", first)
 	test.Logf("after the traffic: %+v", reader.previousAdapters)
