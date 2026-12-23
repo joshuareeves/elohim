@@ -944,3 +944,12 @@ Review entries:
 - **Impact:** one fix round.
 - **Triage:** review later
 - **Action:** at the spec review: whether `main.go` should stop repeating unknown arguments.
+
+### 2026-12-23: m2/second-factor task e merged
+- **Spec:** m2/second-factor, task e (the search of AC 15)
+- **What happened:** the search found no leak. The developer proved it with 27 planted leaks, one at a time. Full review: security clean, spec 2 warnings (the key wasn't searched for in the grouping that the hub's own helper makes; a race in the test fixed in passing, accepted) / 1 question (chance matches of six-digit codes, measured at about 1 in 20,000 runs and accepted), quality 2 warnings. Verification round 1: all clean but for one comment that promised more than the code does, corrected by the orchestrator and checked again.
+- **From task d:** no command of the hub repeats an argument it doesn't expect any more. A start of the hub even wrote it to its log.
+- **Not fully explained:** in one of about 1,000 runs under load, a six-digit code matched a number in `elohim.db`. Nothing writes a code there and it never came back, so it was probably chance. The message now shows what is around the number.
+- **Impact:** one fix round.
+- **Triage:** none
+- **Action:** none
