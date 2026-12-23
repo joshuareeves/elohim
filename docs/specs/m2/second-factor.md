@@ -89,6 +89,17 @@ Signing in takes a second step: a code from an authenticator app, or a recovery 
 - **Tests** sign in repeatedly to the real program with recovery codes, since each code works once and it has no clock to set. The test-only package gives its Admins and Operators a second factor. The product gets no switch for tests.
 - **For task d:** a step can lead to another step, and the unfinished sign-in remembers what is done. Whether the second factor is on is a row of its own, so that a command can remove it without the master key. A password change that is itself a step spares its own sign-in.
 
+**Decided by the owner after the second question pass** *(2026-12-23)*:
+
+- **What the commands print.** Both: the stored username and role, that all sessions were ended, what the next sign-in asks for, and the hint at `login allow`, for which the sign-in page shows the address. There is no "are you sure?".
+  - `reset-second-factor`, for an Admin or Operator: "Until you have set up a new one, the password alone is enough to do that, so sign in now. If somebody else may know the password, run `login reset-password` first." For a Viewer: that the password alone signs them in now. Whether it should always reset the password too stays an [open question](../../ARCHITECTURE.md#17-open-questions).
+  - `reset-password`: the temporary password on a line of its own, that it is valid for one hour, and that a code is still needed if the second factor is on.
+- **`reset-second-factor` for a user without one** succeeds. It still ends all sessions, unfinished sign-ins and open setups, is audited with the detail that it was off already, and prints that.
+- **The temporary password** is 80 random bits as 16 lower-case letters and digits (a–z, 2–7) in groups of four, typed with the dashes. It is stored and compared like any password. It works until a new password is chosen or the hour is over; of two sign-ins at that step, the first to store a password wins and ends the other. The hour limits when it is accepted: a sign-in that has begun keeps its 30 minutes.
+- **One that has run out** is treated as wrong on the page. Only the audit entry says that it had run out.
+- **When the time for a step is over,** the note says which password to use: the temporary one, with the hour it works, or the new one if that was chosen already.
+- **If the answer to the new password gets lost,** the page asks the hub again. If the hub can't be reached, it says: "The hub didn't say whether it saved the new password. If the temporary one is refused now, the new one is in place."
+
 **Settled before building tasks c to e** *(second question pass, 2026-12-23)*:
 
 - **An operation for another step than the open one** answers 409, and changes, counts and audits nothing; the page then asks which step it is. The hub works the step out in the transaction that claims the row: the code if the second factor is on and none was given, then the new password if the password is temporary, then the setup. Otherwise the temporary password alone could set a new one, without the code. It isn't a 401, since another tab's sign-in hasn't ended, only moved on.

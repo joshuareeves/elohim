@@ -1066,6 +1066,7 @@ The milestone order is **decided**. It was reordered so that passkeys get HTTPS 
 13. *(decided, see Resolved)*
 14. *(decided, see Resolved)*
 15. **Saving without a button** (raised by the owner, 2026-12-22): fields could save by themselves, for example when the user leaves one, instead of waiting for Save (style guide §5). The Save button stays for now; to be looked at after real use.
+16. **`login reset-second-factor` alone** (left open by the owner, 2026-12-23): after it, an Admin's or Operator's password alone is enough to set up a new second factor, so somebody else who knows the password could do it first. For now the command's output says so, and to run `login reset-password` first in that case (§9.1). The stricter way is that it always resets the password too, which makes a lost phone more work.
 
 **Resolved:**
 - *Panel catalog sufficiency (Q13):* **decided.** Mockup v1's Docker, Proxy, Services, Updates and Power screens are expressible with twelve public panel types (§8). Core screens are declared from the catalog too, using internal types where no module needs them yet; only the shell, sign-in, first-run setup and step-up are hand-built. How each type binds to data (including fleet-wide tables merged from every host) is settled in the milestone specs.
