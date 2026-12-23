@@ -35,14 +35,7 @@ type keyMaterial map[string][]byte
 // the P-256 key's private scalar.
 func readKeyMaterial(test *testing.T, dataDirectory string) keyMaterial {
 	test.Helper()
-	content, readError := os.ReadFile(filepath.Clean(filepath.Join(dataDirectory, "master.key")))
-	if readError != nil {
-		test.Fatal(readError)
-	}
-	masterKey, decodeError := base64.StdEncoding.DecodeString(strings.TrimSpace(strings.TrimPrefix(string(content), "elohim-master-key-v1:")))
-	if decodeError != nil {
-		test.Fatal(decodeError)
-	}
+	masterKey := readMasterKey(test, dataDirectory)
 	material := keyMaterial{"master key": masterKey}
 
 	pool, openError := database.Open(context.Background(), filepath.Join(dataDirectory, "elohim.db"))
@@ -98,6 +91,20 @@ func readKeyMaterial(test *testing.T, dataDirectory string) keyMaterial {
 		test.Fatalf("found %d pieces of key material, want the master key, 4 for each of the two Ed25519 keys and 3 for the P-256 key", len(material))
 	}
 	return material
+}
+
+// readMasterKey returns the master key of a hub's data folder.
+func readMasterKey(test *testing.T, dataDirectory string) []byte {
+	test.Helper()
+	content, readError := os.ReadFile(filepath.Clean(filepath.Join(dataDirectory, "master.key")))
+	if readError != nil {
+		test.Fatal(readError)
+	}
+	masterKey, decodeError := base64.StdEncoding.DecodeString(strings.TrimSpace(strings.TrimPrefix(string(content), "elohim-master-key-v1:")))
+	if decodeError != nil {
+		test.Fatal(decodeError)
+	}
+	return masterKey
 }
 
 func decryptForTest(test *testing.T, key, sealed []byte, name string) []byte {

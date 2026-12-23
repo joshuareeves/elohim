@@ -52,8 +52,10 @@ type Config struct {
 // unset. Usage text for -help and flag errors goes to usageOutput.
 //
 // It returns flag.ErrHelp when help was requested, and otherwise an error
-// naming the setting at fault. A new bootstrap value is added here, as an
-// ELOHIM_* variable with a matching flag.
+// naming the setting at fault. An argument that isn't expected, which is neither
+// a flag nor a flag's value, is never repeated in an error, here or for another
+// command: people paste passwords into the wrong place. A new bootstrap value is
+// added here, as an ELOHIM_* variable with a matching flag.
 func LoadConfig(arguments []string, lookupEnvironment func(string) string, usageOutput io.Writer) (Config, error) {
 	flags := flag.NewFlagSet("elohim-hub", flag.ContinueOnError)
 	flags.SetOutput(usageOutput)
@@ -77,7 +79,7 @@ func LoadConfig(arguments []string, lookupEnvironment func(string) string, usage
 		return Config{}, fmt.Errorf("ELOHIM_DEMO %q: must be true or false (or 1 or 0)", lookupEnvironment("ELOHIM_DEMO"))
 	}
 	if flags.NArg() > 0 {
-		return Config{}, fmt.Errorf("unexpected argument %q: settings are flags or ELOHIM_* variables, and a command comes before its flags", flags.Arg(0))
+		return Config{}, errors.New("unexpected argument: settings are flags or ELOHIM_* variables, and a command comes before its flags")
 	}
 
 	absoluteDataDirectory, absoluteMasterKeyFile, pathsError := absolutePaths(*dataDirectory, *masterKeyFile)
@@ -121,7 +123,7 @@ func LoadTLSResetConfig(arguments []string, lookupEnvironment func(string) strin
 		return TLSResetConfig{}, parseError
 	}
 	if flags.NArg() > 0 {
-		return TLSResetConfig{}, fmt.Errorf("unexpected argument %q: settings are flags or ELOHIM_* variables", flags.Arg(0))
+		return TLSResetConfig{}, errors.New("unexpected argument: settings are flags or ELOHIM_* variables")
 	}
 	absoluteDataDirectory, absoluteMasterKeyFile, pathsError := absolutePaths(*dataDirectory, *masterKeyFile)
 	if pathsError != nil {
@@ -160,11 +162,11 @@ func LoadLoginAllowConfig(arguments []string, lookupEnvironment func(string) str
 		return LoginAllowConfig{}, parseError
 	}
 	if flags.NArg() > 0 {
-		return LoginAllowConfig{}, fmt.Errorf("unexpected argument %q: give one address", flags.Arg(0))
+		return LoginAllowConfig{}, errors.New("unexpected argument: give one address")
 	}
 	address, addressError := netip.ParseAddr(typedAddress)
 	if addressError != nil {
-		return LoginAllowConfig{}, fmt.Errorf("%q isn't an IP address, such as 192.0.2.7 or 2001:db8::7", typedAddress)
+		return LoginAllowConfig{}, errors.New("the address given isn't an IP address, such as 192.0.2.7 or 2001:db8::7")
 	}
 	// It needs no master key, so that file's path isn't used.
 	absoluteDataDirectory, _, pathsError := absolutePaths(*dataDirectory, "")

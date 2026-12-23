@@ -112,7 +112,8 @@ func run(ctx context.Context, arguments []string, lookupEnvironment func(string)
 	if len(arguments) >= 2 && arguments[0] == "login" && arguments[1] == "reset-second-factor" {
 		return resetSecondFactor(ctx, arguments[2:], lookupEnvironment, standardOutput, standardError)
 	}
-	writeStandardError(standardError, fmt.Sprintf("elohim-hub: unknown command %q\n\n%s", strings.Join(arguments, " "), usage))
+	// It doesn't repeat the arguments: people paste passwords into the wrong place.
+	writeStandardError(standardError, "elohim-hub: unknown command: run the hub with flags only, or give one of the commands below\n\n"+usage)
 	return 2
 }
 

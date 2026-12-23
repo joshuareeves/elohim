@@ -159,8 +159,8 @@ func TestLoginAllowRefusals(test *testing.T) {
 		arguments []string
 		wantTexts []string
 	}{
-		{"a host name", func(*testing.T, string) {}, []string{"nas"}, []string{`"nas" isn't an IP address`}},
-		{"a network", func(*testing.T, string) {}, []string{"192.0.2.0/24"}, []string{`"192.0.2.0/24" isn't an IP address`}},
+		{"a host name", func(*testing.T, string) {}, []string{"nas"}, []string{"the address given isn't an IP address"}},
+		{"a network", func(*testing.T, string) {}, []string{"192.0.2.0/24"}, []string{"the address given isn't an IP address"}},
 		{"no address", func(*testing.T, string) {}, nil, []string{"no address given"}},
 		{"a mistyped folder", func(*testing.T, string) {}, []string{allowedAddress, "--data-dir", filepath.Join(startedDirectory, "mistyped", "data")},
 			[]string{"mistyped/data doesn't exist", "give the data folder of a hub that has started before"}},

@@ -37,6 +37,12 @@ type hubRecording struct {
 	address       string
 	places        []place
 	secrets       []secret
+	// givenTimes has how many answers, log lines or commands gave a secret to its user,
+	// by the secret's text.
+	givenTimes map[string]int
+	// storedKeys are the keys of the authenticators that the hub has at the end: one that is
+	// in use, and one that is being set up.
+	storedKeys []string
 	// sent has the bodies of the requests, the messages to the live channel, and a password
 	// that a command was given, to show that they had the secrets.
 	sent bytes.Buffer
@@ -49,7 +55,7 @@ type hubRecording struct {
 func newHubRecording(test *testing.T) *hubRecording {
 	recording := &hubRecording{
 		test: test, dataDirectory: filepath.Join(test.TempDir(), "data"), address: freeLoopbackAddress(test),
-		routes: http.NewServeMux(), uncalledRoutes: map[string]struct{}{},
+		givenTimes: map[string]int{}, routes: http.NewServeMux(), uncalledRoutes: map[string]struct{}{},
 	}
 	for _, route := range httpserver.Routes() {
 		recording.routes.Handle(route, http.NotFoundHandler())
@@ -60,6 +66,15 @@ func newHubRecording(test *testing.T) *hubRecording {
 
 func (recording *hubRecording) add(kind placeKind, name string, content []byte) {
 	recording.places = append(recording.places, place{kind: kind, name: name, content: content})
+}
+
+// addGiven notes that the hub gave the secret with this text to its user, in a place for
+// that. secrets are what the search knows it as.
+func (recording *hubRecording) addGiven(text string, secrets []secret) {
+	if recording.givenTimes[text] == 0 {
+		recording.secrets = append(recording.secrets, secrets...)
+	}
+	recording.givenTimes[text]++
 }
 
 // newPassword returns a password that nobody had before, with characters that each
@@ -109,7 +124,7 @@ func (recording *hubRecording) setupToken(process *hubProcess) string {
 	recording.test.Helper()
 	for _, entry := range logLines(recording.test, process.standardOutput.String()) {
 		if token, isText := entry["setup_token"].(string); isText && entry["msg"] == noUsersMessage {
-			recording.secrets = append(recording.secrets, tokenSecrets(recording.test, setupTokenSecret, setupTokenHashSecret, token)...)
+			recording.addGiven(token, tokenSecrets(recording.test, setupTokenSecret, setupTokenHashSecret, token))
 			return token
 		}
 	}
@@ -139,7 +154,11 @@ func (recording *hubRecording) runCommand(wantExitCode int, arguments ...string)
 	if exitCode := command.wait(recording.test); exitCode != wantExitCode {
 		recording.test.Errorf("%s: exit code %d, want %d; stderr:\n%s", name, exitCode, wantExitCode, command.standardError)
 	}
-	recording.add(commandOutputPlace, name, command.standardOutput.Bytes())
+	outputKind := commandOutputPlace
+	if strings.HasPrefix(name, resetPasswordCommand) {
+		outputKind = temporaryPasswordPlace
+	}
+	recording.add(outputKind, name, command.standardOutput.Bytes())
 	recording.add(errorOutputPlace, name, command.standardError.Bytes())
 	return command.standardOutput.String()
 }
@@ -153,7 +172,10 @@ func (recording *hubRecording) addDataFolder(name string) {
 			return entryError
 		}
 		content, readError := fs.ReadFile(files, path)
-		recording.add(filePlaceKind(path), fmt.Sprintf("%s %s", path, name), content)
+		kind := filePlaceKind(path)
+		recording.places = append(recording.places, place{
+			kind: kind, name: fmt.Sprintf("%s %s", path, name), content: content, hasRandomDigits: kind != otherFilePlace,
+		})
 		return readError
 	})
 	if walkError != nil {
@@ -224,6 +246,29 @@ func (caller caller) requestHeader() http.Header {
 	return header
 }
 
+// cookieKinds has what kind of place the cookie of an answer is, by the answer's name. The
+// other answers give no token.
+var cookieKinds = map[string]placeKind{
+	"POST " + sessionPath + ": 201":    cookiePlace,
+	"POST " + stepCodePath + ": 201":   cookiePlace,
+	"POST " + stepChangePath + ": 201": cookiePlace,
+	"POST " + firstCodePath + ": 201":  cookiePlace,
+	"POST " + setupPath + ": 200":      signInCookiePlace,
+	"POST " + sessionPath + ": 200":    signInCookiePlace,
+}
+
+// bodyKinds is cookieKinds for the bodies that aren't an answerBodyPlace. The secrets in
+// one are for the caller of call to add (showSetup, shownRecoveryCodes).
+var bodyKinds = map[string]placeKind{
+	"GET /: 200":                                        uiFilePlace,
+	"GET /hosts: 200":                                   uiFilePlace,
+	"GET " + signInSetupPath + ": 200":                  setupAnswerPlace,
+	"GET " + secondFactorPath + "/setup: 200":           setupAnswerPlace,
+	"POST " + firstCodePath + ": 201":                   recoveryCodesPlace,
+	"POST " + secondFactorPath + "/setup/code: 200":     recoveryCodesPlace,
+	"POST " + secondFactorPath + "/recovery-codes: 200": recoveryCodesPlace,
+}
+
 // call sends a request to the hub and adds its answer. It returns the body of the
 // answer, whose status has to be wantStatus, and the caller, with the session or the
 // unfinished sign-in that the answer starts if it does.
@@ -251,22 +296,34 @@ func (recording *hubRecording) call(from caller, method, path, body string, want
 		recording.markCalled(request)
 	}
 	name := fmt.Sprintf("%s %s: %d", method, path, response.StatusCode)
-	startsSession := method == http.MethodPost && response.StatusCode == http.StatusCreated && slices.Contains([]string{sessionPath, stepCodePath, stepChangePath, firstCodePath}, path)
-	if startsSession {
-		cookies := response.Cookies()
-		if len(cookies) != 1 {
-			recording.test.Fatalf("%s sets %d cookies, want one", name, len(cookies))
-		}
-		from.sessionToken = cookies[0].Value
-		recording.secrets = append(recording.secrets, tokenSecrets(recording.test, sessionTokenSecret, sessionTokenHashSecret, from.sessionToken)...)
-		recording.add(cookiePlace, name, []byte(response.Header.Get("Set-Cookie")))
-		response.Header.Del("Set-Cookie")
-	} else if cookies := response.Cookies(); (path == sessionPath || path == setupPath) && response.StatusCode == http.StatusOK && len(cookies) == 1 {
-		from.signInToken = cookies[0].Value
+	switch cookieKind := cookieKinds[name]; cookieKind {
+	case cookiePlace:
+		from.sessionToken = recording.takeCookie(cookieKind, name, response)
+		recording.addGiven(from.sessionToken, tokenSecrets(recording.test, sessionTokenSecret, sessionTokenHashSecret, from.sessionToken))
+	case signInCookiePlace:
+		from.signInToken = recording.takeCookie(cookieKind, name, response)
+		recording.addGiven(from.signInToken, tokenSecrets(recording.test, signInTokenSecret, signInTokenHashSecret, from.signInToken))
 	}
+	bodyKind, isListed := bodyKinds[name]
+	if !isListed {
+		bodyKind = answerBodyPlace
+	}
+	recording.places = append(recording.places, place{kind: bodyKind, name: name, content: content, hasRandomDigits: bodyKind == uiFilePlace})
 	recording.addHeader(name, response.Header)
-	recording.add(answerBodyPlace, name, content)
 	return content, from
+}
+
+// takeCookie takes the header with the one cookie that an answer sets out of its headers,
+// as a place of its own, and returns the cookie's token.
+func (recording *hubRecording) takeCookie(kind placeKind, name string, response *http.Response) (token string) {
+	recording.test.Helper()
+	cookies := response.Cookies()
+	if len(cookies) != 1 {
+		recording.test.Fatalf("%s sets %d cookies, want one", name, len(cookies))
+	}
+	recording.add(kind, name, []byte(response.Header.Get("Set-Cookie")))
+	response.Header.Del("Set-Cookie")
+	return cookies[0].Value
 }
 
 func (recording *hubRecording) markCalled(request *http.Request) {
@@ -465,16 +522,16 @@ func (recording *hubRecording) failSetups(nobody caller, setupToken string, wron
 }
 
 // failSignIns attempts to sign in until a username and an address have to wait, also
-// with a password for the username.
+// with a password for the username. The user has given one wrong password before.
 func (recording *hubRecording) failSignIns(username, sourceAddress string) {
 	recording.test.Helper()
 	nobody := recording.callerFrom(sourceAddress)
-	for range 5 {
+	for range 4 { // the second to fifth in a row
 		recording.call(nobody, http.MethodPost, sessionPath, signInBody(username, recording.newPassword()), http.StatusBadRequest)
 	}
 	recording.call(nobody, http.MethodPost, sessionPath, signInBody(username, recording.newPassword()), http.StatusTooManyRequests)
 	recording.call(nobody, http.MethodPost, sessionPath, signInBody(recording.newPassword(), recording.newPassword()), http.StatusBadRequest)
-	for range 14 {
+	for range 15 {
 		recording.call(nobody, http.MethodPost, sessionPath, signInBody(recording.newPlainPassword(), recording.newPassword()), http.StatusBadRequest)
 	}
 	recording.call(nobody, http.MethodPost, sessionPath, signInBody(recording.newPlainPassword(), recording.newPassword()), http.StatusTooManyRequests)
@@ -498,23 +555,24 @@ func (recording *hubRecording) runDiagnostics(admin caller) (machineID string) {
 	machineID = listed[0].ID
 	// The agent reports its modules only after the machine is up, and until then the
 	// hub refuses to enable one. It lists none before that.
-	recording.waitForModule(admin, machineID, `"stale":false`)
+	modulesPath := fmt.Sprintf("%s/%s/modules", machinesPath, machineID)
+	recording.waitForAnswer(admin, modulesPath, `"stale":false`)
 	modulePath := fmt.Sprintf("%s/%s/modules/%s", machinesPath, machineID, diagnostics.ModuleID)
 	recording.call(admin, http.MethodPut, modulePath, `{"enabled": true, "config": {"note": "a note"}}`, http.StatusOK)
-	recording.waitForModule(admin, machineID, `"state":"running"`)
+	recording.waitForAnswer(admin, modulesPath, `"state":"running"`)
 	return machineID
 }
 
-// waitForModule waits until the hub's list of the machine's modules has the text.
-func (recording *hubRecording) waitForModule(admin caller, machineID, text string) {
+// waitForAnswer waits until the hub's answer to a GET of path has the text.
+func (recording *hubRecording) waitForAnswer(admin caller, path, text string) {
 	recording.test.Helper()
 	for deadline := time.Now().Add(40 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-		modules, _ := recording.call(admin, http.MethodGet, fmt.Sprintf("%s/%s/modules", machinesPath, machineID), "", http.StatusOK)
-		if bytes.Contains(modules, []byte(text)) {
+		content, _ := recording.call(admin, http.MethodGet, path, "", http.StatusOK)
+		if bytes.Contains(content, []byte(text)) {
 			return
 		}
 		if time.Now().After(deadline) {
-			recording.test.Fatalf("the hub lists the modules %s, want %s", modules, text)
+			recording.test.Fatalf("GET %s answers %s, want %s in it", path, content, text)
 		}
 	}
 }
@@ -525,6 +583,8 @@ func (recording *hubRecording) useEveryOperation(admin, viewer caller, machineID
 	machinePath := machinesPath + "/" + machineID
 	modulePath := fmt.Sprintf("%s/modules/%s", machinePath, diagnostics.ModuleID)
 	recording.call(admin, http.MethodPost, modulePath+"/capabilities/"+diagnostics.CapabilityEmitTestEvent, `{"message": "a test"}`, http.StatusOK)
+	// The hub drops an event that arrives once its module is disabled.
+	recording.waitForAnswer(admin, machinePath+"/events", "a test")
 	recording.call(admin, http.MethodPut, modulePath, `{"config": {"note": "another"}}`, http.StatusOK)
 	recording.call(admin, http.MethodPut, modulePath, `{"enabled": false}`, http.StatusOK)
 	recording.call(admin, http.MethodPost, machinesPath, `{"address": "127.0.0.1", "port": 1, "displayName": "Birch", "platform": "linux"}`, http.StatusCreated)
@@ -550,106 +610,6 @@ func (recording *hubRecording) useEveryOperation(admin, viewer caller, machineID
 	recording.call(admin, http.MethodDelete, zonePath, "", http.StatusNoContent)
 }
 
-// setUpWhileSigningIn sets the second factor up that the caller's unfinished sign-in asks
-// for, and returns the caller with the session that this begins and the recovery codes.
-func (recording *hubRecording) setUpWhileSigningIn(unfinished caller) (signedIn caller, recoveryCodes []string) {
-	recording.test.Helper()
-	content, _ := recording.call(unfinished, http.MethodGet, signInSetupPath, "", http.StatusOK)
-	key := decodeAnswer[struct{ Key string }](recording.test, content).Key
-	wrongCode := accountstest.WrongAuthenticatorCode(recording.test, key, time.Now())
-	recording.call(unfinished, http.MethodPost, firstCodePath, jsonBody(map[string]any{"code": wrongCode}), http.StatusBadRequest)
-	recording.call(unfinished, http.MethodPost, stepCodePath, jsonBody(map[string]any{"code": wrongCode}), http.StatusConflict)
-	firstCode := accountstest.AuthenticatorCode(recording.test, key, time.Now())
-	content, signedIn = recording.call(unfinished, http.MethodPost, firstCodePath, jsonBody(map[string]any{"code": firstCode}), http.StatusCreated)
-	recoveryCodes = decodeAnswer[struct{ RecoveryCodes []string }](recording.test, content).RecoveryCodes
-	if len(recoveryCodes) != 10 {
-		recording.test.Fatalf("the hub shows %d recovery codes, want ten", len(recoveryCodes))
-	}
-	return signedIn, recoveryCodes
-}
-
-// signInWithRecoveryCode signs the user in with the password and the recovery code.
-func (recording *hubRecording) signInWithRecoveryCode(nobody caller, username, password, recoveryCode string) (signedIn caller) {
-	recording.test.Helper()
-	_, unfinished := recording.call(nobody, http.MethodPost, sessionPath, signInBody(username, password), http.StatusOK)
-	_, signedIn = recording.call(unfinished, http.MethodPost, stepCodePath, jsonBody(map[string]any{"recoveryCode": recoveryCode}), http.StatusCreated)
-	return signedIn
-}
-
-// useSecondFactor calls the operations of a second factor, for the viewer, whose
-// second factor is off again afterwards.
-func (recording *hubRecording) useSecondFactor(viewer caller) {
-	recording.test.Helper()
-	nobody := caller{client: viewer.client}
-	setUp := func() (recoveryCodes []string) {
-		content, _ := recording.call(viewer, http.MethodGet, secondFactorPath+"/setup", "", http.StatusOK)
-		key := decodeAnswer[struct{ Current struct{ Key string } }](recording.test, content).Current.Key
-		wrongCode := accountstest.WrongAuthenticatorCode(recording.test, key, time.Now())
-		recording.call(viewer, http.MethodPost, secondFactorPath+"/setup/code", jsonBody(map[string]any{"code": wrongCode}), http.StatusBadRequest)
-		firstCode := accountstest.AuthenticatorCode(recording.test, key, time.Now())
-		content, _ = recording.call(viewer, http.MethodPost, secondFactorPath+"/setup/code", jsonBody(map[string]any{"code": firstCode}), http.StatusOK)
-		return decodeAnswer[struct{ RecoveryCodes []string }](recording.test, content).RecoveryCodes
-	}
-	checkRecoveryCodes := func(recoveryCodes []string) {
-		recording.test.Helper()
-		if len(recoveryCodes) != 10 {
-			recording.test.Fatalf("the hub shows %d recovery codes, want ten", len(recoveryCodes))
-		}
-	}
-	codeBody := func(recoveryCode string) string { return jsonBody(map[string]any{"recoveryCode": recoveryCode}) }
-	password := signInBody("viewer", accountstest.Password)
-
-	turnOn := func() {
-		recording.call(viewer, http.MethodPost, secondFactorPath+"/turn-on", jsonBody(map[string]any{"currentPassword": accountstest.Password}), http.StatusNoContent)
-	}
-	turnOn()
-	recording.call(viewer, http.MethodGet, secondFactorPath+"/setup", "", http.StatusOK)
-	recording.call(viewer, http.MethodDelete, secondFactorPath+"/setup", "", http.StatusNoContent)
-	turnOn()
-	recoveryCodes := setUp()
-	checkRecoveryCodes(recoveryCodes)
-	recording.call(viewer, http.MethodGet, secondFactorPath, "", http.StatusOK)
-	recording.call(viewer, http.MethodPost, secondFactorPath+"/replace", codeBody(recoveryCodes[0]), http.StatusNoContent)
-	setUp()
-	content, _ := recording.call(viewer, http.MethodPost, secondFactorPath+"/recovery-codes", codeBody(recoveryCodes[1]), http.StatusOK)
-	recording.call(viewer, http.MethodPost, secondFactorPath+"/turn-off", codeBody(recoveryCodes[2]), http.StatusBadRequest)
-	recoveryCodes = decodeAnswer[struct{ RecoveryCodes []string }](recording.test, content).RecoveryCodes
-	checkRecoveryCodes(recoveryCodes)
-
-	_, givenUp := recording.call(nobody, http.MethodPost, sessionPath, password, http.StatusOK)
-	recording.call(givenUp, http.MethodGet, stepPath, "", http.StatusOK)
-	recording.call(givenUp, http.MethodDelete, stepPath, "", http.StatusNoContent)
-	_, unfinished := recording.call(nobody, http.MethodPost, sessionPath, password, http.StatusOK)
-	for range 4 { // the second to fifth wrong code in a row
-		recording.call(unfinished, http.MethodPost, stepCodePath, codeBody("AAAA-AAAA-AAAA-AAAA"), http.StatusBadRequest)
-	}
-	recording.call(unfinished, http.MethodPost, stepCodePath, codeBody(recoveryCodes[0]), http.StatusTooManyRequests)
-	recording.runCommand(0, "login", "allow", "127.0.0.1")
-	recording.call(unfinished, http.MethodPost, stepCodePath, codeBody(recoveryCodes[0]), http.StatusCreated)
-	recording.call(viewer, http.MethodPost, secondFactorPath+"/turn-off", codeBody(recoveryCodes[1]), http.StatusNoContent)
-}
-
-// resetAdminAndViewer runs the commands that let a user back in: the admin gives the
-// temporary password, the recovery code and a new password, and the viewer has nothing to
-// set up.
-func (recording *hubRecording) resetAdminAndViewer(nobody caller, recoveryCode string) {
-	recording.test.Helper()
-	temporaryPassword := printedPassword(recording.test, recording.runCommand(0, "login", "reset-password", "admin"))
-	_, unfinished := recording.call(nobody, http.MethodPost, sessionPath, signInBody("admin", temporaryPassword), http.StatusOK)
-	recording.call(unfinished, http.MethodPost, stepCodePath, jsonBody(map[string]any{"recoveryCode": recoveryCode}), http.StatusOK)
-	recording.call(unfinished, http.MethodPost, stepChangePath, jsonBody(map[string]any{"newPassword": temporaryPassword}), http.StatusBadRequest)
-	recording.call(unfinished, http.MethodPost, stepChangePath, jsonBody(map[string]any{"newPassword": recording.newPassword()}), http.StatusCreated)
-	recording.addStoredHashes()
-	recording.runCommand(0, "login", "reset-second-factor", "viewer")
-	pastedPassword := recording.newPlainPassword()
-	recording.sent.WriteString(pastedPassword)
-	command := startProcess(recording.test, []string{"login", "reset-second-factor", pastedPassword}, "ELOHIM_DATA_DIR="+recording.dataDirectory)
-	if exitCode := command.wait(recording.test); exitCode != 1 {
-		recording.test.Errorf("a password for the username: exit code %d, want 1; stderr:\n%s", exitCode, command.standardError)
-	}
-	recording.add(errorOutputPlace, "a password for the username", command.standardError.Bytes())
-}
-
 // expectedAuditActions are the actions that the test causes, but for those of the
 // hub's own start and the agent's.
 var expectedAuditActions = []string{
@@ -662,8 +622,8 @@ var expectedAuditActions = []string{
 	"machine.update_requested", "module.enabled", "module.configured", "module.disabled", "zone.created", "zone.changed", "zone.deleted",
 }
 
-// recordHub uses the real program in every way that has to do with passwords,
-// sessions and setup tokens, and every other operation of its API, and returns all
+// recordHub uses the real program in every way that has to do with passwords, sessions,
+// setup tokens and second factors, and every other operation of its API, and returns all
 // that it gave out and stored.
 func recordHub(test *testing.T) *hubRecording {
 	recording := newHubRecording(test)
@@ -680,7 +640,7 @@ func recordHub(test *testing.T) *hubRecording {
 	recording.failSetups(nobody, setupToken, replacedToken)
 	firstPassword, password := recording.newPassword(), recording.newPassword()
 	_, unfinished := recording.call(nobody, http.MethodPost, setupPath, setupBody(setupToken, "admin", firstPassword), http.StatusOK)
-	admin, recoveryCodes := recording.setUpWhileSigningIn(unfinished)
+	admin, key, recoveryCodes := recording.setUpWhileSigningIn(unfinished)
 	recording.addStoredHashes()
 	recording.call(nobody, http.MethodPost, setupPath, setupBody(setupToken, "second", recording.newPassword()), http.StatusConflict)
 	recording.call(nobody, http.MethodGet, setupPath, "", http.StatusOK)
@@ -690,7 +650,7 @@ func recordHub(test *testing.T) *hubRecording {
 
 	// Another session of the admin's, with an open page, which the change of the
 	// password ends.
-	otherAdmin := recording.signInWithRecoveryCode(nobody, "ADMIN", firstPassword, recoveryCodes[0])
+	otherAdmin := recording.signInWithBothCodes(nobody, firstPassword, key, recoveryCodes[0])
 	otherPage := recording.openLivePage(otherAdmin, `{"kind":"fleet"}`)
 	machineID := recording.runDiagnostics(admin)
 	page := recording.openLivePage(admin, `{"kind":"fleet"}`, fmt.Sprintf(`{"kind":"machineState","machineId":%q}`, machineID),
@@ -709,9 +669,10 @@ func recordHub(test *testing.T) *hubRecording {
 	addViewer(test, recording.dataDirectory)
 	recording.secrets = append(recording.secrets, passwordSecrets(accountstest.Password)...)
 	recording.addStoredHashes()
-	_, viewer := recording.call(nobody, http.MethodPost, sessionPath, signInBody("viewer", accountstest.Password), http.StatusCreated)
+	const viewerAddress = "127.0.0.3" // so that the failures of each user count for another one
+	_, viewer := recording.call(recording.callerFrom(viewerAddress), http.MethodPost, sessionPath, signInBody("viewer", accountstest.Password), http.StatusCreated)
 	recording.useEveryOperation(admin, viewer, machineID)
-	recording.useSecondFactor(viewer)
+	recording.useSecondFactor(viewer, viewerAddress)
 	recording.waitForEvents(page, "fleet", "machineState", "metricSamples", "moduleEvents")
 	recording.call(viewer, http.MethodDelete, sessionPath, "", http.StatusNoContent)
 	recording.call(viewer, http.MethodGet, sessionPath, "", http.StatusUnauthorized)
@@ -724,7 +685,9 @@ func recordHub(test *testing.T) *hubRecording {
 	recording.runCommand(1, "tls", "reset", "--data-dir", filepath.Join(recording.dataDirectory, "missing"))
 	recording.runCommand(2, "no", "command")
 	recording.runCommand(0, "-help")
-	recording.resetAdminAndViewer(nobody, recoveryCodes[2])
+	newPassword := recording.resetPassword(nobody, recoveryCodes[2], recoveryCodes[3])
+	recording.runCommand(0, "login", "allow", viewerAddress)
+	recording.resetSecondFactors(nobody, recording.callerFrom(viewerAddress), newPassword)
 
 	recording.addDataFolder("while the hub runs")
 	secondRun.stop(test)
@@ -767,28 +730,35 @@ func addViewer(test *testing.T, dataDirectory string) {
 func (recording *hubRecording) addDatabaseValues() {
 	recording.test.Helper()
 	paths := []string{"elohim.db", "audit.db", "metrics.db"}
-	snapshots, listError := fs.Glob(os.DirFS(recording.dataDirectory), "snapshots/*.db")
-	if listError != nil {
-		recording.test.Fatal(listError)
-	}
-	for _, path := range slices.Concat(paths, snapshots) {
+	for _, path := range slices.Concat(paths, recording.snapshotPaths()) {
 		recording.add(filePlaceKind(path), "values of "+path, databaseValues(recording.test, filepath.Join(recording.dataDirectory, path)))
 	}
 }
 
-// AC-16: no password, session token, setup token or hash of one is in anything that
-// the hub logs, answers, sends on the live channel, prints as a command or stores,
-// but where it belongs: the setup token in the one log line that announces it, a
-// session token in the cookie of the answer that starts the session, and the hashes
-// of passwords and session tokens in elohim.db and its snapshots. The test fails if it
-// looked at nothing: at a route that wasn't called, an audit entry that is missing,
-// no live message, or a secret that isn't where it belongs.
+// snapshotPaths returns the paths of the snapshots of elohim.db in the data folder.
+func (recording *hubRecording) snapshotPaths() []string {
+	recording.test.Helper()
+	paths, listError := fs.Glob(os.DirFS(recording.dataDirectory), "snapshots/*.db")
+	if listError != nil {
+		recording.test.Fatal(listError)
+	}
+	return paths
+}
+
+// AC-16, m2/second-factor AC-15: no password, token, authenticator's key, code or hash of
+// one is in anything that the hub logs, answers, sends on the live channel, prints as a
+// command or stores, but where it belongs: in the one place that gives it to its user
+// (the setup token's log line, a token's cookie, the answer that shows an authenticator to
+// set up or new recovery codes, the output of a reset), and the hashes that signing in
+// needs in elohim.db and its snapshots. These have an authenticator's key too, but only
+// encrypted. The test fails if it looked at nothing: at a route that wasn't called, an
+// audit entry that is missing, no live message, or a secret that isn't where it belongs.
 func TestNoSecretInAnyOutput(test *testing.T) {
 	test.Parallel() // it waits for an agent and hashes many passwords
 	recording := recordHub(test)
 
 	for _, found := range findSecrets(recording.places, recording.secrets) {
-		test.Errorf("%s (%s) has a %s, as %s", found.place, found.name, found.secret, found.form)
+		test.Errorf("%s (%s) has a secret, as %s: %s%s", found.place, found.name, found.form, found.secret, found.around)
 	}
 	if len(recording.uncalledRoutes) > 0 {
 		test.Errorf("the test never called %v", slices.Sorted(maps.Keys(recording.uncalledRoutes)))
@@ -804,6 +774,7 @@ func TestNoSecretInAnyOutput(test *testing.T) {
 	}
 	checkNoPartOfBarePasswords(test, recording.places)
 	checkSecretsWhereTheyBelong(test, recording)
+	checkEncryptedKeys(test, recording)
 	checkSearchOfEachPlace(test, recording)
 }
 
@@ -824,24 +795,26 @@ func checkSecretsWhereTheyBelong(test *testing.T, recording *hubRecording) {
 	test.Helper()
 	latestHashes := map[secretKind]secret{}
 	for _, wanted := range recording.secrets {
-		switch wanted.kind {
-		case passwordSecret:
-			if !bytes.Contains(recording.sent.Bytes(), wanted.forms["JSON"]) && !bytes.Contains(recording.sent.Bytes(), wanted.value) {
-				test.Error("a password was never sent to the hub")
+		if givenTimes := recording.givenTimes[string(wanted.value)]; givenTimes > 0 {
+			if foundPlaces := placesWith(recording.places, wanted); len(foundPlaces) != givenTimes {
+				test.Errorf("a secret is in %d places, want it in %d: %s", len(foundPlaces), givenTimes, wanted.kind)
 			}
-		case sessionTokenSecret, setupTokenSecret:
-			if len(wanted.value) != 64 {
-				continue // the bytes that the text stands for
-			}
-			if foundPlaces := placesWith(recording.places, wanted); len(foundPlaces) != 1 {
-				test.Errorf("a %s is in %d places, want one", wanted.kind, len(foundPlaces))
-			}
-		case passwordHashSecret, sessionTokenHashSecret:
+		}
+		if _, isStored := storedHashes[wanted.kind]; isStored {
 			latestHashes[wanted.kind] = wanted
-		case derivedPasswordSecret, passwordDigestSecret, setupTokenHashSecret: // nowhere
+		}
+		if wanted.kind != passwordSecret && wanted.kind != authenticatorCodeSecret {
+			continue
+		}
+		typedText, isEscaped := wanted.forms["JSON"]
+		if !isEscaped {
+			typedText = wanted.value
+		}
+		if !bytes.Contains(recording.sent.Bytes(), typedText) && !bytes.Contains(recording.sent.Bytes(), wanted.value) {
+			test.Errorf("a secret was never sent to the hub: %s", wanted.kind)
 		}
 	}
-	for _, kind := range []secretKind{passwordHashSecret, sessionTokenHashSecret} {
+	for kind := range storedHashes {
 		foundKinds := map[placeKind]struct{}{}
 		for _, found := range placesWith(recording.places, latestHashes[kind]) {
 			foundKinds[found.kind] = struct{}{}
@@ -853,28 +826,51 @@ func checkSecretsWhereTheyBelong(test *testing.T, recording *hubRecording) {
 	}
 }
 
+// checkEncryptedKeys fails the test unless elohim.db and each snapshot have the keys of
+// the authenticators that are left, encrypted: that is where they belong, and the search
+// can't see them there.
+func checkEncryptedKeys(test *testing.T, recording *hubRecording) {
+	test.Helper()
+	masterKey := readMasterKey(test, recording.dataDirectory)
+	want := slices.Sorted(slices.Values(recording.storedKeys))
+	for _, path := range append(recording.snapshotPaths(), "elohim.db") {
+		if got := storedAuthenticatorKeys(test, masterKey, filepath.Join(recording.dataDirectory, path)); !slices.Equal(got, want) {
+			test.Errorf("%s has the encrypted keys of %d authenticators, want those of the one in use and the one being set up", path, len(got))
+		}
+	}
+}
+
 // checkSearchOfEachPlace puts a secret of each kind, in each form, into a place of
 // each kind, and fails the test unless the search finds all of them but those that
-// belong there.
+// belong there, and codes of six digits where any six digits turn up by chance.
 func checkSearchOfEachPlace(test *testing.T, recording *hubRecording) {
 	test.Helper()
-	secretsByKind, placesByKind := map[secretKind]secret{}, map[placeKind]place{}
+	type placeSort struct {
+		kind            placeKind
+		hasRandomDigits bool
+	}
+	secretsByKind, placesBySort := map[secretKind]secret{}, map[placeSort]place{}
 	for _, known := range recording.secrets {
 		secretsByKind[known.kind] = known
 	}
 	for _, searched := range recording.places {
-		if smallest, isKnown := placesByKind[searched.kind]; !isKnown || len(searched.content) < len(smallest.content) {
-			placesByKind[searched.kind] = searched
+		sort := placeSort{searched.kind, searched.hasRandomDigits}
+		if smallest, isKnown := placesBySort[sort]; !isKnown || len(searched.content) < len(smallest.content) {
+			placesBySort[sort] = searched
 		}
 	}
-	if len(secretsByKind) != 8 || len(placesByKind) != 13 {
-		test.Errorf("the hub gave out %d kinds of places and the test has %d kinds of secrets, want 13 and 8", len(placesByKind), len(secretsByKind))
+	if len(secretsByKind) != 18 || len(placesBySort) != 22 {
+		test.Errorf("the hub gave out %d sorts of places and the test has %d kinds of secrets, want 22 and 18", len(placesBySort), len(secretsByKind))
 	}
 	var unfound []string
-	for _, searched := range placesByKind {
+	for _, searched := range placesBySort {
 		for _, planted := range secretsByKind {
 			for _, form := range planted.forms {
-				withSecret := place{kind: searched.kind, name: searched.name, content: slices.Concat(searched.content, form)}
+				if planted.kind == authenticatorCodeSecret && len(form) == len(planted.value) && searched.hasRandomDigits {
+					continue
+				}
+				withSecret := searched
+				withSecret.content = slices.Concat(searched.content, form)
 				if len(findSecrets([]place{withSecret}, []secret{planted})) == 0 {
 					unfound = append(unfound, fmt.Sprintf("%s in %s", planted.kind, searched.kind))
 				}
@@ -883,9 +879,15 @@ func checkSearchOfEachPlace(test *testing.T, recording *hubRecording) {
 	}
 	slices.Sort(unfound)
 	want := []string{
+		"authenticator key in answer that shows an authenticator to set up",
 		"password hash in elohim.db", "password hash in snapshot of elohim.db",
+		"recovery code hash in elohim.db", "recovery code hash in snapshot of elohim.db",
+		"recovery code in answer that shows new recovery codes",
 		"session token hash in elohim.db", "session token hash in snapshot of elohim.db",
 		"session token in cookie of an answer that starts a session", "setup token in announcement of the setup token",
+		"sign-in token in cookie of an answer that starts an unfinished sign-in",
+		"sign-in token's hash in elohim.db", "sign-in token's hash in snapshot of elohim.db",
+		"temporary password in output of the reset of a password",
 	}
 	if got := slices.Compact(unfound); !slices.Equal(got, want) {
 		test.Errorf("the search takes these for where a secret belongs:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

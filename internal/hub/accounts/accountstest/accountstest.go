@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 	"testing"
 	"time"
@@ -124,8 +125,8 @@ func AuthenticatorCode(test testing.TB, key string, shownAt time.Time) string {
 	return code
 }
 
-// WrongAuthenticatorCode returns a code that an app with this key doesn't show within
-// two minutes of a time.
+// WrongAuthenticatorCode returns a random code that an app with this key doesn't show
+// within two minutes of a time.
 func WrongAuthenticatorCode(test testing.TB, key string, usedAt time.Time) string {
 	test.Helper()
 	const codeLifetime = 30 * time.Second
@@ -133,7 +134,11 @@ func WrongAuthenticatorCode(test testing.TB, key string, usedAt time.Time) strin
 	for distance := -4 * codeLifetime; distance <= 4*codeLifetime; distance += codeLifetime {
 		shownCodes[AuthenticatorCode(test, key, usedAt.Add(distance))] = struct{}{}
 	}
-	for number := 0; ; number++ {
+	for {
+		number, randomError := rand.Int(rand.Reader, big.NewInt(1_000_000))
+		if randomError != nil {
+			test.Fatalf("making a wrong code: %v", randomError)
+		}
 		code := fmt.Sprintf("%06d", number)
 		if _, isShown := shownCodes[code]; !isShown {
 			return code

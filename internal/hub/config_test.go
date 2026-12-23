@@ -271,8 +271,8 @@ func TestLoadLoginAllowConfig(test *testing.T) {
 		wantText  string
 	}{
 		{nil, variables, "no address given"},
-		{[]string{"192.0.2.7", "192.0.2.8"}, variables, `unexpected argument "192.0.2.8"`},
-		{[]string{"192.0.2.7", "--data-dir", "/srv/flag", "192.0.2.8"}, variables, `unexpected argument "192.0.2.8"`},
+		{[]string{"192.0.2.7", "192.0.2.8"}, variables, "unexpected argument: give one address"},
+		{[]string{"192.0.2.7", "--data-dir", "/srv/flag", "192.0.2.8"}, variables, "unexpected argument: give one address"},
 		{[]string{"192.0.2.7", "--master-key-file", "/run/key"}, variables, "flag provided but not defined"},
 		{[]string{"192.0.2.7"}, nil, "ELOHIM_DATA_DIR (--data-dir) is required"},
 	} {
