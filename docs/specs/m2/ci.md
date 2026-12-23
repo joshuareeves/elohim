@@ -21,6 +21,21 @@ GitHub runs the full check on its own machines for every push to `main` and ever
 - **A test that fails only on GitHub is fixed at its cause.** No test is repeated until it passes, skipped or given a longer time limit just to get to green. Three tests are known to fail under heavy load (friction log, "m2/second-factor task a merged").
 - **Tasks,** in sequence: **a** the tools and the check on Linux (ACs 1–7); **b** the Go tests and the figures on Windows (ACs 8, 9); **c** the installation on Windows (ACs 10, 11); **d** Dependabot and the docs (ACs 12, 13).
 
+- **Settled before building task a (ACs 1–7)** *(pre-build question pass, 2026-12-23)*:
+  - **Which versions must match exactly** (AC 3): those of the tools we install, which are Go, Node, Task, golangci-lint, govulncheck, osv-scanner, gitleaks, buf, shellcheck, PowerShell, PSScriptAnalyzer, Pester and Semgrep. Go's patch version counts too, since govulncheck also reports holes in the standard library. What comes with the system (Docker, git, a C compiler, `unshare`, `ip`, `tar`) only has to be there: GitHub updates it without a commit of ours. Tools pinned by `go.mod` and `package-lock.json` stay there.
+  - **The one place** is a file of names and values that the script and `Taskfile.yml` both read, with the SHA-256 of each download beside its version. The comparison is the first step of `task check`. `proto-breaking-test` copies the Taskfile into a repository of its own, so it needs the file too.
+  - **How they are installed:** the tools written in Go with `go install`, which Go's checksum database covers, and their version is read from the program with `go version -m`. The rest are downloads with a SHA-256, the two PowerShell modules included. Semgrep is installed with pip and a file that has the hash of every package it needs. That file has a name that `osv-scanner` doesn't pick up: Semgrep's own dependencies aren't scanned today either, and a report about them would block the check with nothing for us to fix. For AC 4, the hashes in `package-lock.json` count like ours.
+  - **The browsers' system libraries and the right to make user namespaces** are steps of the workflow before `task check`, with Playwright's own command and the setting that the Taskfile names.
+  - **What `main` is** (AC 2): for a pull request, the commit that GitHub merged it with, not the newest `main`, which could hold a new field that would then look removed. For a push to `main` it is that push itself, so nothing is compared, as in a check on `main` here.
+  - **Time limits of tests:** one that only guards against a hang may be raised, with the measured time and the reason in a comment. One that is part of what is tested may not.
+  - **The three tests known to fail under heavy load** are fixed if they fail on GitHub. Otherwise they stay in the friction log.
+  - **If the pictures differ on Ubuntu** (AC 6), the fonts and their settings are made the same first. If that isn't enough, the character that comes from a system font is replaced and one new set is made that passes on both machines, which the owner sees first. Never a second set.
+  - **Tests for the workflow:** Semgrep rules with test cases of their own, for an action that isn't pinned or isn't GitHub's, `pull_request_target` and `workflow_run`, any right beyond reading the repository, a secret, a checkout that keeps its token, and a job without a time limit. What only a run can show is shown by runs, among them one with a changed picture and one with a wrong hash.
+  - **Nothing is cached** between runs, since a cache would bring back files that skip the checks of AC 4. The job's time limit is about twice the slowest measured run, and `task check` has a shorter one, so that the pictures are still kept when it runs out.
+  - **The ten runs** (AC 7) are repeats of one run, which keep the commit. Any red one starts the count again, whatever the cause. A download may be retried, a test may not. Task a shows ten on Linux, and task c ten with everything.
+  - **The container tests get no further rights** to make them pass on GitHub.
+  - **While this is built,** the workflow also starts on a push to the branch `m2/ci`. That trigger goes before the merge.
+
 ## Acceptance criteria
 
 ### The check on GitHub
