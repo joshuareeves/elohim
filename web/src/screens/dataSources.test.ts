@@ -68,8 +68,9 @@ describe("hub data sources", () => {
     const sources = sourcesAnswering(() => json({}));
     expect(readOperationPath("getVersion")).toBe("/api/v1/version");
     expect(readOperationPath("toString")).toBeUndefined();
-    // It has an authenticator's secret.
+    // They have an authenticator's secret.
     expect(readOperationPath("getAuthenticatorSetup")).toBeUndefined();
+    expect(readOperationPath("getSignInSetup")).toBeUndefined();
     await expect(
       sources.fetchOperation({ operation: "deleteEverything", parameters: {} }, signal),
     ).rejects.toThrow("The hub has no operation deleteEverything to read from.");

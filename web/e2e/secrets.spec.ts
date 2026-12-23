@@ -2,7 +2,13 @@ import { createHash, randomBytes } from "node:crypto";
 
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 
-import { authenticatorCode, Maple, withHubWithoutUsers, withOwnHub } from "./support";
+import {
+  authenticatorCode,
+  Maple,
+  signInWithRecoveryCode,
+  withHubWithoutUsers,
+  withViewer,
+} from "./support";
 
 // m2/accounts-and-sessions AC-16, the browser's part: no password, session token or
 // setup token, and no hash of one, is in a page's addresses, in what the browser
@@ -143,6 +149,19 @@ async function cookieToken(context: BrowserContext, cookieName: string): Promise
   throw new Error(`the browser has no cookie ${cookieName}`);
 }
 const sessionToken = (context: BrowserContext) => cookieToken(context, "__Host-elohim-session");
+const signInToken = (context: BrowserContext) => cookieToken(context, "__Host-elohim-sign-in");
+
+/** An authenticator's key as it's shown, in groups of four. */
+const inGroups = (key: string) => (key.match(/.{4}/g) ?? []).join(" ");
+
+/** Adds each recovery code to what is searched for, with its dashes and without. */
+function addRecoveryCodes(secrets: Map<string, string>, recoveryCodes: string[]) {
+  expect(recoveryCodes).toHaveLength(10);
+  for (const [index, recoveryCode] of recoveryCodes.entries()) {
+    secrets.set(`recovery code ${String(index)}`, recoveryCode);
+    secrets.set(`recovery code ${String(index)} bare`, recoveryCode.replaceAll("-", ""));
+  }
+}
 
 /** A password that nobody had before, with characters that an address and JSON escape, and an accent of its own. */
 const newPassword = () => `${randomBytes(12).toString("hex")} "Maple" <&> /+e\u0301`;
@@ -213,6 +232,25 @@ test("a browser keeps no password and no token where a page can read it (AC-16)"
         await expect(page.getByLabel("Setup token")).toHaveAttribute("aria-invalid", "true");
       await expectNoSecret();
     }
+    // The second factor that the admin needs (m2/second-factor AC-15).
+    await expect(heading("Set up your second factor")).toBeVisible();
+    secrets.set("sign-in token of setup", await signInToken(context));
+    const keyElement = page.locator("[data-authenticator-key]");
+    const key = (await keyElement.innerText()).trim();
+    secrets.set("key", key);
+    secrets.set("key in groups", inGroups(key));
+    await page.reload();
+    await expect(keyElement).toBeVisible();
+    await expectNoSecret();
+    const firstCode = authenticatorCode(key);
+    secrets.set("first code", firstCode);
+    await page.getByRole("textbox", { name: "Code", exact: true }).fill(firstCode);
+    await page.getByRole("button", { name: "Turn on and sign in" }).click();
+    await expect(heading("Save your recovery codes")).toBeVisible();
+    const recoveryCodes = (await page.locator("pre").innerText()).trim().split("\n");
+    addRecoveryCodes(secrets, recoveryCodes);
+    await expectNoSecret();
+    await page.getByRole("button", { name: "Continue" }).click();
     await expect(heading("Settings")).toBeVisible();
     secrets.set("session token of setup", await sessionToken(context));
     await expectNoSecret();
@@ -229,14 +267,13 @@ test("a browser keeps no password and no token where a page can read it (AC-16)"
     await expect(heading("Sign in")).toBeVisible();
     await expectNoSecret();
 
-    for (const username of [passwordAsUsername, Maple.username]) {
-      await page.getByLabel("Username").fill(username);
-      await page.getByLabel("Password").fill(password);
-      await page.getByRole("button", { name: "Sign in" }).click();
-      if (username === passwordAsUsername)
-        await expect(page.getByLabel("Password")).toHaveAttribute("aria-invalid", "true");
-      await expectNoSecret();
-    }
+    await page.getByLabel("Username").fill(passwordAsUsername);
+    await page.getByLabel("Password").fill(password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByLabel("Password")).toHaveAttribute("aria-invalid", "true");
+    await expectNoSecret();
+    await signInWithRecoveryCode(page, recoveryCodes[0], password);
+    await expectNoSecret();
     await expect(heading("Overview")).toBeVisible();
     secrets.set("session token of the sign-in", await sessionToken(context));
     for (const path of ["/hosts", "/settings", "/account"]) {
@@ -267,7 +304,7 @@ test("a browser keeps nothing of the second factor where a page can read it, or 
   page,
   context,
 }) => {
-  await withOwnHub(page, async (hubOrigin) => {
+  await withViewer(page, async (hubOrigin) => {
     const secrets = new Map<string, string>();
     const traces = await followPage(page);
     const cacheRules = new Map<string, string | undefined>();
@@ -291,7 +328,7 @@ test("a browser keeps nothing of the second factor where a page can read it, or 
     const keyElement = page.locator("[data-authenticator-key]");
     const key = (await keyElement.innerText()).trim();
     secrets.set("key", key);
-    secrets.set("key in groups", (key.match(/.{4}/g) ?? []).join(" "));
+    secrets.set("key in groups", inGroups(key));
     const firstCode = authenticatorCode(key);
     secrets.set("first code", firstCode);
     await page.reload();
@@ -301,11 +338,7 @@ test("a browser keeps nothing of the second factor where a page can read it, or 
     await press("Turn on the second factor");
     await expect(stepHeading("Save your recovery codes")).toBeVisible();
     const codes = (await page.locator("[data-second-factor] pre").innerText()).trim().split("\n");
-    expect(codes).toHaveLength(10);
-    for (const [index, recoveryCode] of codes.entries()) {
-      secrets.set(`recovery code ${String(index)}`, recoveryCode);
-      secrets.set(`recovery code ${String(index)} bare`, recoveryCode.replaceAll("-", ""));
-    }
+    addRecoveryCodes(secrets, codes);
     const download = page.waitForEvent("download");
     await press("Download recovery codes");
     await (await download).cancel();
@@ -320,7 +353,7 @@ test("a browser keeps nothing of the second factor where a page can read it, or 
     await page.getByLabel("Password").fill(Maple.password);
     await press("Sign in");
     await expect(code).toBeVisible();
-    secrets.set("sign-in token", await cookieToken(context, "__Host-elohim-sign-in"));
+    secrets.set("sign-in token", await signInToken(context));
     await page.reload();
     await press("Use a recovery code");
     await page.getByRole("textbox", { name: "Recovery code" }).fill(codes[0] ?? "");

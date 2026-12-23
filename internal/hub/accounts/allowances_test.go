@@ -56,7 +56,7 @@ func TestAnAllowedAddressSkipsBothWaits(test *testing.T) {
 	} {
 		test.Run(testCase.name, func(test *testing.T) {
 			store := newTestStore(test)
-			user := store.addUser(test, "Olga", RoleAdmin)
+			user := store.addUser(test, "Olga", RoleViewer)
 			store.failUntilWait(test, "Olga")
 			for _, address := range []string{testCase.allowedAddress, testCase.otherAddress} {
 				if store.limits.addresses.remainingWait(store.limits.address(address).key, store.current) == 0 {
@@ -152,7 +152,7 @@ func TestAnAllowanceEndsAfterFiveFailures(test *testing.T) {
 // says nothing of one.
 func TestASuccessWithoutAWaitEndsTheAllowance(test *testing.T) {
 	store := newTestStore(test)
-	store.addUser(test, "Olga", RoleAdmin)
+	store.addUser(test, "Olga", RoleViewer)
 	store.allow(test, testSourceIP)
 	store.allow(test, "192.0.2.8")
 	if signInError := store.signIn("Olga", testPassword); signInError != nil {

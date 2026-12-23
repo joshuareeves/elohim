@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -33,8 +34,10 @@ const (
 )
 
 // AddUser stores a user with the username, the role and Password in mainDatabase,
-// which must be migrated, and returns them. They sign in like any other user. It
-// audits nothing. The test fails if the username is taken.
+// which must be migrated, and returns them. An Admin or Operator has a second factor, as
+// whoever has a session does. They sign in like any other user, with a code from
+// NewRecoveryCode: nothing can read the secret of their authenticator. It audits
+// nothing. The test fails if the username is taken.
 func AddUser(test testing.TB, mainDatabase *sql.DB, username string, role accounts.Role) accounts.User {
 	test.Helper()
 	user := accounts.User{ID: "id-of-" + username, Username: username, Role: role}
@@ -47,7 +50,67 @@ func AddUser(test testing.TB, mainDatabase *sql.DB, username string, role accoun
 	if insertError != nil {
 		test.Fatalf("adding the user %s: %v", username, insertError)
 	}
+	if role != accounts.RoleViewer {
+		addAuthenticator(test, mainDatabase, user)
+	}
 	return user
+}
+
+// addAuthenticator stores an authenticator of the user. Its secret stands in for one: it
+// isn't encrypted with a master key, but names the one of the other secrets, which a hub
+// looks at when it starts.
+func addAuthenticator(test testing.TB, mainDatabase *sql.DB, user accounts.User) {
+	test.Helper()
+	secretName := "authenticator-of-" + user.Username
+	addError := database.InTransaction(context.Background(), mainDatabase, func(transaction *sql.Tx) error {
+		_, secretError := transaction.ExecContext(context.Background(), `
+			INSERT INTO secrets (name, algorithm, master_key_id, wrapped_data_key, ciphertext)
+			VALUES (?, 'none', coalesce((SELECT master_key_id FROM secrets LIMIT 1), 'none'), x'', x'')`, secretName)
+		_, authenticatorError := transaction.ExecContext(context.Background(),
+			"INSERT INTO authenticators (user_id, secret_name, last_used_step) VALUES (?, ?, 0)", user.ID, secretName)
+		return errors.Join(secretError, authenticatorError)
+	})
+	if addError != nil {
+		test.Fatalf("adding an authenticator of %s: %v", user.Username, addError)
+	}
+}
+
+// NewRecoveryCode stores one more recovery code of the user, whose second factor must be
+// on, and returns it. It signs them in once.
+func NewRecoveryCode(test testing.TB, mainDatabase *sql.DB, user accounts.User) string {
+	test.Helper()
+	const codeLength = 16
+	recoveryCode := rand.Text()[:codeLength]
+	codeHash := sha256.Sum256([]byte(recoveryCode))
+	_, insertError := mainDatabase.ExecContext(context.Background(), "INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)", user.ID, codeHash[:])
+	if insertError != nil {
+		test.Fatalf("adding a recovery code of %s: %v", user.Username, insertError)
+	}
+	return recoveryCode
+}
+
+// SignIn signs a user that AddUser added in from sourceIP, through store, whose database
+// is mainDatabase, and returns their session. An Admin or Operator gives a new recovery
+// code.
+func SignIn(test testing.TB, store *accounts.Store, mainDatabase *sql.DB, user accounts.User, sourceIP string) accounts.SignIn {
+	test.Helper()
+	credentials := accounts.Credentials{Username: user.Username, Password: Password}
+	result, signInError := store.SignIn(context.Background(), credentials, accounts.Replaced{}, sourceIP)
+	if signInError != nil {
+		test.Fatalf("signing %s in: %v", user.Username, signInError)
+	}
+	if result.UnfinishedSignIn == nil {
+		return result.SignIn
+	}
+	code, detail := accounts.ParseCode(accounts.CodeFromRecovery, NewRecoveryCode(test, mainDatabase, user))
+	if detail != "" {
+		test.Fatalf("the recovery code of %s: %s", user.Username, detail)
+	}
+	signIn, codeError := store.EnterCode(context.Background(), result.UnfinishedSignIn.UnfinishedSignIn, code, "", sourceIP)
+	if codeError != nil {
+		test.Fatalf("signing %s in with a recovery code: %v", user.Username, codeError)
+	}
+	return signIn.SignIn
 }
 
 // AuthenticatorCode returns the code that an authenticator app with this key, as the
@@ -78,7 +141,7 @@ func WrongAuthenticatorCode(test testing.TB, key string, usedAt time.Time) strin
 	}
 }
 
-// AddAdminSession stores a new admin, whose username is random, and a session of
+// AddAdminSession stores a new admin, as AddUser does, whose username is random, and a session of
 // theirs in the elohim.db at databasePath, which must be migrated, and returns the
 // session's token. A hub may be running with that database. It's for tests of what
 // the API does for whoever is signed in: nothing is hashed slowly or audited.

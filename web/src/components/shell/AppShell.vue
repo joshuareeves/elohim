@@ -20,6 +20,8 @@ const properties = defineProps<{
   user: SignedInUser;
   /** How many recovery codes the user had left after signing in here with one. */
   recoveryCodesLeft?: number;
+  /** Whether they set their second factor up while signing in here, and never saw the recovery codes. */
+  hasLostRecoveryCodes?: boolean;
 }>();
 
 const NavigationItems: NavigationItem[] = [
@@ -57,17 +59,27 @@ watch(
   },
 );
 
-const recoveryCodeMessage = computed(() => {
+const recoveryCodeNotice = computed(() => {
+  if (properties.hasLostRecoveryCodes) {
+    return {
+      message: "Your second factor is on, but your recovery codes couldn't be shown.",
+      detail: "The hub's answer got lost. Make new recovery codes on your account page.",
+    };
+  }
   const count = properties.recoveryCodesLeft;
   if (count === undefined) return undefined;
-  return count === 0
-    ? "You signed in with your last recovery code."
-    : `You signed in with a recovery code, which left you with ${String(count)}.`;
+  return {
+    message:
+      count === 0
+        ? "You signed in with your last recovery code."
+        : `You signed in with a recovery code, which left you with ${String(count)}.`,
+    detail: "If you no longer have your authenticator app, replace the authenticator.",
+  };
 });
 const isRecoveryCodeNoticeShown = ref(false);
 onMounted(() => {
   // Only now, so that the region that a screen reader says it from is there before it.
-  isRecoveryCodeNoticeShown.value = recoveryCodeMessage.value !== undefined;
+  isRecoveryCodeNoticeShown.value = recoveryCodeNotice.value !== undefined;
 });
 const main = useTemplateRef("main");
 function dismissRecoveryCodeNotice() {
@@ -91,10 +103,10 @@ function dismissRecoveryCodeNotice() {
     <main id="main" ref="main" class="min-w-0 flex-1 overflow-y-auto" tabindex="-1">
       <BannerRegion class="px-6 pt-6">
         <PageBanner
-          v-if="isRecoveryCodeNoticeShown && recoveryCodeMessage !== undefined"
+          v-if="isRecoveryCodeNoticeShown && recoveryCodeNotice !== undefined"
           severity="informational"
-          :message="recoveryCodeMessage"
-          detail="If you no longer have your authenticator app, replace the authenticator."
+          :message="recoveryCodeNotice.message"
+          :detail="recoveryCodeNotice.detail"
         >
           <RouterLink to="/account" class="text-link hover:text-link-hover hover:underline"
             >Your account</RouterLink

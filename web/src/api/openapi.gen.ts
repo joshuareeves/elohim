@@ -32,8 +32,8 @@ export interface paths {
         get: operations["getSetup"];
         put?: never;
         /**
-         * Create the hub's first user, an admin, and sign them in.
-         * @description Needs the setup token that the hub logged when it started without users. Audited, a wrong token too. The token is checked before the username and the password: a wrong and an expired one give the same 400 at /token, and only with the right one does a 400 say what is wrong with the other two, which doesn't use the token up. 409 once there is a user, for good. 429 while the caller's address has to wait after too many failures. 503 while the hub is checking as many passwords as it can. A body with an unknown field or a repeated name is refused.
+         * Create the hub's first user, an admin, and begin their first sign-in.
+         * @description An admin has to have a second factor, so the answer is the step that sets it up, as after the password in signIn. Needs the setup token that the hub logged when it started without users. Audited, a wrong token too. The token is checked before the username and the password: a wrong and an expired one give the same 400 at /token, and only with the right one does a 400 say what is wrong with the other two, which doesn't use the token up. 409 once there is a user, for good. 429 while the caller's address has to wait after too many failures. 503 while the hub is checking as many passwords as it can. A body with an unknown field or a repeated name is refused.
          */
         post: operations["completeSetup"];
         delete?: never;
@@ -54,7 +54,7 @@ export interface paths {
         put?: never;
         /**
          * Sign in with a username and a password.
-         * @description Begins a session, and ends the one that the request came with. If the user's second factor is on, it begins an unfinished sign-in instead, which ends the unfinished one that the request came with, and answers with the step that is missing. A wrong username and a wrong password give the same 400, which has no field errors. Five failures for one username make it wait one minute, and each one after that longer, up to 15 minutes; an address may fail 20 times in 15 minutes. Then the answer is a 429, whether or not the username exists. 503, which counts as no failure, while the hub is checking as many passwords as it can. Audited, except a 429 and a 503. A body with an unknown field or a repeated name is refused.
+         * @description Begins a session, and ends the one that the request came with. If the user's second factor is on, or their role needs one, it begins an unfinished sign-in instead, which ends the unfinished one that the request came with, and answers with the step that is missing. A wrong username and a wrong password give the same 400, which has no field errors. Five failures for one username make it wait one minute, and each one after that longer, up to 15 minutes; an address may fail 20 times in 15 minutes. Then the answer is a 429, whether or not the username exists. 503, which counts as no failure, while the hub is checking as many passwords as it can. Audited, except a 429 and a 503. A body with an unknown field or a repeated name is refused.
          */
         post: operations["signIn"];
         /**
@@ -102,9 +102,49 @@ export interface paths {
         put?: never;
         /**
          * Complete the request's unfinished sign-in with a code.
-         * @description Begins the session, and ends the one that the request came with. The code comes from the authenticator app or is a recovery code, and works once. A 400 points at /code or /recoveryCode. A wrong one is audited; one that can't be a code isn't, and doesn't count. Five wrong ones in a row, of either kind and also on the account page, make the user's codes wait one minute, and each one after that twice as long, up to an hour. They count for the address too. Then the answer is a 429. 401 without an unfinished sign-in, which also ends five minutes after the password. A body with an unknown field or a repeated name is refused.
+         * @description Begins the session, and ends the one that the request came with. The code comes from the authenticator app or is a recovery code, and works once. A 400 points at /code or /recoveryCode. A wrong one is audited; one that can't be a code isn't, and doesn't count. Five wrong ones in a row, of either kind and also on the account page, make the user's codes wait one minute, and each one after that twice as long, up to an hour. They count for the address too. Then the answer is a 429. 401 without an unfinished sign-in, which also ends five minutes after the password. 409 if it's at another step than code: then nothing counts, and getSignInStep says which one. A body with an unknown field or a repeated name is refused.
          */
         post: operations["enterSignInCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/session/step/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The authenticator that the request's unfinished sign-in is setting up, with its secret.
+         * @description The same each time, also after a reload, until the sign-in ends. Another sign-in of the user has one of its own. 401 without an unfinished sign-in, and 409 if it's at another step than setup.
+         */
+        get: operations["getSignInSetup"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/session/step/setup/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete the request's unfinished sign-in with the first code of the new authenticator.
+         * @description Turns the user's second factor on, begins the session, and ends the one that the request came with and the user's other unfinished sign-ins. The answer is the only time that the recovery codes are given out: if it gets lost, the second factor may be on all the same. A wrong code is a 400 at /code, is audited and counts for the address only, whose limit gives a 429. 401 without an unfinished sign-in, which also ends 30 minutes after the password, and 409 if it's at another step than setup. A body with an unknown field or a repeated name is refused.
+         */
+        post: operations["confirmSignInSetup"];
         delete?: never;
         options?: never;
         head?: never;
@@ -197,7 +237,7 @@ export interface paths {
         };
         /**
          * The authenticator that the session is setting up, with its secret.
-         * @description The same each time, also after a reload, until the setup is confirmed or has ended. No other answer has an authenticator's secret.
+         * @description The same each time, also after a reload, until the setup is confirmed or has ended. Only this answer and the one of getSignInSetup have an authenticator's secret.
          */
         get: operations["getAuthenticatorSetup"];
         put?: never;
@@ -720,10 +760,10 @@ export interface components {
             /** @description What the user may do now. Go by these, not by the role: which role has which permission can change. */
             permissions: components["schemas"]["Permission"][];
         };
-        /** @description A step that is missing before an unfinished sign-in becomes a session. code: enter one from the authenticator app, or a recovery code, with enterSignInCode. */
+        /** @description A step that is missing before an unfinished sign-in becomes a session. code: enter one from the authenticator app, or a recovery code, with enterSignInCode, within five minutes of the password. setup: set up the second factor, which the user's role needs, with getSignInSetup and confirmSignInSetup, within 30 minutes of the password. */
         SignInStep: {
             /** @enum {string} */
-            step: "code";
+            step: "code" | "setup";
             /** @description Who is signing in. */
             username: string;
             /** @description How long there is time for the step. Then sign-in starts at the password again. */
@@ -757,6 +797,7 @@ export interface components {
             /** @description How many recovery codes the user still has. */
             recoveryCodesLeft: number;
         };
+        SetupSignIn: components["schemas"]["SignedInUser"] & components["schemas"]["RecoveryCodes"];
         SecondFactor: {
             isOn: boolean;
             /** @description Whether the user can't turn it off. Go by this, not by the role. */
@@ -1687,15 +1728,15 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The new user, who is signed in. */
-            201: {
+            /** @description The user is created, and a step is missing. */
+            200: {
                 headers: {
-                    /** @description The cookie of the new session. */
+                    /** @description The cookie of the unfinished sign-in, which opens only its steps. */
                     "Set-Cookie": string;
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SignedInUser"];
+                    "application/json": components["schemas"]["SignInStep"];
                 };
             };
             400: components["responses"]["Problem"];
@@ -1857,6 +1898,61 @@ export interface operations {
             };
             400: components["responses"]["Problem"];
             401: components["responses"]["NotSignedIn"];
+            409: components["responses"]["Problem"];
+            429: components["responses"]["TooManyFailures"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getSignInSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The setup. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthenticatorSetup"];
+                };
+            };
+            401: components["responses"]["NotSignedIn"];
+            409: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    confirmSignInSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FirstCodeEntry"];
+            };
+        };
+        responses: {
+            /** @description The user, who is signed in, and their recovery codes. */
+            201: {
+                headers: {
+                    /** @description The cookie of the new session. */
+                    "Set-Cookie": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupSignIn"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
+            409: components["responses"]["Problem"];
             429: components["responses"]["TooManyFailures"];
             default: components["responses"]["Problem"];
         };

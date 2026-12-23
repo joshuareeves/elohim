@@ -62,12 +62,8 @@ func startHTTPSServer(test *testing.T, adjust func(server *http.Server)) httpsSe
 			test.Errorf("the server ended with %v, want it closed", serveError)
 		}
 	})
-	accountstest.AddUser(test, mainDatabase, "maple", accounts.RoleAdmin)
-	credentials := accounts.Credentials{Username: "maple", Password: accountstest.Password}
-	signIn, signInError := accountStore.SignIn(context.Background(), credentials, accounts.Replaced{}, "127.0.0.1")
-	if signInError != nil {
-		test.Fatal(signInError)
-	}
+	admin := accountstest.AddUser(test, mainDatabase, "maple", accounts.RoleAdmin)
+	signIn := accountstest.SignIn(test, accountStore, mainDatabase, admin, "127.0.0.1")
 	return httpsServer{address: listener.Addr().String(), roots: roots, sessionToken: signIn.Token}
 }
 

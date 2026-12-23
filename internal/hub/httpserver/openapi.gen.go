@@ -689,13 +689,16 @@ func (e Role) Valid() bool {
 
 // Defines values for SignInStepStep.
 const (
-	Code SignInStepStep = "code"
+	Code  SignInStepStep = "code"
+	Setup SignInStepStep = "setup"
 )
 
 // Valid indicates whether the value is a known member of the SignInStepStep enum.
 func (e SignInStepStep) Valid() bool {
 	switch e {
 	case Code:
+		return true
+	case Setup:
 		return true
 	default:
 		return false
@@ -970,7 +973,7 @@ type CurrentAuthenticatorSetup struct {
 
 // CurrentSignInStep defines model for CurrentSignInStep.
 type CurrentSignInStep struct {
-	// Current A step that is missing before an unfinished sign-in becomes a session. code: enter one from the authenticator app, or a recovery code, with enterSignInCode.
+	// Current A step that is missing before an unfinished sign-in becomes a session. code: enter one from the authenticator app, or a recovery code, with enterSignInCode, within five minutes of the password. setup: set up the second factor, which the user's role needs, with getSignInSetup and confirmSignInSetup, within 30 minutes of the password.
 	Current *SignInStep `json:"current,omitempty"`
 }
 
@@ -1669,6 +1672,21 @@ type SettingsChange = json.RawMessage
 // SetupRequest defines model for SetupRequest.
 type SetupRequest = json.RawMessage
 
+// SetupSignIn defines model for SetupSignIn.
+type SetupSignIn struct {
+	Id string `json:"id"`
+
+	// Permissions What the user may do now. Go by these, not by the role: which role has which permission can change.
+	Permissions []Permission `json:"permissions"`
+
+	// RecoveryCodes Ten, or none if the ones from before stay. Each is in groups of four with dashes between them.
+	RecoveryCodes []string `json:"recoveryCodes"`
+
+	// Role What a user may do. viewer: see everything and change nothing. operator: also work with the machines and modules that are set up. admin: also decide what is set up.
+	Role     Role   `json:"role"`
+	Username string `json:"username"`
+}
+
 // SetupStatus defines model for SetupStatus.
 type SetupStatus struct {
 	// IsNeeded Whether the hub has no users yet.
@@ -1678,7 +1696,7 @@ type SetupStatus struct {
 // SignInRequest defines model for SignInRequest.
 type SignInRequest = json.RawMessage
 
-// SignInStep A step that is missing before an unfinished sign-in becomes a session. code: enter one from the authenticator app, or a recovery code, with enterSignInCode.
+// SignInStep A step that is missing before an unfinished sign-in becomes a session. code: enter one from the authenticator app, or a recovery code, with enterSignInCode, within five minutes of the password. setup: set up the second factor, which the user's role needs, with getSignInSetup and confirmSignInSetup, within 30 minutes of the password.
 type SignInStep struct {
 	// RemainingSeconds How long there is time for the step. Then sign-in starts at the password again.
 	RemainingSeconds int            `json:"remainingSeconds"`
@@ -1913,6 +1931,9 @@ type SignInJSONRequestBody = SignInRequest
 // EnterSignInCodeJSONRequestBody defines body for EnterSignInCode for application/json ContentType.
 type EnterSignInCodeJSONRequestBody = CodeEntry
 
+// ConfirmSignInSetupJSONRequestBody defines body for ConfirmSignInSetup for application/json ContentType.
+type ConfirmSignInSetupJSONRequestBody = FirstCodeEntry
+
 // UpdateSettingsJSONRequestBody defines body for UpdateSettings for application/json ContentType.
 type UpdateSettingsJSONRequestBody = SettingsChange
 
@@ -2026,6 +2047,12 @@ type ServerInterface interface {
 	// EnterSignInCode Complete the request's unfinished sign-in with a code.
 	// (POST /api/v1/session/step/code)
 	EnterSignInCode(w http.ResponseWriter, r *http.Request)
+	// GetSignInSetup The authenticator that the request's unfinished sign-in is setting up, with its secret.
+	// (GET /api/v1/session/step/setup)
+	GetSignInSetup(w http.ResponseWriter, r *http.Request)
+	// ConfirmSignInSetup Complete the request's unfinished sign-in with the first code of the new authenticator.
+	// (POST /api/v1/session/step/setup/code)
+	ConfirmSignInSetup(w http.ResponseWriter, r *http.Request)
 	// GetSettings The hub's settings.
 	// (GET /api/v1/settings)
 	GetSettings(w http.ResponseWriter, r *http.Request)
@@ -2035,7 +2062,7 @@ type ServerInterface interface {
 	// GetSetup Whether the hub still needs its first user.
 	// (GET /api/v1/setup)
 	GetSetup(w http.ResponseWriter, r *http.Request)
-	// CompleteSetup Create the hub's first user, an admin, and sign them in.
+	// CompleteSetup Create the hub's first user, an admin, and begin their first sign-in.
 	// (POST /api/v1/setup)
 	CompleteSetup(w http.ResponseWriter, r *http.Request)
 	// GetVersion The running hub's version.
@@ -2820,6 +2847,34 @@ func (siw *ServerInterfaceWrapper) EnterSignInCode(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// GetSignInSetup operation middleware
+func (siw *ServerInterfaceWrapper) GetSignInSetup(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSignInSetup(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ConfirmSignInSetup operation middleware
+func (siw *ServerInterfaceWrapper) ConfirmSignInSetup(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ConfirmSignInSetup(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetSettings operation middleware
 func (siw *ServerInterfaceWrapper) GetSettings(w http.ResponseWriter, r *http.Request) {
 
@@ -3125,6 +3180,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/session/step", wrapper.StartSignInOver)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/session/step", wrapper.GetSignInStep)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/session/step/code", wrapper.EnterSignInCode)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/session/step/setup", wrapper.GetSignInSetup)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/session/step/setup/code", wrapper.ConfirmSignInSetup)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/account/password", wrapper.ChangePassword)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/account/second-factor", wrapper.GetSecondFactor)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/second-factor/turn-on", wrapper.TurnOnSecondFactor)
@@ -6008,6 +6065,20 @@ func (response EnterSignInCode401ApplicationProblemPlusJSONResponse) VisitEnterS
 	return err
 }
 
+type EnterSignInCode409ApplicationProblemPlusJSONResponse Problem
+
+func (response EnterSignInCode409ApplicationProblemPlusJSONResponse) VisitEnterSignInCodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type EnterSignInCode429ApplicationProblemPlusJSONResponse struct {
 	TooManyFailuresApplicationProblemPlusJSONResponse
 }
@@ -6037,6 +6108,198 @@ type EnterSignInCodedefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response EnterSignInCodedefaultApplicationProblemPlusJSONResponse) VisitEnterSignInCodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSignInSetupRequestObject struct {
+}
+
+type GetSignInSetupResponseObject interface {
+	VisitGetSignInSetupResponse(w http.ResponseWriter) error
+}
+
+type GetSignInSetup200JSONResponse AuthenticatorSetup
+
+func (response GetSignInSetup200JSONResponse) VisitGetSignInSetupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSignInSetup401ApplicationProblemPlusJSONResponse struct {
+	NotSignedInApplicationProblemPlusJSONResponse
+}
+
+func (response GetSignInSetup401ApplicationProblemPlusJSONResponse) VisitGetSignInSetupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotSignedInApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSignInSetup409ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response GetSignInSetup409ApplicationProblemPlusJSONResponse) VisitGetSignInSetupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSignInSetupdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetSignInSetupdefaultApplicationProblemPlusJSONResponse) VisitGetSignInSetupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmSignInSetupRequestObject struct {
+	Body *ConfirmSignInSetupJSONRequestBody
+}
+
+type ConfirmSignInSetupResponseObject interface {
+	VisitConfirmSignInSetupResponse(w http.ResponseWriter) error
+}
+
+type ConfirmSignInSetup201ResponseHeaders struct {
+	SetCookie string
+}
+
+type ConfirmSignInSetup201JSONResponse struct {
+	Body    SetupSignIn
+	Headers ConfirmSignInSetup201ResponseHeaders
+}
+
+func (response ConfirmSignInSetup201JSONResponse) VisitConfirmSignInSetupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Set-Cookie", response.Headers.SetCookie, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Set-Cookie: %w", err)
+		}
+		w.Header().Set("Set-Cookie", v)
+	}
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmSignInSetup400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response ConfirmSignInSetup400ApplicationProblemPlusJSONResponse) VisitConfirmSignInSetupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmSignInSetup401ApplicationProblemPlusJSONResponse struct {
+	NotSignedInApplicationProblemPlusJSONResponse
+}
+
+func (response ConfirmSignInSetup401ApplicationProblemPlusJSONResponse) VisitConfirmSignInSetupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotSignedInApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmSignInSetup409ApplicationProblemPlusJSONResponse Problem
+
+func (response ConfirmSignInSetup409ApplicationProblemPlusJSONResponse) VisitConfirmSignInSetupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmSignInSetup429ApplicationProblemPlusJSONResponse struct {
+	TooManyFailuresApplicationProblemPlusJSONResponse
+}
+
+func (response ConfirmSignInSetup429ApplicationProblemPlusJSONResponse) VisitConfirmSignInSetupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Retry-After: %w", err)
+		}
+		w.Header().Set("Retry-After", v)
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmSignInSetupdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ConfirmSignInSetupdefaultApplicationProblemPlusJSONResponse) VisitConfirmSignInSetupResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -6235,16 +6498,16 @@ type CompleteSetupResponseObject interface {
 	VisitCompleteSetupResponse(w http.ResponseWriter) error
 }
 
-type CompleteSetup201ResponseHeaders struct {
+type CompleteSetup200ResponseHeaders struct {
 	SetCookie string
 }
 
-type CompleteSetup201JSONResponse struct {
-	Body    SignedInUser
-	Headers CompleteSetup201ResponseHeaders
+type CompleteSetup200JSONResponse struct {
+	Body    SignInStep
+	Headers CompleteSetup200ResponseHeaders
 }
 
-func (response CompleteSetup201JSONResponse) VisitCompleteSetupResponse(w http.ResponseWriter) error {
+func (response CompleteSetup200JSONResponse) VisitCompleteSetupResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -6258,7 +6521,7 @@ func (response CompleteSetup201JSONResponse) VisitCompleteSetupResponse(w http.R
 		}
 		w.Header().Set("Set-Cookie", v)
 	}
-	w.WriteHeader(201)
+	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -6934,6 +7197,12 @@ type StrictServerInterface interface {
 	// EnterSignInCode Complete the request's unfinished sign-in with a code.
 	// (POST /api/v1/session/step/code)
 	EnterSignInCode(ctx context.Context, request EnterSignInCodeRequestObject) (EnterSignInCodeResponseObject, error)
+	// GetSignInSetup The authenticator that the request's unfinished sign-in is setting up, with its secret.
+	// (GET /api/v1/session/step/setup)
+	GetSignInSetup(ctx context.Context, request GetSignInSetupRequestObject) (GetSignInSetupResponseObject, error)
+	// ConfirmSignInSetup Complete the request's unfinished sign-in with the first code of the new authenticator.
+	// (POST /api/v1/session/step/setup/code)
+	ConfirmSignInSetup(ctx context.Context, request ConfirmSignInSetupRequestObject) (ConfirmSignInSetupResponseObject, error)
 	// GetSettings The hub's settings.
 	// (GET /api/v1/settings)
 	GetSettings(ctx context.Context, request GetSettingsRequestObject) (GetSettingsResponseObject, error)
@@ -6943,7 +7212,7 @@ type StrictServerInterface interface {
 	// GetSetup Whether the hub still needs its first user.
 	// (GET /api/v1/setup)
 	GetSetup(ctx context.Context, request GetSetupRequestObject) (GetSetupResponseObject, error)
-	// CompleteSetup Create the hub's first user, an admin, and sign them in.
+	// CompleteSetup Create the hub's first user, an admin, and begin their first sign-in.
 	// (POST /api/v1/setup)
 	CompleteSetup(ctx context.Context, request CompleteSetupRequestObject) (CompleteSetupResponseObject, error)
 	// GetVersion The running hub's version.
@@ -7914,6 +8183,61 @@ func (sh *strictHandler) EnterSignInCode(w http.ResponseWriter, r *http.Request)
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(EnterSignInCodeResponseObject); ok {
 		if err := validResponse.VisitEnterSignInCodeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetSignInSetup operation middleware
+func (sh *strictHandler) GetSignInSetup(w http.ResponseWriter, r *http.Request) {
+	var request GetSignInSetupRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetSignInSetup(ctx, request.(GetSignInSetupRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSignInSetup")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetSignInSetupResponseObject); ok {
+		if err := validResponse.VisitGetSignInSetupResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ConfirmSignInSetup operation middleware
+func (sh *strictHandler) ConfirmSignInSetup(w http.ResponseWriter, r *http.Request) {
+	var request ConfirmSignInSetupRequestObject
+
+	var body ConfirmSignInSetupJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ConfirmSignInSetup(ctx, request.(ConfirmSignInSetupRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ConfirmSignInSetup")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ConfirmSignInSetupResponseObject); ok {
+		if err := validResponse.VisitConfirmSignInSetupResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

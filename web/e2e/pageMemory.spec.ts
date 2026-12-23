@@ -7,7 +7,7 @@ import {
   test,
 } from "@playwright/test";
 
-import { expectNoAccessibilityViolations, Maple, withOwnHub } from "./support";
+import { expectNoAccessibilityViolations, Maple, withViewer } from "./support";
 
 // m2/accounts-and-sessions AC-13, "A page that the browser brings back from its
 // memory": it's hidden until the hub has said who is signed in.
@@ -128,7 +128,8 @@ for (const { title, isSignedOutMeanwhile, lastReport } of [
     browserName,
   }) => {
     test.setTimeout(90_000);
-    await withOwnHub(page, async (hubOrigin) => {
+    // Whom the password alone signs in, as often as it takes.
+    await withViewer(page, async (hubOrigin) => {
       const sessionUrl = `${hubOrigin}/api/v1/session`;
       const browser = await launchWithMemory({ playwright, browserName });
       try {

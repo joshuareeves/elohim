@@ -96,7 +96,8 @@ const LostRenewalText =
   "The hub's answer got lost, so your old recovery codes may not work any more. Make new ones again.";
 const LostTurningOffText = "The hub's answer got lost, so your second factor may be off.";
 
-function isTextList(value: unknown): value is string[] {
+/** Whether it's a list of texts, such as the recovery codes in an answer. */
+export function isTextList(value: unknown): value is string[] {
   if (!Array.isArray(value)) return false;
   for (const item of value as unknown[]) if (typeof item !== "string") return false;
   return true;
@@ -113,7 +114,10 @@ function readSecondFactor(data: unknown): SecondFactor | undefined {
 }
 
 /** The setup in the hub's answer to a question from `askedAt`, from which its time counts. */
-function readAuthenticatorSetup(data: unknown, askedAt: number): AuthenticatorSetup | undefined {
+export function readAuthenticatorSetup(
+  data: unknown,
+  askedAt: number,
+): AuthenticatorSetup | undefined {
   if (!isRecord(data)) return undefined;
   const { key, qrCode, accountName, remainingSeconds } = data;
   return typeof key === "string" &&

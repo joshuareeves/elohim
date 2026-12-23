@@ -17,23 +17,6 @@ export const SharedSessionPath = ".e2e/shared-session.json";
 /** The first user of every hub of the tests. */
 export const Maple = { username: "maple", password: "correct horse battery" };
 
-/**
- * Sets a hub up over its API, which signs Maple in: `request` has the session's
- * cookie from then on, and so has the page whose `page.request` it is. It
- * replaces the one of any other hub: browsers don't keep cookies apart by port.
- */
-export async function setUpHub(
-  request: APIRequestContext,
-  hubOrigin: string,
-  setupToken: string,
-): Promise<void> {
-  const response = await request.post(`${hubOrigin}/api/v1/setup`, {
-    data: { token: setupToken, ...Maple },
-  });
-  // Without the answer's body or what was sent: neither belongs in a report.
-  expect(response.status(), "the hub was set up").toBe(201);
-}
-
 /** The five bits that each character of an authenticator's key stands for (RFC 4648). */
 const base32Bits = new Map<string, string>();
 for (const character of "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
@@ -86,27 +69,52 @@ export interface KeptSecondFactor {
   recoveryCodes: string[];
 }
 
-/** Turns on the second factor of Maple, whom `request` is signed in as, over the API. */
-export async function turnOnSecondFactor(
+/**
+ * Sets a hub up over its API, up to Maple's second factor, which signs them in:
+ * `request` has the session's cookie from then on, and so has the page whose
+ * `page.request` it is. It replaces the one of any other hub: browsers don't keep
+ * cookies apart by port.
+ */
+export async function setUpHub(
   request: APIRequestContext,
   hubOrigin: string,
+  setupToken: string,
 ): Promise<KeptSecondFactor> {
-  const account = `${hubOrigin}/api/v1/account/second-factor`;
-  const started = await request.post(`${account}/turn-on`, {
-    data: { currentPassword: Maple.password },
+  const created = await request.post(`${hubOrigin}/api/v1/setup`, {
+    data: { token: setupToken, ...Maple },
   });
-  // Without the answers' bodies: neither belongs in a report.
-  expect(started.status(), "the setup started").toBe(204);
-  const setup = (await (
-    await request.get(`${account}/setup`)
-  ).json()) as components["schemas"]["CurrentAuthenticatorSetup"];
-  const key = setup.current?.key ?? "";
-  const confirmed = await request.post(`${account}/setup/code`, {
+  // Without the answers' bodies or what was sent: neither belongs in a report.
+  expect(created.status(), "the first user was made").toBe(200);
+  const setupUrl = `${hubOrigin}/api/v1/session/step/setup`;
+  const shown = await request.get(setupUrl);
+  expect(shown.status(), "the authenticator's setup shows").toBe(200);
+  const { key } = (await shown.json()) as components["schemas"]["AuthenticatorSetup"];
+  const confirmed = await request.post(`${setupUrl}/code`, {
     data: { code: authenticatorCode(key) },
   });
-  expect(confirmed.status(), "the second factor is on").toBe(200);
-  const { recoveryCodes } = (await confirmed.json()) as components["schemas"]["RecoveryCodes"];
+  expect(confirmed.status(), "the hub was set up").toBe(201);
+  const { recoveryCodes } = (await confirmed.json()) as components["schemas"]["SetupSignIn"];
   return { key, recoveryCodes };
+}
+
+/** Sends the password from the sign-in page: the first of an Admin's steps, and all that a Viewer needs. */
+export async function enterPassword(page: Page, password = Maple.password): Promise<void> {
+  await page.getByLabel("Username").fill(Maple.username);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+}
+
+/** Signs in from the sign-in page, whose second step takes `recoveryCode`: each works once. */
+export async function signInWithRecoveryCode(
+  page: Page,
+  recoveryCode: string | undefined,
+  password = Maple.password,
+): Promise<void> {
+  if (recoveryCode === undefined) throw new Error("no recovery code is left");
+  await enterPassword(page, password);
+  await page.getByRole("button", { name: "Use a recovery code" }).click();
+  await page.getByRole("textbox", { name: "Recovery code" }).fill(recoveryCode);
+  await page.getByRole("button", { name: "Sign in" }).click();
 }
 
 /** An error on a page's console; url is the script or the resource it's about. */
@@ -338,12 +346,14 @@ export interface OwnHub {
   readyLine: string;
   /** Gives Maple another role in the hub's database: no page of the UI can do that yet. */
   changeRole: (role: components["schemas"]["Role"]) => void;
+  /** Takes Maple's second factor away, as for somebody who never had one. */
+  removeSecondFactor: () => void;
   /** Makes the time since the password longer, for every sign-in that a step is missing of. */
   passSignInTime: (seconds: number) => void;
 }
 
 /** A hub of a test's own that is set up, with Maple as its admin: how a test finds and changes it. */
-type HubInUse = Pick<OwnHub, "origin" | "changeRole" | "passSignInTime">;
+type HubInUse = Pick<OwnHub, "origin" | "changeRole" | "removeSecondFactor" | "passSignInTime">;
 
 /**
  * Runs a hub of the test's own at `listenAddress`, and gives it to `use`.
@@ -389,11 +399,22 @@ async function withHub(
       const changeRole: OwnHub["changeRole"] = (role) => {
         changeStored("UPDATE users SET role = ? WHERE username = ?", role, Maple.username);
       };
+      const removeSecondFactor = () => {
+        changeStored("DELETE FROM authenticators");
+        changeStored("DELETE FROM recovery_codes");
+      };
       const passSignInTime: OwnHub["passSignInTime"] = (seconds) => {
         changeStored("UPDATE unfinished_sign_ins SET created_at = created_at - ?", seconds * 1000);
       };
       const origin = `https://${loggedText(readyLine, "address")}`;
-      return use({ origin, setupToken, readyLine, changeRole, passSignInTime });
+      return use({
+        origin,
+        setupToken,
+        readyLine,
+        changeRole,
+        removeSecondFactor,
+        passSignInTime,
+      });
     });
   } finally {
     await rm(dataPath, { recursive: true, force: true });
@@ -418,19 +439,33 @@ export function withOwnHub(
   });
 }
 
-/** What a test of the second factor gets: Maple's is on, and the page is signed in to the hub. */
+/** What a test gets that signs in: Maple's second factor, with the page signed in to the hub. */
 export interface HubWithSecondFactor extends HubInUse {
   secondFactor: KeptSecondFactor;
 }
 
-/** Runs a hub of the test's own that `page` is signed in to as Maple, whose second factor is on. */
+/** Like `withOwnHub`, for a test that signs in again or changes the second factor. */
 export function withSecondFactor(
   page: Page,
   use: (hub: HubWithSecondFactor) => Promise<void>,
 ): Promise<void> {
   return withHub("development", async (hub) => {
-    await setUpHub(page.request, hub.origin, hub.setupToken);
-    await use({ ...hub, secondFactor: await turnOnSecondFactor(page.request, hub.origin) });
+    await use({
+      ...hub,
+      secondFactor: await setUpHub(page.request, hub.origin, hub.setupToken),
+    });
+  });
+}
+
+/**
+ * Like `withOwnHub`, but Maple is a Viewer without a second factor, whom the password
+ * alone signs in.
+ */
+export function withViewer(page: Page, use: (hubOrigin: string) => Promise<void>): Promise<void> {
+  return withSecondFactor(page, async ({ origin, changeRole, removeSecondFactor }) => {
+    changeRole("viewer");
+    removeSecondFactor();
+    await use(origin);
   });
 }
 
@@ -441,7 +476,8 @@ export function withHubWithoutUsers(use: (hub: OwnHub) => Promise<void>): Promis
 
 /**
  * Runs a hub of the test's own at `listenAddress`, for a test of something
- * that expects one there. Maple is its user, but nobody is signed in.
+ * that expects one there. Maple is its user, a Viewer whom the password alone signs
+ * in, but nobody is signed in yet.
  */
 export function withOwnHubAt(
   listenAddress: string,
@@ -450,8 +486,10 @@ export function withOwnHubAt(
 ): Promise<void> {
   return withHub(
     "development",
-    async ({ origin, setupToken }) => {
+    async ({ origin, setupToken, changeRole, removeSecondFactor }) => {
       await setUpHub(request, origin, setupToken);
+      changeRole("viewer");
+      removeSecondFactor();
       await use();
     },
     listenAddress,

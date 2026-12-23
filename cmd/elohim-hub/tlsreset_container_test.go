@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"elohim/internal/hub/accounts/accountstest"
 	"elohim/internal/shared/containertest"
 )
 
@@ -133,8 +135,8 @@ func (hub containedHub) checkOwner(test *testing.T) {
 	}
 }
 
-// setUp creates the first admin of the running hub with the setup token in its log,
-// and keeps the session's cookie for checkWrites.
+// setUp creates the first admin of the running hub with the setup token in its log, sets
+// their second factor up, and keeps the session's cookie for checkWrites.
 func (hub containedHub) setUp(test *testing.T) {
 	test.Helper()
 	log := hub.container.MustRun(test, "cat", "/tmp/hub.log")
@@ -142,10 +144,19 @@ func (hub containedHub) setUp(test *testing.T) {
 	if len(tokens) == 0 {
 		test.Fatalf("the hub's log has no setup token:\n%s", log)
 	}
-	hub.container.MustRun(test, "curl", "--silent", "--show-error", "--insecure", "--fail", "--header", "Content-Type: application/json",
-		"--cookie-jar", containedCookieJar,
-		"--data", fmt.Sprintf(`{"token": %q, "username": "admin", "password": %q}`, tokens[len(tokens)-1][1], adminPassword),
-		fmt.Sprintf("https://%s/api/v1/setup", containedHubAddress))
+	send := func(path string, arguments ...string) string {
+		test.Helper()
+		return hub.container.MustRun(test, append([]string{
+			"curl", "--silent", "--show-error", "--insecure", "--fail", "--header", "Content-Type: application/json",
+			"--cookie", containedCookieJar, "--cookie-jar", containedCookieJar, fmt.Sprintf("https://%s%s", containedHubAddress, path),
+		}, arguments...)...)
+	}
+	send("/api/v1/setup", "--data", fmt.Sprintf(`{"token": %q, "username": "admin", "password": %q}`, tokens[len(tokens)-1][1], accountstest.Password))
+	var setup struct{ Key string }
+	if decodeError := json.Unmarshal([]byte(send("/api/v1/session/step/setup")), &setup); decodeError != nil {
+		test.Fatal(decodeError)
+	}
+	send("/api/v1/session/step/setup/code", "--data", fmt.Sprintf(`{"code": %q}`, accountstest.AuthenticatorCode(test, setup.Key, time.Now())))
 }
 
 // checkWrites fails the test unless the running hub, which setUp has set up, can

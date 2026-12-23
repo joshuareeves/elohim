@@ -136,15 +136,35 @@ func (store *testStore) issueSetupToken(test *testing.T) string {
 	return token
 }
 
-// signInFirstAdmin sets the hub up and returns the admin's session.
+// signInFirstAdmin sets the hub up, with the admin's second factor, and returns their
+// session.
 func (store *testStore) signInFirstAdmin(test *testing.T) SignIn {
 	test.Helper()
-	signIn, setupError := store.CompleteSetup(context.Background(),
+	signIn, _ := store.confirmSignInSetup(test, store.completeSetup(test))
+	return signIn.SignIn
+}
+
+// completeSetup creates the first admin and returns their unfinished sign-in.
+func (store *testStore) completeSetup(test *testing.T) StartedSignIn {
+	test.Helper()
+	unfinished, setupError := store.CompleteSetup(context.Background(),
 		Setup{Token: store.issueSetupToken(test), Username: "Admin", Password: testPassword}, testSourceIP)
 	if setupError != nil {
 		test.Fatal(setupError)
 	}
-	return signIn
+	return *unfinished
+}
+
+// confirmSignInSetup completes the unfinished sign-in, which must be setting up a second
+// factor, and returns the session that this begins and the authenticator's secret.
+func (store *testStore) confirmSignInSetup(test *testing.T, unfinished StartedSignIn) (SetupSignIn, []byte) {
+	test.Helper()
+	secret := store.shownSignInSecret(test, unfinished)
+	signIn, confirmError := store.ConfirmSignInSetup(context.Background(), unfinished.UnfinishedSignIn, codeOfSecret(test, secret, store.current), "", testSourceIP)
+	if confirmError != nil || len(signIn.RecoveryCodes) != 10 {
+		test.Fatalf("the first code gives %d recovery codes (%v), want ten", len(signIn.RecoveryCodes), confirmError)
+	}
+	return signIn, secret
 }
 
 func (store *testStore) auditRecords(test *testing.T) []audit.Record {
@@ -227,18 +247,26 @@ var wrongRecoveryCode = Code{kind: CodeFromRecovery, text: "AAAAAAAAAAAAAAAA"}
 // protectedUser is a user whose second factor is on.
 type protectedUser struct {
 	User
-	// session is the one that turned it on.
+	// session is the one that turned it on, or began with it.
 	session Session
 	// secret is that of their authenticator app.
 	secret        []byte
 	recoveryCodes []string
 }
 
-// addProtectedUser adds a user, as addUser does, turns their second factor on, and
-// moves the clock on, so that the code used for that isn't the current one any more.
+// addProtectedUser adds a user, as addUser does, turns their second factor on, while
+// signing in if their role needs one, and moves the clock on, so that the code used for
+// that isn't the current one any more.
 func (store *testStore) addProtectedUser(test *testing.T, username string, role Role) protectedUser {
 	test.Helper()
 	user := protectedUser{User: store.addUser(test, username, role)}
+	if isSecondFactorRequired(role) {
+		var signIn SetupSignIn
+		signIn, user.secret = store.confirmSignInSetup(test, store.beginSignIn(test, user))
+		user.session, user.recoveryCodes = signIn.Session, signIn.RecoveryCodes
+		store.current = store.current.Add(time.Minute)
+		return user
+	}
 	user.session = store.signInAgain(test, user.User).Session
 	if startError := store.StartTurningOn(context.Background(), user.session, testPassword, testSourceIP); startError != nil {
 		test.Fatal(startError)
@@ -260,7 +288,24 @@ func (store *testStore) shownSecret(test *testing.T, session Session) []byte {
 	if readError != nil {
 		test.Fatal(readError)
 	}
-	secret, decodeError := base32.StdEncoding.DecodeString(setup.Key)
+	return secretOfKey(test, setup.Key)
+}
+
+// shownSignInSecret returns the secret of the unfinished sign-in's setup as an app takes
+// it over.
+func (store *testStore) shownSignInSecret(test *testing.T, unfinished StartedSignIn) []byte {
+	test.Helper()
+	setup, readError := store.SignInSetup(context.Background(), unfinished.UnfinishedSignIn)
+	if readError != nil {
+		test.Fatal(readError)
+	}
+	return secretOfKey(test, setup.Key)
+}
+
+// secretOfKey returns the secret that the hub shows as this key.
+func secretOfKey(test *testing.T, key string) []byte {
+	test.Helper()
+	secret, decodeError := base32.StdEncoding.DecodeString(key)
 	if decodeError != nil {
 		test.Fatal(decodeError)
 	}

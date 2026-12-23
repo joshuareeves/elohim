@@ -103,12 +103,26 @@ func TestEveryOperationNeedsOneConnectionAtATime(test *testing.T) {
 	send(http.MethodGet, setupPath, "", http.StatusOK)
 	send(http.MethodGet, sessionPath, "", http.StatusUnauthorized)
 	send(http.MethodPost, setupPath, setupBody("wrong", "admin", fixturePassword), http.StatusBadRequest) // audited too
-	cookies := send(http.MethodPost, setupPath, setupBody(setupToken, "admin", fixturePassword), http.StatusCreated).Result().Cookies()
-	if len(cookies) != 1 {
-		test.Fatalf("setup sets %d cookies, want one", len(cookies))
-	}
+	signInToken = cookieValue(test, send(http.MethodPost, setupPath, setupBody(setupToken, "admin", fixturePassword), http.StatusOK), signInCookieName)
 	send(http.MethodPost, setupPath, setupBody(setupToken, "second", fixturePassword), http.StatusConflict)
-	sessionToken = cookies[0].Value
+	send(http.MethodGet, stepPath, "", http.StatusOK)
+	send(http.MethodPost, stepCodePath, recoveryCodeBody(wrongRecoveryCode), http.StatusConflict)
+	firstKey := decodeResponse[AuthenticatorSetup](test, send(http.MethodGet, signInSetupPath, "", http.StatusOK)).Key
+	send(http.MethodPost, signInSetupCodePath, codeBody(accountstest.WrongAuthenticatorCode(test, firstKey, api.current)), http.StatusBadRequest) // audited too
+	signedInResponse := send(http.MethodPost, signInSetupCodePath, codeBody(accountstest.AuthenticatorCode(test, firstKey, api.current)), http.StatusCreated)
+	sessionToken, signInToken = cookieValue(test, signedInResponse, sessionCookieName), ""
+	recoveryCodes := jsonFields(test, signedInResponse, http.StatusCreated)["recoveryCodes"].([]any)
+	nextRecoveryCode := func() string {
+		body := recoveryCodeBody(recoveryCodes[0].(string))
+		recoveryCodes = recoveryCodes[1:]
+		return body
+	}
+	// signIn signs the admin in with this password, and ends the session of before.
+	signIn := func(password string) {
+		test.Helper()
+		signInToken = cookieValue(test, send(http.MethodPost, sessionPath, signInBody("admin", password), http.StatusOK), signInCookieName)
+		sessionToken = cookieValue(test, send(http.MethodPost, stepCodePath, nextRecoveryCode(), http.StatusCreated), sessionCookieName)
+	}
 	send(http.MethodGet, sessionPath, "", http.StatusOK)
 	api.current = api.current.Add(time.Minute) // so that the next request's use is stored
 	send(http.MethodGet, sessionPath, "", http.StatusOK)
@@ -141,11 +155,7 @@ func TestEveryOperationNeedsOneConnectionAtATime(test *testing.T) {
 	send(http.MethodDelete, zonePath(zoneID), "", http.StatusNoContent)
 
 	const newPassword = "another long password"
-	cookies = send(http.MethodPost, sessionPath, signInBody("admin", fixturePassword), http.StatusCreated).Result().Cookies()
-	if len(cookies) != 1 {
-		test.Fatalf("signing in sets %d cookies, want one", len(cookies))
-	}
-	sessionToken = cookies[0].Value
+	signIn(fixturePassword)
 	send(http.MethodPut, accountChangePath, passwordChangeBody("wrong", newPassword), http.StatusBadRequest)
 	send(http.MethodPut, accountChangePath, passwordChangeBody(fixturePassword, newPassword), http.StatusNoContent)
 	hub := api.serveLive(test)
@@ -167,23 +177,18 @@ func TestEveryOperationNeedsOneConnectionAtATime(test *testing.T) {
 		test.Fatal(allowError)
 	}
 	send(http.MethodPost, sessionPath, signInBody("admin", "wrong"), http.StatusBadRequest)
-	sessionToken = cookieValue(test, send(http.MethodPost, sessionPath, signInBody("admin", newPassword), http.StatusCreated), sessionCookieName)
-
-	recoveryCode := func(recoveryCodes []string, index int) string { return recoveryCodeBody(recoveryCodes[index]) }
-	send(http.MethodPost, turnOnPath, passwordEntryBody("wrong"), http.StatusBadRequest) // audited too
+	signIn(newPassword)
 	api.current = api.current.Add(time.Hour)
-	send(http.MethodPost, turnOnPath, passwordEntryBody(newPassword), http.StatusNoContent)
+
+	send(http.MethodGet, secondFactorPath, "", http.StatusOK)
+	send(http.MethodPost, replacePath, nextRecoveryCode(), http.StatusNoContent)
 	send(http.MethodDelete, authenticatorSetupPath, "", http.StatusNoContent)
-	send(http.MethodPost, turnOnPath, passwordEntryBody(newPassword), http.StatusNoContent)
+	send(http.MethodPost, replacePath, nextRecoveryCode(), http.StatusNoContent)
 	key := shownKey(test, send(http.MethodGet, authenticatorSetupPath, "", http.StatusOK))
 	send(http.MethodPost, firstCodePath, codeBody(accountstest.WrongAuthenticatorCode(test, key, api.current)), http.StatusBadRequest) // audited too
-	recoveryCodes := shownRecoveryCodes(test, send(http.MethodPost, firstCodePath, codeBody(accountstest.AuthenticatorCode(test, key, api.current)), http.StatusOK))
-	send(http.MethodGet, secondFactorPath, "", http.StatusOK)
-	send(http.MethodPost, replacePath, recoveryCode(recoveryCodes, 0), http.StatusNoContent)
-	key = shownKey(test, send(http.MethodGet, authenticatorSetupPath, "", http.StatusOK))
 	send(http.MethodPost, firstCodePath, codeBody(accountstest.AuthenticatorCode(test, key, api.current)), http.StatusOK)
-	recoveryCodes = shownRecoveryCodes(test, send(http.MethodPost, recoveryCodesPath, recoveryCode(recoveryCodes, 1), http.StatusOK))
-	send(http.MethodPost, turnOffPath, recoveryCode(recoveryCodes, 0), http.StatusForbidden)
+	recoveryCodes = jsonFields(test, send(http.MethodPost, recoveryCodesPath, nextRecoveryCode(), http.StatusOK), http.StatusOK)["recoveryCodes"].([]any)
+	send(http.MethodPost, turnOffPath, recoveryCodeBody(wrongRecoveryCode), http.StatusForbidden)
 
 	send(http.MethodGet, stepPath, "", http.StatusOK)
 	signInToken = cookieValue(test, send(http.MethodPost, sessionPath, signInBody("admin", newPassword), http.StatusOK), signInCookieName)
@@ -193,18 +198,23 @@ func TestEveryOperationNeedsOneConnectionAtATime(test *testing.T) {
 	for range 5 { // the last of them begins a wait
 		send(http.MethodPost, stepCodePath, recoveryCodeBody(wrongRecoveryCode), http.StatusBadRequest)
 	}
-	send(http.MethodPost, stepCodePath, recoveryCode(recoveryCodes, 0), http.StatusTooManyRequests)
+	send(http.MethodPost, stepCodePath, recoveryCodeBody(wrongRecoveryCode), http.StatusTooManyRequests)
+	send(http.MethodGet, signInSetupPath, "", http.StatusConflict)
 	send(http.MethodGet, stepPath, "", http.StatusOK)
 	if allowError := api.accountStore.AllowSignIns(context.Background(), "192.0.2.1"); allowError != nil {
 		test.Fatal(allowError)
 	}
 	send(http.MethodPost, stepCodePath, recoveryCodeBody(wrongRecoveryCode), http.StatusBadRequest)
 	send(http.MethodGet, stepPath, "", http.StatusOK)
-	sessionToken = cookieValue(test, send(http.MethodPost, stepCodePath, recoveryCode(recoveryCodes, 0), http.StatusCreated), sessionCookieName)
+	sessionToken = cookieValue(test, send(http.MethodPost, stepCodePath, nextRecoveryCode(), http.StatusCreated), sessionCookieName)
 	if _, updateError := api.mainDatabase.ExecContext(context.Background(), "UPDATE users SET role = 'viewer'"); updateError != nil {
 		test.Fatal(updateError)
 	}
-	send(http.MethodPost, turnOffPath, recoveryCode(recoveryCodes, 1), http.StatusNoContent)
+	send(http.MethodPost, turnOffPath, nextRecoveryCode(), http.StatusNoContent)
+	send(http.MethodPost, turnOnPath, passwordEntryBody("wrong"), http.StatusBadRequest) // audited too
+	send(http.MethodPost, turnOnPath, passwordEntryBody(newPassword), http.StatusNoContent)
+	key = shownKey(test, send(http.MethodGet, authenticatorSetupPath, "", http.StatusOK))
+	shownRecoveryCodes(test, send(http.MethodPost, firstCodePath, codeBody(accountstest.AuthenticatorCode(test, key, api.current)), http.StatusOK))
 	for route := range uncalledRoutes {
 		test.Errorf("nothing was sent to %s", route)
 	}

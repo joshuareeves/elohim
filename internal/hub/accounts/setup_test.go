@@ -128,9 +128,13 @@ func TestOnlyOneOfSimultaneousSetupsSucceeds(test *testing.T) {
 			test.Errorf("a setup that came too late gives %v, want %v", setupError, ErrAlreadySetUp)
 		}
 	}
-	userCount, sessionCount := store.count(test)
-	if successCount != 1 || userCount != 1 || sessionCount != 1 {
-		test.Errorf("%d setups succeeded, with %d users and %d sessions, want 1 of each", successCount, userCount, sessionCount)
+	if successCount != 1 {
+		test.Errorf("%d setups succeeded, want 1", successCount)
+	}
+	for tableName, wantCount := range map[string]int{"users": 1, "unfinished_sign_ins": 1, "authenticator_setups": 1, "secrets": 1, "sessions": 0} {
+		if rowCount := store.countRows(test, tableName); rowCount != wantCount {
+			test.Errorf("%s has %d rows, want %d", tableName, rowCount, wantCount)
+		}
 	}
 	if records := store.auditRecords(test); len(records) != 1 {
 		test.Errorf("%d audit entries, want 1", len(records))
@@ -165,9 +169,10 @@ func TestSetupChecksTheTokenBeforeTheInput(test *testing.T) {
 	}
 }
 
-// AC-15: a setup is audited with the new user, the session's own ID and the
-// address, and a failed one as anonymous, also when its client has gone. Neither
-// holds a secret, and only the failure is logged.
+// AC-15, m2/second-factor AC-14: a setup is audited with the new user as the target, the
+// unfinished sign-in's own ID and the address, and a failed one without them, also when
+// its client has gone. Both are anonymous, neither holds a secret, and only the failure
+// is logged.
 func TestSetupsAreAudited(test *testing.T) {
 	store := newTestStore(test)
 	setup := Setup{Token: newToken(), Username: "someone", Password: testPassword}
@@ -180,16 +185,15 @@ func TestSetupsAreAudited(test *testing.T) {
 	if auditError := store.recordFailedSetup(goneContext, attempt, testSourceIP); auditError != nil {
 		test.Errorf("recording a failed setup whose client has gone gives %v", auditError)
 	}
-	signIn := store.signInFirstAdmin(test)
+	unfinished := store.completeSetup(test)
 
 	failedEntry := audit.Entry{
 		ActorType: audit.ActorAnonymous, Action: "setup.failed", Result: audit.ResultFailure, SourceIP: testSourceIP, Details: map[string]any{},
 	}
-	user := signIn.Session.User
+	user := unfinished.User
 	wantEntries := []audit.Entry{failedEntry, failedEntry, {
-		ActorType: audit.ActorUser, ActorID: user.ID, ActorName: "Admin", Action: "setup.completed",
-		TargetType: "user", TargetID: user.ID, TargetName: "Admin",
-		Result: audit.ResultSuccess, SourceIP: testSourceIP, SessionID: signIn.Session.ID, Details: map[string]any{"role": "admin"},
+		ActorType: audit.ActorAnonymous, Action: "setup.completed", TargetType: "user", TargetID: user.ID, TargetName: "Admin",
+		Result: audit.ResultSuccess, SourceIP: testSourceIP, Details: map[string]any{"role": "admin", "unfinishedSignIn": unfinished.ID},
 	}}
 	records := store.auditRecords(test)
 	entries := make([]audit.Entry, 0, len(records))
@@ -200,7 +204,7 @@ func TestSetupsAreAudited(test *testing.T) {
 		test.Errorf("audited\n%+v\nwant\n%+v", entries, wantEntries)
 	}
 	logs := store.logs.String()
-	for _, unwantedText := range []string{testPassword, setup.Token, signIn.Token, "someone"} {
+	for _, unwantedText := range []string{testPassword, setup.Token, unfinished.Token, "someone"} {
 		if strings.Contains(logs, unwantedText) {
 			test.Errorf("%q is in the log:\n%s", unwantedText, logs)
 		}
@@ -223,8 +227,10 @@ func TestAnUnauditedSetupFails(test *testing.T) {
 	if _, setupError := store.CompleteSetup(testContext, setup, testSourceIP); setupError == nil {
 		test.Error("setup succeeded without its audit entry")
 	}
-	if userCount, sessionCount := store.count(test); userCount != 0 || sessionCount != 0 {
-		test.Errorf("a setup without its audit entry left %d users and %d sessions, want none", userCount, sessionCount)
+	for _, tableName := range []string{"users", "unfinished_sign_ins", "authenticator_setups", "secrets"} {
+		if rowCount := store.countRows(test, tableName); rowCount != 0 {
+			test.Errorf("a setup without its audit entry left %d rows in %s, want none", rowCount, tableName)
+		}
 	}
 	wrongSetup := setup
 	wrongSetup.Token = newToken()

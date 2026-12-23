@@ -238,7 +238,7 @@ On top of the OWASP Top 10 and the OWASP API Security Top 10, check for:
 On first start, the hub:
 1. generates the master key file, if one isn't mounted;
 2. generates the three CAs and the ACME account key;
-3. prints a **one-time setup token** to its log. Creating the first admin account requires that token.
+3. prints a **one-time setup token** to its log. Creating the first admin account requires that token, and signs nobody in: setting up its second factor does (§9.1).
 
 HTTPS bootstrap is an open question (§17).
 
@@ -618,7 +618,7 @@ Agent forwarding is disabled. Windows hosts get PowerShell over OpenSSH.
    - **ACME:** hostname plus `DNSProvider` credentials. The hub gets a certificate via DNS-01 and redirects to `https://<hostname>`.
    - **Imported certificate:** upload, then redirect.
    - **Self-signed:** the hub keeps the certificate it started with; passkeys are disabled (§2.1).
-4. **The user creates the first admin:** a passkey (or password + TOTP with the self-signed certificate), plus **recovery codes that must be saved** before continuing.
+4. **The user creates the first admin:** a passkey (or password + TOTP with the self-signed certificate). They are signed in once the second factor is set up (§9.1), and the **recovery codes** show then, once, until the user continues.
 5. **The user saves the master key** (§9.2): it's shown once, with a confirmation that it's stored somewhere safe off-host.
 6. **The setup endpoint is disabled permanently.**
 
@@ -800,7 +800,7 @@ See §9.4.
   - xterm.js.
 - **Design:** the rules every screen follows (principles, color, navigation, lists, editing) are in [the UI style guide](design/ui-style-guide.md). What each screen shows is below.
 - **Screens (from mockup v1):**
-  - **Setup and sign-in** show in place of the app, at whatever address was opened, while nobody is signed in (style guide §5).
+  - **Setup and sign-in**, with the steps after the password, show in place of the app, at whatever address was opened, while nobody is signed in (style guide §5).
   - **Your account:** a page of its own at `/account`, reached from the user's menu at the bottom of the nav rail, which also has the name, the role and Sign out. It has the password change, the second factor and the recovery codes; sessions and preferences go there when they come.
   - **Overview:** the landing page and the only dashboard.
     - Count cards (hosts, alerts, containers, certificates, updates), each linking to its section.

@@ -315,7 +315,7 @@ describe("setup (AC-2)", () => {
     await open(undefined, "/hosts");
   });
 
-  it("is all that shows while there are no users, and signs the admin in", async () => {
+  it("is all that shows while there are no users, and goes on to the new admin's second factor", async () => {
     expect(heading()).toBe("Set up this hub");
     expect(hasShell()).toBe(false);
     expect(document.activeElement).toBe(field("token").element);
@@ -328,12 +328,15 @@ describe("setup (AC-2)", () => {
     expect(field("repeatPassword").attributes("autocomplete")).toBe("new-password");
 
     await submit(FieldValues);
-    expect(hub.requests.at(-1)?.body).toEqual({
+    const request = hub.requests.find(({ operation }) => operation === SetupOperation);
+    expect(request?.body).toEqual({
       token: FieldValues.token,
       username: FieldValues.username,
       password: FieldValues.password,
     });
-    expect(hasShell()).toBe(true);
+    // m2/second-factor AC-6: no session yet.
+    expect(heading()).toBe("Set up your second factor");
+    expect(hasShell()).toBe(false);
     expect(tab.router.currentRoute.value.path).toBe("/hosts");
   });
 

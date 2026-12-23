@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, ref } from "vue";
 
-import type { AttemptFailure, AttemptWait } from "../../session/attempts";
+import type { AttemptFailure } from "../../session/attempts";
 import type { CodeEntry } from "../../session/secondFactor";
 import TextButton from "../shared/TextButton.vue";
 import AccountForm, { type AccountField } from "./AccountForm.vue";
 import { authenticatorCodeField, withoutSpaces } from "./codeFields";
+import { type StepAnswer, useKnownWait } from "./knownWait";
 
 /**
  * Asks for a code of the user's second factor, to sign in or to change it: from the
@@ -17,11 +18,8 @@ const properties = defineProps<{
   submitLabel: string;
   sendingLabel: string;
   send: (entry: CodeEntry) => Promise<AttemptFailure | undefined>;
-  /**
-   * What the hub said last, with the wait that a code would run into, if there is one:
-   * another object for each answer, so that a wait that is over is noticed too.
-   */
-  lastAnswer?: { wait?: AttemptWait };
+  /** What the hub said last, while signing in. */
+  lastAnswer?: StepAnswer;
 }>();
 
 type CodeFieldName = "code" | "recoveryCode";
@@ -41,35 +39,11 @@ const usesRecoveryCode = ref(false);
 const fields = computed<AccountField<CodeFieldName>[]>(() => [
   usesRecoveryCode.value ? RecoveryField : authenticatorField,
 ]);
-/** The wait for both kinds of code, so that it still shows after changing between them. */
-const knownWait = shallowRef(properties.lastAnswer?.wait);
-
-/** How far the ends of the same wait can be apart, which each answer has in whole seconds from its arrival. */
-const SameWaitMilliseconds = 5000;
-
-watch(
-  () => properties.lastAnswer,
-  (answer) => {
-    const newWait = answer?.wait;
-    const shownWait = knownWait.value;
-    if (shownWait === undefined || shownWait.endsAt <= Date.now()) {
-      if (newWait !== undefined) knownWait.value = newWait;
-      return;
-    }
-    // The hub has forgotten it: the form says that trying again is possible now.
-    if (newWait === undefined) knownWait.value = { ...shownWait, endsAt: Date.now() };
-    // The same one stays, so that a screen reader doesn't say it again with each answer.
-    else if (
-      newWait.isForCodes !== shownWait.isForCodes ||
-      Math.abs(newWait.endsAt - shownWait.endsAt) > SameWaitMilliseconds
-    )
-      knownWait.value = newWait;
-  },
-);
+/** For both kinds of code, so that it still shows after changing between them. */
+const knownWait = useKnownWait(() => properties.lastAnswer);
 
 function swap() {
-  if (knownWait.value !== undefined && knownWait.value.endsAt <= Date.now())
-    knownWait.value = undefined;
+  knownWait.dropIfOver();
   usesRecoveryCode.value = !usesRecoveryCode.value;
 }
 
@@ -79,7 +53,7 @@ async function sendCode({ code, recoveryCode }: Readonly<Record<CodeFieldName, s
       ? { recoveryCode: withoutSpaces(recoveryCode) }
       : { code: withoutSpaces(code) },
   );
-  knownWait.value = failure?.kind === "wait" ? failure.wait : undefined;
+  knownWait.followAttempt(failure);
   return failure;
 }
 </script>
@@ -92,7 +66,7 @@ async function sendCode({ code, recoveryCode }: Readonly<Record<CodeFieldName, s
     :submit-label="submitLabel"
     :sending-label="sendingLabel"
     :send="sendCode"
-    :known-wait="knownWait"
+    :known-wait="knownWait.wait.value"
     takes-focus
   >
     <template #after>

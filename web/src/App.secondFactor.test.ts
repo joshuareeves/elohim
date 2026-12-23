@@ -7,6 +7,7 @@ import {
   AskOperation,
   CancelSetupOperation,
   ConfirmOperation,
+  ConfirmSignInSetupOperation,
   createSessionHub,
   EnterCodeOperation,
   heldAnswer,
@@ -15,6 +16,7 @@ import {
   problemAnswer,
   ReadAuthenticatorSetupOperation,
   ReadSecondFactorOperation,
+  ReadSignInSetupOperation,
   RenewOperation,
   ReplaceOperation,
   type SessionHub,
@@ -23,6 +25,7 @@ import {
   stubWebSocket,
   testAuthenticatorSetup,
   testRecoveryCodes,
+  testSetupStep,
   testSignInStep,
   TurnOffOperation,
   TurnOnOperation,
@@ -34,7 +37,7 @@ import {
 } from "./testing/sessionHub";
 import { Birch, Maple } from "./testing/users";
 
-// m2/second-factor, the UI's part of AC-1, 3, 4, 7, 9, 10 and 11: the step after the
+// m2/second-factor, the UI's part of AC-1, 3, 4, 6, 7, 9, 10 and 11: the steps after the
 // password, the card on the account page, and the banner after a recovery code.
 
 const Code = "123456";
@@ -309,6 +312,212 @@ describe("the step after the password", () => {
     await flushPromises();
     expect(tab.wrapper.get("main").text()).toContain("Signing in as birch");
     expect(field("code").element.value).toBe("");
+  });
+});
+
+describe("setting the second factor up while signing in (AC-6, AC-7)", () => {
+  const { key: shownKey } = testAuthenticatorSetup();
+  const shownText = () => tab.wrapper.get("main").text();
+  const hasSetup = () => tab.wrapper.find("[data-authenticator-key]").exists();
+
+  beforeEach(async () => {
+    hub = createSessionHub();
+    hub.secondFactor.isRequired = true;
+    tab = await openApp(hub, "/hosts", testSources());
+    await field("username").setValue("maple");
+    await submit("password", "a password that is right");
+  });
+
+  /** Reloads the page: only what the hub has is there afterwards. */
+  async function reload() {
+    tab.close();
+    tab = await openApp(hub, "/hosts", testSources());
+  }
+
+  it("shows the QR code, the key and the field, in place of the app", async () => {
+    expect(heading()).toBe("Set up your second factor");
+    expect(document.title).toBe("Set up your second factor · Elohim");
+    expect(document.activeElement).toBe(tab.wrapper.get("h1").element);
+    expect(hasShell()).toBe(false);
+    expect(shownText()).toContain("Signing in as maple");
+    expect(shownText()).toContain("Your role needs a second factor.");
+    expect(tab.wrapper.find("svg[aria-label='QR code for your authenticator app']").exists()).toBe(
+      true,
+    );
+    expect(tab.wrapper.get("[data-authenticator-key]").text()).toBe(shownKey);
+
+    // The same after a reload (AC-3).
+    await reload();
+    expect(heading()).toBe("Set up your second factor");
+    expect(tab.wrapper.get("[data-authenticator-key]").text()).toBe(shownKey);
+  });
+
+  it("then shows the recovery codes, once, and Continue leads into the app", async () => {
+    await submit("code", " 123 456");
+    expect(lastBodyOf(ConfirmSignInSetupOperation)).toEqual({ code: Code });
+    expect(heading()).toBe("Save your recovery codes");
+    expect(document.activeElement).toBe(tab.wrapper.get("h1").element);
+    expect(hasShell()).toBe(false);
+    expect(tab.wrapper.get("pre").text()).toBe(testRecoveryCodes().join("\n"));
+    expect(shownText()).toContain("They won't be shown again.");
+    expect(hasSetup()).toBe(false);
+    // Changing tabs to save them has the hub asked, which leaves them there.
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flushPromises();
+    expect(tab.wrapper.find("pre").exists()).toBe(true);
+
+    await press("Continue");
+    expect(hasShell()).toBe(true);
+    expect(tab.router.currentRoute.value.path).toBe("/hosts");
+    expect(document.activeElement).toBe(tab.wrapper.get("h1").element);
+    expect(tab.wrapper.find("[data-banner]").exists()).toBe(false);
+    for (const code of testRecoveryCodes()) expect(document.body.innerHTML).not.toContain(code);
+  });
+
+  it("has them no more after a reload, which leads into the app", async () => {
+    await submit("code", Code);
+    await reload();
+    expect(hasShell()).toBe(true);
+    expect(tab.wrapper.find("pre").exists()).toBe(false);
+  });
+
+  it("says at the field that the first code is wrong, and stays", async () => {
+    await submit("code", WrongCode);
+    expect(errorOf("code")).toBe(WrongCodeText);
+    expect(hasSetup()).toBe(true);
+  });
+
+  it("shows a wait of the address from the start, and follows it (AC-4)", async () => {
+    const wait = (retryAfterSeconds: number) => ({
+      retryAfterSeconds,
+      isForCodes: false,
+      address: "192.0.2.10",
+    });
+    hub.unfinishedSignIn = testSetupStep({ wait: wait(60) });
+    await reload();
+    expect(failureText()).toBe(
+      "Too many attempts have failed. Try again in 1 minute. The hub sees your address as 192.0.2.10.",
+    );
+    hub.unfinishedSignIn = testSetupStep();
+    await tab.session.check();
+    await flushPromises();
+    expect(failureText()).toBe("You can try again now.");
+    hub.answers.set(ConfirmSignInSetupOperation, () => waitAnswer(120, "192.0.2.10"));
+    await submit("code", Code);
+    expect(failureText()).toContain("Try again in 2 minutes.");
+  });
+
+  it("goes back to the password with a note when the time is over (AC-3)", async () => {
+    // The fake hub's time doesn't run, so it mustn't be asked for the step again.
+    hub.answers.set(AskOperation, unreachable);
+    await pass(1_800_000);
+    expect(heading()).toBe("Sign in");
+    const note = tab.wrapper.get("[data-entry-note]").text();
+    expect(note).toBe(
+      "The time to set up your second factor is over. Sign in with your password again.",
+    );
+    expect(announcedTexts()).toEqual([note]);
+    expect(document.body.innerHTML).not.toContain(shownKey.slice(0, 4));
+  });
+
+  it("goes back to the password with Start over", async () => {
+    await press("Start over");
+    expect(hub.count(StartOverOperation)).toBe(1);
+    expect(heading()).toBe("Sign in");
+  });
+
+  it("shows the secret of the sign-in that another tab has begun meanwhile", async () => {
+    await field("code").setValue("123");
+    await tab.session.check();
+    await flushPromises();
+    expect(field("code").element.value).toBe("123");
+
+    const newKey = "HGFEDCBA".repeat(4);
+    hub.answers.set(ReadSignInSetupOperation, () =>
+      jsonAnswer(200, { ...testAuthenticatorSetup(), key: newKey }),
+    );
+    tab.tabs.announce();
+    await flushPromises();
+    expect(tab.wrapper.get("[data-authenticator-key]").text()).toBe(newKey);
+    expect(field("code").element.value).toBe("");
+  });
+
+  it("goes into the app when another tab completes it, without the recovery codes", async () => {
+    hub.unfinishedSignIn = undefined;
+    hub.signedInUser = Maple;
+    tab.tabs.announce();
+    await flushPromises();
+    expect(hasShell()).toBe(true);
+    expect(tab.wrapper.find("[data-banner]").exists()).toBe(false);
+  });
+
+  it("goes on to the code when another tab has got there, whose 409 says so", async () => {
+    hub.unfinishedSignIn = testSignInStep();
+    await submit("code", Code);
+    expect(heading()).toBe("Enter a code");
+    expect(field("code").element.value).toBe("");
+    expect(document.activeElement).toBe(field("code").element);
+  });
+
+  it("says why the QR code can't be loaded, and tries again", async () => {
+    hub.answers.set(ReadSignInSetupOperation, unreachable);
+    await reload();
+    const text = "Couldn't load the QR code. Couldn't reach the hub.";
+    expect(tab.wrapper.get("[data-setup-failure]").text()).toBe(text);
+    expect(announcedTexts()).toEqual([text]);
+    expect(hasField("code")).toBe(false);
+    hub.answers.clear();
+    await press("Retry");
+    expect(hasSetup()).toBe(true);
+    expect(document.activeElement).toBe(field("code").element);
+    expect(announcedTexts()).toEqual([]);
+
+    // One that shows stays.
+    hub.answers.set(ReadSignInSetupOperation, unreachable);
+    await tab.session.check();
+    await flushPromises();
+    expect(hasSetup()).toBe(true);
+    expect(announcedTexts()).toEqual([]);
+  });
+
+  describe("if the answer with the recovery codes doesn't arrive", () => {
+    it("says so in the app, with the way to new ones", async () => {
+      hub.answers.set(ConfirmSignInSetupOperation, () => {
+        hub.unfinishedSignIn = undefined;
+        hub.signedInUser = Maple;
+        return unreachable();
+      });
+      await submit("code", Code);
+      expect(hasShell()).toBe(true);
+      const banner = tab.wrapper.get("[data-banner]");
+      expect(banner.text()).toContain(
+        "Your second factor is on, but your recovery codes couldn't be shown.",
+      );
+      expect(banner.text()).toContain("Make new recovery codes on your account page.");
+      expect(banner.get("a").attributes("href")).toBe("/account");
+      expect(announcedTexts().join()).toContain("couldn't be shown");
+    });
+
+    it("says so on the sign-in page, if the sign-in went with it", async () => {
+      hub.answers.set(ConfirmSignInSetupOperation, () => {
+        hub.unfinishedSignIn = undefined;
+        return unreachable();
+      });
+      await submit("code", Code);
+      expect(heading()).toBe("Sign in");
+      expect(tab.wrapper.get("[data-entry-note]").text()).toBe(
+        "The hub's answer got lost, so your second factor may be on. Sign in with your password again. If you're asked for a code, make new recovery codes on your account page afterwards: the first ones can't be shown again.",
+      );
+    });
+
+    it("says so above the button while the hub can't be reached", async () => {
+      for (const operation of [ConfirmSignInSetupOperation, AskOperation])
+        hub.answers.set(operation, unreachable);
+      await submit("code", Code);
+      expect(failureText()).toBe(
+        "The hub's answer got lost, so your second factor may be on. If it is, make new recovery codes on your account page once you're signed in: the first ones can't be shown again.",
+      );
+    });
   });
 });
 

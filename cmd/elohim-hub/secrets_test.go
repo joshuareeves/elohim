@@ -249,7 +249,7 @@ func (recording *hubRecording) call(from caller, method, path, body string, want
 		recording.markCalled(request)
 	}
 	name := fmt.Sprintf("%s %s: %d", method, path, response.StatusCode)
-	startsSession := method == http.MethodPost && response.StatusCode == http.StatusCreated && (path == sessionPath || path == setupPath || path == stepCodePath)
+	startsSession := method == http.MethodPost && response.StatusCode == http.StatusCreated && (path == sessionPath || path == stepCodePath || path == firstCodePath)
 	if startsSession {
 		cookies := response.Cookies()
 		if len(cookies) != 1 {
@@ -259,7 +259,7 @@ func (recording *hubRecording) call(from caller, method, path, body string, want
 		recording.secrets = append(recording.secrets, tokenSecrets(recording.test, sessionTokenSecret, sessionTokenHashSecret, from.sessionToken)...)
 		recording.add(cookiePlace, name, []byte(response.Header.Get("Set-Cookie")))
 		response.Header.Del("Set-Cookie")
-	} else if cookies := response.Cookies(); path == sessionPath && response.StatusCode == http.StatusOK && len(cookies) == 1 {
+	} else if cookies := response.Cookies(); (path == sessionPath || path == setupPath) && response.StatusCode == http.StatusOK && len(cookies) == 1 {
 		from.signInToken = cookies[0].Value
 	}
 	recording.addHeader(name, response.Header)
@@ -387,6 +387,8 @@ const (
 	sessionPath       = "/api/v1/session"
 	stepPath          = "/api/v1/session/step"
 	stepCodePath      = "/api/v1/session/step/code"
+	signInSetupPath   = "/api/v1/session/step/setup"
+	firstCodePath     = "/api/v1/session/step/setup/code"
 	accountChangePath = "/api/v1/account/password"
 	secondFactorPath  = "/api/v1/account/second-factor"
 	livePath          = "/api/v1/live"
@@ -545,6 +547,32 @@ func (recording *hubRecording) useEveryOperation(admin, viewer caller, machineID
 	recording.call(admin, http.MethodDelete, zonePath, "", http.StatusNoContent)
 }
 
+// setUpWhileSigningIn sets the second factor up that the caller's unfinished sign-in asks
+// for, and returns the caller with the session that this begins and the recovery codes.
+func (recording *hubRecording) setUpWhileSigningIn(unfinished caller) (signedIn caller, recoveryCodes []string) {
+	recording.test.Helper()
+	content, _ := recording.call(unfinished, http.MethodGet, signInSetupPath, "", http.StatusOK)
+	key := decodeAnswer[struct{ Key string }](recording.test, content).Key
+	wrongCode := accountstest.WrongAuthenticatorCode(recording.test, key, time.Now())
+	recording.call(unfinished, http.MethodPost, firstCodePath, jsonBody(map[string]any{"code": wrongCode}), http.StatusBadRequest)
+	recording.call(unfinished, http.MethodPost, stepCodePath, jsonBody(map[string]any{"code": wrongCode}), http.StatusConflict)
+	firstCode := accountstest.AuthenticatorCode(recording.test, key, time.Now())
+	content, signedIn = recording.call(unfinished, http.MethodPost, firstCodePath, jsonBody(map[string]any{"code": firstCode}), http.StatusCreated)
+	recoveryCodes = decodeAnswer[struct{ RecoveryCodes []string }](recording.test, content).RecoveryCodes
+	if len(recoveryCodes) != 10 {
+		recording.test.Fatalf("the hub shows %d recovery codes, want ten", len(recoveryCodes))
+	}
+	return signedIn, recoveryCodes
+}
+
+// signInWithRecoveryCode signs the user in with the password and the recovery code.
+func (recording *hubRecording) signInWithRecoveryCode(nobody caller, username, password, recoveryCode string) (signedIn caller) {
+	recording.test.Helper()
+	_, unfinished := recording.call(nobody, http.MethodPost, sessionPath, signInBody(username, password), http.StatusOK)
+	_, signedIn = recording.call(unfinished, http.MethodPost, stepCodePath, jsonBody(map[string]any{"recoveryCode": recoveryCode}), http.StatusCreated)
+	return signedIn
+}
+
 // useSecondFactor calls the operations of a second factor, for the viewer, whose
 // second factor is off again afterwards.
 func (recording *hubRecording) useSecondFactor(viewer caller) {
@@ -626,7 +654,8 @@ func recordHub(test *testing.T) *hubRecording {
 	setupToken := recording.setupToken(secondRun)
 	recording.failSetups(nobody, setupToken, replacedToken)
 	firstPassword, password := recording.newPassword(), recording.newPassword()
-	_, admin := recording.call(nobody, http.MethodPost, setupPath, setupBody(setupToken, "admin", firstPassword), http.StatusCreated)
+	_, unfinished := recording.call(nobody, http.MethodPost, setupPath, setupBody(setupToken, "admin", firstPassword), http.StatusOK)
+	admin, recoveryCodes := recording.setUpWhileSigningIn(unfinished)
 	recording.addStoredHashes()
 	recording.call(nobody, http.MethodPost, setupPath, setupBody(setupToken, "second", recording.newPassword()), http.StatusConflict)
 	recording.call(nobody, http.MethodGet, setupPath, "", http.StatusOK)
@@ -636,7 +665,7 @@ func recordHub(test *testing.T) *hubRecording {
 
 	// Another session of the admin's, with an open page, which the change of the
 	// password ends.
-	_, otherAdmin := recording.call(nobody, http.MethodPost, sessionPath, signInBody("ADMIN", firstPassword), http.StatusCreated)
+	otherAdmin := recording.signInWithRecoveryCode(nobody, "ADMIN", firstPassword, recoveryCodes[0])
 	otherPage := recording.openLivePage(otherAdmin, `{"kind":"fleet"}`)
 	machineID := recording.runDiagnostics(admin)
 	page := recording.openLivePage(admin, `{"kind":"fleet"}`, fmt.Sprintf(`{"kind":"machineState","machineId":%q}`, machineID),
@@ -664,7 +693,7 @@ func recordHub(test *testing.T) *hubRecording {
 
 	recording.failSignIns("viewer", "127.0.0.2")
 	recording.runCommand(0, "login", "allow", "127.0.0.2")
-	recording.call(recording.callerFrom("127.0.0.2"), http.MethodPost, sessionPath, signInBody("admin", password), http.StatusCreated)
+	recording.signInWithRecoveryCode(recording.callerFrom("127.0.0.2"), "admin", password, recoveryCodes[1])
 	recording.runCommand(0, "tls", "reset")
 	recording.runCommand(1, "login", "allow", "nowhere")
 	recording.runCommand(1, "tls", "reset", "--data-dir", filepath.Join(recording.dataDirectory, "missing"))
@@ -680,9 +709,9 @@ func recordHub(test *testing.T) *hubRecording {
 		recording.addLiveMessages(refusedPage)
 	}
 
-	// With a migration to do, the hub takes a snapshot first. This one then fails, as
-	// it has been applied already, and with it the start.
-	executeOn(test, filepath.Join(recording.dataDirectory, "elohim.db"), forgetNewestVersion)
+	// With migrations to do, the hub takes a snapshot first. The second one of all then
+	// fails, as it has been applied already, and with it the start.
+	executeOn(test, filepath.Join(recording.dataDirectory, "elohim.db"), "DELETE FROM goose_db_version WHERE version_id > 1")
 	failedRun := startHubProcess(test, "ELOHIM_DATA_DIR="+recording.dataDirectory, "ELOHIM_LISTEN="+recording.address, "ELOHIM_LOG_LEVEL=debug")
 	if exitCode := failedRun.wait(test); exitCode != 1 {
 		test.Errorf("the start with a migration that fails: exit code %d, want 1; stdout:\n%s", exitCode, failedRun.standardOutput)

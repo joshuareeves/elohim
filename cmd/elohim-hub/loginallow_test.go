@@ -6,16 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"elohim/internal/hub/accounts"
+	"elohim/internal/hub/accounts/accountstest"
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
 )
@@ -23,40 +22,43 @@ import (
 // Tests for spec m2/accounts-and-sessions; AC numbers refer to it. Each but the
 // last runs the command "login allow" as a process of its own.
 
-const adminPassword = "correct horse battery"
-
-// addAdmin sets a stopped hub up with the user admin.
-func addAdmin(test *testing.T, dataDirectory string) {
+// addAdmin adds the user admin to a stopped hub, with accountstest.Password, and returns
+// a recovery code of theirs.
+func addAdmin(test *testing.T, dataDirectory string) (recoveryCode string) {
 	test.Helper()
 	mainDatabase, openError := database.Open(context.Background(), filepath.Join(dataDirectory, "elohim.db"))
 	if openError != nil {
 		test.Fatal(openError)
 	}
-	auditDatabase, openAuditError := database.Open(context.Background(), filepath.Join(dataDirectory, "audit.db"))
-	if openAuditError != nil {
-		test.Fatal(errors.Join(openAuditError, mainDatabase.Close()))
+	recoveryCode = accountstest.NewRecoveryCode(test, mainDatabase, accountstest.AddUser(test, mainDatabase, "admin", accounts.RoleAdmin))
+	if closeError := mainDatabase.Close(); closeError != nil {
+		test.Fatal(closeError)
 	}
-	store := accounts.NewStore(mainDatabase, nil, audit.New(auditDatabase), time.Now, slog.New(slog.DiscardHandler), func([]string) {})
-	setupToken, issueError := store.IssueSetupToken(context.Background())
-	_, setupError := store.CompleteSetup(context.Background(), accounts.Setup{Token: setupToken, Username: "admin", Password: adminPassword}, "")
-	if addError := errors.Join(issueError, setupError, mainDatabase.Close(), auditDatabase.Close()); addError != nil {
-		test.Fatal(addError)
-	}
+	return recoveryCode
 }
 
-// signInFrom signs in as admin with the hub at address, from a loopback address,
+// signInFrom gives the admin's password to the hub at address, from a loopback address,
 // and returns the answer.
-func signInFrom(test *testing.T, sourceAddress, address, password string) (status int, body string) {
+func signInFrom(test *testing.T, sourceAddress, address, password string) (status int, cookies []*http.Cookie, body string) {
+	test.Helper()
+	return sendFrom(test, sourceAddress, address, "/api/v1/session", fmt.Sprintf(`{"username": "admin", "password": %q}`, password), nil)
+}
+
+// sendFrom sends the body to the hub at address, from a loopback address, with these
+// cookies, and returns the answer.
+func sendFrom(test *testing.T, sourceAddress, address, path, requestBody string, sentCookies []*http.Cookie) (status int, cookies []*http.Cookie, body string) {
 	test.Helper()
 	transport := hubClient.Transport.(*http.Transport).Clone()
 	transport.DialContext = (&net.Dialer{Control: refuseOtherMachines, LocalAddr: &net.TCPAddr{IP: net.ParseIP(sourceAddress)}}).DialContext
 	defer transport.CloseIdleConnections()
-	request, requestError := http.NewRequestWithContext(context.Background(), http.MethodPost, fmt.Sprintf("https://%s/api/v1/session", address),
-		strings.NewReader(fmt.Sprintf(`{"username": "admin", "password": %q}`, password)))
+	request, requestError := http.NewRequestWithContext(context.Background(), http.MethodPost, fmt.Sprintf("https://%s%s", address, path), strings.NewReader(requestBody))
 	if requestError != nil {
 		test.Fatal(requestError)
 	}
 	request.Header.Set("Content-Type", "application/json")
+	for _, cookie := range sentCookies {
+		request.AddCookie(cookie)
+	}
 	response, sendError := (&http.Client{Transport: transport}).Do(request)
 	if sendError != nil {
 		test.Fatal(sendError)
@@ -65,31 +67,31 @@ func signInFrom(test *testing.T, sourceAddress, address, password string) (statu
 	if closeError := response.Body.Close(); readError != nil || closeError != nil {
 		test.Fatal(errors.Join(readError, closeError))
 	}
-	return response.StatusCode, string(content)
+	return response.StatusCode, response.Cookies(), string(content)
 }
 
 // AC-9: beside a running hub the command lets the address that the hub named sign in
-// during a wait, once. Another address goes on waiting. The command and the sign-in
+// during a wait, with both steps, once. Another address goes on waiting. The command and the sign-in
 // are in the audit log. It needs no master key.
 func TestLoginAllowBesideARunningHub(test *testing.T) {
 	dataDirectory := startedDataDirectory(test)
-	addAdmin(test, dataDirectory)
+	recoveryCode := addAdmin(test, dataDirectory)
 	address := freeLoopbackAddress(test)
 	process := startHubProcess(test, "ELOHIM_DATA_DIR="+dataDirectory, "ELOHIM_LISTEN="+address)
 	waitUntilServing(test, process, address)
 	const allowedAddress, otherAddress = "127.0.0.1", "127.0.0.2"
-	checkSignIn := func(situation, sourceAddress, password string, wantStatus int) (body string) {
+	checkSignIn := func(situation, sourceAddress, password string, wantStatus int) (cookies []*http.Cookie, body string) {
 		test.Helper()
-		status, body := signInFrom(test, sourceAddress, address, password)
+		status, cookies, body := signInFrom(test, sourceAddress, address, password)
 		if status != wantStatus {
 			test.Errorf("%s: signing in from %s answers %d %s, want %d", situation, sourceAddress, status, body, wantStatus)
 		}
-		return body
+		return cookies, body
 	}
 	for range 5 {
 		checkSignIn("a wrong password", otherAddress, "wrong", http.StatusBadRequest)
 	}
-	if body := checkSignIn("before the command", allowedAddress, adminPassword, http.StatusTooManyRequests); !strings.Contains(body, fmt.Sprintf(`"address":%q`, allowedAddress)) {
+	if _, body := checkSignIn("before the command", allowedAddress, accountstest.Password, http.StatusTooManyRequests); !strings.Contains(body, fmt.Sprintf(`"address":%q`, allowedAddress)) {
 		test.Errorf("the wait's answer is %s, want the address %s in it", body, allowedAddress)
 	}
 	masterKeyFile := filepath.Join(dataDirectory, "master.key")
@@ -111,19 +113,24 @@ func TestLoginAllowBesideARunningHub(test *testing.T) {
 			test.Errorf("the command printed\n%s\nwant it to say %q", command.standardOutput, statement)
 		}
 	}
-	checkSignIn("after the command", otherAddress, adminPassword, http.StatusTooManyRequests)
+	checkSignIn("after the command", otherAddress, accountstest.Password, http.StatusTooManyRequests)
 	checkSignIn("after the command, a wrong password", allowedAddress, "wrong", http.StatusBadRequest)
-	checkSignIn("after the command", allowedAddress, adminPassword, http.StatusCreated)
-	checkSignIn("after the sign-in", allowedAddress, adminPassword, http.StatusTooManyRequests)
+	cookies, _ := checkSignIn("after the command", allowedAddress, accountstest.Password, http.StatusOK)
+	codeStatus, _, body := sendFrom(test, allowedAddress, address, "/api/v1/session/step/code", fmt.Sprintf(`{"recoveryCode": %q}`, recoveryCode), cookies)
+	if codeStatus != http.StatusCreated {
+		test.Errorf("the recovery code from %s answers %d %s, want 201", allowedAddress, codeStatus, body)
+	}
+	checkSignIn("after the sign-in", allowedAddress, accountstest.Password, http.StatusTooManyRequests)
 	process.stop(test)
 
 	allowances := auditRecordsOf(test, dataDirectory, "address.allowed")
 	if len(allowances) != 1 || allowances[0].ActorType != audit.ActorSystem || allowances[0].TargetID != allowedAddress {
 		test.Errorf("audited allowances %+v, want one by the system for %s", allowances, allowedAddress)
 	}
-	signIns := auditRecordsOf(test, dataDirectory, "sign_in.completed")
-	if len(signIns) != 1 || signIns[0].SourceIP != allowedAddress || signIns[0].Details["waitSkipped"] != true {
-		test.Errorf("audited sign-ins %+v, want one from %s that skipped a wait", signIns, allowedAddress)
+	passwords, signIns := auditRecordsOf(test, dataDirectory, "sign_in.password_accepted"), auditRecordsOf(test, dataDirectory, "sign_in.completed")
+	if len(passwords) != 1 || passwords[0].SourceIP != allowedAddress || passwords[0].Details["waitSkipped"] != true ||
+		len(signIns) != 1 || signIns[0].SourceIP != allowedAddress {
+		test.Errorf("audited %+v and %+v, want a password from %s that skipped a wait, and then a sign-in", passwords, signIns, allowedAddress)
 	}
 }
 

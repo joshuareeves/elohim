@@ -4,6 +4,7 @@ import { computed } from "vue";
 import PageCover from "./components/shell/PageCover.vue";
 import ConnectingPage from "./pages/ConnectingPage.vue";
 import HubUnreachablePage from "./pages/HubUnreachablePage.vue";
+import RecoveryCodesPage from "./pages/RecoveryCodesPage.vue";
 import SetupPage from "./pages/SetupPage.vue";
 import SignInPage from "./pages/SignInPage.vue";
 import SignInStepPage from "./pages/SignInStepPage.vue";
@@ -15,7 +16,8 @@ import SignedInApp from "./SignedInApp.vue";
  * signed in. The address never changes for it, so there's none to go back to
  * that somebody could have made up.
  */
-const { view } = useSession();
+const session = useSession();
+const { view } = session;
 
 const cover = computed(() => (view.value.kind === "signedIn" ? view.value.cover : undefined));
 
@@ -24,8 +26,11 @@ const SignedOutNotes: Record<SignedOutCause, string> = {
   signedOut: "You're signed out.",
   alreadySetUp:
     "This hub is set up already. If that wasn't you, somebody else did it, with the setup token from its log.",
-  stepTimeOver: "The time to enter a code is over. Sign in with your password again.",
+  codeTimeOver: "The time to enter a code is over. Sign in with your password again.",
+  setupTimeOver: "The time to set up your second factor is over. Sign in with your password again.",
   stepEnded: "That sign-in has ended. Sign in with your password again.",
+  firstCodeAnswerLost:
+    "The hub's answer got lost, so your second factor may be on. Sign in with your password again. If you're asked for a code, make new recovery codes on your account page afterwards: the first ones can't be shown again.",
 };
 const signedOutNote = computed(() =>
   view.value.kind === "signedOut" && view.value.cause !== undefined
@@ -35,18 +40,25 @@ const signedOutNote = computed(() =>
 </script>
 
 <template>
+  <RecoveryCodesPage
+    v-if="view.kind === 'signedIn' && view.recoveryCodes !== undefined"
+    :codes="view.recoveryCodes"
+    :username="view.user.username"
+    @continue="session.dropRecoveryCodes()"
+  />
   <SignedInApp
-    v-if="view.kind === 'signedIn'"
+    v-else-if="view.kind === 'signedIn'"
     :key="view.entry"
     :user="view.user"
     :replaces-page="view.replacesPage"
     :recovery-codes-left="view.recoveryCodesLeft"
+    :has-lost-recovery-codes="view.hasLostRecoveryCodes"
   />
   <SetupPage v-else-if="view.kind === 'needsSetup'" />
-  <!-- Another one for another user, so that nothing typed for one is sent for the other. -->
+  <!-- Another one for another user or step, so that nothing typed for one is sent for the other. -->
   <SignInStepPage
     v-else-if="view.kind === 'signInStep'"
-    :key="view.step.username"
+    :key="`${view.step.name} ${view.step.username}`"
     :step="view.step"
   />
   <SignInPage v-else-if="view.kind === 'signedOut'" :note="signedOutNote" />

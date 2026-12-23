@@ -5,6 +5,7 @@ import type { AttemptFailure } from "../../session/attempts";
 import type { AuthenticatorSetup } from "../../session/secondFactor";
 import AccountForm from "./AccountForm.vue";
 import { authenticatorCodeField, withoutSpaces } from "./codeFields";
+import { type StepAnswer, useKnownWait } from "./knownWait";
 import QrCode from "./QrCode.vue";
 
 /**
@@ -18,6 +19,10 @@ const properties = defineProps<{
   submitLabel: string;
   sendingLabel: string;
   send: (code: string) => Promise<AttemptFailure | undefined>;
+  /** What the hub said last, while signing in. */
+  lastAnswer?: StepAnswer;
+  /** Whether the field gets the focus as the form comes, although the QR code is above it. */
+  takesFocus?: boolean;
 }>();
 
 const fields = [authenticatorCodeField("The 6 digits that the app shows for the new entry.")];
@@ -30,6 +35,14 @@ const keyGroups = computed(() => {
     groups.push(key.slice(start, start + KeyGroupLength));
   return groups;
 });
+
+const knownWait = useKnownWait(() => properties.lastAnswer);
+
+async function sendCode({ code }: Readonly<Record<"code", string>>) {
+  const failure = await properties.send(withoutSpaces(code));
+  knownWait.followAttempt(failure);
+  return failure;
+}
 </script>
 
 <template>
@@ -54,7 +67,9 @@ const keyGroups = computed(() => {
       :fields="fields"
       :submit-label="submitLabel"
       :sending-label="sendingLabel"
-      :send="({ code }) => send(withoutSpaces(code))"
+      :send="sendCode"
+      :known-wait="knownWait.wait.value"
+      :takes-focus="takesFocus"
     >
       <template #actions><slot /></template>
     </AccountForm>

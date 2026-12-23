@@ -47,7 +47,7 @@ func (operations operations) signInStep(ctx context.Context, signIn accounts.Unf
 	if stepError != nil {
 		return SignInStep{}, stepError
 	}
-	answer := SignInStep{Step: Code, Username: step.User.Username, RemainingSeconds: wholeSecondsLeft(step.Remaining)}
+	answer := SignInStep{Step: SignInStepStep(step.Name), Username: step.User.Username, RemainingSeconds: wholeSecondsLeft(step.Remaining)}
 	if step.Wait.Remaining > 0 {
 		answer.Wait = &StepWait{RetryAfterSeconds: step.Wait.Seconds(), IsForCodes: step.Wait.IsForCodes}
 		if callerAddress != "" {
@@ -87,6 +87,8 @@ func (operations operations) EnterSignInCode(ctx context.Context, request EnterS
 		return EnterSignInCode400ApplicationProblemPlusJSONResponse{newWrongCodeResponse(code)}, nil
 	case errors.Is(signInError, accounts.ErrNoUnfinishedSignIn): // since the check of the route
 		return EnterSignInCode401ApplicationProblemPlusJSONResponse{newNotSignedInResponse()}, nil
+	case errors.Is(signInError, accounts.ErrOtherStep):
+		return EnterSignInCode409ApplicationProblemPlusJSONResponse(newOtherStepProblem()), nil
 	case signInError != nil:
 		return nil, signInError
 	}
@@ -97,6 +99,51 @@ func (operations operations) EnterSignInCode(ctx context.Context, request EnterS
 			UsedCode: CodeSignInUsedCode(signIn.UsedKind), RecoveryCodesLeft: signIn.RecoveryCodesLeft,
 		},
 		Headers: EnterSignInCode201ResponseHeaders{SetCookie: sessionCookie(signIn.Token)},
+	}, nil
+}
+
+// GetSignInSetup answers with the authenticator that the request's unfinished sign-in is
+// setting up.
+func (operations operations) GetSignInSetup(ctx context.Context, _ GetSignInSetupRequestObject) (GetSignInSetupResponseObject, error) {
+	setup, readError := operations.accounts.SignInSetup(ctx, requestSignIn(ctx))
+	switch {
+	case errors.Is(readError, accounts.ErrNoUnfinishedSignIn): // since the check of the route
+		return GetSignInSetup401ApplicationProblemPlusJSONResponse{newNotSignedInResponse()}, nil
+	case errors.Is(readError, accounts.ErrOtherStep):
+		return GetSignInSetup409ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse(newOtherStepProblem())}, nil
+	case readError != nil:
+		return nil, readError
+	}
+	return GetSignInSetup200JSONResponse(newAuthenticatorSetup(setup)), nil
+}
+
+// ConfirmSignInSetup answers 201 with the user, whom the cookie it sets signs in, and
+// with their recovery codes.
+func (operations operations) ConfirmSignInSetup(ctx context.Context, request ConfirmSignInSetupRequestObject) (ConfirmSignInSetupResponseObject, error) {
+	code, problem := decodeFirstCode(*request.Body)
+	if problem != nil {
+		return ConfirmSignInSetup400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse(*problem)}, nil
+	}
+	replacedSession, _ := requestSession(ctx) // without a session its ID is ""
+	callerAddress := sourceIP(ctx)
+	signIn, signInError := operations.accounts.ConfirmSignInSetup(ctx, requestSignIn(ctx), code, replacedSession.ID, callerAddress)
+	if waitError, isWait := errors.AsType[*accounts.WaitError](signInError); isWait {
+		return ConfirmSignInSetup429ApplicationProblemPlusJSONResponse{newWaitResponse(waitError, callerAddress)}, nil
+	}
+	switch {
+	case errors.Is(signInError, accounts.ErrWrongCode):
+		return ConfirmSignInSetup400ApplicationProblemPlusJSONResponse{newWrongCodeResponse(code)}, nil
+	case errors.Is(signInError, accounts.ErrNoUnfinishedSignIn): // since the check of the route
+		return ConfirmSignInSetup401ApplicationProblemPlusJSONResponse{newNotSignedInResponse()}, nil
+	case errors.Is(signInError, accounts.ErrOtherStep):
+		return ConfirmSignInSetup409ApplicationProblemPlusJSONResponse(newOtherStepProblem()), nil
+	case signInError != nil:
+		return nil, signInError
+	}
+	user := signedInUser(signIn.Session.User)
+	return ConfirmSignInSetup201JSONResponse{
+		Body:    SetupSignIn{Id: user.Id, Username: user.Username, Role: user.Role, Permissions: user.Permissions, RecoveryCodes: signIn.RecoveryCodes},
+		Headers: ConfirmSignInSetup201ResponseHeaders{SetCookie: sessionCookie(signIn.Token)},
 	}, nil
 }
 
@@ -162,8 +209,8 @@ func (operations operations) ReplaceAuthenticator(ctx context.Context, request R
 	return ReplaceAuthenticator204Response{}, nil
 }
 
-// GetAuthenticatorSetup answers with the setup of the session, if it has one. It's
-// the only operation that gives out an authenticator's secret.
+// GetAuthenticatorSetup answers with the setup of the session, if it has one. Only this
+// operation and GetSignInSetup give out an authenticator's secret.
 func (operations operations) GetAuthenticatorSetup(ctx context.Context, _ GetAuthenticatorSetupRequestObject) (GetAuthenticatorSetupResponseObject, error) {
 	session, _ := requestSession(ctx)
 	setup, readError := operations.accounts.AuthenticatorSetup(ctx, session)
@@ -173,9 +220,14 @@ func (operations operations) GetAuthenticatorSetup(ctx context.Context, _ GetAut
 	if readError != nil {
 		return nil, readError
 	}
-	return GetAuthenticatorSetup200JSONResponse{Current: &AuthenticatorSetup{
+	current := newAuthenticatorSetup(setup)
+	return GetAuthenticatorSetup200JSONResponse{Current: &current}, nil
+}
+
+func newAuthenticatorSetup(setup accounts.AuthenticatorSetup) AuthenticatorSetup {
+	return AuthenticatorSetup{
 		Key: setup.Key, QrCode: setup.QRCode, AccountName: setup.AccountName, RemainingSeconds: wholeSecondsLeft(setup.Remaining),
-	}}, nil
+	}
 }
 
 // CancelAuthenticatorSetup answers 204 once the session has no setup, also if it had
@@ -192,13 +244,9 @@ func (operations operations) CancelAuthenticatorSetup(ctx context.Context, _ Can
 // once the new authenticator is the user's.
 func (operations operations) ConfirmAuthenticator(ctx context.Context, request ConfirmAuthenticatorRequestObject) (ConfirmAuthenticatorResponseObject, error) {
 	session, _ := requestSession(ctx)
-	texts, problem := decodeTexts(*request.Body, codeField)
+	code, problem := decodeFirstCode(*request.Body)
 	if problem != nil {
 		return ConfirmAuthenticator400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse(*problem)}, nil
-	}
-	code, detail := accounts.ParseCode(accounts.CodeFromAuthenticator, texts[codeField])
-	if detail != "" {
-		return ConfirmAuthenticator400ApplicationProblemPlusJSONResponse{newFieldResponse(codeField, detail)}, nil
 	}
 	recoveryCodes, confirmError := operations.accounts.ConfirmAuthenticator(ctx, session, code, sourceIP(ctx))
 	if waitError, isWait := errors.AsType[*accounts.WaitError](confirmError); isWait {
@@ -299,6 +347,21 @@ func decodeCode(body json.RawMessage) (accounts.Code, *Problem) {
 	return code, nil
 }
 
+// decodeFirstCode is decodeCode for the first code of a new authenticator, which no
+// recovery code can stand in for.
+func decodeFirstCode(body json.RawMessage) (accounts.Code, *Problem) {
+	texts, problem := decodeTexts(body, codeField)
+	if problem != nil {
+		return accounts.Code{}, problem
+	}
+	code, detail := accounts.ParseCode(accounts.CodeFromAuthenticator, texts[codeField])
+	if detail != "" {
+		fieldsProblem := newFieldsProblem([]FieldError{{Pointer: "/" + codeField, Detail: detail}})
+		return accounts.Code{}, &fieldsProblem
+	}
+	return code, nil
+}
+
 // newWrongCodeResponse returns the 400 for a code that is wrong or was used already.
 func newWrongCodeResponse(code accounts.Code) ProblemApplicationProblemPlusJSONResponse {
 	if code.Kind() == accounts.CodeFromRecovery {
@@ -316,6 +379,11 @@ func newSecondFactorOffProblem() Problem {
 // newFieldResponse returns the 400 for a body with one wrong field.
 func newFieldResponse(fieldName, detail string) ProblemApplicationProblemPlusJSONResponse {
 	return ProblemApplicationProblemPlusJSONResponse(newFieldsProblem([]FieldError{{Pointer: "/" + fieldName, Detail: detail}}))
+}
+
+// newOtherStepProblem returns the 409 for a step that the unfinished sign-in isn't at.
+func newOtherStepProblem() Problem {
+	return newProblem(http.StatusConflict, "Signing in is at another step.")
 }
 
 // newNotSignedInResponse returns the 401 for a session or an unfinished sign-in that

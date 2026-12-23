@@ -37,15 +37,15 @@ func (operations operations) GetSetup(ctx context.Context, _ GetSetupRequestObje
 	return GetSetup200JSONResponse{IsNeeded: isNeeded}, nil
 }
 
-// CompleteSetup answers 201 with the first user, whom the cookie it sets signs
-// in. What is wrong with the username or the password is said only to someone
-// who has the setup token.
+// CompleteSetup answers 200 with the step that the first user's sign-in is at, for
+// which it sets a cookie, once they are created. What is wrong with the username or the
+// password is said only to someone who has the setup token.
 func (operations operations) CompleteSetup(ctx context.Context, request CompleteSetupRequestObject) (CompleteSetupResponseObject, error) {
 	setup, problem := decodeSetup(*request.Body)
 	if problem != nil {
 		return CompleteSetup400ApplicationProblemPlusJSONResponse{ProblemApplicationProblemPlusJSONResponse(*problem)}, nil
 	}
-	signIn, setupError := operations.accounts.CompleteSetup(ctx, setup, sourceIP(ctx))
+	unfinished, setupError := operations.accounts.CompleteSetup(ctx, setup, sourceIP(ctx))
 	if invalid, isInvalid := errors.AsType[*accounts.InvalidInputError](setupError); isInvalid {
 		return CompleteSetup400ApplicationProblemPlusJSONResponse{
 			ProblemApplicationProblemPlusJSONResponse(newFieldsProblem(accountFieldErrors(invalid))),
@@ -70,10 +70,11 @@ func (operations operations) CompleteSetup(ctx context.Context, request Complete
 	case setupError != nil:
 		return nil, setupError
 	}
-	return CompleteSetup201JSONResponse{
-		Body:    signedInUser(signIn.Session.User),
-		Headers: CompleteSetup201ResponseHeaders{SetCookie: sessionCookie(signIn.Token)},
-	}, nil
+	step, stepError := operations.signInStep(ctx, unfinished.UnfinishedSignIn)
+	if stepError != nil {
+		return nil, stepError
+	}
+	return CompleteSetup200JSONResponse{Body: step, Headers: CompleteSetup200ResponseHeaders{SetCookie: signInCookie(unfinished.Token)}}, nil
 }
 
 // GetSignedInUser answers with the user of the request's session.

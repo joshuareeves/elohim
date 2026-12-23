@@ -237,7 +237,7 @@ func TestAStepShowsItsWait(test *testing.T) {
 	checkStep := func(situation, sourceIP string, wantWait WaitError) {
 		test.Helper()
 		step, stepError := store.Step(context.Background(), unfinished.UnfinishedSignIn, sourceIP)
-		if want := (SignInStep{User: user.User, Remaining: 4 * time.Minute, Wait: wantWait}); stepError != nil || step != want {
+		if want := (SignInStep{Name: StepCode, User: user.User, Remaining: 4 * time.Minute, Wait: wantWait}); stepError != nil || step != want {
 			test.Errorf("%s: the step is %+v (%v), want %+v", situation, step, stepError, want)
 		}
 	}

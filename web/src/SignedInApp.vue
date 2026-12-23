@@ -21,6 +21,8 @@ const properties = defineProps<{
   replacesPage: boolean;
   /** How many recovery codes the user had left after signing in here with one. */
   recoveryCodesLeft?: number;
+  /** Whether they set their second factor up while signing in here, and never saw the recovery codes. */
+  hasLostRecoveryCodes?: boolean;
 }>();
 
 const session = useSession();
@@ -49,7 +51,11 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <AppShell :user="user" :recovery-codes-left="recoveryCodesLeft">
+  <AppShell
+    :user="user"
+    :recovery-codes-left="recoveryCodesLeft"
+    :has-lost-recovery-codes="hasLostRecoveryCodes"
+  >
     <RouterView />
   </AppShell>
 </template>

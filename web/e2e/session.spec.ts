@@ -3,10 +3,14 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 import {
   expectNoAccessibilityViolations,
   expectPageStayedWithinTheHub,
+  enterPassword,
   Maple,
+  authenticatorCode,
+  signInWithRecoveryCode,
   watchPage,
   withHubWithoutUsers,
   withOwnHub,
+  withSecondFactor,
 } from "./support";
 
 // m2/accounts-and-sessions AC-2 (the UI's part), AC-13 and AC-14, against real
@@ -16,12 +20,6 @@ const NewPassword = "another horse, another battery";
 
 const heading = (page: Page, name: string) => page.getByRole("heading", { level: 1, name });
 const accountButton = (page: Page) => page.getByRole("button", { name: "Account: maple Admin" });
-
-async function signIn(page: Page, password = Maple.password) {
-  await page.getByLabel("Username").fill(Maple.username);
-  await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-}
 
 async function signOut(page: Page) {
   await accountButton(page).click();
@@ -43,7 +41,7 @@ const boxOf = async (page: Page, selector: string) => {
   return box;
 };
 
-test("a new hub is set up at any address, and its admin is signed in (AC-2)", async ({
+test("a new hub is set up at any address, and its admin is signed in with a second factor (AC-2, m2/second-factor AC-6, AC-7)", async ({
   page,
   browser,
 }) => {
@@ -71,7 +69,35 @@ test("a new hub is set up at any address, and its admin is signed in (AC-2)", as
     await expect(page.getByLabel("Setup token")).toBeFocused();
     await expect(page.getByText("This setup token is wrong or has expired.")).toBeVisible();
     await submitSetup(page, setupToken);
-    await expect(heading(page, "Settings")).toBeVisible();
+
+    // The account is made, and nobody is signed in before the first code is right.
+    await expect(heading(page, "Set up your second factor")).toBeFocused();
+    await expect(page).toHaveURL(`${origin}/settings?section=agent-distribution`);
+    await expect(page.getByRole("navigation")).toHaveCount(0);
+    expect((await page.request.get(`${origin}/api/v1/session`)).status()).toBe(401);
+    const keyElement = page.locator("[data-authenticator-key]");
+    const image = page.getByRole("img", { name: "QR code for your authenticator app" });
+    await expect(image).toBeVisible();
+    await expectNoAccessibilityViolations(page);
+    const newEachTime = [image, keyElement];
+    await expect(page).toHaveScreenshot("second-factor-setup.png", { mask: newEachTime });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expectNoAccessibilityViolations(page);
+    await expect(page).toHaveScreenshot("second-factor-setup-narrow.png", { mask: newEachTime });
+    const key = (await keyElement.innerText()).trim();
+    await page.getByRole("textbox", { name: "Code", exact: true }).fill(authenticatorCode(key));
+    await page.getByRole("button", { name: "Turn on and sign in" }).click();
+    await expect(heading(page, "Save your recovery codes")).toBeFocused();
+    await expect(page.getByRole("navigation")).toHaveCount(0);
+    const codesElement = page.locator("pre");
+    expect((await codesElement.innerText()).trim().split("\n")).toHaveLength(10);
+    await expectNoAccessibilityViolations(page);
+    await expect(page).toHaveScreenshot("recovery-codes-narrow.png", { mask: [codesElement] });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await expect(page).toHaveScreenshot("recovery-codes.png", { mask: [codesElement] });
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(heading(page, "Settings")).toBeFocused();
+    await expect(codesElement).toHaveCount(0);
     await expect(page).toHaveURL(`${origin}/settings?section=agent-distribution`);
     await expect(accountButton(page)).toBeVisible();
 
@@ -153,7 +179,8 @@ test.describe("without a session (AC-13)", () => {
 test("signing in goes on to the address that was opened, never to another site (AC-13)", async ({
   page,
 }) => {
-  await withOwnHub(page, async (hubOrigin) => {
+  await withSecondFactor(page, async ({ origin: hubOrigin, secondFactor }) => {
+    const { recoveryCodes } = secondFactor;
     const watch = await watchPage(page);
     const paths = [
       "/settings?section=zones",
@@ -172,7 +199,7 @@ test("signing in goes on to the address that was opened, never to another site (
       await expect(heading(page, "Sign in")).toBeVisible();
       const address = page.url();
       expect(new URL(address).origin).toBe(hubOrigin);
-      await signIn(page);
+      await signInWithRecoveryCode(page, recoveryCodes.pop());
       await expect(accountButton(page)).toBeVisible();
       expect(page.url()).toBe(address);
     }
@@ -210,10 +237,11 @@ test("a path that isn't in its plain form gets a 404 and never reaches the sign-
 test("after signing in the focus is on the page's heading, and reload and Back need no sign-in", async ({
   page,
 }) => {
-  await withOwnHub(page, async (hubOrigin) => {
+  await withSecondFactor(page, async ({ origin: hubOrigin, secondFactor }) => {
+    const { recoveryCodes } = secondFactor;
     await page.context().clearCookies();
     await page.goto(`${hubOrigin}/hosts`);
-    await signIn(page);
+    await signInWithRecoveryCode(page, recoveryCodes.pop());
     await expect(heading(page, "Hosts")).toBeFocused();
     await page.getByRole("link", { name: "Settings" }).click();
     await expect(heading(page, "Settings")).toBeVisible();
@@ -241,7 +269,7 @@ test("a wrong password says so, and too many of them have to wait (AC-13)", asyn
   await withOwnHub(page, async (hubOrigin) => {
     await page.context().clearCookies();
     await page.goto(hubOrigin);
-    await signIn(page, "wrong");
+    await enterPassword(page, "wrong");
     const password = page.getByLabel("Password");
     await expect(password).toHaveAttribute("aria-invalid", "true");
     await expect(password).toBeFocused();
@@ -262,7 +290,7 @@ test("a wrong password says so, and too many of them have to wait (AC-13)", asyn
         "true",
       );
     }
-    await signIn(page);
+    await enterPassword(page);
     await expect(failure).toHaveText(
       /^Too many attempts have failed\. Try again in (1 minute|\d+ seconds)\. The hub sees your address as 127\.0\.0\.1\.$/,
     );
@@ -274,7 +302,8 @@ test("a wrong password says so, and too many of them have to wait (AC-13)", asyn
 });
 
 test("the tabs of a browser are signed in and out together (AC-13)", async ({ page, context }) => {
-  await withOwnHub(page, async (hubOrigin) => {
+  await withSecondFactor(page, async ({ origin: hubOrigin, secondFactor }) => {
+    const { recoveryCodes } = secondFactor;
     await page.goto(`${hubOrigin}/settings/zones/new`);
     await page.getByLabel("Name").fill("Lab");
     const dialogs: string[] = [];
@@ -300,7 +329,7 @@ test("the tabs of a browser are signed in and out together (AC-13)", async ({ pa
     await expect(page.getByLabel("Username")).toBeFocused();
     await expectNoAccessibilityViolations(page);
 
-    await signIn(page);
+    await signInWithRecoveryCode(page, recoveryCodes.pop());
     await expect(heading(page, "New zone")).toBeVisible();
     await expect(page.getByLabel("Name")).toHaveValue("");
     await expect(heading(secondTab, "Overview")).toBeVisible();
@@ -313,10 +342,11 @@ test("the user's account has the password change, which signs the other sessions
   context,
   browser,
 }) => {
-  await withOwnHub(page, async (hubOrigin) => {
+  await withSecondFactor(page, async ({ origin: hubOrigin, secondFactor }) => {
+    const { recoveryCodes } = secondFactor;
     const watch = await watchPage(page);
     const otherBrowserPage = await openInAnotherBrowser(browser, `${hubOrigin}/hosts`);
-    await signIn(otherBrowserPage);
+    await signInWithRecoveryCode(otherBrowserPage, recoveryCodes.pop());
     await expect(heading(otherBrowserPage, "Hosts")).toBeVisible();
     const secondTab = await context.newPage();
     await secondTab.goto(`${hubOrigin}/hosts`);
@@ -344,7 +374,7 @@ test("the user's account has the password change, which signs the other sessions
     await expect(heading(otherBrowserPage, "Sign in")).toBeVisible();
     await secondTab.reload();
     await expect(heading(secondTab, "Hosts")).toBeVisible();
-    await signIn(otherBrowserPage, NewPassword);
+    await signInWithRecoveryCode(otherBrowserPage, recoveryCodes.pop(), NewPassword);
     await expect(heading(otherBrowserPage, "Hosts")).toBeVisible();
     await otherBrowserPage.context().close();
     expectPageStayedWithinTheHub(watch, hubOrigin);

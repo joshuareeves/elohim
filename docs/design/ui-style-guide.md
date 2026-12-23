@@ -204,14 +204,14 @@ Deliberately-off items are grey, show why and since when instead of live data, s
 
 ### Pages outside the app shell
 
-Setup, sign-in, "Connecting to the hub…" and "The hub isn't available" show in place of the app shell while nobody is signed in, or the app can't tell.
+Setup, sign-in and its steps, "Connecting to the hub…" and "The hub isn't available" show in place of the app shell while nobody is signed in, or the app can't tell. So do the recovery codes of a second factor that was set up while signing in, until Continue.
 
 - **They share one layout:** a strip on the left with the logo and the name, in the rail's color, and the title and form beside it, 280px wide. Below 768px the strip is a bar above them.
 - **The address stays the one that was opened,** and that page shows once the user is in. The browser tab doesn't name it.
 - **While the app waits for the hub's first answer,** nothing shows, and after a second "Connecting to the hub…". A page that the browser brings back from its memory is hidden in the same way until the hub has said who is signed in. If it's the same user, the page shows again as it was.
 - **These are forms with their own button,** not a Save bar, and so is changing the password on the user's account page. The button stays enabled while an attempt has to wait. Only one is sent at a time.
 - **A hint says from the start what a password must be.** An error shows only after submitting, next to its field, in Down red (§2). What isn't about a field, such as a wait or a hub that can't be reached, shows above the button in the Warning text color with a ⚠ icon.
-- **The focus** is on the first field, after an error on the field it's about, and after signing in on the page's heading. Why the page shows is a line above the form, which screen readers also announce.
+- **The focus** is on the first field, or on the title of a page that has something to read or scan before it, after an error on the field it's about, and after signing in on the page's heading. Why the page shows is a line above the form, which screen readers also announce.
 
 ## 6. Visual style
 

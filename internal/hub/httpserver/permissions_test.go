@@ -68,12 +68,7 @@ func newWholeAPI(test *testing.T) wholeAPI {
 // signInAs begins a session of the user, one of accountstest's.
 func (api wholeAPI) signInAs(test *testing.T, user accounts.User) accounts.SignIn {
 	test.Helper()
-	credentials := accounts.Credentials{Username: user.Username, Password: accountstest.Password}
-	signIn, signInError := api.accountStore.SignIn(context.Background(), credentials, accounts.Replaced{}, "192.0.2.44")
-	if signInError != nil {
-		test.Fatal(signInError)
-	}
-	return signIn.SignIn
+	return accountstest.SignIn(test, api.accountStore, api.mainDatabase, user, "192.0.2.44")
 }
 
 // watchedBody is a request's body that knows whether it was read.
@@ -110,6 +105,20 @@ func (api wholeAPI) serveWithLength(method, path, body string, declaredBytes int
 	response = httptest.NewRecorder()
 	api.handler.ServeHTTP(response, request)
 	return response, watched.isRead
+}
+
+// serveSignedOut serves a request of a page of the hub without a session. signInToken is
+// that of an unfinished sign-in, or "" for none.
+func (api wholeAPI) serveSignedOut(method, path, body, signInToken string) *httptest.ResponseRecorder {
+	request := newRequestWithoutSession(method, path, strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Origin", "https://"+fixtureBoundAddress.String())
+	if signInToken != "" {
+		addCookie(request, signInCookieName, signInToken)
+	}
+	response := httptest.NewRecorder()
+	api.handler.ServeHTTP(response, request)
+	return response
 }
 
 // stored returns every row of elohim.db and audit.db as text.
@@ -194,6 +203,8 @@ func expectedResults(test *testing.T, api wholeAPI) []expectedResult {
 		// A session is no help there: they need an unfinished sign-in.
 		{"DELETE /api/v1/session/step", stepPath, "", 401, 401, 401, 401, ""},
 		{"POST /api/v1/session/step/code", stepCodePath, codeBody("123456"), 401, 401, 401, 401, ""},
+		{"GET /api/v1/session/step/setup", signInSetupPath, "", 401, 401, 401, 401, ""},
+		{"POST /api/v1/session/step/setup/code", signInSetupCodePath, codeBody("123456"), 401, 401, 401, 401, ""},
 
 		{"GET /api/v1/version", "/api/v1/version", "", 401, 200, 200, 200, ""},
 		{"GET /api/v1/session", sessionPath, "", 401, 200, 200, 200, ""},
@@ -220,12 +231,13 @@ func expectedResults(test *testing.T, api wholeAPI) []expectedResult {
 
 		{"GET /api/v1/account/second-factor", secondFactorPath, "", 401, 200, 200, 200, ""},
 		{"GET /api/v1/account/second-factor/setup", authenticatorSetupPath, "", 401, 200, 200, 200, ""},
-		{"POST /api/v1/account/second-factor/turn-on", turnOnPath, passwordEntryBody(accountstest.Password), 401, 204, 204, 204, ""},
-		// Their second factor is off, and nothing is being set up.
-		{"POST /api/v1/account/second-factor/replace", replacePath, codeBody("123456"), 401, 409, 409, 409, ""},
+		{"POST /api/v1/account/second-factor/turn-on", turnOnPath, passwordEntryBody(accountstest.Password), 401, 204, 409, 409, ""},
+		// The Viewer's second factor is off, and the others' code is wrong.
+		{"POST /api/v1/account/second-factor/replace", replacePath, recoveryCodeBody(wrongRecoveryCode), 401, 409, 400, 400, ""},
 		{cancelSetupRoute, authenticatorSetupPath, "", 401, 204, 204, 204, ""},
+		// Nothing is being set up.
 		{"POST /api/v1/account/second-factor/setup/code", firstCodePath, codeBody("123456"), 401, 409, 409, 409, ""},
-		{"POST /api/v1/account/second-factor/recovery-codes", recoveryCodesPath, codeBody("123456"), 401, 409, 409, 409, ""},
+		{"POST /api/v1/account/second-factor/recovery-codes", recoveryCodesPath, recoveryCodeBody(wrongRecoveryCode), 401, 409, 400, 400, ""},
 		{turnOffRoute, turnOffPath, codeBody("123456"), 401, 409, 403, 403, ""},
 
 		// Only the first update is accepted while it runs.
@@ -291,9 +303,7 @@ func TestEveryOperationForEveryRole(test *testing.T) {
 			user := users[userIndex]
 			signIn := api.signInAs(test, user)
 			if row.route == cancelSetupRoute {
-				if startError := api.accountStore.StartTurningOn(context.Background(), signIn.Session, accountstest.Password, "192.0.2.44"); startError != nil {
-					test.Fatal(startError)
-				}
+				api.startSetup(test, signIn.Session)
 			}
 			auditedCount := len(api.auditRecords(test))
 			check(user.Username, signIn.Token, wantStatus)
@@ -308,6 +318,23 @@ func TestEveryOperationForEveryRole(test *testing.T) {
 		if test.Failed() {
 			return
 		}
+	}
+}
+
+// startSetup starts the setup of an authenticator for the session: the first one of a
+// Viewer, or a replacement.
+func (api wholeAPI) startSetup(test *testing.T, session accounts.Session) {
+	test.Helper()
+	testContext := context.Background()
+	if session.User.Role == accounts.RoleViewer {
+		if startError := api.accountStore.StartTurningOn(testContext, session, accountstest.Password, "192.0.2.44"); startError != nil {
+			test.Fatal(startError)
+		}
+		return
+	}
+	code, detail := accounts.ParseCode(accounts.CodeFromRecovery, accountstest.NewRecoveryCode(test, api.mainDatabase, session.User))
+	if startError := api.accountStore.StartReplacing(testContext, session, code, "192.0.2.44"); startError != nil {
+		test.Fatal(detail, startError)
 	}
 }
 
@@ -596,7 +623,8 @@ func TestAChangedRoleCountsFromTheNextRequest(test *testing.T) {
 	response, _ = api.serveWatched(http.MethodGet, sessionPath, "", sessionToken)
 	checkProblem(test, response, http.StatusForbidden)
 	// Signing in is the one answer that lists the permissions of such a user.
-	response, _ = api.serveWatched(http.MethodPost, sessionPath, signInBody(user.Username, accountstest.Password), "")
+	signInToken := cookieValue(test, api.serveSignedOut(http.MethodPost, sessionPath, signInBody(user.Username, accountstest.Password), ""), signInCookieName)
+	response = api.serveSignedOut(http.MethodPost, stepCodePath, recoveryCodeBody(accountstest.NewRecoveryCode(test, api.mainDatabase, user)), signInToken)
 	if body := response.Body.String(); response.Code != http.StatusCreated || !strings.Contains(body, `"permissions":[]`) {
 		test.Errorf("signing in with an unknown role answers %d %s, want 201 with an empty list of permissions", response.Code, body)
 	}

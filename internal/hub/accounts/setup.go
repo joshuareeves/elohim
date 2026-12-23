@@ -73,40 +73,42 @@ func (store *Store) isSetupToken(token string) bool {
 	return isEqual && store.now().Before(store.setupTokenExpiresAt)
 }
 
-// CompleteSetup creates the hub's first user, an admin, and signs them in.
-// sourceIP is the caller's address, for the audit entry ("" if unknown). Of
-// calls at the same time only one succeeds.
+// CompleteSetup creates the hub's first user, an admin, and begins their first sign-in,
+// as SignIn does with the right password: they have a session once they have set up
+// their second factor (ConfirmSignInSetup). If they never do, they can sign in with the
+// password and set it up then. sourceIP is the caller's address, for the audit entry (""
+// if unknown). Of calls at the same time only one succeeds.
 //
 // It returns ErrAlreadySetUp if there is a user, a *WaitError if the address has
 // to wait, and ErrWrongSetupToken, which is audited and counts towards the limit
 // of the address, before it looks at anything else. An *InvalidInputError and
 // ErrHashingBusy leave the token as it was, for another try.
-func (store *Store) CompleteSetup(ctx context.Context, setup Setup, sourceIP string) (SignIn, error) {
+func (store *Store) CompleteSetup(ctx context.Context, setup Setup, sourceIP string) (*StartedSignIn, error) {
 	isNeeded, readError := store.IsSetupNeeded(ctx)
 	if readError != nil {
-		return SignIn{}, readError
+		return nil, readError
 	}
 	if !isNeeded {
-		return SignIn{}, ErrAlreadySetUp
+		return nil, ErrAlreadySetUp
 	}
 	attempt, waitError := store.limits.begin([]limitedKey{store.limits.address(sourceIP)})
 	if waitError != nil {
-		return SignIn{}, waitError
+		return nil, waitError
 	}
 	if !store.isSetupToken(setup.Token) {
 		if auditError := store.recordFailedSetup(ctx, attempt, sourceIP); auditError != nil {
-			return SignIn{}, auditError
+			return nil, auditError
 		}
-		return SignIn{}, ErrWrongSetupToken
+		return nil, ErrWrongSetupToken
 	}
 	attempt.takeBack()
 	usernameDetail, passwordDetail := checkUsername(setup.Username), checkPassword(setup.Password)
 	if usernameDetail != "" || passwordDetail != "" {
-		return SignIn{}, &InvalidInputError{UsernameDetail: usernameDetail, PasswordDetail: passwordDetail}
+		return nil, &InvalidInputError{UsernameDetail: usernameDetail, PasswordDetail: passwordDetail}
 	}
 	hash, hashError := store.hashNewPassword(ctx, setup.Password)
 	if hashError != nil {
-		return SignIn{}, hashError
+		return nil, hashError
 	}
 	return store.createFirstAdmin(ctx, setup.Username, hash, sourceIP)
 }
@@ -119,12 +121,12 @@ func (store *Store) recordFailedSetup(ctx context.Context, attempt *countedAttem
 	})
 }
 
-// createFirstAdmin stores the first user and their first session, unless there
-// is a user by now: then it returns ErrAlreadySetUp.
-func (store *Store) createFirstAdmin(ctx context.Context, username string, hash passwordHash, sourceIP string) (SignIn, error) {
+// createFirstAdmin stores the first user and their first unfinished sign-in, unless
+// there is a user by now: then it returns ErrAlreadySetUp.
+func (store *Store) createFirstAdmin(ctx context.Context, username string, hash passwordHash, sourceIP string) (*StartedSignIn, error) {
 	// The form of a machine's ID.
 	admin := User{ID: strings.ToLower(rand.Text()), Username: username, Role: RoleAdmin}
-	var signIn SignIn
+	var signIn *StartedSignIn
 	createError := database.InTransaction(ctx, store.mainDatabase, func(transaction *sql.Tx) error {
 		// One statement looks for users and writes, so of two setups at the
 		// same time the second one finds the first one's user.
@@ -144,19 +146,17 @@ func (store *Store) createFirstAdmin(ctx context.Context, username string, hash 
 		if insertedRows == 0 {
 			return ErrAlreadySetUp
 		}
-		var startError error
-		if signIn, startError = store.startSession(ctx, transaction, admin); startError != nil {
-			return startError
+		var beginError error
+		if signIn, beginError = store.beginUnfinishedSignIn(ctx, transaction, admin); beginError != nil {
+			return beginError
 		}
-		return store.auditLog.Append(ctx, audit.Entry{
-			ActorType: audit.ActorUser, ActorID: admin.ID, ActorName: admin.Username, Action: setupCompletedAction,
-			TargetType: "user", TargetID: admin.ID, TargetName: admin.Username,
-			Result: audit.ResultSuccess, SourceIP: sourceIP, SessionID: signIn.Session.ID,
-			Details: map[string]any{"role": string(admin.Role)},
-		})
+		// It stands for the password's entry too, which other sign-ins have.
+		entry := signIn.auditEntry(setupCompletedAction, audit.ResultSuccess, sourceIP)
+		entry.Details["role"] = string(admin.Role)
+		return store.auditLog.Append(ctx, entry)
 	})
 	if createError != nil {
-		return SignIn{}, fmt.Errorf("creating the first admin: %w", createError)
+		return nil, fmt.Errorf("creating the first admin: %w", createError)
 	}
 	return signIn, nil
 }

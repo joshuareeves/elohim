@@ -72,6 +72,14 @@ func (failingOperations) EnterSignInCode(context.Context, EnterSignInCodeRequest
 	return nil, errors.New(internalErrorText)
 }
 
+func (failingOperations) GetSignInSetup(context.Context, GetSignInSetupRequestObject) (GetSignInSetupResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) ConfirmSignInSetup(context.Context, ConfirmSignInSetupRequestObject) (ConfirmSignInSetupResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
 func (failingOperations) GetSecondFactor(context.Context, GetSecondFactorRequestObject) (GetSecondFactorResponseObject, error) {
 	return nil, errors.New(internalErrorText)
 }
@@ -245,6 +253,14 @@ func (panickingOperations) StartSignInOver(context.Context, StartSignInOverReque
 }
 
 func (panickingOperations) EnterSignInCode(context.Context, EnterSignInCodeRequestObject) (EnterSignInCodeResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) GetSignInSetup(context.Context, GetSignInSetupRequestObject) (GetSignInSetupResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) ConfirmSignInSetup(context.Context, ConfirmSignInSetupRequestObject) (ConfirmSignInSetupResponseObject, error) {
 	panic(internalErrorText)
 }
 

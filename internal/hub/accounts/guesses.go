@@ -32,11 +32,13 @@ const (
 	// unfinishedSignInDetail is the ID of the unfinished sign-in that an entry
 	// belongs to.
 	unfinishedSignInDetail = "unfinishedSignIn"
-	// signInEndedDetail and sessionEndedDetail are on the entry for a right code that
-	// failed only because its unfinished sign-in or its session had just ended, so that
-	// nobody takes it for a wrong one.
-	signInEndedDetail  = "signInEnded"
-	sessionEndedDetail = "sessionEnded"
+	// signInEndedDetail, sessionEndedDetail and signInMovedOnDetail are on the entry for
+	// a right code that failed only because its unfinished sign-in or its session had just
+	// ended, or the sign-in had just moved on to another step, so that nobody takes it for
+	// a wrong one.
+	signInEndedDetail   = "signInEnded"
+	sessionEndedDetail  = "sessionEnded"
+	signInMovedOnDetail = "signInMovedOn"
 )
 
 // ErrWrongCode is returned for a code that isn't one of the user's, was used already,
@@ -52,6 +54,10 @@ type codeAttempt struct {
 	// isSignIn says that the attempt is to sign in: then the address's limit applies
 	// too, and an allowance skips the waits.
 	isSignIn bool
+	// setup is the user's new authenticator, if the code is to be the first one from it,
+	// and otherwise nil. Its secret is on the user's screen, so wrong codes count only for
+	// the address, and the user's count doesn't make it wait.
+	setup *storedSetup
 	// failureEntry is the audit entry for a wrong code, and failureMessage what the
 	// log says then.
 	failureEntry   audit.Entry
@@ -69,6 +75,8 @@ type codeAttempt struct {
 type countedGuess struct {
 	// addressAttempt is its count for the address.
 	addressAttempt *countedAttempt
+	// allowanceID is the allowance that it counts for too, or "".
+	allowanceID string
 	// skippedKeys has the address if that would have had to wait without the
 	// allowance. As at the password, it counts there only once it's wrong.
 	skippedKeys []limitedKey
@@ -82,15 +90,19 @@ type countedGuess struct {
 // runCodeAttempt checks the code and completes the attempt, or records its failure
 // and returns ErrWrongCode. It returns a *WaitError, and neither counts the attempt
 // nor reads the authenticator's secret, if the user's codes have to wait, or at a
-// sign-in the address. A right code clears the user's count.
+// sign-in the address. The secret of a setup is the exception: the caller has read it
+// already. A right code clears the user's count.
 //
 // Whatever else keeps the attempt from completing is recorded as a failure too,
 // also with a right code: it stays counted, and each guess has an entry. If that
 // can't be written, the error is only that of the audit log.
 func (store *Store) runCodeAttempt(ctx context.Context, attempt codeAttempt) error {
-	current, readError := store.authenticator(ctx, attempt.user.ID)
-	if readError != nil {
-		return readError
+	var current authenticator
+	if attempt.setup == nil {
+		var readError error
+		if current, readError = store.authenticator(ctx, attempt.user.ID); readError != nil {
+			return readError
+		}
 	}
 	guess, countError := store.countGuess(ctx, attempt)
 	if countError != nil {
@@ -134,9 +146,24 @@ func (store *Store) completeCodeAttempt(
 // checkCode returns what uses the attempt's code up, and whether the code is right by
 // now. use gives ErrWrongCode if another attempt has used it up, and for a recovery
 // code also if it's wrong; checkCode itself does for a wrong code of the authenticator.
+// For the first code of a new one, use makes that the user's, and checkCode gives
+// ErrWrongCode for any other code, also for a recovery code of the user.
 func (store *Store) checkCode(
 	ctx context.Context, attempt codeAttempt, current authenticator,
 ) (use func(transaction *sql.Tx) error, isRight bool, checkError error) {
+	if setup := attempt.setup; setup != nil {
+		step, isRight, matchError := matchingStep(setup.secret, attempt.code, 0, store.now())
+		if matchError != nil {
+			return nil, false, matchError
+		}
+		if !isRight {
+			return nil, false, ErrWrongCode
+		}
+		return func(transaction *sql.Tx) error {
+			_, storeError := storeAuthenticator(ctx, transaction, attempt.user.ID, setup.secretName, step)
+			return storeError
+		}, true, nil
+	}
 	if attempt.code.kind == CodeFromRecovery {
 		// Only for the audit entry: use decides.
 		readError := store.mainDatabase.QueryRowContext(ctx,
@@ -183,7 +210,7 @@ func (store *Store) countGuess(ctx context.Context, attempt codeAttempt) (counte
 		}
 		limitingKeys, otherKeys = addressKeys, nil
 	}
-	if allowanceID == "" {
+	if allowanceID == "" && attempt.setup == nil {
 		// Normally only a look, so that nobody who asks during a wait keeps others from
 		// writing. After the clock was set back the first one writes (remainingCodeWait).
 		wait, readError := store.codeWait(ctx, attempt.user.ID, limitingKeys)
@@ -194,7 +221,7 @@ func (store *Store) countGuess(ctx context.Context, attempt codeAttempt) (counte
 			return countedGuess{}, &wait
 		}
 	}
-	var guess countedGuess
+	guess := countedGuess{allowanceID: allowanceID}
 	addressAttempt, addressWaitError := store.limits.begin(limitingKeys, otherKeys...)
 	if addressWaitError != nil {
 		if allowanceID == "" {
@@ -204,6 +231,9 @@ func (store *Store) countGuess(ctx context.Context, attempt codeAttempt) (counte
 		guess.skippedKeys, guess.hasSkippedWait = addressKeys, true
 	}
 	guess.addressAttempt = addressAttempt
+	if attempt.setup != nil {
+		return guess, nil
+	}
 	// Also for a client that has gone, or it could make a wait begin without a trace.
 	countingContext := context.WithoutCancel(ctx)
 	startedWait, isWaiting, countError := store.addGuess(countingContext, attempt.user.ID, false)
@@ -299,7 +329,7 @@ func (store *Store) remainingCodeWait(ctx context.Context, userID string) (time.
 
 // recordWrongCode audits and logs the attempt, which attemptError kept from
 // completing, with the waits that begin with it. isRight says that its code was right:
-// the entry then says if its sign-in or session had ended.
+// the entry then says if its sign-in or session had ended, or the sign-in had moved on.
 func (store *Store) recordWrongCode(ctx context.Context, attempt codeAttempt, guess countedGuess, isRight bool, attemptError error) error {
 	if len(guess.skippedKeys) > 0 {
 		// There's no error: only keys that limit the attempt give one.
@@ -318,6 +348,8 @@ func (store *Store) recordWrongCode(ctx context.Context, attempt codeAttempt, gu
 		failureEntry.Details[signInEndedDetail] = true
 	case isRight && errors.Is(attemptError, ErrNoSession):
 		failureEntry.Details[sessionEndedDetail] = true
+	case isRight && errors.Is(attemptError, ErrOtherStep):
+		failureEntry.Details[signInMovedOnDetail] = true
 	}
 	store.logger.Warn(attempt.failureMessage, "source_ip", attempt.sourceIP, "user_id", attempt.user.ID)
 	entries := []audit.Entry{failureEntry}

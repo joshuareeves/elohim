@@ -32,7 +32,7 @@ export interface SessionHub {
   isSetUp: boolean;
   /** Whom the browser's cookie stands for now. */
   signedInUser: SignedInUser | undefined;
-  /** Of whoever signs in. With one that is on, the password only leads to the code. */
+  /** Of whoever signs in. The password only leads to the code with one that is on, and to setting it up with one that is required. */
   secondFactor: SecondFactor;
   /** What the browser's cookie of an unfinished sign-in stands for now. */
   unfinishedSignIn: SignInStepAnswer | undefined;
@@ -61,7 +61,11 @@ export const ChangePasswordOperation = "PUT /api/v1/account/password";
 export const AskStepOperation = "GET /api/v1/session/step";
 /** Entering the code after the password. */
 export const EnterCodeOperation = "POST /api/v1/session/step/code";
-/** Starting over, instead of the code. */
+/** The authenticator that an unfinished sign-in is setting up, with its secret. */
+export const ReadSignInSetupOperation = "GET /api/v1/session/step/setup";
+/** The first code of that authenticator. */
+export const ConfirmSignInSetupOperation = "POST /api/v1/session/step/setup/code";
+/** Starting over, instead of completing the step. */
 export const StartOverOperation = "DELETE /api/v1/session/step";
 /** How the second factor of the user who is signed in stands. */
 export const ReadSecondFactorOperation = "GET /api/v1/account/second-factor";
@@ -114,6 +118,11 @@ export function testAuthenticatorSetup(): AuthenticatorSetupAnswer {
 /** The step after the password, at its start. */
 export function testSignInStep(more: Partial<SignInStepAnswer> = {}): SignInStepAnswer {
   return { step: "code", username: Maple.username, remainingSeconds: 300, ...more };
+}
+
+/** The step that sets the second factor up, at its start. */
+export function testSetupStep(more: Partial<SignInStepAnswer> = {}): SignInStepAnswer {
+  return testSignInStep({ step: "setup", remainingSeconds: 1800, ...more });
 }
 
 /** An answer with a JSON body. */
@@ -185,6 +194,11 @@ export function createSessionHub(signedInUser?: SignedInUser): SessionHub {
     if ("recoveryCode" in (entry as object)) hub.secondFactor.recoveryCodesLeft -= 1;
     return answer();
   };
+  /** For an operation of a step that the sign-in isn't at, if there is one at all. */
+  const otherStepAnswer = () =>
+    hub.unfinishedSignIn === undefined
+      ? unauthorizedAnswer()
+      : problemAnswer(409, "Conflict", { detail: "Signing in is at another step." });
   const ownAnswer = (operation: string, body: unknown): Response => {
     switch (operation) {
       case AskOperation:
@@ -196,11 +210,12 @@ export function createSessionHub(signedInUser?: SignedInUser): SessionHub {
       case SetupOperation:
         if (hub.isSetUp) return problemAnswer(409, "Conflict", { detail: "It's set up already." });
         hub.isSetUp = true;
-        hub.signedInUser = Maple;
-        return jsonAnswer(201, Maple);
+        hub.secondFactor.isRequired = true;
+        hub.unfinishedSignIn = testSetupStep();
+        return jsonAnswer(200, hub.unfinishedSignIn);
       case SignInOperation:
-        if (hub.secondFactor.isOn) {
-          hub.unfinishedSignIn = testSignInStep();
+        if (hub.secondFactor.isOn || hub.secondFactor.isRequired) {
+          hub.unfinishedSignIn = hub.secondFactor.isOn ? testSignInStep() : testSetupStep();
           return jsonAnswer(200, hub.unfinishedSignIn);
         }
         hub.signedInUser = Maple;
@@ -208,13 +223,25 @@ export function createSessionHub(signedInUser?: SignedInUser): SessionHub {
       case AskStepOperation:
         return jsonAnswer(200, { current: hub.unfinishedSignIn });
       case EnterCodeOperation:
-        if (hub.unfinishedSignIn === undefined) return unauthorizedAnswer();
+        if (hub.unfinishedSignIn?.step !== "code") return otherStepAnswer();
         return useCode(body, () => {
           hub.unfinishedSignIn = undefined;
           hub.signedInUser = Maple;
           const usedCode = "code" in (body as object) ? "authenticator" : "recoveryCode";
           const { recoveryCodesLeft } = hub.secondFactor;
           return jsonAnswer(201, { ...Maple, usedCode, recoveryCodesLeft });
+        });
+      case ReadSignInSetupOperation:
+        return hub.unfinishedSignIn?.step === "setup"
+          ? jsonAnswer(200, testAuthenticatorSetup())
+          : otherStepAnswer();
+      case ConfirmSignInSetupOperation:
+        if (hub.unfinishedSignIn?.step !== "setup") return otherStepAnswer();
+        return useCode(body, () => {
+          hub.unfinishedSignIn = undefined;
+          hub.signedInUser = Maple;
+          hub.secondFactor = { isOn: true, isRequired: true, recoveryCodesLeft: 10 };
+          return jsonAnswer(201, { ...Maple, recoveryCodes: testRecoveryCodes() });
         });
       case StartOverOperation:
         if (hub.unfinishedSignIn === undefined) return unauthorizedAnswer();

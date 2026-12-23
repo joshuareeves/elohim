@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
@@ -47,9 +48,10 @@ type PasswordResult struct {
 }
 
 // SignIn begins a session of the user with these credentials, or an unfinished
-// sign-in if their second factor is on (EnterCode then begins the session). The
-// session that the request came with ends only when the new one begins. sourceIP is
-// the caller's address ("" if unknown): it's what the limit per address goes by.
+// sign-in if their second factor is on or their role needs one (Step says what then
+// begins the session). The session that the request came with ends only when the new one
+// begins. sourceIP is the caller's address ("" if unknown): it's what the limit per
+// address goes by.
 //
 // It returns ErrWrongPassword for a wrong username or password, without saying
 // which, after the same work for both, a *WaitError if the username or the
@@ -128,8 +130,8 @@ func (store *Store) followPassword(
 		details[waitSkippedDetail] = true
 	}
 	startError := database.InTransaction(ctx, store.mainDatabase, func(transaction *sql.Tx) error {
-		// It begins with a write, so neither the hash nor whether the second factor is on
-		// can change after it's looked at.
+		// It begins with a write, so neither the hash nor whether a step is missing can
+		// change after it's looked at.
 		replacedHash := hashToken(replaced.SignInToken)
 		if _, deleteError := transaction.ExecContext(ctx, "DELETE FROM unfinished_sign_ins WHERE token_hash = ?", replacedHash[:]); deleteError != nil {
 			return fmt.Errorf("ending the replaced sign-in: %w", deleteError)
@@ -137,17 +139,22 @@ func (store *Store) followPassword(
 		if hashError := checkCurrentHash(ctx, transaction, user.ID, hash); hashError != nil {
 			return hashError
 		}
-		needsCode, readError := hasSecondFactor(ctx, transaction, user.ID)
+		needsStep, readError := isStepMissing(ctx, transaction, user.ID)
 		if readError != nil {
 			return readError
 		}
+		var entry audit.Entry
 		var beginError error
-		if needsCode {
-			result.UnfinishedSignIn, beginError = store.beginUnfinishedSignIn(ctx, transaction, user, sourceIP, details)
-		} else {
-			result.SignIn, beginError = store.beginSession(ctx, transaction, user, replaced.SessionID, sourceIP, details)
+		if needsStep {
+			if result.UnfinishedSignIn, beginError = store.beginUnfinishedSignIn(ctx, transaction, user); beginError != nil {
+				return beginError
+			}
+			entry = result.UnfinishedSignIn.auditEntry(passwordAcceptedAction, audit.ResultSuccess, sourceIP)
+			maps.Copy(entry.Details, details)
+		} else if result.SignIn, entry, beginError = store.beginSession(ctx, transaction, user, replaced.SessionID, sourceIP, details); beginError != nil {
+			return beginError
 		}
-		return beginError
+		return store.auditLog.Append(ctx, entry)
 	})
 	if startError != nil {
 		return PasswordResult{}, fmt.Errorf("signing a user in: %w", startError)
@@ -174,27 +181,28 @@ func checkCurrentHash(ctx context.Context, transaction *sql.Tx, userID string, h
 }
 
 // beginSession begins a session of the user, who has done every step, in transaction.
-// It ends the session with replacedSessionID and the allowance of sourceIP, and
-// audits the sign-in with details. Call reportReplaced once that is stored.
+// It ends the session with replacedSessionID and the allowance of sourceIP, and returns
+// the audit entry for the sign-in, with details, which the caller has to append. Call
+// reportReplaced once that is stored.
 func (store *Store) beginSession(
 	ctx context.Context, transaction *sql.Tx, user User, replacedSessionID, sourceIP string, details map[string]any,
-) (SignIn, error) {
+) (signIn SignIn, completedEntry audit.Entry, beginError error) {
 	signIn, startError := store.startSession(ctx, transaction, user)
 	if startError != nil {
-		return SignIn{}, startError
+		return SignIn{}, audit.Entry{}, startError
 	}
 	if _, deleteError := transaction.ExecContext(ctx, "DELETE FROM sessions WHERE id = ?", replacedSessionID); deleteError != nil {
-		return SignIn{}, fmt.Errorf("ending the replaced session: %w", deleteError)
+		return SignIn{}, audit.Entry{}, fmt.Errorf("ending the replaced session: %w", deleteError)
 	}
 	if endError := endAllowance(ctx, transaction, sourceIP); endError != nil {
-		return SignIn{}, endError
+		return SignIn{}, audit.Entry{}, endError
 	}
 	if replacedSessionID != "" {
 		details["replacedSession"] = replacedSessionID
 	}
-	entry := userEntry(signIn.Session, signInCompletedAction, sourceIP)
-	entry.Details = details
-	return signIn, store.auditLog.Append(ctx, entry)
+	completedEntry = userEntry(signIn.Session, signInCompletedAction, sourceIP)
+	completedEntry.Details = details
+	return signIn, completedEntry, nil
 }
 
 // reportReplaced reports that the session with this ID has ended, unless it's "".

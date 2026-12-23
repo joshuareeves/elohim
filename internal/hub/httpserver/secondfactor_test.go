@@ -25,6 +25,8 @@ import (
 const (
 	stepPath               = "/api/v1/session/step"
 	stepCodePath           = "/api/v1/session/step/code"
+	signInSetupPath        = "/api/v1/session/step/setup"
+	signInSetupCodePath    = "/api/v1/session/step/setup/code"
 	secondFactorPath       = "/api/v1/account/second-factor"
 	turnOnPath             = "/api/v1/account/second-factor/turn-on"
 	replacePath            = "/api/v1/account/second-factor/replace"
@@ -114,16 +116,29 @@ type secondFactorUser struct {
 	recoveryCodes []string
 }
 
-// protectAdmin sets the hub up, turns the admin's second factor on, and moves the
-// clock on, so that the code used for that isn't the current one any more.
+// completeSetup creates the first admin, and returns the token of the unfinished sign-in
+// that this begins.
+func (api *accountAPI) completeSetup(test *testing.T) string {
+	test.Helper()
+	response := api.sendWith("", "", http.MethodPost, setupPath, setupBody(api.setupToken, "Admin", fixturePassword))
+	if response.Code != http.StatusOK {
+		test.Fatalf("setup answers %d %s, want 200", response.Code, response.Body)
+	}
+	return cookieValue(test, response, signInCookieName)
+}
+
+// protectAdmin sets the hub up, with the admin's second factor, and moves the clock on,
+// so that the code used for that isn't the current one any more.
 func (api *accountAPI) protectAdmin(test *testing.T) secondFactorUser {
 	test.Helper()
-	user := secondFactorUser{sessionToken: api.signIn(test)}
-	if response := api.sendWith(user.sessionToken, "", http.MethodPost, turnOnPath, passwordEntryBody(fixturePassword)); response.Code != http.StatusNoContent {
-		test.Fatalf("turning the second factor on answers %d %s, want 204", response.Code, response.Body)
+	signInToken := api.completeSetup(test)
+	user := secondFactorUser{key: decodeResponse[AuthenticatorSetup](test, api.sendWith("", signInToken, http.MethodGet, signInSetupPath, "")).Key}
+	response := api.sendWith("", signInToken, http.MethodPost, signInSetupCodePath, api.currentCodeBody(test, user.key))
+	var signIn SetupSignIn
+	if decodeError := json.Unmarshal(response.Body.Bytes(), &signIn); decodeError != nil || response.Code != http.StatusCreated {
+		test.Fatalf("the first code answers %d %s (%v), want 201", response.Code, response.Body, decodeError)
 	}
-	user.key = shownKey(test, api.sendWith(user.sessionToken, "", http.MethodGet, authenticatorSetupPath, ""))
-	user.recoveryCodes = shownRecoveryCodes(test, api.sendWith(user.sessionToken, "", http.MethodPost, firstCodePath, api.currentCodeBody(test, user.key)))
+	user.sessionToken, user.recoveryCodes = cookieValue(test, response, sessionCookieName), signIn.RecoveryCodes
 	api.current = api.current.Add(time.Minute)
 	return user
 }
@@ -200,14 +215,22 @@ func TestSigningInWithASecondFactor(test *testing.T) {
 	}
 }
 
-// AC-1: with the cookie of an unfinished sign-in every operation but those of its steps
-// answers as without a session, also if the token is sent as a session's.
+// AC-1, AC-6: with the cookie of an unfinished sign-in, at either step, every operation
+// but those of its steps answers as without a session, also if the token is sent as a
+// session's.
 func TestAnUnfinishedSignInOpensOnlyItsSteps(test *testing.T) {
-	for _, cookieName := range []string{signInCookieName, sessionCookieName} {
+	for _, testCase := range []struct {
+		cookieName    string
+		isAtSetupStep bool
+	}{{signInCookieName, false}, {sessionCookieName, false}, {signInCookieName, true}, {sessionCookieName, true}} {
+		cookieName := testCase.cookieName
 		api := newWholeAPI(test)
-		user := accountstest.AddUser(test, api.mainDatabase, "admin", accounts.RoleAdmin)
-		session := api.signInAs(test, user).Session
-		api.turnOnSecondFactor(test, session)
+		accountstest.AddUser(test, api.mainDatabase, "admin", accounts.RoleAdmin)
+		if testCase.isAtSetupStep {
+			if _, deleteError := api.mainDatabase.ExecContext(context.Background(), "DELETE FROM authenticators"); deleteError != nil {
+				test.Fatal(deleteError)
+			}
+		}
 		result, signInError := api.accountStore.SignIn(context.Background(), accounts.Credentials{Username: "admin", Password: accountstest.Password}, accounts.Replaced{}, "192.0.2.1")
 		if signInError != nil || result.UnfinishedSignIn == nil {
 			test.Fatalf("the right password gives %+v (%v), want an unfinished sign-in", result, signInError)
@@ -227,23 +250,6 @@ func TestAnUnfinishedSignInOpensOnlyItsSteps(test *testing.T) {
 				test.Errorf("%s with an unfinished sign-in as %s answers %d %s, want %d", row.route, cookieName, response.Code, response.Body, row.anonymous)
 			}
 		}
-	}
-}
-
-// turnOnSecondFactor turns the second factor of the session's user on.
-func (api wholeAPI) turnOnSecondFactor(test *testing.T, session accounts.Session) {
-	test.Helper()
-	testContext := context.Background()
-	if startError := api.accountStore.StartTurningOn(testContext, session, accountstest.Password, "192.0.2.44"); startError != nil {
-		test.Fatal(startError)
-	}
-	setup, setupError := api.accountStore.AuthenticatorSetup(testContext, session)
-	if setupError != nil {
-		test.Fatal(setupError)
-	}
-	code, detail := accounts.ParseCode(accounts.CodeFromAuthenticator, accountstest.AuthenticatorCode(test, setup.Key, api.current))
-	if _, confirmError := api.accountStore.ConfirmAuthenticator(testContext, session, code, "192.0.2.44"); confirmError != nil {
-		test.Fatal(detail, confirmError)
 	}
 }
 
@@ -309,6 +315,53 @@ func TestAWaitForWrongCodes(test *testing.T) {
 	}
 }
 
+// Decisions: an operation for another step than the open one is a 409, which leaves the
+// step as it was. At the setup's step a wait is one of the address only, and doesn't speak
+// of the password.
+func TestAnOperationForAnotherStepIsAConflict(test *testing.T) {
+	const otherStepDetail = "Signing in is at another step."
+	api := newAccountAPI(test)
+	setupToken := api.completeSetup(test)
+	checkStep := func(signInToken, want string) {
+		test.Helper()
+		step := decodeResponse[CurrentSignInStep](test, api.sendWith("", signInToken, http.MethodGet, stepPath, "")).Current
+		if step == nil || string(step.Step) != want {
+			test.Errorf("the step is %+v, want %s", step, want)
+		}
+	}
+	if detail := checkProblem(test, api.sendWith("", setupToken, http.MethodPost, stepCodePath, codeBody("123456")), http.StatusConflict); detail != otherStepDetail {
+		test.Errorf("a code while setting up answers %q, want %q", detail, otherStepDetail)
+	}
+	checkStep(setupToken, "setup")
+	key := decodeResponse[AuthenticatorSetup](test, api.sendWith("", setupToken, http.MethodGet, signInSetupPath, "")).Key
+	wrongCode := codeBody(accountstest.WrongAuthenticatorCode(test, key, api.current))
+	for range 20 {
+		checkFieldErrors(test, api.sendWith("", setupToken, http.MethodPost, signInSetupCodePath, wrongCode), []FieldError{{Pointer: "/code", Detail: wrongCodeDetail}})
+	}
+	checkWaitProblem(test, api.sendWith("", setupToken, http.MethodPost, signInSetupCodePath, api.currentCodeBody(test, key)), 900, "192.0.2.44")
+	step := decodeResponse[CurrentSignInStep](test, api.sendWith("", setupToken, http.MethodGet, stepPath, "")).Current
+	if step == nil || step.Wait == nil || step.Wait.IsForCodes || step.Wait.RetryAfterSeconds != 900 {
+		test.Errorf("the step is %+v, want the wait of the address", step)
+	}
+
+	api = newAccountAPI(test)
+	user := api.protectAdmin(test)
+	codeToken := api.beginSignIn(test)
+	auditedCount := len(api.records(test))
+	for _, response := range []*httptest.ResponseRecorder{
+		api.sendWith("", codeToken, http.MethodGet, signInSetupPath, ""),
+		api.sendWith("", codeToken, http.MethodPost, signInSetupCodePath, api.currentCodeBody(test, user.key)),
+	} {
+		if detail := checkProblem(test, response, http.StatusConflict); detail != otherStepDetail {
+			test.Errorf("the setup at the code's step answers %q, want %q", detail, otherStepDetail)
+		}
+	}
+	checkStep(codeToken, "code")
+	if records := api.records(test); len(records) != auditedCount {
+		test.Errorf("audited %+v, want nothing", records[auditedCount:])
+	}
+}
+
 // AC-14: whatever can't be audited is a 500 and an error in the log, never the ordinary
 // answer to what was wrong: otherwise nobody would learn that the audit log fails.
 func TestWhatCannotBeAuditedIsAnInternalError(test *testing.T) {
@@ -363,10 +416,20 @@ func TestWhatCannotBeAuditedIsAnInternalError(test *testing.T) {
 		{"the first code", firstCodePath, api.currentCodeBody(test, newKey)},
 	})
 
-	unprotectedAPI := newAccountAPI(test)
-	check(unprotectedAPI, unprotectedAPI.signIn(test), "", []unauditedCase{
+	viewerAPI := newAccountAPI(test)
+	viewerAPI.addViewer(test)
+	check(viewerAPI, viewerAPI.signInViewer(test), "", []unauditedCase{
 		{"turning it on with a wrong password", turnOnPath, passwordEntryBody("wrong")},
-		{"turning it on", turnOnPath, passwordEntryBody(fixturePassword)},
+		{"turning it on", turnOnPath, passwordEntryBody(accountstest.Password)},
+	})
+
+	setupAPI := newAccountAPI(test)
+	setupToken := setupAPI.completeSetup(test)
+	key := decodeResponse[AuthenticatorSetup](test, setupAPI.sendWith("", setupToken, http.MethodGet, signInSetupPath, "")).Key
+	check(setupAPI, "", setupToken, []unauditedCase{
+		{"a right password that the setup follows", sessionPath, signInBody("Admin", fixturePassword)},
+		{"a wrong first code while signing in", signInSetupCodePath, codeBody(accountstest.WrongAuthenticatorCode(test, key, setupAPI.current))},
+		{"the first code while signing in", signInSetupCodePath, setupAPI.currentCodeBody(test, key)},
 	})
 }
 
@@ -422,10 +485,11 @@ func TestWhatCannotBeACodeIsAFieldProblem(test *testing.T) {
 		{`{"code": "123456", "recoveryCode": "AAAA-AAAA-AAAA-AAAA"}`, []FieldError{{Pointer: "/code", Detail: "Give either this or a recovery code."}}, false},
 	}
 	auditedCount := len(api.records(test))
-	for _, path := range []string{stepCodePath, replacePath, recoveryCodesPath, turnOffPath, firstCodePath} {
+	// signInSetupCodePath is for another step, which counts only for what can be a code.
+	for _, path := range []string{stepCodePath, replacePath, recoveryCodesPath, turnOffPath, firstCodePath, signInSetupCodePath} {
 		for range 3 {
 			for _, testCase := range bodies {
-				if path == firstCodePath && !testCase.isForOneKindToo {
+				if (path == firstCodePath || path == signInSetupCodePath) && !testCase.isForOneKindToo {
 					continue
 				}
 				checkFieldErrors(test, api.sendWith(user.sessionToken, signInToken, http.MethodPost, path, testCase.body), testCase.want)
@@ -456,15 +520,15 @@ func (api *accountAPI) records(test *testing.T) []audit.Record {
 // an authenticator up sees its key, again after a reload.
 func TestTheAccountsOperations(test *testing.T) {
 	api := newAccountAPI(test)
-	sessionToken := api.signIn(test)
-	otherToken := cookieValue(test, api.sendWith("", "", http.MethodPost, sessionPath, signInBody("Admin", fixturePassword)), sessionCookieName)
+	api.addViewer(test)
+	sessionToken, otherToken := api.signInViewer(test), api.signInViewer(test)
 	checkSecondFactor := func(want map[string]any) {
 		test.Helper()
 		if fields := jsonFields(test, api.sendWith(sessionToken, "", http.MethodGet, secondFactorPath, ""), http.StatusOK); !reflect.DeepEqual(fields, want) {
 			test.Errorf("the second factor is %v, want %v", fields, want)
 		}
 	}
-	checkSecondFactor(map[string]any{"isOn": false, "isRequired": true, "recoveryCodesLeft": float64(0)})
+	checkSecondFactor(map[string]any{"isOn": false, "isRequired": false, "recoveryCodesLeft": float64(0)})
 	for _, path := range []string{replacePath, recoveryCodesPath} {
 		if detail := checkProblem(test, api.sendWith(sessionToken, "", http.MethodPost, path, codeBody("123456")), http.StatusConflict); detail != "Your second factor is off." {
 			test.Errorf("%s without a second factor answers %q", path, detail)
@@ -477,13 +541,13 @@ func TestTheAccountsOperations(test *testing.T) {
 	if fields := jsonFields(test, api.sendWith(sessionToken, "", http.MethodGet, authenticatorSetupPath, ""), http.StatusOK); len(fields) != 0 {
 		test.Errorf("before it starts the setup is %v, want none", fields)
 	}
-	if response := api.sendWith(sessionToken, "", http.MethodPost, turnOnPath, passwordEntryBody(fixturePassword)); response.Code != http.StatusNoContent {
+	if response := api.sendWith(sessionToken, "", http.MethodPost, turnOnPath, passwordEntryBody(accountstest.Password)); response.Code != http.StatusNoContent {
 		test.Fatalf("turning it on answers %d %s, want 204", response.Code, response.Body)
 	}
 
 	setup := decodeResponse[CurrentAuthenticatorSetup](test, api.sendWith(sessionToken, "", http.MethodGet, authenticatorSetupPath, "")).Current
 	reloaded := decodeResponse[CurrentAuthenticatorSetup](test, api.sendWith(sessionToken, "", http.MethodGet, authenticatorSetupPath, "")).Current
-	if setup == nil || !reflect.DeepEqual(setup, reloaded) || !regexp.MustCompile("^[A-Z2-7]{32}$").MatchString(setup.Key) || setup.AccountName != "Admin" || setup.RemainingSeconds != 1800 {
+	if setup == nil || !reflect.DeepEqual(setup, reloaded) || !regexp.MustCompile("^[A-Z2-7]{32}$").MatchString(setup.Key) || setup.AccountName != "Vera" || setup.RemainingSeconds != 1800 {
 		test.Fatalf("the setup is %+v, and %+v after a reload, want the same key, the username and half an hour", setup, reloaded)
 	}
 	rowForm := regexp.MustCompile(fmt.Sprintf("^[01]{%d}$", len(setup.QrCode)))
@@ -496,9 +560,9 @@ func TestTheAccountsOperations(test *testing.T) {
 	checkProblem(test, api.sendWith(otherToken, "", http.MethodPost, firstCodePath, api.currentCodeBody(test, setup.Key)), http.StatusConflict)
 	checkFieldErrors(test, api.sendWith(sessionToken, "", http.MethodPost, firstCodePath, codeBody(accountstest.WrongAuthenticatorCode(test, setup.Key, api.current))), []FieldError{{Pointer: "/code", Detail: wrongCodeDetail}})
 	recoveryCodes := shownRecoveryCodes(test, api.sendWith(sessionToken, "", http.MethodPost, firstCodePath, api.currentCodeBody(test, setup.Key)))
-	checkSecondFactor(map[string]any{"isOn": true, "isRequired": true, "recoveryCodesLeft": float64(10)})
+	checkSecondFactor(map[string]any{"isOn": true, "isRequired": false, "recoveryCodesLeft": float64(10)})
 	checkProblem(test, api.sendWith(otherToken, "", http.MethodGet, sessionPath, ""), http.StatusUnauthorized)
-	if detail := checkProblem(test, api.sendWith(sessionToken, "", http.MethodPost, turnOnPath, passwordEntryBody(fixturePassword)), http.StatusConflict); detail != "Your second factor is on already." {
+	if detail := checkProblem(test, api.sendWith(sessionToken, "", http.MethodPost, turnOnPath, passwordEntryBody(accountstest.Password)), http.StatusConflict); detail != "Your second factor is on already." {
 		test.Errorf("turning it on again answers %q", detail)
 	}
 
@@ -506,16 +570,16 @@ func TestTheAccountsOperations(test *testing.T) {
 		test.Fatalf("replacing answers %d %s, want 204", response.Code, response.Body)
 	}
 	replacement := decodeResponse[CurrentAuthenticatorSetup](test, api.sendWith(sessionToken, "", http.MethodGet, authenticatorSetupPath, "")).Current
-	if replacement == nil || replacement.AccountName != "Admin 2026-12-22" || replacement.Key == setup.Key {
+	if replacement == nil || replacement.AccountName != "Vera 2026-12-22" || replacement.Key == setup.Key {
 		test.Fatalf("the replacement is %+v, want a new key and the date in the name", replacement)
 	}
 	confirmation := api.sendWith(sessionToken, "", http.MethodPost, firstCodePath, api.currentCodeBody(test, replacement.Key))
 	if body := strings.TrimSpace(confirmation.Body.String()); confirmation.Code != http.StatusOK || body != `{"recoveryCodes":[]}` {
 		test.Errorf("confirming the replacement answers %d %s, want an empty list of recovery codes", confirmation.Code, body)
 	}
-	checkSecondFactor(map[string]any{"isOn": true, "isRequired": true, "recoveryCodesLeft": float64(9)})
+	checkSecondFactor(map[string]any{"isOn": true, "isRequired": false, "recoveryCodesLeft": float64(9)})
 	shownRecoveryCodes(test, api.sendWith(sessionToken, "", http.MethodPost, recoveryCodesPath, recoveryCodeBody(recoveryCodes[1])))
-	checkSecondFactor(map[string]any{"isOn": true, "isRequired": true, "recoveryCodesLeft": float64(10)})
+	checkSecondFactor(map[string]any{"isOn": true, "isRequired": false, "recoveryCodesLeft": float64(10)})
 	checkFieldErrors(test, api.sendWith(sessionToken, "", http.MethodPost, replacePath, recoveryCodeBody(recoveryCodes[2])),
 		[]FieldError{{Pointer: "/recoveryCode", Detail: wrongRecoveryCodeDetail}})
 }

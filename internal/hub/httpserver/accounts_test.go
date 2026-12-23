@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"elohim/internal/hub/accounts"
+	"elohim/internal/hub/accounts/accountstest"
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/vault/vaulttest"
 )
@@ -94,21 +95,35 @@ func setupBody(setupToken, username, password string) string {
 	return fmt.Sprintf(`{"token": %q, "username": %q, "password": %q}`, setupToken, username, password)
 }
 
-// signIn sets the hub up and returns the token in the cookie that this sets.
+// signIn sets the hub up, with the admin's second factor, and returns the token of the
+// admin's session.
 func (api *accountAPI) signIn(test *testing.T) string {
 	test.Helper()
-	response := api.send(http.MethodPost, setupPath, setupBody(api.setupToken, "Admin", fixturePassword), "", false)
-	cookies := response.Result().Cookies()
-	if response.Code != http.StatusCreated || len(cookies) != 1 {
-		test.Fatalf("setup answers %d with %d cookies (body %s), want 201 with one", response.Code, len(cookies), response.Body)
-	}
-	return cookies[0].Value
+	return api.protectAdmin(test).sessionToken
 }
 
-// AC-2 to AC-4: setup is needed until it has created an admin and signed them
-// in, with a session whose token is only in a cookie that scripts, other sites
-// and plain HTTP don't get, and which outlives the browser.
-func TestSetupSignsTheFirstAdminIn(test *testing.T) {
+// addViewer adds the user Vera, who signs in with accountstest.Password alone.
+func (api *accountAPI) addViewer(test *testing.T) {
+	test.Helper()
+	accountstest.AddUser(test, api.mainDatabase, "Vera", accounts.RoleViewer)
+}
+
+// signInViewer signs Vera in and returns the token of the session.
+func (api *accountAPI) signInViewer(test *testing.T) string {
+	test.Helper()
+	response := api.send(http.MethodPost, sessionPath, signInBody("Vera", accountstest.Password), "", false)
+	if response.Code != http.StatusCreated {
+		test.Fatalf("signing in answers %d %s, want 201", response.Code, response.Body)
+	}
+	return cookieValue(test, response, sessionCookieName)
+}
+
+// AC-2 to AC-4, m2/second-factor AC-6 and AC-7: setup is needed until it has created an
+// admin. Its answer is the step that sets their second factor up, and no session. The
+// step shows the same authenticator each time, and its first code signs them in, with a
+// session whose token is only in a cookie that scripts, other sites and plain HTTP don't
+// get, and which outlives the browser.
+func TestSetupLeadsTheFirstAdminToASession(test *testing.T) {
 	api := newAccountAPI(test)
 	checkSetupNeeded := func(want bool) {
 		test.Helper()
@@ -118,27 +133,59 @@ func TestSetupSignsTheFirstAdminIn(test *testing.T) {
 	}
 	checkSetupNeeded(true)
 
-	response := api.send(http.MethodPost, setupPath, setupBody(api.setupToken, "Admin", fixturePassword), "", false)
+	setupResponse := api.send(http.MethodPost, setupPath, setupBody(api.setupToken, "Admin", fixturePassword), "", false)
+	wantStep := map[string]any{"step": "setup", "username": "Admin", "remainingSeconds": float64(1800)}
+	if fields := jsonFields(test, setupResponse, http.StatusOK); !reflect.DeepEqual(fields, wantStep) {
+		test.Errorf("setup answers %v, want %v", fields, wantStep)
+	}
+	signInToken := cookieValue(test, setupResponse, signInCookieName)
+	wantSignInCookie := fmt.Sprintf("__Host-elohim-sign-in=%s; Path=/; Max-Age=1800; HttpOnly; Secure; SameSite=Strict", signInToken)
+	if cookieHeader := setupResponse.Header().Get("Set-Cookie"); cookieHeader != wantSignInCookie || !tokenForm.MatchString(signInToken) {
+		test.Errorf("setup sets the cookie %q, want %q", cookieHeader, wantSignInCookie)
+	}
+	checkSetupNeeded(false)
+	for _, path := range []string{sessionPath, secondFactorPath} {
+		checkProblem(test, api.send(http.MethodGet, path, "", signInToken, false), http.StatusUnauthorized)
+	}
+
+	api.current = api.current.Add(time.Minute)
+	wantStep["remainingSeconds"] = float64(1740)
+	if fields := jsonFields(test, api.sendWith("", signInToken, http.MethodGet, stepPath, ""), http.StatusOK); !reflect.DeepEqual(fields, map[string]any{"current": wantStep}) {
+		test.Errorf("a minute later the step is %v, want %v", fields, wantStep)
+	}
+	setup := decodeResponse[AuthenticatorSetup](test, api.sendWith("", signInToken, http.MethodGet, signInSetupPath, ""))
+	reloaded := decodeResponse[AuthenticatorSetup](test, api.sendWith("", signInToken, http.MethodGet, signInSetupPath, ""))
+	if !reflect.DeepEqual(setup, reloaded) || len(setup.Key) != 32 || len(setup.QrCode) < 21 || setup.AccountName != "Admin" || setup.RemainingSeconds != 1740 {
+		test.Errorf("the authenticator is %+v, and %+v after a reload, want the same key, a QR code, the username and 29 minutes", setup, reloaded)
+	}
+	wrongCode := codeBody(accountstest.WrongAuthenticatorCode(test, setup.Key, api.current))
+	checkFieldErrors(test, api.sendWith("", signInToken, http.MethodPost, signInSetupCodePath, wrongCode), []FieldError{{Pointer: "/code", Detail: wrongCodeDetail}})
+
+	response := api.sendWith("", signInToken, http.MethodPost, signInSetupCodePath, api.currentCodeBody(test, setup.Key))
 	user := jsonFields(test, response, http.StatusCreated)
+	if recoveryCodes, _ := user["recoveryCodes"].([]any); len(recoveryCodes) != 10 {
+		test.Errorf("the first code answers with %d recovery codes, want ten", len(recoveryCodes))
+	}
+	delete(user, "recoveryCodes")
 	userID, _ := user["id"].(string)
 	want := map[string]any{
 		"id": userID, "username": "Admin", "role": "admin",
 		"permissions": []any{"read", "ownAccount", "operateMachines", "manageMachines", "manageHub"},
 	}
 	if userID == "" || !reflect.DeepEqual(user, want) {
-		test.Errorf("setup answers %v, want Admin as an admin", user)
+		test.Errorf("the first code answers %v, want Admin as an admin", user)
 	}
 	cookieHeaders := response.Header().Values("Set-Cookie")
 	if len(cookieHeaders) != 1 {
-		test.Fatalf("setup sets the cookies %q, want one", cookieHeaders)
+		test.Fatalf("the first code sets the cookies %q, want one", cookieHeaders)
 	}
 	cookie, parseError := http.ParseSetCookie(cookieHeaders[0])
 	if parseError != nil || !tokenForm.MatchString(cookie.Value) {
-		test.Fatalf("setup sets the cookie %q (%v), want a token of 32 bytes in hex", cookieHeaders[0], parseError)
+		test.Fatalf("the first code sets the cookie %q (%v), want a token of 32 bytes in hex", cookieHeaders[0], parseError)
 	}
 	wantHeader := fmt.Sprintf("__Host-elohim-session=%s; Path=/; Max-Age=1209600; HttpOnly; Secure; SameSite=Strict", cookie.Value)
 	if cookieHeaders[0] != wantHeader {
-		test.Errorf("setup sets the cookie %q, want %q", cookieHeaders[0], wantHeader)
+		test.Errorf("the first code sets the cookie %q, want %q", cookieHeaders[0], wantHeader)
 	}
 	if strings.Contains(response.Body.String(), cookie.Value) {
 		test.Error("the session's token is in the answer's body too")
@@ -148,7 +195,10 @@ func TestSetupSignsTheFirstAdminIn(test *testing.T) {
 	if fields := jsonFields(test, sessionResponse, http.StatusOK); !reflect.DeepEqual(fields, user) {
 		test.Errorf("GET session answers %v, want %v", fields, user)
 	}
-	checkSetupNeeded(false)
+	for _, path := range []string{signInSetupPath, stepPath} {
+		method := map[string]string{signInSetupPath: http.MethodGet, stepPath: http.MethodDelete}[path]
+		checkProblem(test, api.sendWith(cookie.Value, signInToken, method, path, ""), http.StatusUnauthorized)
+	}
 	secondResponse := api.send(http.MethodPost, setupPath, setupBody(api.setupToken, "second", fixturePassword), "", false)
 	if detail := checkProblem(test, secondResponse, http.StatusConflict); detail != "This hub is set up already." || secondResponse.Header().Get("Set-Cookie") != "" {
 		test.Errorf("a second setup answers %q with the cookie %q", detail, secondResponse.Header().Get("Set-Cookie"))
@@ -243,8 +293,8 @@ func TestSetupCountsAPasswordAfterNormalization(test *testing.T) {
 	api := newAccountAPI(test)
 	const decomposedLetter = "e\u0301" // é as two code points
 	response := api.send(http.MethodPost, setupPath, setupBody(api.setupToken, "admin", strings.Repeat(decomposedLetter, 128)), "", false)
-	if response.Code != http.StatusCreated {
-		test.Errorf("128 letters sent as 256 code points answer %d %s, want 201", response.Code, response.Body)
+	if response.Code != http.StatusOK {
+		test.Errorf("128 letters sent as 256 code points answer %d %s, want 200", response.Code, response.Body)
 	}
 
 	contract, readError := os.ReadFile("../../../api/openapi.yaml")
@@ -291,8 +341,8 @@ func TestManySetupsAtOnce(test *testing.T) {
 		}
 	}
 	busyCount := statusCounts[http.StatusServiceUnavailable]
-	if statusCounts[http.StatusCreated] != 1 || busyCount == 0 || statusCounts[http.StatusConflict]+busyCount != setupCount-1 {
-		test.Errorf("the statuses are %v, want one 201, and 409 and 503 for the rest", statusCounts)
+	if statusCounts[http.StatusOK] != 1 || busyCount == 0 || statusCounts[http.StatusConflict]+busyCount != setupCount-1 {
+		test.Errorf("the statuses are %v, want one 200, and 409 and 503 for the rest", statusCounts)
 	}
 	var userCount int
 	scanError := api.mainDatabase.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM users").Scan(&userCount)
@@ -373,10 +423,11 @@ func (api *accountAPI) checkAudited(test *testing.T, wantActions ...string) (ses
 // deletes the cookie. Both are audited with the session and the caller's address.
 func TestSigningInAndOut(test *testing.T) {
 	api := newAccountAPI(test)
-	firstToken := api.signIn(test)
+	api.addViewer(test)
+	firstToken := api.signInViewer(test)
 	user := jsonFields(test, api.send(http.MethodGet, sessionPath, "", firstToken, false), http.StatusOK)
 
-	signInResponse := api.send(http.MethodPost, sessionPath, signInBody("ADMIN", fixturePassword), firstToken, false)
+	signInResponse := api.send(http.MethodPost, sessionPath, signInBody("VERA", accountstest.Password), firstToken, false)
 	if fields := jsonFields(test, signInResponse, http.StatusCreated); !reflect.DeepEqual(fields, user) {
 		test.Errorf("signing in answers %v, want %v", fields, user)
 	}
@@ -407,9 +458,9 @@ func TestSigningInAndOut(test *testing.T) {
 			test.Errorf("a late %s sets the cookies %q, want none", method, lateCookies)
 		}
 	}
-	sessionIDs := api.checkAudited(test, "setup.completed", "sign_in.completed", "sign_out.completed")
+	sessionIDs := api.checkAudited(test, "sign_in.completed", "sign_in.completed", "sign_out.completed")
 	if sessionIDs[1] == "" || sessionIDs[1] == sessionIDs[0] || sessionIDs[2] != sessionIDs[1] {
-		test.Errorf("audited the sessions %q, want one for setup and another one for signing in and out", sessionIDs)
+		test.Errorf("audited the sessions %q, want one for the first sign-in and another one for the second and signing out", sessionIDs)
 	}
 }
 
@@ -451,8 +502,8 @@ func TestMalformedAccountBodiesAreFieldProblems(test *testing.T) {
 		response = api.send(http.MethodPut, accountChangePath, `{"currentPassword": null}`, sessionToken, false)
 		checkFieldErrors(test, response, []FieldError{{Pointer: "/currentPassword", Detail: "Must be a string."}, {Pointer: "/newPassword", Detail: "Required."}})
 	}
-	if response := api.send(http.MethodPost, sessionPath, signInBody("Admin", fixturePassword), "", false); response.Code != http.StatusCreated {
-		test.Errorf("signing in then answers %d %s, want 201", response.Code, response.Body)
+	if response := api.send(http.MethodPost, sessionPath, signInBody("Admin", fixturePassword), "", false); response.Code != http.StatusOK {
+		test.Errorf("the right password then answers %d %s, want 200", response.Code, response.Body)
 	}
 }
 
@@ -463,27 +514,26 @@ func TestMalformedAccountBodiesAreFieldProblems(test *testing.T) {
 func TestChangingThePassword(test *testing.T) {
 	const newPassword = "another long password"
 	api := newAccountAPI(test)
-	otherToken := api.signIn(test)
-	signInResponse := api.send(http.MethodPost, sessionPath, signInBody("Admin", fixturePassword), "", false)
-	sessionToken := signInResponse.Result().Cookies()[0].Value
+	api.addViewer(test)
+	otherToken, sessionToken := api.signInViewer(test), api.signInViewer(test)
 
 	for _, wrongToken := range []string{"", strings.Repeat("0", 64)} {
-		checkProblem(test, api.send(http.MethodPut, accountChangePath, passwordChangeBody(fixturePassword, newPassword), wrongToken, true), http.StatusUnauthorized)
+		checkProblem(test, api.send(http.MethodPut, accountChangePath, passwordChangeBody(accountstest.Password, newPassword), wrongToken, true), http.StatusUnauthorized)
 	}
-	checkFieldErrors(test, api.send(http.MethodPut, accountChangePath, passwordChangeBody(fixturePassword, "short"), sessionToken, false),
+	checkFieldErrors(test, api.send(http.MethodPut, accountChangePath, passwordChangeBody(accountstest.Password, "short"), sessionToken, false),
 		[]FieldError{{Pointer: "/newPassword", Detail: "Must be at least 15 characters."}})
-	if response := api.send(http.MethodPut, accountChangePath, passwordChangeBody(fixturePassword, newPassword), sessionToken, false); response.Code != http.StatusNoContent {
+	if response := api.send(http.MethodPut, accountChangePath, passwordChangeBody(accountstest.Password, newPassword), sessionToken, false); response.Code != http.StatusNoContent {
 		test.Errorf("changing the password answers %d %s, want 204", response.Code, response.Body)
 	}
 	jsonFields(test, api.send(http.MethodGet, sessionPath, "", sessionToken, false), http.StatusOK)
 	checkProblem(test, api.send(http.MethodGet, sessionPath, "", otherToken, false), http.StatusUnauthorized)
 	for range 5 {
-		checkFieldErrors(test, api.send(http.MethodPut, accountChangePath, passwordChangeBody(fixturePassword, newPassword), sessionToken, false),
+		checkFieldErrors(test, api.send(http.MethodPut, accountChangePath, passwordChangeBody(accountstest.Password, newPassword), sessionToken, false),
 			[]FieldError{{Pointer: "/currentPassword", Detail: "This isn't the current password."}})
 	}
 	checkWaitProblem(test, api.send(http.MethodPut, accountChangePath, passwordChangeBody(newPassword, fixturePassword), sessionToken, false), 60, "")
 	const failedAction = "password.change_failed"
-	sessionIDs := api.checkAudited(test, "setup.completed", "sign_in.completed", "password.changed",
+	sessionIDs := api.checkAudited(test, "sign_in.completed", "sign_in.completed", "password.changed",
 		failedAction, failedAction, failedAction, failedAction, failedAction, "username.wait_started")
 	for _, sessionID := range sessionIDs[2:8] {
 		if sessionID != sessionIDs[1] {
@@ -578,29 +628,29 @@ func TestAnAllowedAddressSignsInDuringAWait(test *testing.T) {
 	} {
 		test.Run(allowedAddress, func(test *testing.T) {
 			api := newAccountAPI(test)
-			api.signIn(test)
+			api.addViewer(test)
 			for range 5 {
-				checkProblem(test, api.sendFrom("198.51.100.1", http.MethodPost, sessionPath, signInBody("Admin", "wrong")), http.StatusBadRequest)
+				checkProblem(test, api.sendFrom("198.51.100.1", http.MethodPost, sessionPath, signInBody("Vera", "wrong")), http.StatusBadRequest)
 			}
 			signInFrom := func(host, password string) *httptest.ResponseRecorder {
-				return api.sendFrom(host, http.MethodPost, sessionPath, signInBody("Admin", password))
+				return api.sendFrom(host, http.MethodPost, sessionPath, signInBody("Vera", password))
 			}
-			checkWaitProblem(test, signInFrom(remoteHost, fixturePassword), 60, allowedAddress)
-			answerBefore := signInFrom("[2001:db8::8]", fixturePassword)
+			checkWaitProblem(test, signInFrom(remoteHost, accountstest.Password), 60, allowedAddress)
+			answerBefore := signInFrom("[2001:db8::8]", accountstest.Password)
 
 			if allowError := api.accountStore.AllowSignIns(context.Background(), allowedAddress); allowError != nil {
 				test.Fatal(allowError)
 			}
 
-			answerAfter := signInFrom("[2001:db8::8]", fixturePassword)
+			answerAfter := signInFrom("[2001:db8::8]", accountstest.Password)
 			checkWaitProblem(test, answerAfter, 60, "2001:db8::8")
 			if !reflect.DeepEqual(answerAfter.Header(), answerBefore.Header()) || answerAfter.Body.String() != answerBefore.Body.String() {
 				test.Errorf("another address gets\n%v %s\nwith the allowance and\n%v %s\nwithout", answerAfter.Header(), answerAfter.Body, answerBefore.Header(), answerBefore.Body)
 			}
-			if response := signInFrom(remoteHost, fixturePassword); response.Code != http.StatusCreated {
+			if response := signInFrom(remoteHost, accountstest.Password); response.Code != http.StatusCreated {
 				test.Errorf("the allowed address gets %d %s, want 201", response.Code, response.Body)
 			}
-			checkWaitProblem(test, signInFrom(remoteHost, fixturePassword), 60, allowedAddress)
+			checkWaitProblem(test, signInFrom(remoteHost, accountstest.Password), 60, allowedAddress)
 		})
 	}
 }

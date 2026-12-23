@@ -21,7 +21,7 @@ const wrongPassword = "staple battery horse"
 func TestSignInBeginsASession(test *testing.T) {
 	testContext := context.Background()
 	store := newTestStore(test)
-	user := store.addUser(test, "Olga", RoleAdmin)
+	user := store.addUser(test, "Olga", RoleViewer)
 	firstSignIn, firstError := store.SignIn(testContext, Credentials{Username: "Olga", Password: testPassword}, Replaced{}, testSourceIP)
 	secondSignIn, secondError := store.SignIn(testContext, Credentials{Username: "oLGA", Password: testPassword}, Replaced{SessionID: firstSignIn.Session.ID}, testSourceIP)
 	if firstError != nil || secondError != nil {

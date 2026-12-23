@@ -46,7 +46,7 @@ var (
 	ErrSecondFactorRequired = errors.New("the user's role needs a second factor")
 	// ErrNoAuthenticatorSetup is returned if the session has no setup of an
 	// authenticator: none was started, or it ran out, was confirmed, replaced or
-	// cancelled, or another session of the user confirmed its own.
+	// cancelled, or the user confirmed another one.
 	ErrNoAuthenticatorSetup = errors.New("the session has no setup of an authenticator")
 )
 
@@ -235,7 +235,8 @@ func checkSessionStored(ctx context.Context, transaction *sql.Tx, sessionID stri
 }
 
 // AuthenticatorSetup is what an authenticator app needs to make the user's codes.
-// It's secret: give it to the client of the session and to nobody else.
+// It's secret: give it to the client of its session or unfinished sign-in and to nobody
+// else.
 type AuthenticatorSetup struct {
 	// Key is the secret as text, for an app that can't read the QR code.
 	Key string
@@ -249,17 +250,30 @@ type AuthenticatorSetup struct {
 }
 
 // AuthenticatorSetup returns the setup of the session, as often as it's asked for, or
-// ErrNoAuthenticatorSetup. Nothing else gives out an authenticator's secret.
+// ErrNoAuthenticatorSetup. Only this and SignInSetup, for an unfinished sign-in, give out
+// an authenticator's secret.
 func (store *Store) AuthenticatorSetup(ctx context.Context, session Session) (AuthenticatorSetup, error) {
-	stored, readError := store.storedSetup(ctx, session)
+	return store.shownSetup(ctx, setupOwner{sessionID: session.ID}, session.User)
+}
+
+// setupOwner is what a setup of an authenticator belongs to, and ends with: a session or
+// an unfinished sign-in. The ID of the other is "".
+type setupOwner struct {
+	sessionID, signInID string
+}
+
+// shownSetup returns the owner's setup, which is one of user's, as they are to see it, or
+// ErrNoAuthenticatorSetup.
+func (store *Store) shownSetup(ctx context.Context, owner setupOwner, user User) (AuthenticatorSetup, error) {
+	stored, readError := store.storedSetup(ctx, owner)
 	if readError != nil {
 		return AuthenticatorSetup{}, readError
 	}
-	isReplacement, readError := hasSecondFactor(ctx, store.mainDatabase, session.User.ID)
+	isReplacement, readError := hasSecondFactor(ctx, store.mainDatabase, user.ID)
 	if readError != nil {
 		return AuthenticatorSetup{}, readError
 	}
-	accountName := session.User.Username
+	accountName := user.Username
 	if isReplacement {
 		// Some apps would overwrite the entry of the same name, which is still needed.
 		accountName = fmt.Sprintf("%s %s", accountName, stored.startedAt.UTC().Format(time.DateOnly))
@@ -281,14 +295,14 @@ type storedSetup struct {
 	startedAt  time.Time
 }
 
-// storedSetup returns the setup of the session, or ErrNoAuthenticatorSetup.
-func (store *Store) storedSetup(ctx context.Context, session Session) (storedSetup, error) {
+// storedSetup returns the owner's setup, or ErrNoAuthenticatorSetup.
+func (store *Store) storedSetup(ctx context.Context, owner setupOwner) (storedSetup, error) {
 	now := store.now()
 	var setup storedSetup
 	var createdAt int64
 	readError := store.mainDatabase.QueryRowContext(ctx,
-		"SELECT secret_name, created_at FROM authenticator_setups WHERE session_id = ? AND created_at > ? AND created_at <= ?",
-		session.ID, now.Add(-setupLifetime).UnixMilli(), now.UnixMilli()).Scan(&setup.secretName, &createdAt)
+		"SELECT secret_name, created_at FROM authenticator_setups WHERE (session_id = ? OR unfinished_sign_in_id = ?) AND created_at > ? AND created_at <= ?",
+		owner.sessionID, owner.signInID, now.Add(-setupLifetime).UnixMilli(), now.UnixMilli()).Scan(&setup.secretName, &createdAt)
 	if errors.Is(readError, sql.ErrNoRows) {
 		return storedSetup{}, ErrNoAuthenticatorSetup
 	}
@@ -318,12 +332,19 @@ func (store *Store) startSetup(ctx context.Context, transaction *sql.Tx, session
 	if sessionError := checkSessionStored(ctx, transaction, session.ID); sessionError != nil {
 		return sessionError
 	}
+	return store.storeSetup(ctx, transaction, setupOwner{sessionID: session.ID}, session.User.ID, store.now())
+}
+
+// storeSetup stores a new setup, with a secret of its own, for an owner that has none.
+// It runs out setupLifetime after startedAt.
+func (store *Store) storeSetup(ctx context.Context, transaction *sql.Tx, owner setupOwner, userID string, startedAt time.Time) error {
 	secretName, secret := newAuthenticatorSecret()
 	if storeError := store.keyVault.PutInTransaction(ctx, transaction, secretName, secret); storeError != nil {
-		return storeError
+		return fmt.Errorf("storing the secret of an authenticator's setup: %w", storeError)
 	}
-	_, insertError := transaction.ExecContext(ctx, "INSERT INTO authenticator_setups (session_id, user_id, secret_name, created_at) VALUES (?, ?, ?, ?)",
-		session.ID, session.User.ID, secretName, store.now().UnixMilli())
+	_, insertError := transaction.ExecContext(ctx, `
+		INSERT INTO authenticator_setups (secret_name, user_id, session_id, unfinished_sign_in_id, created_at)
+		VALUES (?, ?, nullif(?, ''), nullif(?, ''), ?)`, secretName, userID, owner.sessionID, owner.signInID, startedAt.UnixMilli())
 	if insertError != nil {
 		return fmt.Errorf("storing an authenticator's setup: %w", insertError)
 	}
@@ -379,7 +400,7 @@ func (store *Store) deleteEndedSetups(ctx context.Context, transaction *sql.Tx) 
 // secret is on the screen. It returns a *WaitError only for the address. Of calls at
 // the same time, by whichever sessions of the user, only one succeeds.
 func (store *Store) ConfirmAuthenticator(ctx context.Context, session Session, code Code, sourceIP string) ([]string, error) {
-	setup, readError := store.storedSetup(ctx, session)
+	setup, readError := store.storedSetup(ctx, setupOwner{sessionID: session.ID})
 	if readError != nil {
 		return nil, readError
 	}
@@ -412,28 +433,15 @@ func (store *Store) replaceAuthenticator(ctx context.Context, session Session, s
 	userID := session.User.ID
 	var recoveryCodes, endedSessionIDs []string
 	replaceError := database.InTransaction(ctx, store.mainDatabase, func(transaction *sql.Tx) error {
-		deleteResult, deleteError := transaction.ExecContext(ctx, "DELETE FROM authenticators WHERE user_id = ?", userID)
-		if deleteError != nil {
-			return fmt.Errorf("deleting the replaced authenticator: %w", deleteError)
-		}
-		replacedCount, countError := deleteResult.RowsAffected()
-		if countError != nil {
-			return fmt.Errorf("deleting the replaced authenticator: %w", countError)
-		}
-		insertResult, insertError := transaction.ExecContext(ctx, `
-			INSERT INTO authenticators (user_id, secret_name, last_used_step)
-			SELECT user_id, secret_name, ? FROM authenticator_setups WHERE session_id = ? AND secret_name = ?`, step, session.ID, secretName)
-		if storeError := changedOne(insertResult, insertError, "storing an authenticator", ErrNoAuthenticatorSetup); storeError != nil {
+		isReplacement, storeError := storeAuthenticator(ctx, transaction, userID, secretName, step)
+		if storeError != nil {
 			return storeError
-		}
-		if _, setupsError := transaction.ExecContext(ctx, "DELETE FROM authenticator_setups WHERE user_id = ?", userID); setupsError != nil {
-			return fmt.Errorf("ending the user's setups: %w", setupsError)
 		}
 		if clearError := clearGuesses(ctx, transaction, userID); clearError != nil {
 			return clearError
 		}
 		action := authenticatorReplacedAction
-		if replacedCount == 0 {
+		if !isReplacement {
 			action = secondFactorOnAction
 			var codesError error
 			if recoveryCodes, codesError = replaceRecoveryCodes(ctx, transaction, userID); codesError != nil {
@@ -451,4 +459,29 @@ func (store *Store) replaceAuthenticator(ctx context.Context, session Session, s
 	}
 	store.reportEnded(endedSessionIDs)
 	return recoveryCodes, nil
+}
+
+// storeAuthenticator makes the setup with secretName the authenticator of its user, whose
+// code of this time step is used up by that, and ends all their setups. isReplacement
+// says whether they had another one. It returns ErrNoAuthenticatorSetup if the setup has
+// ended.
+func storeAuthenticator(ctx context.Context, transaction *sql.Tx, userID, secretName string, step int64) (isReplacement bool, storeError error) {
+	deleteResult, deleteError := transaction.ExecContext(ctx, "DELETE FROM authenticators WHERE user_id = ?", userID)
+	if deleteError != nil {
+		return false, fmt.Errorf("deleting the replaced authenticator: %w", deleteError)
+	}
+	replacedCount, countError := deleteResult.RowsAffected()
+	if countError != nil {
+		return false, fmt.Errorf("deleting the replaced authenticator: %w", countError)
+	}
+	insertResult, insertError := transaction.ExecContext(ctx, `
+		INSERT INTO authenticators (user_id, secret_name, last_used_step)
+		SELECT user_id, secret_name, ? FROM authenticator_setups WHERE user_id = ? AND secret_name = ?`, step, userID, secretName)
+	if setupError := changedOne(insertResult, insertError, "storing an authenticator", ErrNoAuthenticatorSetup); setupError != nil {
+		return false, setupError
+	}
+	if _, setupsError := transaction.ExecContext(ctx, "DELETE FROM authenticator_setups WHERE user_id = ?", userID); setupsError != nil {
+		return false, fmt.Errorf("ending the user's setups: %w", setupsError)
+	}
+	return replacedCount > 0, nil
 }

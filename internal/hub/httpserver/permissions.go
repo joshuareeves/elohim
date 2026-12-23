@@ -30,8 +30,10 @@ var routePermissions = map[string]Permission{
 	"POST /api/v1/session":     publicAccess,
 	"GET /api/v1/session/step": publicAccess,
 
-	"DELETE /api/v1/session/step":    signInStepAccess,
-	"POST /api/v1/session/step/code": signInStepAccess,
+	"DELETE /api/v1/session/step":          signInStepAccess,
+	"POST /api/v1/session/step/code":       signInStepAccess,
+	"GET /api/v1/session/step/setup":       signInStepAccess,
+	"POST /api/v1/session/step/setup/code": signInStepAccess,
 
 	liveChannelRoute:                                    Read,
 	"GET /api/v1/version":                               Read,

@@ -2,22 +2,25 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 
 import {
   authenticatorCode,
+  enterPassword,
   expectNoAccessibilityViolations,
   expectPageStayedWithinTheHub,
   Maple,
   type PageWatch,
+  signInWithRecoveryCode,
   watchPage,
-  withOwnHub,
   withSecondFactor,
+  withViewer,
   wrongAuthenticatorCode,
 } from "./support";
 
-// m2/second-factor, the UI's part of AC-1, 3, 4, 7, 9, 10 and 11, against real hubs.
+// m2/second-factor, the UI's part of AC-1, 3, 4, 6, 7, 9, 10 and 11, against real hubs.
 // A code from the app works once, and the hub has no clock to set: what signs in
 // repeatedly uses recovery codes, and at most one code is the app's next one.
 
 const SessionPath = "/api/v1/session";
 const EnterCodePath = "/api/v1/session/step/code";
+const ConfirmSetupPath = "/api/v1/session/step/setup/code";
 
 const heading = (page: Page, name: string) => page.getByRole("heading", { level: 1, name });
 const stepHeading = (page: Page, name: string) => page.getByRole("heading", { level: 3, name });
@@ -27,18 +30,21 @@ const press = (page: Page, name: string) => page.getByRole("button", { name, exa
 const setupKey = async (page: Page) =>
   (await page.locator("[data-authenticator-key]").innerText()).trim();
 
-async function enterPassword(page: Page) {
-  await page.getByLabel("Username").fill(Maple.username);
-  await page.getByLabel("Password").fill(Maple.password);
-  await press(page, "Sign in");
-}
-
 /** Opens the hub without a session, and signs in up to the code. */
 async function goToCodeStep(page: Page, address: string) {
   await page.context().clearCookies();
   await page.goto(address);
   await enterPassword(page);
   await expect(codeField(page)).toBeFocused();
+}
+
+/** Opens the hub without a session, and signs in up to the setup of the second factor. */
+async function goToSetupStep(page: Page, address: string) {
+  await page.context().clearCookies();
+  await page.goto(address);
+  await enterPassword(page);
+  await expect(heading(page, "Set up your second factor")).toBeFocused();
+  await expect(codeField(page)).toBeVisible();
 }
 
 /** Presses the button of the form, and waits for the hub's answer, whose status it gives. */
@@ -64,12 +70,8 @@ async function withOtherBrowser(
   try {
     const page = await context.newPage();
     await page.goto(`${origin}/hosts`);
-    await enterPassword(page);
-    if (recoveryCode !== undefined) {
-      await press(page, "Use a recovery code");
-      await recoveryCodeField(page).fill(recoveryCode);
-      await press(page, "Sign in");
-    }
+    if (recoveryCode === undefined) await enterPassword(page);
+    else await signInWithRecoveryCode(page, recoveryCode);
     await expect(heading(page, "Hosts")).toBeVisible();
     await use(page);
   } finally {
@@ -86,11 +88,11 @@ function forgetRefusals(watch: PageWatch) {
   watch.consoleErrors = watch.consoleErrors.filter(({ text }) => !text.includes("status of 400"));
 }
 
-test("a user turns the second factor on, with a reload in the middle, and signs in with a code (AC-1, AC-7)", async ({
+test("a viewer turns the second factor on, with a reload in the middle, and signs in with a code (AC-1, AC-7)", async ({
   page,
   browser,
 }) => {
-  await withOwnHub(page, async (hubOrigin) => {
+  await withViewer(page, async (hubOrigin) => {
     const watch = await watchPage(page);
     await withOtherBrowser(browser, hubOrigin, undefined, async (otherBrowserPage) => {
       await page.goto(`${hubOrigin}/account`);
@@ -332,6 +334,103 @@ test("the tabs of a browser show the same step (AC-1)", async ({ page, context }
     await expect(heading(page, "Hosts")).toBeVisible();
     await expect(heading(secondTab, "Settings")).toBeVisible();
     await expect(secondTab.locator("[data-banner]")).toHaveCount(0);
+  });
+});
+
+test("an admin without a second factor sets one up while signing in, and other tabs follow (AC-3, AC-6, AC-7)", async ({
+  page,
+  context,
+}) => {
+  await withSecondFactor(page, async ({ origin, removeSecondFactor }) => {
+    removeSecondFactor();
+    const watch = await watchPage(page);
+    await goToSetupStep(page, `${origin}/hosts`);
+    await expect(page.getByText("Signing in as maple")).toBeVisible();
+    const key = await setupKey(page);
+    await page.reload();
+    await expect(codeField(page)).toBeVisible();
+    // The comparison itself, so that a failure doesn't show the key.
+    expect((await setupKey(page)) === key, "the key is the same after a reload").toBe(true);
+    const secondTab = await context.newPage();
+    await secondTab.goto(`${origin}/settings`);
+    await expect(codeField(secondTab)).toBeVisible();
+    expect((await setupKey(secondTab)) === key, "the key is the same in another tab").toBe(true);
+
+    // Another sign-in has a secret of its own, which the other tab shows too.
+    await press(secondTab, "Start over");
+    await expect(heading(page, "Sign in")).toBeVisible();
+    await enterPassword(page);
+    await expect(codeField(page)).toBeVisible();
+    await expect(codeField(secondTab)).toBeVisible();
+    const newKey = await setupKey(page);
+    expect(newKey === key, "the key is the old one").toBe(false);
+    expect((await setupKey(secondTab)) === newKey, "both tabs have the new key").toBe(true);
+
+    await codeField(page).fill(wrongAuthenticatorCode(newKey));
+    expect(await submitCode(page, "Turn on and sign in", ConfirmSetupPath)).toBe(400);
+    await expect(codeField(page)).toBeFocused();
+    await expect(codeField(page)).toHaveAccessibleDescription(/^This code is wrong/);
+    await expectNoAccessibilityViolations(page);
+    await codeField(page).fill(authenticatorCode(newKey));
+    expect(await submitCode(page, "Turn on and sign in", ConfirmSetupPath)).toBe(201);
+    await expect(heading(page, "Save your recovery codes")).toBeFocused();
+    await expect(heading(secondTab, "Settings")).toBeVisible();
+    await expect(secondTab.locator("pre")).toHaveCount(0);
+    await lookAt(page);
+    const [recoveryCode] = (await page.locator("pre").innerText()).trim().split("\n");
+    await press(page, "Continue");
+    await expect(heading(page, "Hosts")).toBeFocused();
+    await expect(page.locator("[data-banner]")).toHaveCount(0);
+
+    await secondTab.close();
+    // Leaves the page first, whose live channel would be refused without the cookie.
+    await page.goto("about:blank");
+    await page.context().clearCookies();
+    await page.goto(`${origin}/hosts`);
+    await signInWithRecoveryCode(page, recoveryCode);
+    await expect(heading(page, "Hosts")).toBeVisible();
+    forgetRefusals(watch);
+    expectPageStayedWithinTheHub(watch, origin);
+  });
+});
+
+test("the setup while signing in goes back to the password when its time is over (AC-3)", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await withSecondFactor(page, async ({ origin, removeSecondFactor, passSignInTime }) => {
+    removeSecondFactor();
+    await goToSetupStep(page, origin);
+    // Of the 30 minutes 20 seconds are left, as at the code step above.
+    passSignInTime(1780);
+    await page.reload();
+    await expect(codeField(page)).toBeVisible();
+    await expect(heading(page, "Sign in")).toBeVisible({ timeout: 40_000 });
+    await expect(page.locator("[data-entry-note]")).toHaveText(
+      "The time to set up your second factor is over. Sign in with your password again.",
+    );
+    await expect(page.getByLabel("Username")).toBeFocused();
+  });
+});
+
+test("if the answer with the first recovery codes gets lost, the app says to make new ones (AC-7)", async ({
+  page,
+}) => {
+  await withSecondFactor(page, async ({ origin, removeSecondFactor }) => {
+    removeSecondFactor();
+    await goToSetupStep(page, origin);
+    await page.route(`**${ConfirmSetupPath}`, async (route) => {
+      await route.fetch();
+      await route.abort();
+    });
+    await codeField(page).fill(authenticatorCode(await setupKey(page)));
+    await press(page, "Turn on and sign in");
+    await expect(heading(page, "Overview")).toBeVisible();
+    const banner = page.locator("[data-banner]");
+    await expect(banner).toContainText("your recovery codes couldn't be shown");
+    await expectNoAccessibilityViolations(page);
+    await banner.getByRole("link", { name: "Your account" }).click();
+    await expect(stepHeading(page, "Your second factor is on")).toBeVisible();
   });
 });
 

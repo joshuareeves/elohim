@@ -81,8 +81,12 @@ func newAuthenticatorSecret() (name string, secret []byte) {
 }
 
 // matchingStep returns the time step that an authenticator with this secret shows
-// the code in, if it's later than lastUsedStep and close enough to now.
+// the code in, if it's later than lastUsedStep and close enough to now. It shows no
+// recovery code in any.
 func matchingStep(secret []byte, code Code, lastUsedStep int64, now time.Time) (step int64, isFound bool, checkError error) {
+	if code.kind != CodeFromAuthenticator {
+		return 0, false, nil // the library takes another length for an error
+	}
 	encodedSecret := base32.StdEncoding.EncodeToString(secret)
 	currentStep := now.Unix() / timeStepSeconds
 	// All of them, whichever fits, so that the time says nothing about the code.

@@ -5,8 +5,8 @@ import { newPasswordError, newPasswordHint } from "../session/newPassword";
 import { useSession } from "../session/session";
 
 /**
- * Creating the hub's first user, an admin, who is signed in with it. It shows in
- * place of everything else while the hub has no users.
+ * Creating the hub's first user, an admin, who goes on to setting up their second
+ * factor. It shows in place of everything else while the hub has no users.
  */
 const session = useSession();
 
