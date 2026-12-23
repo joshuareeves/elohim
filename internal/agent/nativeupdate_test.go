@@ -468,6 +468,14 @@ func TestNativeUpdateThatFailsChangesNothing(test *testing.T) {
 			stopsInTheMiddle: true,
 			want:             agentprotocol.UpdateFailure_UPDATE_FAILURE_AGENT_STOPPED,
 		},
+		// The distribution point can end its answer properly when the agent hangs up.
+		"a stop during the download that looks like its end": {
+			prepare: func(_ *testing.T, installation *testInstallation) {
+				installation.installer.client.Transport = answerWith(strings.NewReader(newProgramContent[:8]))
+			},
+			stopsInTheMiddle: true,
+			want:             agentprotocol.UpdateFailure_UPDATE_FAILURE_AGENT_STOPPED,
+		},
 		// This one always gets to the end of the file, unlike a real connection.
 		"a stop after the download": {
 			prepare: func(_ *testing.T, installation *testInstallation) {
@@ -810,8 +818,10 @@ func TestWindowsAgentStaysUntilThereIsAProgramAgain(test *testing.T) {
 		installerComesAfter time.Duration
 		wantProgram         string
 	}{
-		"the old one":    {time.Hour, fileText(0o755, oldProgramContent)},
-		"an installer's": {3 * time.Minute, fileText(0o700, "an installer's program")},
+		"the old one": {time.Hour, fileText(0o755, oldProgramContent)},
+		// Between two of the agent's attempts, which are at whole seconds, so that
+		// it can't find a file that is still being written.
+		"an installer's": {3*time.Minute + 500*time.Millisecond, fileText(0o700, "an installer's program")},
 	} {
 		test.Run(name, func(test *testing.T) {
 			synctest.Test(test, func(test *testing.T) {
