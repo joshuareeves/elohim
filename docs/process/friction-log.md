@@ -926,3 +926,12 @@ Review entries:
 - **Impact:** three fix rounds; one more full check for the last rename.
 - **Triage:** review later
 - **Action:** at the spec review: whether the style guide should say that a QR code is dark on light in every theme (the developer's proposal).
+
+### 2026-12-23: m2/second-factor task c merged
+- **Spec:** m2/second-factor, task c (ACs 6 and 8, the rest of 7, and what 3, 11, 14 and 15 say about this step)
+- **What happened:** the question pass before it left no question open during the build. The developer's 100 repeated browser runs found a real fault: in Firefox the clock can be a moment behind the timer, and the note then gave the wrong reason. The owner approved the pages from pictures. Full review: security 1 warning (the store let a recovery code complete a setup; only the HTTP handler prevented it) / 1 question (no audit entry for the update's end of all sessions, settled in the spec), spec 1 question (settled), quality 1 blocking (a name in a test) / 1 warning / 1 question. Verification round 1: security clean, quality 1 warning, spec 1 question, both about the count of a code whose sign-in moves on while it's checked. Two rulings of the orchestrator contradicted each other there. Settled in the spec; it removed a special case. Round 2: clean but for 1 warning, a missing test for the code step, which goes to task d because the case can't arise before it.
+- **Owner's decision:** accepted risk: a known password can fill the audit log, by about 640 MB a day.
+- **For m2/access-screens:** when a user's role becomes Admin or Operator, their open sessions have to end if they have no second factor. No page or API changes a role yet.
+- **Impact:** two fix rounds.
+- **Triage:** none
+- **Action:** none
