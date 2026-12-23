@@ -19,8 +19,6 @@ tasks:
     desc: Run every gate. Green here means green in CI.
     cmds:
       - task: tool-versions
-      - task: tool-versions-test
-      - task: tools-install-test
       - task: claude-md-budget
       - task: generate-check
       - task: proto-breaking
@@ -31,6 +29,8 @@ tasks:
       - task: go-lint-windows
       - task: depguard-test
       - task: shellcheck
+      - task: tool-versions-test
+      - task: tools-install-test
       - task: powershell-scripts
       - task: go-test
       - task: go-test-integration
@@ -60,7 +60,8 @@ tasks:
   tool-versions-test:
     desc: Verify that check stops at once, and names the tool, for each tool in another version than the one written down.
     # Spec m2/ci AC 3. It runs check itself, in a folder that has only this
-    # file and tools/: every later step would fail there with other messages.
+    # file and tools/: a check that doesn't stop at once fails there at
+    # generate-check, with other messages, and never comes back to this test.
     vars:
       SCRATCH: { sh: mktemp -d -t tool-versions-test.XXXXXX }
     cmds:
