@@ -49,11 +49,6 @@ jobs:
       - name: Allow user namespaces without root
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      - name: Another picture on purpose (goes with the next commit)
-        run: |
-          cd web/e2e/hosts.spec.ts-snapshots
-          cp hosts-tiles-chromium-linux.png hosts-table-chromium-linux.png
-
       # Its limit is below the job's, so that the pictures are kept when the
       # time runs out.
       - name: task check
