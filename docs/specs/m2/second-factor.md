@@ -104,6 +104,10 @@ Signing in takes a second step: a code from an authenticator app, or a recovery 
 
 - **Accepted risk:** someone who has a password but no code can begin sign-ins over and over, which only the hashing slows down (about 39 a second when measured). That fills the audit log, by about 640 MB a day, and up to about 45 MB of `elohim.db` until those sign-ins have run out and another begins. It gives no access, the audit log names the account, and changing the password ends it. There is no limit per address on right passwords.
 
+**Decided by the owner while building task d** *(2026-12-23)*:
+
+- **`reset-second-factor` while a temporary password is waiting to be used** leaves out the warning that the password alone is enough, with the advice to run `login reset-password` first: that has just been done. In every other case the warning stays.
+
 **Settled before building tasks c to e** *(second question pass, 2026-12-23)*:
 
 - **An operation for another step than the open one** answers 409, and changes, counts and audits nothing; the page then asks which step it is. The hub works the step out in the transaction that claims the row: the code if the second factor is on and none was given, then the new password if the password is temporary, then the setup. Otherwise the temporary password alone could set a new one, without the code. It isn't a 401, since another tab's sign-in hasn't ended, only moved on. Only a code whose sign-in moves on while it is being checked gets the 409 and still counts and is audited, like one whose sign-in has just ended (Races); if it was right, its entry says that this was the reason.
