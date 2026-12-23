@@ -60,25 +60,32 @@ done
 
 # installModule <module> <version>: a package of the gallery is a zip file.
 installModule() {
-  module="$HOME/.local/share/powershell/Modules/$1/$2"
-  rm -rf "$module"
-  mkdir -p "$module"
-  python3 -m zipfile --extract "$temporary/$1" "$module"
+  moduleFolder="$HOME/.local/share/powershell/Modules/$1/$2"
+  rm -rf "$moduleFolder"
+  mkdir -p "$moduleFolder"
+  python3 -m zipfile --extract "$temporary/$1" "$moduleFolder"
 }
 installModule PSScriptAnalyzer "$scriptAnalyzerVersion"
 installModule Pester "$pesterVersion"
 
-# Built with the Go from above: a tool that needs a newer one fails here
-# instead of fetching it. Their source code and what Go keeps of the builds is
-# 6 GB, nearly half of the disk of GitHub's machine, so it goes at the end.
-export GOTOOLCHAIN=local GOBIN="$folder/bin"
-export GOMODCACHE="$temporary/modules" GOCACHE="$temporary/builds" GOFLAGS=-modcacherw
-go install "github.com/go-task/task/v3/cmd/task@v$taskVersion"
-go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$golangciLintVersion"
-go install "golang.org/x/vuln/cmd/govulncheck@v$govulncheckVersion"
-go install "github.com/google/osv-scanner/v2/cmd/osv-scanner@v$osvScannerVersion"
-go install "github.com/zricethezav/gitleaks/v8@v$gitleaksVersion"
-go install "github.com/bufbuild/buf/cmd/buf@v$bufVersion"
+# goInstall <package>: builds a program with the Go from above. One that needs
+# a newer Go fails here instead of fetching it. The source code and what Go
+# keeps of the builds is 6 GB, nearly half of the disk of GitHub's machine, so
+# it goes at the end.
+#
+# Go gets no other settings, neither from the environment (env -i) nor from
+# its settings file (GOENV=off): GOSUMDB, GONOSUMDB and GOPRIVATE, for example,
+# would have it use source code that its checksum database didn't check.
+goInstall() {
+  env -i PATH="$PATH" HOME="$HOME" TMPDIR="$temporary" GOENV=off GOTOOLCHAIN=local GOBIN="$folder/bin" \
+    GOMODCACHE="$temporary/modules" GOCACHE="$temporary/builds" GOFLAGS=-modcacherw go install "$1"
+}
+goInstall "github.com/go-task/task/v3/cmd/task@v$taskVersion"
+goInstall "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$golangciLintVersion"
+goInstall "golang.org/x/vuln/cmd/govulncheck@v$govulncheckVersion"
+goInstall "github.com/google/osv-scanner/v2/cmd/osv-scanner@v$osvScannerVersion"
+goInstall "github.com/zricethezav/gitleaks/v8@v$gitleaksVersion"
+goInstall "github.com/bufbuild/buf/cmd/buf@v$bufVersion"
 
 python3 -m venv "$folder/semgrep"
 # Only finished packages: building one would run its code, and fetch the tools

@@ -31,6 +31,7 @@ tasks:
       - task: shellcheck
       - task: tool-versions-test
       - task: tools-install-test
+      - task: tools-install-settings-test
       - task: powershell-scripts
       - task: go-test
       - task: go-test-integration
@@ -42,6 +43,7 @@ tasks:
       - task: e2e
       - task: semgrep-test
       - task: semgrep
+      - task: semgrep-scan-test
       - task: govulncheck
       - task: osv-scanner
       - task: gitleaks
@@ -128,6 +130,66 @@ tasks:
           tested=$((tested + 1))
         done
         [ "$tested" -eq "$(grep --count '^[A-Za-z]*Sha256=' right.env)" ] || { echo "Not every download was tried with a wrong SHA-256."; exit 1; }
+
+  tools-install-settings-test:
+    desc: Verify that tools/install.sh builds with Go's own settings, whatever those of the machine are.
+    # Spec m2/ci AC 4: they decide whether Go's checksum database checks the
+    # source code, and which one does. Nothing is fetched or built: the
+    # stand-in for the downloaded Go asks the real one for its settings.
+    vars:
+      SCRATCH: { sh: mktemp -d -t tools-install-settings-test.XXXXXX }
+    cmds:
+      - defer: rm -rf "{{.SCRATCH}}"
+      - |
+        set -eu
+        cp -r tools "{{.SCRATCH}}"
+        cd "{{.SCRATCH}}"
+        mkdir -p standins temporary archive/go/bin
+        # Every setting that isn't as Go has it by itself.
+        cat > archive/go/bin/go <<StandIn
+        #!/bin/sh
+        exec "$(command -v go)" env -changed >> "$PWD/changedSettings"
+        StandIn
+        touch archive/pwsh
+        chmod +x archive/go/bin/go
+        # Every download is the same archive, with a Go and a PowerShell.
+        tar -cf archive.tar -C archive go pwsh
+        sed -i "s/^\([A-Za-z]*Sha256\)=.*/\1=$(sha256sum archive.tar | cut -d ' ' -f 1)/" tools/versions.env
+        cat > standins/curl <<StandIn
+        #!/bin/sh
+        while [ "\$1" != --output ]; do shift; done
+        cp "$PWD/archive.tar" "\$2"
+        StandIn
+        # Unpacks no module, and makes a pip that installs nothing.
+        cat > standins/python3 <<'StandIn'
+        #!/bin/sh
+        [ "$2" = venv ] || exit 0
+        mkdir -p "$3/bin"
+        ln -s /bin/true "$3/bin/pip"
+        StandIn
+        chmod +x standins/curl standins/python3
+
+        settings="GOSUMDB=off GONOSUMDB=github.com GOPRIVATE=github.com GONOPROXY=github.com GOINSECURE=github.com GOPROXY=https://proxy.example.com GOCACHEPROG=standins/cache"
+        for settingsSource in environment file; do
+          rm -rf installed home changedSettings
+          mkdir -p home/.config/go
+          environment=$settings
+          if [ "$settingsSource" = file ]; then
+            # GOENV names the file, so that it can't be the real one.
+            GOENV="$PWD/home/.config/go/env" go env -w $settings
+            environment=
+          fi
+          result=0
+          output=$(env -u GOENV -u XDG_CONFIG_HOME $environment HOME="$PWD/home" TMPDIR="$PWD/temporary" PATH="$PWD/standins:$PATH" tools/install.sh "$PWD/installed" 2>&1) || result=1
+          # Only those that the script itself sets.
+          changedNames=$(sed 's/=.*//' changedSettings | sort -u | tr '\n' ' ')
+          if [ "$result" -ne 0 ] || [ "$changedNames" != "GOBIN GOCACHE GOFLAGS GOMODCACHE GOTOOLCHAIN " ]; then
+            echo "tools/install.sh, with Go's settings changed in the $settingsSource: result $result, want 0 and none of them used. It said:"
+            echo "$output"
+            cat changedSettings
+            exit 1
+          fi
+        done
 
   claude-md-budget:
     desc: Fail if CLAUDE.md grows past its line budget.
@@ -254,8 +316,8 @@ tasks:
         branch="{{.SCRATCH}}/branch"
         mkdir "$repository"
         # The command that the workflow gives a pull request, tried at the end.
-        nameMain=$(sed -n 's/^ *run: \(git branch .*HEAD.*\)$/\1/p' .github/workflows/check.yml)
-        [ -n "$nameMain" ] || { echo "The workflow doesn't name main for a pull request."; exit 1; }
+        namingCommand=$(sed -n 's/^ *run: \(git branch .*HEAD.*\)$/\1/p' .github/workflows/check.yml)
+        [ -n "$namingCommand" ] || { echo "The workflow doesn't name main for a pull request."; exit 1; }
         cp -r Taskfile.yml tools api "$repository"
         cd "$repository"
         git init --quiet --initial-branch main
@@ -315,13 +377,13 @@ tasks:
           gitAsTest commit --all --message "a message added later"
           git update-ref refs/remotes/origin/main trunk
         )
-        sh -c "$nameMain"
+        sh -c "$namingCommand"
         expect "a pull request that adds a field" 0 ""
 
         git checkout --quiet branch
         sed -i '/agent_time_unix_milliseconds = 1;/d' {{.AGENT_PROTO_PATH}}
         mergeBranchAsGitHub
-        sh -c "$nameMain"
+        sh -c "$namingCommand"
         expect "a pull request that removes a field" 1 'Previously present field "1" with name "agent_time_unix_milliseconds"'
 
   web-build:
@@ -580,6 +642,39 @@ tasks:
   semgrep:
     cmds:
       - semgrep scan --metrics=off --error --quiet --config .semgrep --exclude .semgrep
+
+  semgrep-scan-test:
+    desc: Verify that task semgrep applies each rule of workflow.yml to the workflows in .github.
+    # Spec m2/ci AC 5: semgrep-test doesn't look at a rule's paths, nor at what
+    # the scan leaves out. The rules' test cases, which break each of them, are
+    # a workflow here.
+    vars:
+      SCRATCH: { sh: mktemp -d -t semgrep-scan-test.XXXXXX }
+    cmds:
+      - defer: rm -rf "{{.SCRATCH}}"
+      - |
+        set -eu
+        # In a hook these name the real repository, which must not be touched.
+        unset $(git rev-parse --local-env-vars)
+        git init --quiet "{{.SCRATCH}}"
+        cp -r Taskfile.yml tools .semgrep .semgrepignore .gitignore "{{.SCRATCH}}"
+        cd "{{.SCRATCH}}"
+        mkdir -p .github/workflows
+        cp .semgrep/workflow.test.yml .github/workflows/check.yml
+        result=0
+        output=$(task --silent semgrep 2>&1) || result=1
+        failed=0
+        [ "$result" -eq 1 ] || failed=1
+        rules=$(sed -n 's/^  - id: //p' .semgrep/workflow.yml)
+        [ -n "$rules" ] || failed=1
+        for rule in $rules; do
+          echo "$output" | grep --quiet "semgrep\.$rule *$" || { echo "Not reported: $rule"; failed=1; }
+        done
+        if [ "$failed" -ne 0 ]; then
+          echo "semgrep didn't report a workflow that breaks every rule of workflow.yml (exit $result). It said:"
+          echo "$output"
+          exit 1
+        fi
 
   govulncheck:
     cmds:

@@ -70,11 +70,31 @@ rules:
               ...
 
   - id: elohim-workflow-secret
-    languages: [generic]
+    languages: [yaml]
     severity: ERROR
-    message: No secret, nor GitHub's token, is given to a workflow.
+    message: >-
+      No secret, nor GitHub's token, is given to a workflow. The token is also
+      in the whole github context, so a value of that is only read by its name,
+      as in github.ref.
     paths: { include: [/.github/] }
-    pattern-regex: (?i)(\bsecrets\s*(\.\s*\w|\[|\)|:)|\bgithub\s*(\.\s*token\b|\[\s*'token))
+    pattern-either:
+      - pattern: "secrets: $SECRETS"
+      # An expression, and in it any word secrets, or the word github without
+      # the name of a value other than the token. Stricter than needed: such a
+      # word in a text counts too. Not found: letters that YAML writes as
+      # numbers ("\x73ecrets"), which nobody writes by mistake.
+      - patterns:
+          - pattern-either:
+              # Up to the braces that end it, which aren't those in a text. With
+              # nothing to try again (the +): a search that takes too long finds
+              # nothing, without an error.
+              - pattern-regex: \$\{\{([^'}]|'[^']*'|\}(?!\}))*+\}\}
+              # Or to the last ones on the line: a value in single quotes has
+              # those of a text twice, which look like an empty text above.
+              - pattern-regex: \$\{\{.*\}\}
+              # GitHub reads all of this one as an expression.
+              - pattern: "if: $CONDITION"
+          - pattern-regex: (?i)\bsecrets\b|\bgithub\b(?!\s*\.\s*(?!token\b)[a-z_])
 
   - id: elohim-workflow-checkout-token
     languages: [yaml]

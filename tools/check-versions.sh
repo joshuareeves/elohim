@@ -16,6 +16,7 @@ export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 POWERSHELL_TELEMETRY_OPTOUT=1
 # goProgramVersion <program>: the version of the module that a program was
 # built from. Go writes it into the program, however that prints its own.
 goProgramVersion() {
+  # A missing program has no version, which compare reports as "none".
   program=$(command -v "$1") || return 0
   go version -m "$program" | awk '$1 == "mod" { sub(/^v/, "", $3); print $3 }'
 }
@@ -38,6 +39,8 @@ compare() {
   esac
 }
 
+# "|| true", as a missing Go or Node has no version either: the script goes on
+# to compare, which reports it as "none", and to the other tools.
 goInstalled=$(go env GOVERSION) || true
 compare Go "$goVersion" "${goInstalled#go}"
 nodeInstalled=$(node --version) || true

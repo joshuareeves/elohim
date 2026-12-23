@@ -204,18 +204,101 @@ env:
   # ruleid: elohim-workflow-secret
   ByName: ${{ secrets['SIGNING_KEY'] }}
   # ruleid: elohim-workflow-secret
+  ByComputedName: ${{ secrets[format('{0}_KEY', github.ref_name)] }}
+  # ruleid: elohim-workflow-secret
   Everything: ${{ toJSON(secrets) }}
   # ruleid: elohim-workflow-secret
+  EveryValue: ${{ join(secrets.*, ' ') }}
+  # ruleid: elohim-workflow-secret
+  EveryValueAsJson: ${{ toJSON(secrets.*) }}
+  # ruleid: elohim-workflow-secret
   InCapitals: ${{ SECRETS.SIGNING_KEY }}
+  # ruleid: elohim-workflow-secret
+  Spaced: ${{ secrets . SIGNING_KEY }}
+  # ruleid: elohim-workflow-secret
+  WithoutSpaces: ${{secrets.SIGNING_KEY}}
+  # ruleid: elohim-workflow-secret
+  AmongOthers: ${{ github.ref }} ${{ github.ref == 'main' && secrets.SIGNING_KEY }}
+  # ruleid: elohim-workflow-secret
+  AfterBracesInText: ${{ format('}}{0}', secrets.SIGNING_KEY) }}
+  # ruleid: elohim-workflow-secret
+  AfterBracesInQuotedText: '${{ format(''}}{0}'', secrets.SIGNING_KEY) }}'
+  AfterBracesOnAnotherLine: >-
+    ${{ format('{{ "key": "{0}" }}',
+      # ruleid: elohim-workflow-secret
+      secrets.SIGNING_KEY) }}
+  # ruleid: elohim-workflow-secret
+  InQuotes: "${{ secrets.SIGNING_KEY }}"
+  # ruleid: elohim-workflow-secret
+  InBraces: { Nested: "${{ secrets.SIGNING_KEY }}" }
   # ruleid: elohim-workflow-secret
   Token: ${{ github.token }}
   # ruleid: elohim-workflow-secret
   TokenByName: ${{ github['token'] }}
+  # ruleid: elohim-workflow-secret
+  TokenByComputedName: ${{ github[format('to{0}', 'ken')] }}
+  # ruleid: elohim-workflow-secret
+  TokenInCapitals: ${{ GitHub.TOKEN }}
+  # ruleid: elohim-workflow-secret
+  TokenSpaced: ${{ github . token }}
+  # ruleid: elohim-workflow-secret
+  TokenByNameSpaced: ${{ github [ 'token' ] }}
+  # ruleid: elohim-workflow-secret
+  WholeContext: ${{ toJSON(github) }}
+  # ruleid: elohim-workflow-secret
+  WholeContextInCapitals: ${{ toJson( GITHUB ) }}
+  # ruleid: elohim-workflow-secret
+  WholeContextAlone: ${{ github }}
+  # ruleid: elohim-workflow-secret
+  WholeContextInCondition: ${{ toJSON(github.ref && github || null) }}
+  # ruleid: elohim-workflow-secret
+  EveryValueOfContext: ${{ join(github.*, ' ') }}
+  OnSeveralLines: >-
+    ${{ format('{0}',
+      # ruleid: elohim-workflow-secret
+      secrets
+        .SIGNING_KEY) }}
+  # ok: elohim-workflow-secret
+  Branch: ${{ github.ref }} # GitHub's name of it, no secrets
+  # ok: elohim-workflow-secret
+  BranchInCapitals: ${{ GITHUB . Ref }}
+  # ok: elohim-workflow-secret
+  Event: ${{ toJSON(github.event) }}
+  # ok: elohim-workflow-secret
+  PullRequest: ${{ github.event_name == 'pull_request' && github.event.number }}
+  # ok: elohim-workflow-secret
+  OutsideOfExpression: ${{ github.sha }} has no secrets, says GitHub
 jobs:
   called:
     uses: actions/reusable/.github/workflows/build.yml@3d3c42e5aac5ba805825da76410c181273ba90b1
     # ruleid: elohim-workflow-secret
     secrets: inherit
+  calledWithOne:
+    uses: actions/reusable/.github/workflows/build.yml@3d3c42e5aac5ba805825da76410c181273ba90b1
+    # ruleid: elohim-workflow-secret
+    "secrets":
+      # ruleid: elohim-workflow-secret
+      SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+  conditions:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    # ruleid: elohim-workflow-secret
+    if: github.token != ''
+    steps:
+      - run: task check
+        # ruleid: elohim-workflow-secret
+        if: contains(toJSON(github), 'text')
+      # ruleid: elohim-workflow-secret
+      - if: secrets.SIGNING_KEY != ''
+        run: task check
+      - run: task check
+        if: |
+          github.ref == 'refs/heads/main' &&
+          # ruleid: elohim-workflow-secret
+          github['token'] != ''
+      - run: task check
+        # ok: elohim-workflow-secret
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' # no secrets
 ---
 name: checkouts
 on: push
