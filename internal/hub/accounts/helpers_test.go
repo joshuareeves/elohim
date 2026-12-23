@@ -4,15 +4,21 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/base32"
 	"errors"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/pquerna/otp/totp"
+
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
+	"elohim/internal/hub/vault/vaulttest"
 )
 
 // Tests for spec m2/accounts-and-sessions; AC numbers refer to it.
@@ -47,7 +53,8 @@ func newTestStore(test *testing.T) *testStore {
 		test.Fatal(migrateAuditError)
 	}
 	store := &testStore{current: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC), auditDatabase: auditDatabase, logs: &bytes.Buffer{}}
-	store.Store = NewStore(mainDatabase, audit.New(auditDatabase), func() time.Time { return store.current }, slog.New(slog.NewJSONHandler(store.logs, nil)),
+	store.Store = NewStore(mainDatabase, vaulttest.Open(test, mainDatabase), audit.New(auditDatabase),
+		func() time.Time { return store.current }, slog.New(slog.NewJSONHandler(store.logs, nil)),
 		func(sessionIDs []string) { store.recordEnded(test, sessionIDs) })
 	return store
 }
@@ -186,8 +193,165 @@ func (store *testStore) signIn(username, password string) error {
 }
 
 func (store *testStore) signInFrom(sourceIP, username, password string) error {
-	_, signInError := store.SignIn(context.Background(), Credentials{Username: username, Password: password}, "", sourceIP)
+	_, signInError := store.SignIn(context.Background(), Credentials{Username: username, Password: password}, Replaced{}, sourceIP)
 	return signInError
+}
+
+// codeOfSecret returns the code that an authenticator app with the secret shows.
+func codeOfSecret(test *testing.T, secret []byte, shownAt time.Time) Code {
+	test.Helper()
+	shownText, generateError := totp.GenerateCode(base32.StdEncoding.EncodeToString(secret), shownAt)
+	if generateError != nil {
+		test.Fatal(generateError)
+	}
+	code, detail := ParseCode(CodeFromAuthenticator, shownText)
+	if detail != "" {
+		test.Fatal(detail)
+	}
+	return code
+}
+
+// recoveryCode returns the recovery code that the hub showed so.
+func recoveryCode(test *testing.T, shownText string) Code {
+	test.Helper()
+	code, detail := ParseCode(CodeFromRecovery, shownText)
+	if detail != "" {
+		test.Fatal(detail)
+	}
+	return code
+}
+
+// wrongRecoveryCode is a recovery code that no user has.
+var wrongRecoveryCode = Code{kind: CodeFromRecovery, text: "AAAAAAAAAAAAAAAA"}
+
+// protectedUser is a user whose second factor is on.
+type protectedUser struct {
+	User
+	// session is the one that turned it on.
+	session Session
+	// secret is that of their authenticator app.
+	secret        []byte
+	recoveryCodes []string
+}
+
+// addProtectedUser adds a user, as addUser does, turns their second factor on, and
+// moves the clock on, so that the code used for that isn't the current one any more.
+func (store *testStore) addProtectedUser(test *testing.T, username string, role Role) protectedUser {
+	test.Helper()
+	user := protectedUser{User: store.addUser(test, username, role)}
+	user.session = store.signInAgain(test, user.User).Session
+	if startError := store.StartTurningOn(context.Background(), user.session, testPassword, testSourceIP); startError != nil {
+		test.Fatal(startError)
+	}
+	user.secret = store.shownSecret(test, user.session)
+	var confirmError error
+	user.recoveryCodes, confirmError = store.ConfirmAuthenticator(context.Background(), user.session, codeOfSecret(test, user.secret, store.current), testSourceIP)
+	if confirmError != nil || len(user.recoveryCodes) != 10 {
+		test.Fatalf("turning the second factor on gives %d recovery codes (%v), want ten", len(user.recoveryCodes), confirmError)
+	}
+	store.current = store.current.Add(time.Minute)
+	return user
+}
+
+// shownSecret returns the secret of the session's setup as an app takes it over.
+func (store *testStore) shownSecret(test *testing.T, session Session) []byte {
+	test.Helper()
+	setup, readError := store.AuthenticatorSetup(context.Background(), session)
+	if readError != nil {
+		test.Fatal(readError)
+	}
+	secret, decodeError := base32.StdEncoding.DecodeString(setup.Key)
+	if decodeError != nil {
+		test.Fatal(decodeError)
+	}
+	return secret
+}
+
+// currentCode returns the code that the user's app shows now.
+func (store *testStore) currentCode(test *testing.T, user protectedUser) Code {
+	test.Helper()
+	return codeOfSecret(test, user.secret, store.current)
+}
+
+// wrongCode returns a code of the user's app that isn't accepted now: one from an
+// hour ago.
+func (store *testStore) wrongCode(test *testing.T, user protectedUser) Code {
+	test.Helper()
+	for hoursAgo := time.Hour; ; hoursAgo += time.Hour {
+		code := codeOfSecret(test, user.secret, store.current.Add(-hoursAgo))
+		if _, isFound, matchError := matchingStep(user.secret, code, 0, store.current); matchError != nil {
+			test.Fatal(matchError)
+		} else if !isFound {
+			return code
+		}
+	}
+}
+
+// beginSignIn gives the user's password from testSourceIP, which a step must follow,
+// and returns the unfinished sign-in.
+func (store *testStore) beginSignIn(test *testing.T, user protectedUser) StartedSignIn {
+	test.Helper()
+	result, signInError := store.SignIn(context.Background(), Credentials{Username: user.Username, Password: testPassword}, Replaced{}, testSourceIP)
+	if signInError != nil {
+		test.Fatal(signInError)
+	}
+	if result.UnfinishedSignIn == nil || result.Token != "" || result.Session != (Session{}) {
+		test.Fatalf("the right password gives %+v, want an unfinished sign-in and no session", result)
+	}
+	return *result.UnfinishedSignIn
+}
+
+// enterCode enters the code from testSourceIP and returns the error.
+func (store *testStore) enterCode(unfinished StartedSignIn, code Code) error {
+	return store.enterCodeFrom(testSourceIP, unfinished, code)
+}
+
+func (store *testStore) enterCodeFrom(sourceIP string, unfinished StartedSignIn, code Code) error {
+	_, signInError := store.EnterCode(context.Background(), unfinished.UnfinishedSignIn, code, "", sourceIP)
+	return signInError
+}
+
+// failCodes enters this many wrong codes of the user, each from another address, and
+// checks that they are only wrong. It needs no unfinished sign-in of the user.
+func (store *testStore) failCodes(test *testing.T, user protectedUser, failureCount int) {
+	test.Helper()
+	unfinished := store.beginSignIn(test, user)
+	for failureNumber := range failureCount {
+		codeError := store.enterCodeFrom(fmt.Sprintf("198.51.100.%d", failureNumber), unfinished, wrongRecoveryCode)
+		if !errors.Is(codeError, ErrWrongCode) {
+			test.Fatalf("wrong code %d gives %v, want %v", failureNumber+1, codeError, ErrWrongCode)
+		}
+	}
+}
+
+// checkCodeWait checks that waitError is a *WaitError for wrong codes with this much
+// left.
+func checkCodeWait(test *testing.T, situation string, waitError error, want time.Duration) {
+	test.Helper()
+	checkWait(test, situation, waitError, want)
+	if wait, isWait := errors.AsType[*WaitError](waitError); isWait && !wait.IsForCodes {
+		test.Errorf("%s: the wait doesn't say that it's for wrong codes", situation)
+	}
+}
+
+// countRows returns how many rows the table has.
+func (store *testStore) countRows(test *testing.T, tableName string) int {
+	test.Helper()
+	var rowCount int
+	//nolint:gosec // G202: the table's name is the test's own, and a statement can't take it as a parameter.
+	scanError := store.mainDatabase.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM "+tableName).Scan(&rowCount)
+	if scanError != nil {
+		test.Fatal(scanError)
+	}
+	return rowCount
+}
+
+// runOnMainDatabase runs a statement on elohim.db.
+func (store *testStore) runOnMainDatabase(test *testing.T, statement string) {
+	test.Helper()
+	if _, statementError := store.mainDatabase.ExecContext(context.Background(), statement); statementError != nil {
+		test.Fatal(statementError)
+	}
 }
 
 // allow gives the address an allowance.
@@ -265,5 +429,53 @@ func checkWait(test *testing.T, situation string, waitError error, want time.Dur
 	wait, isWait := errors.AsType[*WaitError](waitError)
 	if !isWait || wait.Remaining != want {
 		test.Errorf("%s: %v, want a wait of %s", situation, waitError, want)
+	}
+}
+
+// allValues returns what every table of elohim.db and audit.db holds, one after the
+// other.
+func (store *testStore) allValues(test *testing.T) string {
+	test.Helper()
+	var values strings.Builder
+	for _, pool := range []*sql.DB{store.mainDatabase, store.auditDatabase} {
+		var tableNames []string
+		eachValue(test, pool, "SELECT name FROM sqlite_master WHERE type = 'table' AND sql IS NOT NULL", func(value string) { tableNames = append(tableNames, value) })
+		for _, tableName := range tableNames {
+			eachValue(test, pool, fmt.Sprintf("SELECT * FROM %q", tableName), func(value string) { fmt.Fprintln(&values, value) })
+		}
+	}
+	return values.String()
+}
+
+// eachValue calls use with each value of the rows that the query gives.
+func eachValue(test *testing.T, pool *sql.DB, query string, use func(value string)) {
+	test.Helper()
+	rows, queryError := pool.QueryContext(context.Background(), query)
+	if queryError != nil {
+		test.Fatal(queryError)
+	}
+	defer func() {
+		if closeError := rows.Close(); closeError != nil {
+			test.Error(closeError)
+		}
+	}()
+	columnNames, columnsError := rows.Columns()
+	if columnsError != nil {
+		test.Fatal(columnsError)
+	}
+	for rows.Next() {
+		values, targets := make([]sql.NullString, len(columnNames)), make([]any, len(columnNames))
+		for columnIndex := range values {
+			targets[columnIndex] = &values[columnIndex]
+		}
+		if scanError := rows.Scan(targets...); scanError != nil {
+			test.Fatal(scanError)
+		}
+		for _, value := range values {
+			use(value.String)
+		}
+	}
+	if rowsError := rows.Err(); rowsError != nil {
+		test.Fatal(rowsError)
 	}
 }

@@ -54,7 +54,7 @@ export interface paths {
         put?: never;
         /**
          * Sign in with a username and a password.
-         * @description Begins a session, and ends the one that the request came with. A wrong username and a wrong password give the same 400, which has no field errors. Five failures for one username make it wait one minute, and each one after that longer, up to 15 minutes; an address may fail 20 times in 15 minutes. Then the answer is a 429, whether or not the username exists. 503, which counts as no failure, while the hub is checking as many passwords as it can. Audited, except a 429 and a 503. A body with an unknown field or a repeated name is refused.
+         * @description Begins a session, and ends the one that the request came with. If the user's second factor is on, it begins an unfinished sign-in instead, which ends the unfinished one that the request came with, and answers with the step that is missing. A wrong username and a wrong password give the same 400, which has no field errors. Five failures for one username make it wait one minute, and each one after that longer, up to 15 minutes; an address may fail 20 times in 15 minutes. Then the answer is a 429, whether or not the username exists. 503, which counts as no failure, while the hub is checking as many passwords as it can. Audited, except a 429 and a 503. A body with an unknown field or a repeated name is refused.
          */
         post: operations["signIn"];
         /**
@@ -62,6 +62,50 @@ export interface paths {
          * @description Audited. No other answer than the 204 deletes the cookie.
          */
         delete: operations["signOut"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/session/step": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Which step the request's unfinished sign-in is at.
+         * @description Also answers without one, with no step in it: it has ended, or there never was one. Ask after a reload.
+         */
+        get: operations["getSignInStep"];
+        put?: never;
+        post?: never;
+        /**
+         * Start over, which ends the request's unfinished sign-in.
+         * @description 401 without an unfinished sign-in.
+         */
+        delete: operations["startSignInOver"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/session/step/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete the request's unfinished sign-in with a code.
+         * @description Begins the session, and ends the one that the request came with. The code comes from the authenticator app or is a recovery code, and works once. A 400 points at /code or /recoveryCode. A wrong one is audited; one that can't be a code isn't, and doesn't count. Five wrong ones in a row, of either kind and also on the account page, make the user's codes wait one minute, and each one after that twice as long, up to an hour. They count for the address too. Then the answer is a 429. 401 without an unfinished sign-in, which also ends five minutes after the password. A body with an unknown field or a repeated name is refused.
+         */
+        post: operations["enterSignInCode"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -77,10 +121,147 @@ export interface paths {
         get?: never;
         /**
          * Change the password of the user who is signed in.
-         * @description Ends all other sessions of the user. A 400 points at what is wrong: at /newPassword if it breaks the rules, before the current one is looked at, or at /currentPassword. A wrong current password counts as a failed sign-in too, but only this user's failed changes make a change wait, with a 429, by the same steps as sign-ins for one username. 503 while the hub is checking as many passwords as it can. Audited, except a 429 and a 503. A body with an unknown field or a repeated name is refused.
+         * @description Ends all other sessions of the user and their unfinished sign-ins. A 400 points at what is wrong: at /newPassword if it breaks the rules, before the current one is looked at, or at /currentPassword. A wrong current password counts as a failed sign-in too, but only this user's failed changes make a change wait, with a 429, by the same steps as sign-ins for one username. 503 while the hub is checking as many passwords as it can. Audited, except a 429 and a 503. A body with an unknown field or a repeated name is refused.
          */
         put: operations["changePassword"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/second-factor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How the second factor of the user who is signed in stands. */
+        get: operations["getSecondFactor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/second-factor/turn-on": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start setting up the user's first authenticator.
+         * @description Takes the current password. It only starts the setup, which getAuthenticatorSetup shows: the second factor is on once confirmAuthenticator has the first code. The setup belongs to the session, takes the place of its earlier one, and ends after 30 minutes. A wrong password is a 400 at /currentPassword, and counts and waits as for changePassword. 409 if the second factor is on. Audited, except a 409, a 429 and a 503. A body with an unknown field or a repeated name is refused.
+         */
+        post: operations["turnOnSecondFactor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/second-factor/replace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start replacing the user's authenticator.
+         * @description Takes a code, and a recovery code is spent also if the setup is never confirmed. It only starts the setup, as turnOnSecondFactor does: until confirmAuthenticator has the first code, the old authenticator stays valid. A 400 points at /code or /recoveryCode; wrong ones count and wait as for enterSignInCode, but here the address never waits. 409 if the second factor is off. Audited, except a 409, a 429 and what can't be a code. A body with an unknown field or a repeated name is refused.
+         */
+        post: operations["replaceAuthenticator"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/second-factor/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The authenticator that the session is setting up, with its secret.
+         * @description The same each time, also after a reload, until the setup is confirmed or has ended. No other answer has an authenticator's secret.
+         */
+        get: operations["getAuthenticatorSetup"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/second-factor/setup/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm the new authenticator with the first code that it shows.
+         * @description Turns the second factor on, or replaces the authenticator, and ends the user's other sessions and unfinished sign-ins. The answer is the only time that the recovery codes are given out: if it gets lost, the second factor may be on all the same. A wrong code is a 400 at /code, is audited and counts for the address only, whose limit gives a 429. 409 if the session has no setup, or it has run out. A body with an unknown field or a repeated name is refused.
+         */
+        post: operations["confirmAuthenticator"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/second-factor/recovery-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make ten new recovery codes, which cancels the old ones.
+         * @description Takes a code as replaceAuthenticator does, with the same refusals. The answer is the only time that the new ones are given out. The user's sessions stay, their unfinished sign-ins end.
+         */
+        post: operations["renewRecoveryCodes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/second-factor/turn-off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Turn the second factor off, which also removes the recovery codes.
+         * @description 403 for a user whose role needs one (isRequired). Takes a code as replaceAuthenticator does, with the same refusals. Ends the user's other sessions and unfinished sign-ins.
+         */
+        post: operations["turnOffSecondFactor"];
         delete?: never;
         options?: never;
         head?: never;
@@ -525,6 +706,8 @@ export interface components {
             retryAfterSeconds: number;
             /** @description At sign-in, the caller's IP address as the hub sees it, if it knows it. */
             address?: string;
+            /** @description Whether wrong codes of the user are a reason for the wait. It's left out if they aren't. Somebody else may then know the password, if it wasn't the user who typed them. */
+            isForCodes?: boolean;
         };
         SignedInUser: {
             id: string;
@@ -533,13 +716,80 @@ export interface components {
             /** @description What the user may do now. Go by these, not by the role: which role has which permission can change. */
             permissions: components["schemas"]["Permission"][];
         };
+        /** @description A step that is missing before an unfinished sign-in becomes a session. code: enter one from the authenticator app, or a recovery code, with enterSignInCode. */
+        SignInStep: {
+            /** @enum {string} */
+            step: "code";
+            /** @description Who is signing in. */
+            username: string;
+            /** @description How long there is time for the step. Then sign-in starts at the password again. */
+            remainingSeconds: number;
+            wait?: components["schemas"]["StepWait"];
+        };
+        /** @description How long the step has to wait after too many failures. It's there only while it does. */
+        StepWait: {
+            retryAfterSeconds: number;
+            /** @description The caller's IP address as the hub sees it, if it knows it. */
+            address?: string;
+            /** @description As in WaitProblem. */
+            isForCodes: boolean;
+        };
+        CurrentSignInStep: {
+            current?: components["schemas"]["SignInStep"];
+        };
+        /** @description Either of the two codes, and not both. */
+        CodeEntry: {
+            /** @description The six digits that the authenticator app shows, without spaces. */
+            code?: string;
+            /** @description 16 characters from A to Z and 2 to 7, in any case, with or without dashes. */
+            recoveryCode?: string;
+        };
+        CodeSignIn: components["schemas"]["SignedInUser"] & {
+            /**
+             * @description Which kind of code the user signed in with.
+             * @enum {string}
+             */
+            usedCode: "authenticator" | "recoveryCode";
+            /** @description How many recovery codes the user still has. */
+            recoveryCodesLeft: number;
+        };
+        SecondFactor: {
+            isOn: boolean;
+            /** @description Whether the user can't turn it off. Go by this, not by the role. */
+            isRequired: boolean;
+            recoveryCodesLeft: number;
+        };
+        PasswordEntry: {
+            currentPassword: string;
+        };
+        CurrentAuthenticatorSetup: {
+            current?: components["schemas"]["AuthenticatorSetup"];
+        };
+        AuthenticatorSetup: {
+            /** @description The secret, for an app that can't read the QR code: 32 characters from A to Z and 2 to 7. Show it in groups of four. */
+            key: string;
+            /** @description The QR code's rows from the top, all as long as there are rows. 1 is a dark module and 0 a light one. Draw it dark on light, with a margin of four modules, which isn't in here. */
+            qrCode: string[];
+            /** @description What the app calls the entry, beside the issuer Elohim. */
+            accountName: string;
+            /** @description How long there is time for the first code. Then the setup has to be started again. */
+            remainingSeconds: number;
+        };
+        FirstCodeEntry: {
+            /** @description The six digits that the authenticator app shows, without spaces. */
+            code: string;
+        };
+        RecoveryCodes: {
+            /** @description Ten, or none if the ones from before stay. Each is in groups of four with dashes between them. */
+            recoveryCodes: string[];
+        };
         /**
          * @description What a user may do. viewer: see everything and change nothing. operator: also work with the machines and modules that are set up. admin: also decide what is set up.
          * @enum {string}
          */
         Role: "viewer" | "operator" | "admin";
         /**
-         * @description What an operation needs of its user. read: every GET, the live channel and read-only capabilities. ownAccount: sign out and change one's own password. operateMachines: run a module's other capabilities and update an agent. manageMachines: add a machine, issue its token, change it, and enable and configure its modules. manageHub: zones and settings.
+         * @description What an operation needs of its user. read: every GET, the live channel and read-only capabilities. ownAccount: sign out and change one's own password and second factor. operateMachines: run a module's other capabilities and update an agent. manageMachines: add a machine, issue its token, change it, and enable and configure its modules. manageHub: zones and settings.
          * @enum {string}
          */
         Permission: "read" | "ownAccount" | "operateMachines" | "manageMachines" | "manageHub";
@@ -1486,6 +1736,17 @@ export interface operations {
             };
         };
         responses: {
+            /** @description The password is right, and a step is missing. */
+            200: {
+                headers: {
+                    /** @description The cookie of the unfinished sign-in, which opens only its steps. */
+                    "Set-Cookie": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInStep"];
+                };
+            };
             /** @description The user, who is signed in. */
             201: {
                 headers: {
@@ -1525,6 +1786,77 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    getSignInStep: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The step, if a sign-in is unfinished. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurrentSignInStep"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    startSignInOver: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The unfinished sign-in has ended. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["NotSignedIn"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    enterSignInCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeEntry"];
+            };
+        };
+        responses: {
+            /** @description The user, who is signed in. */
+            201: {
+                headers: {
+                    /** @description The cookie of the new session. */
+                    "Set-Cookie": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeSignIn"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
+            429: components["responses"]["TooManyFailures"];
+            default: components["responses"]["Problem"];
+        };
+    };
     changePassword: {
         parameters: {
             query?: never;
@@ -1549,6 +1881,191 @@ export interface operations {
             401: components["responses"]["NotSignedIn"];
             429: components["responses"]["TooManyFailures"];
             503: components["responses"]["HashingBusy"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getSecondFactor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether it's on, and what is left of the recovery codes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondFactor"];
+                };
+            };
+            401: components["responses"]["NotSignedIn"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    turnOnSecondFactor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordEntry"];
+            };
+        };
+        responses: {
+            /** @description The setup has started. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
+            409: components["responses"]["Problem"];
+            429: components["responses"]["TooManyFailures"];
+            503: components["responses"]["HashingBusy"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    replaceAuthenticator: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeEntry"];
+            };
+        };
+        responses: {
+            /** @description The setup has started. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
+            409: components["responses"]["Problem"];
+            429: components["responses"]["TooManyFailures"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getAuthenticatorSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The setup, if the session has one. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurrentAuthenticatorSetup"];
+                };
+            };
+            401: components["responses"]["NotSignedIn"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    confirmAuthenticator: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FirstCodeEntry"];
+            };
+        };
+        responses: {
+            /** @description The authenticator is the user's. If it replaced another one, there are no recovery codes in the answer, and the ones from before stay. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryCodes"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
+            409: components["responses"]["Problem"];
+            429: components["responses"]["TooManyFailures"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    renewRecoveryCodes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeEntry"];
+            };
+        };
+        responses: {
+            /** @description The new recovery codes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryCodes"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
+            409: components["responses"]["Problem"];
+            429: components["responses"]["TooManyFailures"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    turnOffSecondFactor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeEntry"];
+            };
+        };
+        responses: {
+            /** @description The second factor is off. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotPermitted"];
+            409: components["responses"]["Problem"];
+            429: components["responses"]["TooManyFailures"];
             default: components["responses"]["Problem"];
         };
     };

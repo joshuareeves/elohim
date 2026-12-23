@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"elohim/internal/hub/accounts/accountstest"
 	"elohim/internal/hub/agents"
 )
 
@@ -74,6 +75,7 @@ func TestEveryOperationNeedsOneConnectionAtATime(test *testing.T) {
 	api.auditDatabase.SetMaxOpenConns(1)
 
 	var sessionToken string // empty until setup has signed the admin in
+	var signInToken string  // of the unfinished sign-in, or empty
 	send := func(method, path, body string, wantStatus int) *httptest.ResponseRecorder {
 		test.Helper()
 		// Only so that a request that waits for itself fails.
@@ -84,6 +86,9 @@ func TestEveryOperationNeedsOneConnectionAtATime(test *testing.T) {
 		if sessionToken != "" {
 			setSessionToken(request, sessionToken)
 			request.Header.Set(userPresentHeader, userPresentValue)
+		}
+		if signInToken != "" {
+			addCookie(request, signInCookieName, signInToken)
 		}
 		_, route := routes.Handler(request)
 		delete(uncalledRoutes, route)
@@ -162,7 +167,42 @@ func TestEveryOperationNeedsOneConnectionAtATime(test *testing.T) {
 		test.Fatal(allowError)
 	}
 	send(http.MethodPost, sessionPath, signInBody("admin", "wrong"), http.StatusBadRequest)
-	send(http.MethodPost, sessionPath, signInBody("admin", newPassword), http.StatusCreated)
+	sessionToken = cookieValue(test, send(http.MethodPost, sessionPath, signInBody("admin", newPassword), http.StatusCreated), sessionCookieName)
+
+	recoveryCode := func(recoveryCodes []string, index int) string { return recoveryCodeBody(recoveryCodes[index]) }
+	send(http.MethodPost, turnOnPath, passwordEntryBody("wrong"), http.StatusBadRequest) // audited too
+	api.current = api.current.Add(time.Hour)
+	send(http.MethodPost, turnOnPath, passwordEntryBody(newPassword), http.StatusNoContent)
+	key := shownKey(test, send(http.MethodGet, authenticatorSetupPath, "", http.StatusOK))
+	send(http.MethodPost, firstCodePath, codeBody(accountstest.WrongAuthenticatorCode(test, key, api.current)), http.StatusBadRequest) // audited too
+	recoveryCodes := shownRecoveryCodes(test, send(http.MethodPost, firstCodePath, codeBody(accountstest.AuthenticatorCode(test, key, api.current)), http.StatusOK))
+	send(http.MethodGet, secondFactorPath, "", http.StatusOK)
+	send(http.MethodPost, replacePath, recoveryCode(recoveryCodes, 0), http.StatusNoContent)
+	key = shownKey(test, send(http.MethodGet, authenticatorSetupPath, "", http.StatusOK))
+	send(http.MethodPost, firstCodePath, codeBody(accountstest.AuthenticatorCode(test, key, api.current)), http.StatusOK)
+	recoveryCodes = shownRecoveryCodes(test, send(http.MethodPost, recoveryCodesPath, recoveryCode(recoveryCodes, 1), http.StatusOK))
+	send(http.MethodPost, turnOffPath, recoveryCode(recoveryCodes, 0), http.StatusForbidden)
+
+	send(http.MethodGet, stepPath, "", http.StatusOK)
+	signInToken = cookieValue(test, send(http.MethodPost, sessionPath, signInBody("admin", newPassword), http.StatusOK), signInCookieName)
+	send(http.MethodGet, stepPath, "", http.StatusOK)
+	send(http.MethodDelete, stepPath, "", http.StatusNoContent)
+	signInToken = cookieValue(test, send(http.MethodPost, sessionPath, signInBody("admin", newPassword), http.StatusOK), signInCookieName)
+	for range 5 { // the last of them begins a wait
+		send(http.MethodPost, stepCodePath, recoveryCodeBody(wrongRecoveryCode), http.StatusBadRequest)
+	}
+	send(http.MethodPost, stepCodePath, recoveryCode(recoveryCodes, 0), http.StatusTooManyRequests)
+	send(http.MethodGet, stepPath, "", http.StatusOK)
+	if allowError := api.accountStore.AllowSignIns(context.Background(), "192.0.2.1"); allowError != nil {
+		test.Fatal(allowError)
+	}
+	send(http.MethodPost, stepCodePath, recoveryCodeBody(wrongRecoveryCode), http.StatusBadRequest)
+	send(http.MethodGet, stepPath, "", http.StatusOK)
+	sessionToken = cookieValue(test, send(http.MethodPost, stepCodePath, recoveryCode(recoveryCodes, 0), http.StatusCreated), sessionCookieName)
+	if _, updateError := api.mainDatabase.ExecContext(context.Background(), "UPDATE users SET role = 'viewer'"); updateError != nil {
+		test.Fatal(updateError)
+	}
+	send(http.MethodPost, turnOffPath, recoveryCode(recoveryCodes, 1), http.StatusNoContent)
 	for route := range uncalledRoutes {
 		test.Errorf("nothing was sent to %s", route)
 	}

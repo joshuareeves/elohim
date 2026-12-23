@@ -90,7 +90,7 @@ func (writer errorLogWriter) Write(line []byte) (int, error) {
 // machine operations, which hand out hubPin, the hub identity's pin, with each
 // enrollment token. moduleRegistry backs the module operations and
 // zoneRegistry the zone ones. accountStore backs setup, signing in and out, and
-// changing a password, and finds the session of each API request.
+// changing a password or a second factor, and finds the session of each API request.
 // settingsStore backs the settings operations, metricsStore the metric
 // operations, and releaseFetcher reports the release status; the machine
 // operations make install bundles from the settings and the release.
@@ -103,8 +103,8 @@ func (writer errorLogWriter) Write(line []byte) (int, error) {
 // TLS 1.3 and post-quantum key exchange.
 //
 // Under /api/, whoever has no session gets a 401 for everything that
-// routePermissions doesn't have as public, and whoever's role doesn't have a route's
-// permission a 403. Before that, state-changing cross-origin API requests are
+// routePermissions doesn't have as public, but for the steps of an unfinished sign-in,
+// and whoever's role doesn't have a route's permission a 403. Before that, state-changing cross-origin API requests are
 // refused, and so is a path that isn't in its plain form, the UI's too. The number
 // of a connection's requests, their headers and their bodies are limited. Every
 // response carries the security headers, a panicking handler gets a 500 problem, and
@@ -145,7 +145,7 @@ func newHandler(
 	logger *slog.Logger, api StrictServerInterface, sessions sessionStore, uiFiles fs.FS, boundAddress net.Addr, liveChannel *live.Channel,
 ) http.Handler {
 	errorHandlers := problemErrorHandlers{logger: logger}
-	apiRoutes := guardedRoutes{mux: http.NewServeMux(), logger: logger}
+	apiRoutes := guardedRoutes{mux: http.NewServeMux(), sessions: sessions, logger: logger}
 	HandlerWithOptions(
 		NewStrictHandlerWithOptions(api, []StrictMiddlewareFunc{refuseUnclearQueries}, StrictHTTPServerOptions{
 			RequestErrorHandlerFunc:  errorHandlers.respondToBodyError,
@@ -155,7 +155,8 @@ func newHandler(
 	)
 	apiRoutes.handleLiveChannel(serveLiveChannel(liveChannel, sessions))
 
-	apiHandler := refuseCrossOriginRequests(rememberSourceIP(rememberSession(sessions, errorHandlers, problemsForUnmatchedRoutes(apiRoutes.mux))))
+	apiHandler := refuseCrossOriginRequests(rememberSourceIP(rememberSignInToken(
+		rememberSession(sessions, errorHandlers, problemsForUnmatchedRoutes(apiRoutes.mux)))))
 	routes := http.NewServeMux()
 	routes.Handle("/api/", apiHandler)
 	// Without this one, the mux redirects to /api/: see refuseUncleanPaths.

@@ -195,10 +195,11 @@ func (recording *hubRecording) addStoredHashes() {
 }
 
 // caller is who sends a request: from which loopback address, and with which
-// session, if any.
+// session and unfinished sign-in, if any.
 type caller struct {
 	client       *http.Client
 	sessionToken string
+	signInToken  string
 }
 
 // callerFrom returns a caller at a loopback address who isn't signed in.
@@ -213,14 +214,17 @@ func (recording *hubRecording) callerFrom(sourceAddress string) caller {
 func (caller caller) requestHeader() http.Header {
 	header := http.Header{"Content-Type": {"application/json"}}
 	if caller.sessionToken != "" {
-		header.Set("Cookie", fmt.Sprintf("__Host-elohim-session=%s", caller.sessionToken))
+		header.Add("Cookie", fmt.Sprintf("__Host-elohim-session=%s", caller.sessionToken))
+	}
+	if caller.signInToken != "" {
+		header.Add("Cookie", fmt.Sprintf("__Host-elohim-sign-in=%s", caller.signInToken))
 	}
 	return header
 }
 
 // call sends a request to the hub and adds its answer. It returns the body of the
-// answer, whose status has to be wantStatus, and the caller, with the session that
-// the answer starts if it does.
+// answer, whose status has to be wantStatus, and the caller, with the session or the
+// unfinished sign-in that the answer starts if it does.
 func (recording *hubRecording) call(from caller, method, path, body string, wantStatus int) ([]byte, caller) {
 	recording.test.Helper()
 	request, requestError := http.NewRequestWithContext(context.Background(), method, fmt.Sprintf("https://%s%s", recording.address, path), strings.NewReader(body))
@@ -245,7 +249,7 @@ func (recording *hubRecording) call(from caller, method, path, body string, want
 		recording.markCalled(request)
 	}
 	name := fmt.Sprintf("%s %s: %d", method, path, response.StatusCode)
-	startsSession := method == http.MethodPost && response.StatusCode == http.StatusCreated && (path == sessionPath || path == setupPath)
+	startsSession := method == http.MethodPost && response.StatusCode == http.StatusCreated && (path == sessionPath || path == setupPath || path == stepCodePath)
 	if startsSession {
 		cookies := response.Cookies()
 		if len(cookies) != 1 {
@@ -255,6 +259,8 @@ func (recording *hubRecording) call(from caller, method, path, body string, want
 		recording.secrets = append(recording.secrets, tokenSecrets(recording.test, sessionTokenSecret, sessionTokenHashSecret, from.sessionToken)...)
 		recording.add(cookiePlace, name, []byte(response.Header.Get("Set-Cookie")))
 		response.Header.Del("Set-Cookie")
+	} else if cookies := response.Cookies(); path == sessionPath && response.StatusCode == http.StatusOK && len(cookies) == 1 {
+		from.signInToken = cookies[0].Value
 	}
 	recording.addHeader(name, response.Header)
 	recording.add(answerBodyPlace, name, content)
@@ -379,7 +385,10 @@ func (recording *hubRecording) addLiveMessages(page livePage) {
 const (
 	setupPath         = "/api/v1/setup"
 	sessionPath       = "/api/v1/session"
+	stepPath          = "/api/v1/session/step"
+	stepCodePath      = "/api/v1/session/step/code"
 	accountChangePath = "/api/v1/account/password"
+	secondFactorPath  = "/api/v1/account/second-factor"
 	livePath          = "/api/v1/live"
 	machinesPath      = "/api/v1/machines"
 	zonesPath         = "/api/v1/zones"
@@ -536,10 +545,59 @@ func (recording *hubRecording) useEveryOperation(admin, viewer caller, machineID
 	recording.call(admin, http.MethodDelete, zonePath, "", http.StatusNoContent)
 }
 
+// useSecondFactor calls the operations of a second factor, for the viewer, whose
+// second factor is off again afterwards.
+func (recording *hubRecording) useSecondFactor(viewer caller) {
+	recording.test.Helper()
+	nobody := caller{client: viewer.client}
+	setUp := func() (recoveryCodes []string) {
+		content, _ := recording.call(viewer, http.MethodGet, secondFactorPath+"/setup", "", http.StatusOK)
+		key := decodeAnswer[struct{ Current struct{ Key string } }](recording.test, content).Current.Key
+		wrongCode := accountstest.WrongAuthenticatorCode(recording.test, key, time.Now())
+		recording.call(viewer, http.MethodPost, secondFactorPath+"/setup/code", jsonBody(map[string]any{"code": wrongCode}), http.StatusBadRequest)
+		firstCode := accountstest.AuthenticatorCode(recording.test, key, time.Now())
+		content, _ = recording.call(viewer, http.MethodPost, secondFactorPath+"/setup/code", jsonBody(map[string]any{"code": firstCode}), http.StatusOK)
+		return decodeAnswer[struct{ RecoveryCodes []string }](recording.test, content).RecoveryCodes
+	}
+	checkRecoveryCodes := func(recoveryCodes []string) {
+		recording.test.Helper()
+		if len(recoveryCodes) != 10 {
+			recording.test.Fatalf("the hub shows %d recovery codes, want ten", len(recoveryCodes))
+		}
+	}
+	codeBody := func(recoveryCode string) string { return jsonBody(map[string]any{"recoveryCode": recoveryCode}) }
+	password := signInBody("viewer", accountstest.Password)
+
+	recording.call(viewer, http.MethodPost, secondFactorPath+"/turn-on", jsonBody(map[string]any{"currentPassword": accountstest.Password}), http.StatusNoContent)
+	recoveryCodes := setUp()
+	checkRecoveryCodes(recoveryCodes)
+	recording.call(viewer, http.MethodGet, secondFactorPath, "", http.StatusOK)
+	recording.call(viewer, http.MethodPost, secondFactorPath+"/replace", codeBody(recoveryCodes[0]), http.StatusNoContent)
+	setUp()
+	content, _ := recording.call(viewer, http.MethodPost, secondFactorPath+"/recovery-codes", codeBody(recoveryCodes[1]), http.StatusOK)
+	recording.call(viewer, http.MethodPost, secondFactorPath+"/turn-off", codeBody(recoveryCodes[2]), http.StatusBadRequest)
+	recoveryCodes = decodeAnswer[struct{ RecoveryCodes []string }](recording.test, content).RecoveryCodes
+	checkRecoveryCodes(recoveryCodes)
+
+	_, givenUp := recording.call(nobody, http.MethodPost, sessionPath, password, http.StatusOK)
+	recording.call(givenUp, http.MethodGet, stepPath, "", http.StatusOK)
+	recording.call(givenUp, http.MethodDelete, stepPath, "", http.StatusNoContent)
+	_, unfinished := recording.call(nobody, http.MethodPost, sessionPath, password, http.StatusOK)
+	for range 4 { // the second to fifth wrong code in a row
+		recording.call(unfinished, http.MethodPost, stepCodePath, codeBody("AAAA-AAAA-AAAA-AAAA"), http.StatusBadRequest)
+	}
+	recording.call(unfinished, http.MethodPost, stepCodePath, codeBody(recoveryCodes[0]), http.StatusTooManyRequests)
+	recording.runCommand(0, "login", "allow", "127.0.0.1")
+	recording.call(unfinished, http.MethodPost, stepCodePath, codeBody(recoveryCodes[0]), http.StatusCreated)
+	recording.call(viewer, http.MethodPost, secondFactorPath+"/turn-off", codeBody(recoveryCodes[1]), http.StatusNoContent)
+}
+
 // expectedAuditActions are the actions that the test causes, but for those of the
 // hub's own start and the agent's.
 var expectedAuditActions = []string{
 	"setup.failed", "setup.completed", "sign_in.failed", "sign_in.completed", "sign_out.completed",
+	"sign_in.password_accepted", "second_factor.setup_started", "second_factor.first_code_refused", "second_factor.turned_on",
+	"second_factor.replaced", "recovery_codes.renewed", "second_factor.change_refused", "code.wait_started", "second_factor.turned_off",
 	"password.changed", "password.change_failed", "username.wait_started", "address.wait_started", "address.allowed",
 	"tls_certificate.reset", "setting.changed", "machine.registered", "machine.changed", "machine.token_issued",
 	"machine.update_requested", "module.enabled", "module.configured", "module.disabled", "zone.created", "zone.changed", "zone.deleted",
@@ -593,6 +651,7 @@ func recordHub(test *testing.T) *hubRecording {
 	recording.addStoredHashes()
 	_, viewer := recording.call(nobody, http.MethodPost, sessionPath, signInBody("viewer", accountstest.Password), http.StatusCreated)
 	recording.useEveryOperation(admin, viewer, machineID)
+	recording.useSecondFactor(viewer)
 	recording.waitForEvents(page, "fleet", "machineState", "metricSamples", "moduleEvents")
 	recording.call(viewer, http.MethodDelete, sessionPath, "", http.StatusNoContent)
 	recording.call(viewer, http.MethodGet, sessionPath, "", http.StatusUnauthorized)

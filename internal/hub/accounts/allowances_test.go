@@ -68,7 +68,7 @@ func TestAnAllowedAddressSkipsBothWaits(test *testing.T) {
 			for _, username := range []string{"Olga", "someone"} {
 				checkWait(test, "another address, for "+username, store.signInFrom(testCase.otherAddress, username, testPassword), 15*time.Minute)
 			}
-			signIn, signInError := store.SignIn(context.Background(), Credentials{Username: "Olga", Password: testPassword}, "replaced", testCase.allowedAddress)
+			signIn, signInError := store.SignIn(context.Background(), Credentials{Username: "Olga", Password: testPassword}, Replaced{SessionID: "replaced"}, testCase.allowedAddress)
 			if signInError != nil {
 				test.Fatalf("the allowed address gives %v, want success", signInError)
 			}
@@ -193,7 +193,7 @@ func TestOthersSeeNothingOfAnAllowedSignIn(test *testing.T) {
 			waitForPlaces(test, store.hashing, 3)
 			// Only so that an attempt that is let through fails instead of waiting too.
 			impatientContext, stopWaiting := context.WithTimeout(context.Background(), time.Second)
-			_, otherError := store.SignIn(impatientContext, Credentials{Username: testCase.username, Password: testPassword}, "", "192.0.2.8")
+			_, otherError := store.SignIn(impatientContext, Credentials{Username: testCase.username, Password: testPassword}, Replaced{}, "192.0.2.8")
 			stopWaiting()
 			checkWait(test, "another address meanwhile", otherError, time.Minute)
 			freeTurns()
@@ -245,7 +245,7 @@ func (store *testStore) giveUpSignIn(test *testing.T, username string) {
 	defer leave()
 	signInErrors := make(chan error, 1)
 	go func() {
-		_, signInError := store.SignIn(clientContext, Credentials{Username: username, Password: testPassword}, "", testSourceIP)
+		_, signInError := store.SignIn(clientContext, Credentials{Username: username, Password: testPassword}, Replaced{}, testSourceIP)
 		signInErrors <- signInError
 	}()
 	waitForPlaces(test, store.hashing, 3)
@@ -304,7 +304,7 @@ func TestAGivenUpAttemptCountsForTheAllowance(test *testing.T) {
 				return hash.isOf(testPassword)
 			},
 			complete: func(user User, hash passwordHash) error {
-				_, startError := store.startVerifiedSession(clientContext, user, hash, "", testSourceIP, true)
+				_, startError := store.followPassword(clientContext, user, hash, Replaced{}, testSourceIP, true)
 				return startError
 			},
 		})
@@ -393,7 +393,7 @@ func TestARestartKeepsTheAllowanceAsItWas(test *testing.T) {
 	store.checkFailedFrom(test, "before the restart", testSourceIP, "someone", 3)
 	store.current = store.current.Add(time.Minute)
 
-	store.Store = NewStore(store.mainDatabase, store.auditLog, store.now, store.logger, store.reportEnded)
+	store.Store = NewStore(store.mainDatabase, store.keyVault, store.auditLog, store.now, store.logger, store.reportEnded)
 
 	store.failFrom(test, testSourceIP, 20)
 	store.checkFailedFrom(test, "after the restart", testSourceIP, "someone", 2)

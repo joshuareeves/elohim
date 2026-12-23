@@ -19,6 +19,9 @@ const (
 	newPasswordField     = "newPassword"
 )
 
+// wrongCurrentPasswordDetail is what is said at currentPasswordField.
+const wrongCurrentPasswordDetail = "This isn't the current password."
+
 // hashingRetrySeconds is what a client is told to wait when the hub hashes as
 // many passwords as it may. Even a small machine works off the whole queue in
 // about that time.
@@ -79,8 +82,9 @@ func (operations) GetSignedInUser(ctx context.Context, _ GetSignedInUserRequestO
 	return GetSignedInUser200JSONResponse(signedInUser(session.User)), nil
 }
 
-// SignIn answers 201 with the user, whom the cookie it sets signs in, and 400 to
-// wrong credentials, without saying which of the two was wrong.
+// SignIn answers 201 with the user, whom the cookie it sets signs in, or 200 with the
+// step that is still missing, for which it sets another cookie. Wrong credentials are
+// a 400, without saying which of the two was wrong.
 func (operations operations) SignIn(ctx context.Context, request SignInRequestObject) (SignInResponseObject, error) {
 	texts, problem := decodeTexts(*request.Body, usernameField, passwordField)
 	if problem != nil {
@@ -89,8 +93,8 @@ func (operations operations) SignIn(ctx context.Context, request SignInRequestOb
 	// Without a session its ID is "".
 	replacedSession, _ := requestSession(ctx)
 	callerAddress := sourceIP(ctx)
-	signIn, signInError := operations.accounts.SignIn(ctx,
-		accounts.Credentials{Username: texts[usernameField], Password: texts[passwordField]}, replacedSession.ID, callerAddress)
+	result, signInError := operations.accounts.SignIn(ctx, accounts.Credentials{Username: texts[usernameField], Password: texts[passwordField]},
+		accounts.Replaced{SessionID: replacedSession.ID, SignInToken: signInToken(ctx)}, callerAddress)
 	if waitError, isWait := errors.AsType[*accounts.WaitError](signInError); isWait {
 		return SignIn429ApplicationProblemPlusJSONResponse{newWaitResponse(waitError, callerAddress)}, nil
 	}
@@ -104,9 +108,16 @@ func (operations operations) SignIn(ctx context.Context, request SignInRequestOb
 	case signInError != nil:
 		return nil, signInError
 	}
+	if unfinished := result.UnfinishedSignIn; unfinished != nil {
+		step, stepError := operations.signInStep(ctx, unfinished.UnfinishedSignIn)
+		if stepError != nil {
+			return nil, stepError
+		}
+		return SignIn200JSONResponse{Body: step, Headers: SignIn200ResponseHeaders{SetCookie: signInCookie(unfinished.Token)}}, nil
+	}
 	return SignIn201JSONResponse{
-		Body:    signedInUser(signIn.Session.User),
-		Headers: SignIn201ResponseHeaders{SetCookie: sessionCookie(signIn.Token)},
+		Body:    signedInUser(result.Session.User),
+		Headers: SignIn201ResponseHeaders{SetCookie: sessionCookie(result.Token)},
 	}, nil
 }
 
@@ -138,7 +149,7 @@ func (operations operations) ChangePassword(ctx context.Context, request ChangeP
 	}
 	switch {
 	case errors.Is(changeError, accounts.ErrWrongPassword):
-		return refusePasswordChange(currentPasswordField, "This isn't the current password."), nil
+		return refusePasswordChange(currentPasswordField, wrongCurrentPasswordDetail), nil
 	case errors.Is(changeError, accounts.ErrHashingBusy):
 		return ChangePassword503ApplicationProblemPlusJSONResponse{newHashingBusyResponse()}, nil
 	case changeError != nil:
@@ -150,9 +161,7 @@ func (operations operations) ChangePassword(ctx context.Context, request ChangeP
 // refusePasswordChange returns the 400 for a change of a password with one wrong
 // field.
 func refusePasswordChange(fieldName, detail string) ChangePasswordResponseObject {
-	return ChangePassword400ApplicationProblemPlusJSONResponse{
-		ProblemApplicationProblemPlusJSONResponse(newFieldsProblem([]FieldError{{Pointer: "/" + fieldName, Detail: detail}})),
-	}
+	return ChangePassword400ApplicationProblemPlusJSONResponse{newFieldResponse(fieldName, detail)}
 }
 
 // newWaitResponse returns the 429 for an attempt that came during a wait.
@@ -162,6 +171,11 @@ func newWaitResponse(waitError *accounts.WaitError, callerAddress string) TooMan
 	problem := WaitProblem{
 		Type: UrnElohimProblemTooManyFailures, Title: http.StatusText(http.StatusTooManyRequests), Status: http.StatusTooManyRequests,
 		Detail: fmt.Sprintf("Too many attempts failed. Try again in %d seconds.", seconds), RetryAfterSeconds: seconds,
+	}
+	if waitError.IsForCodes {
+		// Whoever types codes has got past the password.
+		problem.Detail += " If they weren't yours, somebody else may know your password."
+		problem.IsForCodes = &waitError.IsForCodes
 	}
 	if callerAddress != "" {
 		problem.Address = &callerAddress

@@ -102,6 +102,24 @@ func (e ChipColor) Valid() bool {
 	}
 }
 
+// Defines values for CodeSignInUsedCode.
+const (
+	Authenticator CodeSignInUsedCode = "authenticator"
+	RecoveryCode  CodeSignInUsedCode = "recoveryCode"
+)
+
+// Valid indicates whether the value is a known member of the CodeSignInUsedCode enum.
+func (e CodeSignInUsedCode) Valid() bool {
+	switch e {
+	case Authenticator:
+		return true
+	case RecoveryCode:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MachineConditionCode.
 const (
 	MachineConditionCodeCertificateExpired  MachineConditionCode = "certificateExpired"
@@ -669,6 +687,21 @@ func (e Role) Valid() bool {
 	}
 }
 
+// Defines values for SignInStepStep.
+const (
+	Code SignInStepStep = "code"
+)
+
+// Valid indicates whether the value is a known member of the SignInStepStep enum.
+func (e SignInStepStep) Valid() bool {
+	switch e {
+	case Code:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TokenState.
 const (
 	Expired  TokenState = "expired"
@@ -844,6 +877,21 @@ type AgentReport struct {
 	Version   string  `json:"version"`
 }
 
+// AuthenticatorSetup defines model for AuthenticatorSetup.
+type AuthenticatorSetup struct {
+	// AccountName What the app calls the entry, beside the issuer Elohim.
+	AccountName string `json:"accountName"`
+
+	// Key The secret, for an app that can't read the QR code: 32 characters from A to Z and 2 to 7. Show it in groups of four.
+	Key string `json:"key"`
+
+	// QrCode The QR code's rows from the top, all as long as there are rows. 1 is a dark module and 0 a light one. Draw it dark on light, with a margin of four modules, which isn't in here.
+	QrCode []string `json:"qrCode"`
+
+	// RemainingSeconds How long there is time for the first code. Then the setup has to be started again.
+	RemainingSeconds int `json:"remainingSeconds"`
+}
+
 // BundleProblem Why there is no install bundle, as RFC 9457 problem details with status 409. The machine and its token aren't affected: once the cause is gone, issuing a new token gives a bundle.
 type BundleProblem struct {
 	// Code The first of these that applies. settingMissing: the bundle needs settings that have no value; missingSettings names them. noVerifiedRelease: the hub has no verified manifest of its release; releaseReason says why. artifactMissing: its release has no agent for the platform.
@@ -891,6 +939,41 @@ type CapabilityResult struct {
 // ChipColor The color of the machine's reference chip, one of the identity palette, here in its default order.
 type ChipColor string
 
+// CodeEntry Either of the two codes, and not both.
+type CodeEntry = json.RawMessage
+
+// CodeSignIn defines model for CodeSignIn.
+type CodeSignIn struct {
+	Id string `json:"id"`
+
+	// Permissions What the user may do now. Go by these, not by the role: which role has which permission can change.
+	Permissions []Permission `json:"permissions"`
+
+	// RecoveryCodesLeft How many recovery codes the user still has.
+	RecoveryCodesLeft int `json:"recoveryCodesLeft"`
+
+	// Role What a user may do. viewer: see everything and change nothing. operator: also work with the machines and modules that are set up. admin: also decide what is set up.
+	Role Role `json:"role"`
+
+	// UsedCode Which kind of code the user signed in with.
+	UsedCode CodeSignInUsedCode `json:"usedCode"`
+	Username string             `json:"username"`
+}
+
+// CodeSignInUsedCode Which kind of code the user signed in with.
+type CodeSignInUsedCode string
+
+// CurrentAuthenticatorSetup defines model for CurrentAuthenticatorSetup.
+type CurrentAuthenticatorSetup struct {
+	Current *AuthenticatorSetup `json:"current,omitempty"`
+}
+
+// CurrentSignInStep defines model for CurrentSignInStep.
+type CurrentSignInStep struct {
+	// Current A step that is missing before an unfinished sign-in becomes a session. code: enter one from the authenticator app, or a recovery code, with enterSignInCode.
+	Current *SignInStep `json:"current,omitempty"`
+}
+
 // DemoState Everything the demo screen shows: each panel's binding picks its part with a JSON pointer. Made up by internal/hub/demo.
 type DemoState = demo.State
 
@@ -931,6 +1014,9 @@ type FieldError struct {
 	// Pointer A JSON Pointer (RFC 6901) to the field in the request body.
 	Pointer string `json:"pointer"`
 }
+
+// FirstCodeEntry defines model for FirstCodeEntry.
+type FirstCodeEntry = json.RawMessage
 
 // HotSpot defines model for HotSpot.
 type HotSpot struct {
@@ -1447,7 +1533,10 @@ type Overview struct {
 // PasswordChange defines model for PasswordChange.
 type PasswordChange = json.RawMessage
 
-// Permission What an operation needs of its user. read: every GET, the live channel and read-only capabilities. ownAccount: sign out and change one's own password. operateMachines: run a module's other capabilities and update an agent. manageMachines: add a machine, issue its token, change it, and enable and configure its modules. manageHub: zones and settings.
+// PasswordEntry defines model for PasswordEntry.
+type PasswordEntry = json.RawMessage
+
+// Permission What an operation needs of its user. read: every GET, the live channel and read-only capabilities. ownAccount: sign out and change one's own password and second factor. operateMachines: run a module's other capabilities and update an agent. manageMachines: add a machine, issue its token, change it, and enable and configure its modules. manageHub: zones and settings.
 type Permission string
 
 // Platform What the agent is installed on, which decides the form of the install bundle. docker: a compose.yaml for a Docker host with systemd. linux: a shell command for any other Linux machine with systemd. windows: a PowerShell command for a Windows machine.
@@ -1468,6 +1557,12 @@ type Problem struct {
 type RatioThresholds struct {
 	Critical float64 `json:"critical"`
 	Warning  float64 `json:"warning"`
+}
+
+// RecoveryCodes defines model for RecoveryCodes.
+type RecoveryCodes struct {
+	// RecoveryCodes Ten, or none if the ones from before stay. Each is in groups of four with dashes between them.
+	RecoveryCodes []string `json:"recoveryCodes"`
 }
 
 // RejectedBatchCount defines model for RejectedBatchCount.
@@ -1532,6 +1627,15 @@ type Role string
 // Screen A screen declaration, in the format of api/screen.schema.json (JSON Schema 2020-12, which OpenAPI 3.0 can't express in full). The UI's type for it is generated from that schema (web/src/api/screen.gen.ts).
 type Screen = any
 
+// SecondFactor defines model for SecondFactor.
+type SecondFactor struct {
+	IsOn bool `json:"isOn"`
+
+	// IsRequired Whether the user can't turn it off. Go by this, not by the role.
+	IsRequired        bool `json:"isRequired"`
+	RecoveryCodesLeft int  `json:"recoveryCodesLeft"`
+}
+
 // Settings defines model for Settings.
 type Settings struct {
 	// AgentImageRepository The agent image's repository, with its registry host and no tag or digest (the digest comes from the release manifest), e.g. ghcr.io/owner/elohim-agent.
@@ -1574,6 +1678,22 @@ type SetupStatus struct {
 // SignInRequest defines model for SignInRequest.
 type SignInRequest = json.RawMessage
 
+// SignInStep A step that is missing before an unfinished sign-in becomes a session. code: enter one from the authenticator app, or a recovery code, with enterSignInCode.
+type SignInStep struct {
+	// RemainingSeconds How long there is time for the step. Then sign-in starts at the password again.
+	RemainingSeconds int            `json:"remainingSeconds"`
+	Step             SignInStepStep `json:"step"`
+
+	// Username Who is signing in.
+	Username string `json:"username"`
+
+	// Wait How long the step has to wait after too many failures. It's there only while it does.
+	Wait *StepWait `json:"wait,omitempty"`
+}
+
+// SignInStepStep defines model for SignInStep.Step.
+type SignInStepStep string
+
 // SignedInUser defines model for SignedInUser.
 type SignedInUser struct {
 	Id string `json:"id"`
@@ -1584,6 +1704,16 @@ type SignedInUser struct {
 	// Role What a user may do. viewer: see everything and change nothing. operator: also work with the machines and modules that are set up. admin: also decide what is set up.
 	Role     Role   `json:"role"`
 	Username string `json:"username"`
+}
+
+// StepWait How long the step has to wait after too many failures. It's there only while it does.
+type StepWait struct {
+	// Address The caller's IP address as the hub sees it, if it knows it.
+	Address *string `json:"address,omitempty"`
+
+	// IsForCodes As in WaitProblem.
+	IsForCodes        bool `json:"isForCodes"`
+	RetryAfterSeconds int  `json:"retryAfterSeconds"`
 }
 
 // TokenRequest defines model for TokenRequest.
@@ -1645,6 +1775,9 @@ type WaitProblem struct {
 	// Address At sign-in, the caller's IP address as the hub sees it, if it knows it.
 	Address *string `json:"address,omitempty"`
 	Detail  string  `json:"detail"`
+
+	// IsForCodes Whether wrong codes of the user are a reason for the wait. It's left out if they aren't. Somebody else may then know the password, if it wasn't the user who typed them.
+	IsForCodes *bool `json:"isForCodes,omitempty"`
 
 	// RetryAfterSeconds As in the header Retry-After.
 	RetryAfterSeconds int             `json:"retryAfterSeconds"`
@@ -1744,6 +1877,21 @@ type GetScreenParams struct {
 // ChangePasswordJSONRequestBody defines body for ChangePassword for application/json ContentType.
 type ChangePasswordJSONRequestBody = PasswordChange
 
+// RenewRecoveryCodesJSONRequestBody defines body for RenewRecoveryCodes for application/json ContentType.
+type RenewRecoveryCodesJSONRequestBody = CodeEntry
+
+// ReplaceAuthenticatorJSONRequestBody defines body for ReplaceAuthenticator for application/json ContentType.
+type ReplaceAuthenticatorJSONRequestBody = CodeEntry
+
+// ConfirmAuthenticatorJSONRequestBody defines body for ConfirmAuthenticator for application/json ContentType.
+type ConfirmAuthenticatorJSONRequestBody = FirstCodeEntry
+
+// TurnOffSecondFactorJSONRequestBody defines body for TurnOffSecondFactor for application/json ContentType.
+type TurnOffSecondFactorJSONRequestBody = CodeEntry
+
+// TurnOnSecondFactorJSONRequestBody defines body for TurnOnSecondFactor for application/json ContentType.
+type TurnOnSecondFactorJSONRequestBody = PasswordEntry
+
 // RegisterMachineJSONRequestBody defines body for RegisterMachine for application/json ContentType.
 type RegisterMachineJSONRequestBody = MachineRegistration
 
@@ -1762,6 +1910,9 @@ type IssueMachineTokenJSONRequestBody = TokenRequest
 // SignInJSONRequestBody defines body for SignIn for application/json ContentType.
 type SignInJSONRequestBody = SignInRequest
 
+// EnterSignInCodeJSONRequestBody defines body for EnterSignInCode for application/json ContentType.
+type EnterSignInCodeJSONRequestBody = CodeEntry
+
 // UpdateSettingsJSONRequestBody defines body for UpdateSettings for application/json ContentType.
 type UpdateSettingsJSONRequestBody = SettingsChange
 
@@ -1779,6 +1930,27 @@ type ServerInterface interface {
 	// ChangePassword Change the password of the user who is signed in.
 	// (PUT /api/v1/account/password)
 	ChangePassword(w http.ResponseWriter, r *http.Request)
+	// GetSecondFactor How the second factor of the user who is signed in stands.
+	// (GET /api/v1/account/second-factor)
+	GetSecondFactor(w http.ResponseWriter, r *http.Request)
+	// RenewRecoveryCodes Make ten new recovery codes, which cancels the old ones.
+	// (POST /api/v1/account/second-factor/recovery-codes)
+	RenewRecoveryCodes(w http.ResponseWriter, r *http.Request)
+	// ReplaceAuthenticator Start replacing the user's authenticator.
+	// (POST /api/v1/account/second-factor/replace)
+	ReplaceAuthenticator(w http.ResponseWriter, r *http.Request)
+	// GetAuthenticatorSetup The authenticator that the session is setting up, with its secret.
+	// (GET /api/v1/account/second-factor/setup)
+	GetAuthenticatorSetup(w http.ResponseWriter, r *http.Request)
+	// ConfirmAuthenticator Confirm the new authenticator with the first code that it shows.
+	// (POST /api/v1/account/second-factor/setup/code)
+	ConfirmAuthenticator(w http.ResponseWriter, r *http.Request)
+	// TurnOffSecondFactor Turn the second factor off, which also removes the recovery codes.
+	// (POST /api/v1/account/second-factor/turn-off)
+	TurnOffSecondFactor(w http.ResponseWriter, r *http.Request)
+	// TurnOnSecondFactor Start setting up the user's first authenticator.
+	// (POST /api/v1/account/second-factor/turn-on)
+	TurnOnSecondFactor(w http.ResponseWriter, r *http.Request)
 	// GetDemo The demo screen's data, from the hub's fake live source.
 	// (GET /api/v1/demo)
 	GetDemo(w http.ResponseWriter, r *http.Request)
@@ -1842,6 +2014,15 @@ type ServerInterface interface {
 	// SignIn Sign in with a username and a password.
 	// (POST /api/v1/session)
 	SignIn(w http.ResponseWriter, r *http.Request)
+	// StartSignInOver Start over, which ends the request's unfinished sign-in.
+	// (DELETE /api/v1/session/step)
+	StartSignInOver(w http.ResponseWriter, r *http.Request)
+	// GetSignInStep Which step the request's unfinished sign-in is at.
+	// (GET /api/v1/session/step)
+	GetSignInStep(w http.ResponseWriter, r *http.Request)
+	// EnterSignInCode Complete the request's unfinished sign-in with a code.
+	// (POST /api/v1/session/step/code)
+	EnterSignInCode(w http.ResponseWriter, r *http.Request)
 	// GetSettings The hub's settings.
 	// (GET /api/v1/settings)
 	GetSettings(w http.ResponseWriter, r *http.Request)
@@ -1888,6 +2069,104 @@ func (siw *ServerInterfaceWrapper) ChangePassword(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ChangePassword(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetSecondFactor operation middleware
+func (siw *ServerInterfaceWrapper) GetSecondFactor(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSecondFactor(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RenewRecoveryCodes operation middleware
+func (siw *ServerInterfaceWrapper) RenewRecoveryCodes(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RenewRecoveryCodes(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReplaceAuthenticator operation middleware
+func (siw *ServerInterfaceWrapper) ReplaceAuthenticator(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReplaceAuthenticator(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAuthenticatorSetup operation middleware
+func (siw *ServerInterfaceWrapper) GetAuthenticatorSetup(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAuthenticatorSetup(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ConfirmAuthenticator operation middleware
+func (siw *ServerInterfaceWrapper) ConfirmAuthenticator(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ConfirmAuthenticator(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TurnOffSecondFactor operation middleware
+func (siw *ServerInterfaceWrapper) TurnOffSecondFactor(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TurnOffSecondFactor(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TurnOnSecondFactor operation middleware
+func (siw *ServerInterfaceWrapper) TurnOnSecondFactor(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TurnOnSecondFactor(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2482,6 +2761,48 @@ func (siw *ServerInterfaceWrapper) SignIn(w http.ResponseWriter, r *http.Request
 	handler.ServeHTTP(w, r)
 }
 
+// StartSignInOver operation middleware
+func (siw *ServerInterfaceWrapper) StartSignInOver(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartSignInOver(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetSignInStep operation middleware
+func (siw *ServerInterfaceWrapper) GetSignInStep(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSignInStep(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EnterSignInCode operation middleware
+func (siw *ServerInterfaceWrapper) EnterSignInCode(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EnterSignInCode(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetSettings operation middleware
 func (siw *ServerInterfaceWrapper) GetSettings(w http.ResponseWriter, r *http.Request) {
 
@@ -2784,7 +3105,17 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/session", wrapper.SignOut)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/session", wrapper.GetSignedInUser)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/session", wrapper.SignIn)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/session/step", wrapper.StartSignInOver)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/session/step", wrapper.GetSignInStep)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/session/step/code", wrapper.EnterSignInCode)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/account/password", wrapper.ChangePassword)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/account/second-factor", wrapper.GetSecondFactor)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/second-factor/turn-on", wrapper.TurnOnSecondFactor)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/second-factor/replace", wrapper.ReplaceAuthenticator)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/account/second-factor/setup", wrapper.GetAuthenticatorSetup)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/second-factor/setup/code", wrapper.ConfirmAuthenticator)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/second-factor/recovery-codes", wrapper.RenewRecoveryCodes)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/second-factor/turn-off", wrapper.TurnOffSecondFactor)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/screens/{id}", wrapper.GetScreen)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/machines", wrapper.ListMachines)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/machines", wrapper.RegisterMachine)
@@ -2949,6 +3280,675 @@ type ChangePassworddefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response ChangePassworddefaultApplicationProblemPlusJSONResponse) VisitChangePasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSecondFactorRequestObject struct {
+}
+
+type GetSecondFactorResponseObject interface {
+	VisitGetSecondFactorResponse(w http.ResponseWriter) error
+}
+
+type GetSecondFactor200JSONResponse SecondFactor
+
+func (response GetSecondFactor200JSONResponse) VisitGetSecondFactorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSecondFactor401ApplicationProblemPlusJSONResponse struct {
+	NotSignedInApplicationProblemPlusJSONResponse
+}
+
+func (response GetSecondFactor401ApplicationProblemPlusJSONResponse) VisitGetSecondFactorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotSignedInApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSecondFactordefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetSecondFactordefaultApplicationProblemPlusJSONResponse) VisitGetSecondFactorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewRecoveryCodesRequestObject struct {
+	Body *RenewRecoveryCodesJSONRequestBody
+}
+
+type RenewRecoveryCodesResponseObject interface {
+	VisitRenewRecoveryCodesResponse(w http.ResponseWriter) error
+}
+
+type RenewRecoveryCodes200JSONResponse RecoveryCodes
+
+func (response RenewRecoveryCodes200JSONResponse) VisitRenewRecoveryCodesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewRecoveryCodes400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response RenewRecoveryCodes400ApplicationProblemPlusJSONResponse) VisitRenewRecoveryCodesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewRecoveryCodes401ApplicationProblemPlusJSONResponse struct {
+	NotSignedInApplicationProblemPlusJSONResponse
+}
+
+func (response RenewRecoveryCodes401ApplicationProblemPlusJSONResponse) VisitRenewRecoveryCodesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotSignedInApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewRecoveryCodes409ApplicationProblemPlusJSONResponse Problem
+
+func (response RenewRecoveryCodes409ApplicationProblemPlusJSONResponse) VisitRenewRecoveryCodesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewRecoveryCodes429ApplicationProblemPlusJSONResponse struct {
+	TooManyFailuresApplicationProblemPlusJSONResponse
+}
+
+func (response RenewRecoveryCodes429ApplicationProblemPlusJSONResponse) VisitRenewRecoveryCodesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Retry-After: %w", err)
+		}
+		w.Header().Set("Retry-After", v)
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewRecoveryCodesdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RenewRecoveryCodesdefaultApplicationProblemPlusJSONResponse) VisitRenewRecoveryCodesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReplaceAuthenticatorRequestObject struct {
+	Body *ReplaceAuthenticatorJSONRequestBody
+}
+
+type ReplaceAuthenticatorResponseObject interface {
+	VisitReplaceAuthenticatorResponse(w http.ResponseWriter) error
+}
+
+type ReplaceAuthenticator204Response struct {
+}
+
+func (response ReplaceAuthenticator204Response) VisitReplaceAuthenticatorResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type ReplaceAuthenticator400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response ReplaceAuthenticator400ApplicationProblemPlusJSONResponse) VisitReplaceAuthenticatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReplaceAuthenticator401ApplicationProblemPlusJSONResponse struct {
+	NotSignedInApplicationProblemPlusJSONResponse
+}
+
+func (response ReplaceAuthenticator401ApplicationProblemPlusJSONResponse) VisitReplaceAuthenticatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotSignedInApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReplaceAuthenticator409ApplicationProblemPlusJSONResponse Problem
+
+func (response ReplaceAuthenticator409ApplicationProblemPlusJSONResponse) VisitReplaceAuthenticatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReplaceAuthenticator429ApplicationProblemPlusJSONResponse struct {
+	TooManyFailuresApplicationProblemPlusJSONResponse
+}
+
+func (response ReplaceAuthenticator429ApplicationProblemPlusJSONResponse) VisitReplaceAuthenticatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Retry-After: %w", err)
+		}
+		w.Header().Set("Retry-After", v)
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReplaceAuthenticatordefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ReplaceAuthenticatordefaultApplicationProblemPlusJSONResponse) VisitReplaceAuthenticatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAuthenticatorSetupRequestObject struct {
+}
+
+type GetAuthenticatorSetupResponseObject interface {
+	VisitGetAuthenticatorSetupResponse(w http.ResponseWriter) error
+}
+
+type GetAuthenticatorSetup200JSONResponse CurrentAuthenticatorSetup
+
+func (response GetAuthenticatorSetup200JSONResponse) VisitGetAuthenticatorSetupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAuthenticatorSetup401ApplicationProblemPlusJSONResponse struct {
+	NotSignedInApplicationProblemPlusJSONResponse
+}
+
+func (response GetAuthenticatorSetup401ApplicationProblemPlusJSONResponse) VisitGetAuthenticatorSetupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotSignedInApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAuthenticatorSetupdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetAuthenticatorSetupdefaultApplicationProblemPlusJSONResponse) VisitGetAuthenticatorSetupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmAuthenticatorRequestObject struct {
+	Body *ConfirmAuthenticatorJSONRequestBody
+}
+
+type ConfirmAuthenticatorResponseObject interface {
+	VisitConfirmAuthenticatorResponse(w http.ResponseWriter) error
+}
+
+type ConfirmAuthenticator200JSONResponse RecoveryCodes
+
+func (response ConfirmAuthenticator200JSONResponse) VisitConfirmAuthenticatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmAuthenticator400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response ConfirmAuthenticator400ApplicationProblemPlusJSONResponse) VisitConfirmAuthenticatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmAuthenticator401ApplicationProblemPlusJSONResponse struct {
+	NotSignedInApplicationProblemPlusJSONResponse
+}
+
+func (response ConfirmAuthenticator401ApplicationProblemPlusJSONResponse) VisitConfirmAuthenticatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotSignedInApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmAuthenticator409ApplicationProblemPlusJSONResponse Problem
+
+func (response ConfirmAuthenticator409ApplicationProblemPlusJSONResponse) VisitConfirmAuthenticatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmAuthenticator429ApplicationProblemPlusJSONResponse struct {
+	TooManyFailuresApplicationProblemPlusJSONResponse
+}
+
+func (response ConfirmAuthenticator429ApplicationProblemPlusJSONResponse) VisitConfirmAuthenticatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Retry-After: %w", err)
+		}
+		w.Header().Set("Retry-After", v)
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmAuthenticatordefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ConfirmAuthenticatordefaultApplicationProblemPlusJSONResponse) VisitConfirmAuthenticatorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TurnOffSecondFactorRequestObject struct {
+	Body *TurnOffSecondFactorJSONRequestBody
+}
+
+type TurnOffSecondFactorResponseObject interface {
+	VisitTurnOffSecondFactorResponse(w http.ResponseWriter) error
+}
+
+type TurnOffSecondFactor204Response struct {
+}
+
+func (response TurnOffSecondFactor204Response) VisitTurnOffSecondFactorResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type TurnOffSecondFactor400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response TurnOffSecondFactor400ApplicationProblemPlusJSONResponse) VisitTurnOffSecondFactorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TurnOffSecondFactor401ApplicationProblemPlusJSONResponse struct {
+	NotSignedInApplicationProblemPlusJSONResponse
+}
+
+func (response TurnOffSecondFactor401ApplicationProblemPlusJSONResponse) VisitTurnOffSecondFactorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotSignedInApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TurnOffSecondFactor403ApplicationProblemPlusJSONResponse struct {
+	NotPermittedApplicationProblemPlusJSONResponse
+}
+
+func (response TurnOffSecondFactor403ApplicationProblemPlusJSONResponse) VisitTurnOffSecondFactorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotPermittedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TurnOffSecondFactor409ApplicationProblemPlusJSONResponse Problem
+
+func (response TurnOffSecondFactor409ApplicationProblemPlusJSONResponse) VisitTurnOffSecondFactorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TurnOffSecondFactor429ApplicationProblemPlusJSONResponse struct {
+	TooManyFailuresApplicationProblemPlusJSONResponse
+}
+
+func (response TurnOffSecondFactor429ApplicationProblemPlusJSONResponse) VisitTurnOffSecondFactorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Retry-After: %w", err)
+		}
+		w.Header().Set("Retry-After", v)
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TurnOffSecondFactordefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response TurnOffSecondFactordefaultApplicationProblemPlusJSONResponse) VisitTurnOffSecondFactorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TurnOnSecondFactorRequestObject struct {
+	Body *TurnOnSecondFactorJSONRequestBody
+}
+
+type TurnOnSecondFactorResponseObject interface {
+	VisitTurnOnSecondFactorResponse(w http.ResponseWriter) error
+}
+
+type TurnOnSecondFactor204Response struct {
+}
+
+func (response TurnOnSecondFactor204Response) VisitTurnOnSecondFactorResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type TurnOnSecondFactor400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response TurnOnSecondFactor400ApplicationProblemPlusJSONResponse) VisitTurnOnSecondFactorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TurnOnSecondFactor401ApplicationProblemPlusJSONResponse struct {
+	NotSignedInApplicationProblemPlusJSONResponse
+}
+
+func (response TurnOnSecondFactor401ApplicationProblemPlusJSONResponse) VisitTurnOnSecondFactorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotSignedInApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TurnOnSecondFactor409ApplicationProblemPlusJSONResponse Problem
+
+func (response TurnOnSecondFactor409ApplicationProblemPlusJSONResponse) VisitTurnOnSecondFactorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TurnOnSecondFactor429ApplicationProblemPlusJSONResponse struct {
+	TooManyFailuresApplicationProblemPlusJSONResponse
+}
+
+func (response TurnOnSecondFactor429ApplicationProblemPlusJSONResponse) VisitTurnOnSecondFactorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Retry-After: %w", err)
+		}
+		w.Header().Set("Retry-After", v)
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TurnOnSecondFactor503ApplicationProblemPlusJSONResponse struct {
+	HashingBusyApplicationProblemPlusJSONResponse
+}
+
+func (response TurnOnSecondFactor503ApplicationProblemPlusJSONResponse) VisitTurnOnSecondFactorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Retry-After: %w", err)
+		}
+		w.Header().Set("Retry-After", v)
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TurnOnSecondFactordefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response TurnOnSecondFactordefaultApplicationProblemPlusJSONResponse) VisitTurnOnSecondFactorResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -4653,6 +5653,34 @@ type SignInResponseObject interface {
 	VisitSignInResponse(w http.ResponseWriter) error
 }
 
+type SignIn200ResponseHeaders struct {
+	SetCookie string
+}
+
+type SignIn200JSONResponse struct {
+	Body    SignInStep
+	Headers SignIn200ResponseHeaders
+}
+
+func (response SignIn200JSONResponse) VisitSignInResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Set-Cookie", response.Headers.SetCookie, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Set-Cookie: %w", err)
+		}
+		w.Header().Set("Set-Cookie", v)
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SignIn201ResponseHeaders struct {
 	SetCookie string
 }
@@ -4749,6 +5777,200 @@ type SignIndefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response SignIndefaultApplicationProblemPlusJSONResponse) VisitSignInResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartSignInOverRequestObject struct {
+}
+
+type StartSignInOverResponseObject interface {
+	VisitStartSignInOverResponse(w http.ResponseWriter) error
+}
+
+type StartSignInOver204Response struct {
+}
+
+func (response StartSignInOver204Response) VisitStartSignInOverResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type StartSignInOver401ApplicationProblemPlusJSONResponse struct {
+	NotSignedInApplicationProblemPlusJSONResponse
+}
+
+func (response StartSignInOver401ApplicationProblemPlusJSONResponse) VisitStartSignInOverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotSignedInApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartSignInOverdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response StartSignInOverdefaultApplicationProblemPlusJSONResponse) VisitStartSignInOverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSignInStepRequestObject struct {
+}
+
+type GetSignInStepResponseObject interface {
+	VisitGetSignInStepResponse(w http.ResponseWriter) error
+}
+
+type GetSignInStep200JSONResponse CurrentSignInStep
+
+func (response GetSignInStep200JSONResponse) VisitGetSignInStepResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSignInStepdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetSignInStepdefaultApplicationProblemPlusJSONResponse) VisitGetSignInStepResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EnterSignInCodeRequestObject struct {
+	Body *EnterSignInCodeJSONRequestBody
+}
+
+type EnterSignInCodeResponseObject interface {
+	VisitEnterSignInCodeResponse(w http.ResponseWriter) error
+}
+
+type EnterSignInCode201ResponseHeaders struct {
+	SetCookie string
+}
+
+type EnterSignInCode201JSONResponse struct {
+	Body    CodeSignIn
+	Headers EnterSignInCode201ResponseHeaders
+}
+
+func (response EnterSignInCode201JSONResponse) VisitEnterSignInCodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Set-Cookie", response.Headers.SetCookie, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Set-Cookie: %w", err)
+		}
+		w.Header().Set("Set-Cookie", v)
+	}
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EnterSignInCode400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response EnterSignInCode400ApplicationProblemPlusJSONResponse) VisitEnterSignInCodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EnterSignInCode401ApplicationProblemPlusJSONResponse struct {
+	NotSignedInApplicationProblemPlusJSONResponse
+}
+
+func (response EnterSignInCode401ApplicationProblemPlusJSONResponse) VisitEnterSignInCodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotSignedInApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EnterSignInCode429ApplicationProblemPlusJSONResponse struct {
+	TooManyFailuresApplicationProblemPlusJSONResponse
+}
+
+func (response EnterSignInCode429ApplicationProblemPlusJSONResponse) VisitEnterSignInCodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Retry-After: %w", err)
+		}
+		w.Header().Set("Retry-After", v)
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EnterSignInCodedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response EnterSignInCodedefaultApplicationProblemPlusJSONResponse) VisitEnterSignInCodeResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -5550,6 +6772,27 @@ type StrictServerInterface interface {
 	// ChangePassword Change the password of the user who is signed in.
 	// (PUT /api/v1/account/password)
 	ChangePassword(ctx context.Context, request ChangePasswordRequestObject) (ChangePasswordResponseObject, error)
+	// GetSecondFactor How the second factor of the user who is signed in stands.
+	// (GET /api/v1/account/second-factor)
+	GetSecondFactor(ctx context.Context, request GetSecondFactorRequestObject) (GetSecondFactorResponseObject, error)
+	// RenewRecoveryCodes Make ten new recovery codes, which cancels the old ones.
+	// (POST /api/v1/account/second-factor/recovery-codes)
+	RenewRecoveryCodes(ctx context.Context, request RenewRecoveryCodesRequestObject) (RenewRecoveryCodesResponseObject, error)
+	// ReplaceAuthenticator Start replacing the user's authenticator.
+	// (POST /api/v1/account/second-factor/replace)
+	ReplaceAuthenticator(ctx context.Context, request ReplaceAuthenticatorRequestObject) (ReplaceAuthenticatorResponseObject, error)
+	// GetAuthenticatorSetup The authenticator that the session is setting up, with its secret.
+	// (GET /api/v1/account/second-factor/setup)
+	GetAuthenticatorSetup(ctx context.Context, request GetAuthenticatorSetupRequestObject) (GetAuthenticatorSetupResponseObject, error)
+	// ConfirmAuthenticator Confirm the new authenticator with the first code that it shows.
+	// (POST /api/v1/account/second-factor/setup/code)
+	ConfirmAuthenticator(ctx context.Context, request ConfirmAuthenticatorRequestObject) (ConfirmAuthenticatorResponseObject, error)
+	// TurnOffSecondFactor Turn the second factor off, which also removes the recovery codes.
+	// (POST /api/v1/account/second-factor/turn-off)
+	TurnOffSecondFactor(ctx context.Context, request TurnOffSecondFactorRequestObject) (TurnOffSecondFactorResponseObject, error)
+	// TurnOnSecondFactor Start setting up the user's first authenticator.
+	// (POST /api/v1/account/second-factor/turn-on)
+	TurnOnSecondFactor(ctx context.Context, request TurnOnSecondFactorRequestObject) (TurnOnSecondFactorResponseObject, error)
 	// GetDemo The demo screen's data, from the hub's fake live source.
 	// (GET /api/v1/demo)
 	GetDemo(ctx context.Context, request GetDemoRequestObject) (GetDemoResponseObject, error)
@@ -5613,6 +6856,15 @@ type StrictServerInterface interface {
 	// SignIn Sign in with a username and a password.
 	// (POST /api/v1/session)
 	SignIn(ctx context.Context, request SignInRequestObject) (SignInResponseObject, error)
+	// StartSignInOver Start over, which ends the request's unfinished sign-in.
+	// (DELETE /api/v1/session/step)
+	StartSignInOver(ctx context.Context, request StartSignInOverRequestObject) (StartSignInOverResponseObject, error)
+	// GetSignInStep Which step the request's unfinished sign-in is at.
+	// (GET /api/v1/session/step)
+	GetSignInStep(ctx context.Context, request GetSignInStepRequestObject) (GetSignInStepResponseObject, error)
+	// EnterSignInCode Complete the request's unfinished sign-in with a code.
+	// (POST /api/v1/session/step/code)
+	EnterSignInCode(ctx context.Context, request EnterSignInCodeRequestObject) (EnterSignInCodeResponseObject, error)
 	// GetSettings The hub's settings.
 	// (GET /api/v1/settings)
 	GetSettings(ctx context.Context, request GetSettingsRequestObject) (GetSettingsResponseObject, error)
@@ -5711,6 +6963,209 @@ func (sh *strictHandler) ChangePassword(w http.ResponseWriter, r *http.Request) 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ChangePasswordResponseObject); ok {
 		if err := validResponse.VisitChangePasswordResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetSecondFactor operation middleware
+func (sh *strictHandler) GetSecondFactor(w http.ResponseWriter, r *http.Request) {
+	var request GetSecondFactorRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetSecondFactor(ctx, request.(GetSecondFactorRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSecondFactor")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetSecondFactorResponseObject); ok {
+		if err := validResponse.VisitGetSecondFactorResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RenewRecoveryCodes operation middleware
+func (sh *strictHandler) RenewRecoveryCodes(w http.ResponseWriter, r *http.Request) {
+	var request RenewRecoveryCodesRequestObject
+
+	var body RenewRecoveryCodesJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RenewRecoveryCodes(ctx, request.(RenewRecoveryCodesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RenewRecoveryCodes")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RenewRecoveryCodesResponseObject); ok {
+		if err := validResponse.VisitRenewRecoveryCodesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReplaceAuthenticator operation middleware
+func (sh *strictHandler) ReplaceAuthenticator(w http.ResponseWriter, r *http.Request) {
+	var request ReplaceAuthenticatorRequestObject
+
+	var body ReplaceAuthenticatorJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ReplaceAuthenticator(ctx, request.(ReplaceAuthenticatorRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReplaceAuthenticator")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReplaceAuthenticatorResponseObject); ok {
+		if err := validResponse.VisitReplaceAuthenticatorResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAuthenticatorSetup operation middleware
+func (sh *strictHandler) GetAuthenticatorSetup(w http.ResponseWriter, r *http.Request) {
+	var request GetAuthenticatorSetupRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetAuthenticatorSetup(ctx, request.(GetAuthenticatorSetupRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAuthenticatorSetup")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAuthenticatorSetupResponseObject); ok {
+		if err := validResponse.VisitGetAuthenticatorSetupResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ConfirmAuthenticator operation middleware
+func (sh *strictHandler) ConfirmAuthenticator(w http.ResponseWriter, r *http.Request) {
+	var request ConfirmAuthenticatorRequestObject
+
+	var body ConfirmAuthenticatorJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ConfirmAuthenticator(ctx, request.(ConfirmAuthenticatorRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ConfirmAuthenticator")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ConfirmAuthenticatorResponseObject); ok {
+		if err := validResponse.VisitConfirmAuthenticatorResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TurnOffSecondFactor operation middleware
+func (sh *strictHandler) TurnOffSecondFactor(w http.ResponseWriter, r *http.Request) {
+	var request TurnOffSecondFactorRequestObject
+
+	var body TurnOffSecondFactorJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.TurnOffSecondFactor(ctx, request.(TurnOffSecondFactorRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TurnOffSecondFactor")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TurnOffSecondFactorResponseObject); ok {
+		if err := validResponse.VisitTurnOffSecondFactorResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TurnOnSecondFactor operation middleware
+func (sh *strictHandler) TurnOnSecondFactor(w http.ResponseWriter, r *http.Request) {
+	var request TurnOnSecondFactorRequestObject
+
+	var body TurnOnSecondFactorJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.TurnOnSecondFactor(ctx, request.(TurnOnSecondFactorRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TurnOnSecondFactor")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TurnOnSecondFactorResponseObject); ok {
+		if err := validResponse.VisitTurnOnSecondFactorResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -6287,6 +7742,85 @@ func (sh *strictHandler) SignIn(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SignInResponseObject); ok {
 		if err := validResponse.VisitSignInResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartSignInOver operation middleware
+func (sh *strictHandler) StartSignInOver(w http.ResponseWriter, r *http.Request) {
+	var request StartSignInOverRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.StartSignInOver(ctx, request.(StartSignInOverRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartSignInOver")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartSignInOverResponseObject); ok {
+		if err := validResponse.VisitStartSignInOverResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetSignInStep operation middleware
+func (sh *strictHandler) GetSignInStep(w http.ResponseWriter, r *http.Request) {
+	var request GetSignInStepRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetSignInStep(ctx, request.(GetSignInStepRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSignInStep")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetSignInStepResponseObject); ok {
+		if err := validResponse.VisitGetSignInStepResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// EnterSignInCode operation middleware
+func (sh *strictHandler) EnterSignInCode(w http.ResponseWriter, r *http.Request) {
+	var request EnterSignInCodeRequestObject
+
+	var body EnterSignInCodeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.EnterSignInCode(ctx, request.(EnterSignInCodeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EnterSignInCode")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EnterSignInCodeResponseObject); ok {
+		if err := validResponse.VisitEnterSignInCodeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

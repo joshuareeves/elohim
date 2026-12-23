@@ -18,6 +18,7 @@ import (
 
 	"elohim/internal/hub/accounts"
 	"elohim/internal/hub/audit"
+	"elohim/internal/hub/vault/vaulttest"
 )
 
 // Tests for spec m2/accounts-and-sessions; AC numbers refer to it.
@@ -50,7 +51,8 @@ func newAccountAPI(test *testing.T) *accountAPI {
 		current: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC),
 	}
 	logger := slog.New(slog.DiscardHandler)
-	accountStore := accounts.NewStore(api.mainDatabase, api.auditLog, func() time.Time { return api.current }, logger, func([]string) {})
+	accountStore := accounts.NewStore(api.mainDatabase, vaulttest.Open(test, mainDatabase), api.auditLog,
+		func() time.Time { return api.current }, logger, func([]string) {})
 	setupToken, issueError := accountStore.IssueSetupToken(context.Background())
 	if issueError != nil {
 		test.Fatal(issueError)

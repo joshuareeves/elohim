@@ -18,6 +18,7 @@ import (
 	"elohim/internal/hub/accounts"
 	"elohim/internal/hub/accounts/accountstest"
 	"elohim/internal/hub/audit"
+	"elohim/internal/hub/vault/vaulttest"
 )
 
 // Tests for spec m2/hub-tls; AC numbers refer to it.
@@ -45,7 +46,8 @@ func startHTTPSServer(test *testing.T, adjust func(server *http.Server)) httpsSe
 		test.Fatal(listenError)
 	}
 	mainDatabase, auditDatabase := migratedDatabases(test)
-	accountStore := accounts.NewStore(mainDatabase, audit.New(auditDatabase), time.Now, slog.New(slog.DiscardHandler), func([]string) {})
+	accountStore := accounts.NewStore(mainDatabase, vaulttest.Open(test, mainDatabase), audit.New(auditDatabase), time.Now, slog.New(slog.DiscardHandler),
+		func([]string) {})
 	server := New(slog.New(slog.DiscardHandler), func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 		return &certificateSource.TLS.Certificates[0], nil
 	}, fixtureUI, listener.Addr(), nil, nil, accountStore, nil, nil, nil, "", nil, nil, nil)
@@ -62,7 +64,7 @@ func startHTTPSServer(test *testing.T, adjust func(server *http.Server)) httpsSe
 	})
 	accountstest.AddUser(test, mainDatabase, "maple", accounts.RoleAdmin)
 	credentials := accounts.Credentials{Username: "maple", Password: accountstest.Password}
-	signIn, signInError := accountStore.SignIn(context.Background(), credentials, "", "127.0.0.1")
+	signIn, signInError := accountStore.SignIn(context.Background(), credentials, accounts.Replaced{}, "127.0.0.1")
 	if signInError != nil {
 		test.Fatal(signInError)
 	}

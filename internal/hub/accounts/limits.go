@@ -47,6 +47,9 @@ var usernameWaits = [...]time.Duration{time.Minute, 2 * time.Minute, 4 * time.Mi
 type WaitError struct {
 	// Remaining is how long the wait still lasts.
 	Remaining time.Duration
+	// IsForCodes says that wrong codes of the user's second factor are a reason for
+	// it. Whoever typed them had the password, or a session of the user.
+	IsForCodes bool
 }
 
 func (waitError *WaitError) Error() string {
@@ -267,11 +270,7 @@ func (limits *loginLimits) begin(limitingKeys []limitedKey, otherKeys ...limited
 	limits.mutex.Lock()
 	defer limits.mutex.Unlock()
 	now := limits.now()
-	var longestWait time.Duration
-	for _, limitingKey := range limitingKeys {
-		longestWait = max(longestWait, limitingKey.counts.remainingWait(limitingKey.key, now))
-	}
-	if longestWait > 0 {
+	if longestWait := longestRemainingWait(limitingKeys, now); longestWait > 0 {
 		return nil, &WaitError{Remaining: longestWait}
 	}
 	attempt := &countedAttempt{limits: limits, startedAt: now, keys: append(limitingKeys, otherKeys...)}
@@ -283,6 +282,23 @@ func (limits *loginLimits) begin(limitingKeys []limitedKey, otherKeys ...limited
 		}
 	}
 	return attempt, nil
+}
+
+// longestWait returns the longest wait of the keys, or 0, without counting
+// anything. Only begin decides whether an attempt has to wait.
+func (limits *loginLimits) longestWait(keys []limitedKey) time.Duration {
+	limits.mutex.Lock()
+	defer limits.mutex.Unlock()
+	return longestRemainingWait(keys, limits.now())
+}
+
+// longestRemainingWait is longestWait for a caller that holds the limits' mutex.
+func longestRemainingWait(keys []limitedKey, now time.Time) time.Duration {
+	var longestWait time.Duration
+	for _, waitingKey := range keys {
+		longestWait = max(longestWait, waitingKey.counts.remainingWait(waitingKey.key, now))
+	}
+	return longestWait
 }
 
 // takeBack makes the attempt count as no failure, as if it had never been.

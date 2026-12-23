@@ -82,7 +82,7 @@ func TestWrongCurrentPasswordsCount(test *testing.T) {
 		test.Errorf("logged\n%s\nwant a line for each of the six audit entries, without what was typed", logs)
 	}
 
-	_, signInError := store.SignIn(testContext, Credentials{Username: "Olga", Password: testPassword}, "", "192.0.2.8")
+	_, signInError := store.SignIn(testContext, Credentials{Username: "Olga", Password: testPassword}, Replaced{}, "192.0.2.8")
 	checkWait(test, "a sign-in with the username, from another address,", signInError, time.Minute)
 	for usernameNumber := range 15 {
 		if signInError := store.signIn(fmt.Sprintf("name%d", usernameNumber), testPassword); !errors.Is(signInError, ErrWrongPassword) {
@@ -118,7 +118,7 @@ func TestStrangersCannotStopAPasswordChange(test *testing.T) {
 		test.Errorf("the change gives %v, want success", changeError)
 	}
 	checkWait(test, "a sign-in from the address", store.signIn("Olga", newPassword), 15*time.Minute)
-	_, signInError := store.SignIn(context.Background(), Credentials{Username: "Olga", Password: newPassword}, "", "192.0.2.8")
+	_, signInError := store.SignIn(context.Background(), Credentials{Username: "Olga", Password: newPassword}, Replaced{}, "192.0.2.8")
 	checkWait(test, "a sign-in from another address", signInError, time.Minute)
 }
 

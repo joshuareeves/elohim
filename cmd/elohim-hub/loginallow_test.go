@@ -36,7 +36,7 @@ func addAdmin(test *testing.T, dataDirectory string) {
 	if openAuditError != nil {
 		test.Fatal(errors.Join(openAuditError, mainDatabase.Close()))
 	}
-	store := accounts.NewStore(mainDatabase, audit.New(auditDatabase), time.Now, slog.New(slog.DiscardHandler), func([]string) {})
+	store := accounts.NewStore(mainDatabase, nil, audit.New(auditDatabase), time.Now, slog.New(slog.DiscardHandler), func([]string) {})
 	setupToken, issueError := store.IssueSetupToken(context.Background())
 	_, setupError := store.CompleteSetup(context.Background(), accounts.Setup{Token: setupToken, Username: "admin", Password: adminPassword}, "")
 	if addError := errors.Join(issueError, setupError, mainDatabase.Close(), auditDatabase.Close()); addError != nil {
@@ -105,7 +105,7 @@ func TestLoginAllowBesideARunningHub(test *testing.T) {
 	printedText := strings.Join(strings.Fields(command.standardOutput.String()), " ")
 	for _, statement := range []string{
 		"Sign-ins from 127.0.0.1 don't have to wait for the next 2 minutes. That ends early with the first one that succeeds, or after 5 that fail.",
-		"The username and the password are still needed.",
+		"The username, the password and, for a user with a second factor, a code are still needed.",
 	} {
 		if !strings.Contains(printedText, statement) {
 			test.Errorf("the command printed\n%s\nwant it to say %q", command.standardOutput, statement)

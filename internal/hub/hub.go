@@ -205,7 +205,7 @@ func run(
 	machineRegistry := machines.NewRegistry(mainDatabase, auditLog, time.Now, agentDialer, metricsStore, logger)
 	moduleRegistry := modules.NewRegistry(mainDatabase, auditLog, agentDialer, logger)
 	zoneRegistry := zones.NewRegistry(mainDatabase, auditLog, machineRegistry)
-	accountStore := accounts.NewStore(mainDatabase, auditLog, time.Now, logger, liveChannel.EndSessions)
+	accountStore := accounts.NewStore(mainDatabase, keys.vault, auditLog, time.Now, logger, liveChannel.EndSessions)
 	setupToken, setupTokenError := accountStore.IssueSetupToken(ctx)
 	if setupTokenError != nil {
 		return unlessInterrupted(ctx, logger, setupTokenError)
@@ -348,6 +348,8 @@ func startDialer(ctx context.Context, agentDialer *agents.Dialer) func() {
 
 // loadedKeys are the keys and certificates that the hub loads at its start.
 type loadedKeys struct {
+	// vault has the secrets that aren't loaded at the start.
+	vault *vault.Vault
 	// agentCA signs the certificates of enrolling agents.
 	agentCA *hubkeys.AgentCA
 	// identity is the key the hub proves itself with to agents, whose pin
@@ -387,7 +389,10 @@ func loadKeys(
 	if certificateError != nil {
 		return loadedKeys{}, certificateError
 	}
-	return loadedKeys{agentCA: agentCA, identity: identity, tlsCertificate: &servedCertificate{store: certificateStore, currentCertificate: certificate}}, nil
+	return loadedKeys{
+		vault: keyVault, agentCA: agentCA, identity: identity,
+		tlsCertificate: &servedCertificate{store: certificateStore, currentCertificate: certificate},
+	}, nil
 }
 
 // fileExists reports whether there is anything at path.

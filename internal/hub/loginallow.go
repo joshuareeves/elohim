@@ -18,8 +18,8 @@ import (
 // and otherwise returns an error that says what to do. Warnings go to logger.
 func AllowSignIns(ctx context.Context, config LoginAllowConfig, logger *slog.Logger) error {
 	return workOnDatabases(ctx, config.DataDirectory, logger, func(mainDatabase, auditDatabase *sql.DB) error {
-		// An allowance ends no session.
-		accountStore := accounts.NewStore(mainDatabase, audit.New(auditDatabase), time.Now, logger, func([]string) {})
+		// An allowance needs no secret and ends no session.
+		accountStore := accounts.NewStore(mainDatabase, nil, audit.New(auditDatabase), time.Now, logger, func([]string) {})
 		return accountStore.AllowSignIns(ctx, config.Address)
 	})
 }

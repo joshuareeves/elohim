@@ -1,5 +1,5 @@
-// Package accountstest puts users of any role into a test's database. Only tests
-// import it: until users can be managed (m2/users-and-audit-log), the hub itself
+// Package accountstest puts users of any role into a test's database, and stands in
+// for their authenticator app. Only tests import it: until users can be managed (m2/users-and-audit-log), the hub itself
 // creates no user but the first admin.
 package accountstest
 
@@ -8,10 +8,12 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/pquerna/otp/totp"
 	"golang.org/x/crypto/argon2"
 
 	"elohim/internal/hub/accounts"
@@ -46,6 +48,34 @@ func AddUser(test testing.TB, mainDatabase *sql.DB, username string, role accoun
 		test.Fatalf("adding the user %s: %v", username, insertError)
 	}
 	return user
+}
+
+// AuthenticatorCode returns the code that an authenticator app with this key, as the
+// hub shows it, has on its screen at a time.
+func AuthenticatorCode(test testing.TB, key string, shownAt time.Time) string {
+	test.Helper()
+	code, generateError := totp.GenerateCode(key, shownAt)
+	if generateError != nil {
+		test.Fatalf("making a code: %v", generateError)
+	}
+	return code
+}
+
+// WrongAuthenticatorCode returns a code that an app with this key doesn't show within
+// two minutes of a time.
+func WrongAuthenticatorCode(test testing.TB, key string, usedAt time.Time) string {
+	test.Helper()
+	const codeLifetime = 30 * time.Second
+	shownCodes := map[string]struct{}{}
+	for distance := -4 * codeLifetime; distance <= 4*codeLifetime; distance += codeLifetime {
+		shownCodes[AuthenticatorCode(test, key, usedAt.Add(distance))] = struct{}{}
+	}
+	for number := 0; ; number++ {
+		code := fmt.Sprintf("%06d", number)
+		if _, isShown := shownCodes[code]; !isShown {
+			return code
+		}
+	}
 }
 
 // AddAdminSession stores a new admin, whose username is random, and a session of

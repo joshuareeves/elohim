@@ -468,6 +468,11 @@ func TestAHubFromM1GetsATLSCertificateAndKeepsItsKeys(test *testing.T) {
 	executeOn(test, mainDatabasePath(dataDirectory), `
 		DELETE FROM secrets WHERE name = 'signing-key:' || (SELECT key_id FROM tls_certificates);
 		DROP TABLE tls_certificates;
+		DROP TABLE authenticators;
+		DROP TABLE authenticator_setups;
+		DROP TABLE recovery_codes;
+		DROP TABLE code_guesses;
+		DROP TABLE unfinished_sign_ins;
 		DROP TABLE sessions;
 		DROP TABLE users;
 		DROP TABLE sign_in_allowances;

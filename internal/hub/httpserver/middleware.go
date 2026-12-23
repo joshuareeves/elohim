@@ -19,8 +19,8 @@ const (
 	// public. An endpoint that needs more states it in its spec.
 	maxRequestBodyBytes = 1 << 20
 	// maximumPublicBodyBytes is the request body limit on the public routes of
-	// routePermissions, whose bodies the hub reads from callers who aren't signed
-	// in. The longest valid body is well under 2 KiB.
+	// routePermissions and on the steps of signing in, whose bodies the hub reads from
+	// callers who aren't signed in. The longest valid body is well under 2 KiB.
 	maximumPublicBodyBytes = 16 << 10
 )
 
@@ -55,13 +55,13 @@ func setSecurityHeaders(next http.Handler) http.Handler {
 }
 
 // limitRequestBodies caps every request body, at maximumPublicBodyBytes on the
-// public routes of apiRoutes and at maxRequestBodyBytes on everything else. A
-// declared length over the limit is refused up front; a body that turns out longer
-// fails when read, with an *http.MaxBytesError the API maps to 413.
+// routes of apiRoutes that answer without a session and at maxRequestBodyBytes on
+// everything else. A declared length over the limit is refused up front; a body that
+// turns out longer fails when read, with an *http.MaxBytesError the API maps to 413.
 func limitRequestBodies(apiRoutes guardedRoutes, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		limitBytes := int64(maxRequestBodyBytes)
-		if apiRoutes.isPublic(request) {
+		if apiRoutes.isBeforeSession(request) {
 			limitBytes = maximumPublicBodyBytes
 		}
 		if request.ContentLength > limitBytes {

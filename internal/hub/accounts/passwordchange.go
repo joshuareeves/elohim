@@ -23,7 +23,7 @@ type PasswordChange struct {
 }
 
 // ChangePassword changes the password of the session's user and ends all their
-// other sessions.
+// other sessions and their unfinished sign-ins.
 //
 // It returns an *InvalidInputError for a new password that breaks the rules,
 // before it looks at the current one. For a wrong current password it returns
@@ -36,8 +36,7 @@ func (store *Store) ChangePassword(ctx context.Context, session Session, change 
 		return &InvalidInputError{PasswordDetail: detail}
 	}
 	user := session.User
-	attempt, waitError := store.limits.begin([]limitedKey{store.limits.passwordChange(user.ID)},
-		store.limits.username(user.Username), store.limits.address(sourceIP))
+	attempt, waitError := store.beginOwnPassword(user, sourceIP)
 	if waitError != nil {
 		return waitError
 	}
@@ -62,9 +61,17 @@ func (store *Store) ChangePassword(ctx context.Context, session Session, change 
 	})
 }
 
+// beginOwnPassword counts an attempt of a user who is signed in to give their current
+// password. It returns a *WaitError only after wrong ones typed by a signed-in user.
+func (store *Store) beginOwnPassword(user User, sourceIP string) (*countedAttempt, error) {
+	return store.limits.begin([]limitedKey{store.limits.passwordChange(user.ID)},
+		store.limits.username(user.Username), store.limits.address(sourceIP))
+}
+
 // replacePassword stores newHash for the session's user and ends their other
-// sessions. It returns errPasswordReplaced if currentHash, which the current
-// password was checked against, is no longer the user's.
+// sessions and their unfinished sign-ins. It returns errPasswordReplaced if
+// currentHash, which the current password was checked against, is no longer the
+// user's.
 func (store *Store) replacePassword(ctx context.Context, session Session, currentHash, newHash passwordHash, sourceIP string) error {
 	var endedSessionIDs []string
 	replaceError := database.InTransaction(ctx, store.mainDatabase, func(transaction *sql.Tx) error {
@@ -83,8 +90,8 @@ func (store *Store) replacePassword(ctx context.Context, session Session, curren
 			return errPasswordReplaced
 		}
 		var deleteError error
-		if endedSessionIDs, deleteError = deleteOtherSessions(ctx, transaction, session); deleteError != nil {
-			return fmt.Errorf("ending the user's other sessions: %w", deleteError)
+		if endedSessionIDs, deleteError = endOtherSignIns(ctx, transaction, session); deleteError != nil {
+			return deleteError
 		}
 		return store.auditLog.Append(ctx, userEntry(session, passwordChangedAction, sourceIP))
 	})
@@ -93,6 +100,19 @@ func (store *Store) replacePassword(ctx context.Context, session Session, curren
 	}
 	store.reportEnded(endedSessionIDs)
 	return nil
+}
+
+// endOtherSignIns ends the sessions of the session's user but that one, whose IDs it
+// returns, and all their unfinished sign-ins.
+func endOtherSignIns(ctx context.Context, transaction *sql.Tx, session Session) (endedSessionIDs []string, endError error) {
+	if unfinishedError := endUnfinishedSignIns(ctx, transaction, session.User.ID); unfinishedError != nil {
+		return nil, unfinishedError
+	}
+	endedSessionIDs, deleteError := deleteOtherSessions(ctx, transaction, session)
+	if deleteError != nil {
+		return nil, fmt.Errorf("ending the user's other sessions: %w", deleteError)
+	}
+	return endedSessionIDs, nil
 }
 
 // deleteOtherSessions deletes the sessions of the session's user but that one, and

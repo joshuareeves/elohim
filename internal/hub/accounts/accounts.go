@@ -1,8 +1,9 @@
-// Package accounts is the hub's record of its users and their sessions (spec
-// m2/accounts-and-sessions): the setup token and the first admin, password
-// hashes, signing in and out with the limits on failed attempts and the
-// allowances to skip them, and which user a session's token belongs to. It audits what it
-// changes. What a user may do is for its callers to decide, by the user's role.
+// Package accounts is the hub's record of its users and their sessions (specs
+// m2/accounts-and-sessions and m2/second-factor): the setup token and the first
+// admin, password hashes, the second factor with its recovery codes, signing in and
+// out with the limits on failed attempts and the allowances to skip them, and which
+// user a session's token belongs to. It audits what it changes. What a user may do is
+// for its callers to decide, by the user's role.
 package accounts
 
 import (
@@ -16,9 +17,11 @@ import (
 	"time"
 
 	"elohim/internal/hub/audit"
+	"elohim/internal/hub/vault"
 )
 
-// tokenBytes is how long the secret in a setup token or a session token is.
+// tokenBytes is how long the secret in a setup token, a session's token or an
+// unfinished sign-in's token is.
 const tokenBytes = 32
 
 // Role is a fixed set of permissions that a user has.
@@ -46,9 +49,11 @@ type User struct {
 // of the hub. It's safe for concurrent use once IssueSetupToken has returned.
 type Store struct {
 	mainDatabase *sql.DB
-	auditLog     *audit.Log
-	now          func() time.Time
-	logger       *slog.Logger
+	// keyVault has the secrets of the authenticators.
+	keyVault *vault.Vault
+	auditLog *audit.Log
+	now      func() time.Time
+	logger   *slog.Logger
 	// reportEnded is told of the sessions that end by an action.
 	reportEnded func(sessionIDs []string)
 	// hashing is where every password is hashed, whatever for.
@@ -65,15 +70,19 @@ type Store struct {
 // already be migrated, auditing to auditLog. now is the clock that tokens and
 // sessions run out by. Setup is refused until IssueSetupToken has been called.
 //
+// keyVault is the vault of mainDatabase. A command that works without the master key
+// passes nil, and must then do nothing that takes or shows an authenticator's codes.
+//
 // reportEnded is called with the IDs of the sessions that an action has ended, once
 // that is stored and before the action returns, so that whatever lives as long as a
 // session can end with it. It must not block. It isn't called for sessions that run
 // out, nor for those that another process ends: IsSessionOpen finds those.
 func NewStore(
-	mainDatabase *sql.DB, auditLog *audit.Log, now func() time.Time, logger *slog.Logger, reportEnded func(sessionIDs []string),
+	mainDatabase *sql.DB, keyVault *vault.Vault, auditLog *audit.Log, now func() time.Time, logger *slog.Logger,
+	reportEnded func(sessionIDs []string),
 ) *Store {
 	return &Store{
-		mainDatabase: mainDatabase, auditLog: auditLog, now: now, logger: logger, reportEnded: reportEnded,
+		mainDatabase: mainDatabase, keyVault: keyVault, auditLog: auditLog, now: now, logger: logger, reportEnded: reportEnded,
 		hashing: newHashingQueue(), limits: newLoginLimits(now),
 	}
 }

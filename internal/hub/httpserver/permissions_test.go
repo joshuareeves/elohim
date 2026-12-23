@@ -25,6 +25,7 @@ import (
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/demo"
 	"elohim/internal/hub/live"
+	"elohim/internal/hub/vault/vaulttest"
 )
 
 // Tests for spec m2/accounts-and-sessions, AC-10 and AC-11.
@@ -56,7 +57,8 @@ func newWholeAPI(test *testing.T) wholeAPI {
 		test.Fatal(newError)
 	}
 	api.liveChannel = liveChannel
-	api.accountStore = accounts.NewStore(api.mainDatabase, api.auditLog, func() time.Time { return api.current }, quietLogger, liveChannel.EndSessions)
+	api.accountStore = accounts.NewStore(api.mainDatabase, vaulttest.Open(test, api.mainDatabase), api.auditLog,
+		func() time.Time { return api.current }, quietLogger, liveChannel.EndSessions)
 	api.operations.accounts = api.accountStore
 	api.operations.demo = demo.NewSource(nil, quietLogger)
 	api.handler = newHandler(slog.New(slog.NewJSONHandler(api.logs, nil)), api.operations, api.accountStore, fixtureUI, fixtureBoundAddress, liveChannel)
@@ -67,11 +69,11 @@ func newWholeAPI(test *testing.T) wholeAPI {
 func (api wholeAPI) signInAs(test *testing.T, user accounts.User) accounts.SignIn {
 	test.Helper()
 	credentials := accounts.Credentials{Username: user.Username, Password: accountstest.Password}
-	signIn, signInError := api.accountStore.SignIn(context.Background(), credentials, "", "192.0.2.44")
+	signIn, signInError := api.accountStore.SignIn(context.Background(), credentials, accounts.Replaced{}, "192.0.2.44")
 	if signInError != nil {
 		test.Fatal(signInError)
 	}
-	return signIn
+	return signIn.SignIn
 }
 
 // watchedBody is a request's body that knows whether it was read.
@@ -159,6 +161,10 @@ func queryTexts(test *testing.T, pool *sql.DB, query string) (rowTexts []string)
 	return rowTexts
 }
 
+// turnOffRoute is the operation that itself refuses the roles that need a second
+// factor. They have the permission, so that isn't logged as a missing one.
+const turnOffRoute = "POST /api/v1/account/second-factor/turn-off"
+
 // expectedResult is what a request to a route answers to each kind of caller.
 type expectedResult struct {
 	route, path, body                  string
@@ -180,6 +186,10 @@ func expectedResults(test *testing.T, api wholeAPI) []expectedResult {
 		// The hub is set up.
 		{"POST /api/v1/setup", setupPath, setupBody("wrong", "second", fixturePassword), 409, 409, 409, 409, ""},
 		{"POST /api/v1/session", sessionPath, signInBody("viewer", accountstest.Password), 201, 201, 201, 201, ""},
+		{"GET /api/v1/session/step", stepPath, "", 200, 200, 200, 200, ""},
+		// A session is no help there: they need an unfinished sign-in.
+		{"DELETE /api/v1/session/step", stepPath, "", 401, 401, 401, 401, ""},
+		{"POST /api/v1/session/step/code", stepCodePath, codeBody("123456"), 401, 401, 401, 401, ""},
 
 		{"GET /api/v1/version", "/api/v1/version", "", 401, 200, 200, 200, ""},
 		{"GET /api/v1/session", sessionPath, "", 401, 200, 200, 200, ""},
@@ -203,6 +213,15 @@ func expectedResults(test *testing.T, api wholeAPI) []expectedResult {
 
 		{"DELETE /api/v1/session", sessionPath, "", 401, 204, 204, 204, ""},
 		{"PUT /api/v1/account/password", accountChangePath, passwordChange, 401, 204, 204, 204, ""},
+
+		{"GET /api/v1/account/second-factor", secondFactorPath, "", 401, 200, 200, 200, ""},
+		{"GET /api/v1/account/second-factor/setup", authenticatorSetupPath, "", 401, 200, 200, 200, ""},
+		{"POST /api/v1/account/second-factor/turn-on", turnOnPath, passwordEntryBody(accountstest.Password), 401, 204, 204, 204, ""},
+		// Their second factor is off, and nothing is being set up.
+		{"POST /api/v1/account/second-factor/replace", replacePath, codeBody("123456"), 401, 409, 409, 409, ""},
+		{"POST /api/v1/account/second-factor/setup/code", firstCodePath, codeBody("123456"), 401, 409, 409, 409, ""},
+		{"POST /api/v1/account/second-factor/recovery-codes", recoveryCodesPath, codeBody("123456"), 401, 409, 409, 409, ""},
+		{turnOffRoute, turnOffPath, codeBody("123456"), 401, 409, 403, 403, ""},
 
 		// Only the first update is accepted while it runs.
 		{"POST /api/v1/machines/{id}/update", updatePath(api.updatableID), "", 401, 403, 202, 409, OperateMachines},
@@ -252,7 +271,8 @@ func TestEveryOperationForEveryRole(test *testing.T) {
 			}
 			// Whether a capability is read-only is known only to the registry.
 			isRegistrysRefusal := wantStatus == http.StatusForbidden && strings.HasSuffix(row.path, restartRoute)
-			if isBodyRead && !isRegistrysRefusal {
+			isOperationsRefusal := wantStatus == http.StatusForbidden && row.route == turnOffRoute
+			if isBodyRead && !isRegistrysRefusal && !isOperationsRefusal {
 				test.Errorf("%s %s of %s was refused, but its body was read", method, row.path, caller)
 			}
 		}
@@ -267,10 +287,11 @@ func TestEveryOperationForEveryRole(test *testing.T) {
 			signIn := api.signInAs(test, user)
 			auditedCount := len(api.auditRecords(test))
 			check(user.Username, signIn.Token, wantStatus)
-			if isWrite := row.missing != "" || row.route == "DELETE /api/v1/session" || row.route == "PUT /api/v1/account/password"; isWrite && wantStatus < 300 {
+			isWrite := row.missing != "" || method != http.MethodGet && routePermissions[row.route] == OwnAccount
+			if isWrite && wantStatus < 300 {
 				api.checkActor(test, auditedCount, signIn.Session, row)
 			}
-			if wantStatus == http.StatusForbidden {
+			if wantStatus == http.StatusForbidden && row.missing != "" {
 				checkRefusalLogged(test, api.logs.String(), signIn.Session, row)
 			}
 		}
@@ -412,7 +433,8 @@ func declaredRefusals(test *testing.T) map[string]map[string]string {
 // operations that need a session, and a 403 for exactly those that not every role may
 // use, as the table of permissions has them.
 func TestTheContractDeclaresTheRefusalsOfTheTable(test *testing.T) {
-	// The one operation that may need more than its route: it depends on the capability.
+	// Besides turnOffRoute the one operation that may need more than its route: it
+	// depends on the capability.
 	const capabilityRoute = "POST /api/v1/machines/{id}/modules/{module}/capabilities/{name}"
 	declared := declaredRefusals(test)
 	for route := range declared {
@@ -427,9 +449,9 @@ func TestTheContractDeclaresTheRefusalsOfTheTable(test *testing.T) {
 		wantUnauthorized, wantForbidden := "", "" // the shared responses, "" for none
 		if permission != publicAccess {
 			wantUnauthorized = "NotSignedIn"
-			isRefusedToSome := route == capabilityRoute
+			isRefusedToSome := route == capabilityRoute || route == turnOffRoute
 			for role := range rolePermissions {
-				isRefusedToSome = isRefusedToSome || !mayUse(accounts.User{Role: role}, permission)
+				isRefusedToSome = isRefusedToSome || permission != signInStepAccess && !mayUse(accounts.User{Role: role}, permission)
 			}
 			if isRefusedToSome {
 				wantForbidden = "NotPermitted"
@@ -467,6 +489,11 @@ func TestNothingOfABodyIsReadWithoutASession(test *testing.T) {
 		}
 		if row.anonymous != http.StatusUnauthorized {
 			check(overPublicLimit, overPublicLimit, http.StatusRequestEntityTooLarge, "16 KiB")
+			continue
+		}
+		if routePermissions[row.route] == signInStepAccess {
+			check(overPublicLimit, overPublicLimit, http.StatusRequestEntityTooLarge, "16 KiB")
+			check(overPublicLimit, -1, http.StatusUnauthorized, "")
 			continue
 		}
 		check(overPublicLimit, overPublicLimit, http.StatusUnauthorized, "")
@@ -566,8 +593,8 @@ func TestAChangedRoleCountsFromTheNextRequest(test *testing.T) {
 	if mayUse(accounts.User{Role: "janitor"}, Read) || mayUse(accounts.User{}, Read) {
 		test.Error("an unknown role has a permission")
 	}
-	if mayUse(fixtureSession.User, publicAccess) {
-		test.Error("a role has the permission of public routes")
+	if mayUse(fixtureSession.User, publicAccess) || mayUse(fixtureSession.User, signInStepAccess) {
+		test.Error("a role has the permission of public routes or of the steps of signing in")
 	}
 }
 

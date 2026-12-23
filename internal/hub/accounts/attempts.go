@@ -3,6 +3,7 @@ package accounts
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"elohim/internal/hub/audit"
 )
@@ -12,6 +13,9 @@ const (
 	usernameWaitStartedAction = "username.wait_started"
 	addressWaitStartedAction  = "address.wait_started"
 )
+
+// waitSecondsDetail is how long the wait of such an entry lasts.
+const waitSecondsDetail = "waitSeconds"
 
 // ErrWrongPassword is returned for a wrong password, and by SignIn for a username
 // that no user has too: which of them it was isn't said.
@@ -44,7 +48,8 @@ type passwordAttempt struct {
 	// username.
 	isPasswordRight func(hash passwordHash) bool
 	// complete does what the password was needed for, once it's right for the user
-	// with this hash. It audits that itself.
+	// with this hash. It audits that itself. What it returns nil for counts for
+	// nothing, not even for the allowance, unless that has ended with it.
 	complete func(user User, hash passwordHash) error
 }
 
@@ -75,17 +80,23 @@ func (store *Store) runAttempt(ctx context.Context, attempt passwordAttempt) err
 	if turnError := store.hashing.takeTurn(ctx, func() { isRight = attempt.isPasswordRight(hash) }); turnError != nil {
 		// The client gave up before its turn, so nobody knows whether it's a
 		// failure.
-		return errors.Join(turnError, store.recordGivenUp(ctx, attempt, user))
+		if auditError := store.recordGivenUp(ctx, attempt, user); auditError != nil {
+			return unauditedError(turnError, auditError)
+		}
+		return turnError
 	}
 	if isRight && user.ID != "" {
 		completeError := attempt.complete(user, hash)
 		if completeError == nil {
-			attempt.takeBack()
+			store.takeBackAttempt(ctx, attempt)
 			return nil
 		}
 		if !errors.Is(completeError, errPasswordReplaced) {
 			if ctx.Err() != nil {
-				return errors.Join(completeError, store.recordGivenUp(ctx, attempt, user))
+				if auditError := store.recordGivenUp(ctx, attempt, user); auditError != nil {
+					return unauditedError(completeError, auditError)
+				}
+				return completeError
 			}
 			store.takeBackAttempt(ctx, attempt)
 			return completeError
@@ -95,6 +106,14 @@ func (store *Store) runAttempt(ctx context.Context, attempt passwordAttempt) err
 		return auditError
 	}
 	return ErrWrongPassword
+}
+
+// unauditedError returns the error for an attempt that ended with attemptError, which
+// auditError kept from being audited. It has attemptError only in words: otherwise a
+// caller would find it and give the ordinary answer, and nobody would learn that the
+// audit log fails.
+func unauditedError(attemptError, auditError error) error {
+	return fmt.Errorf("auditing an attempt that ended with %q: %w", attemptError.Error(), auditError)
 }
 
 // recordFailure audits and logs the attempt as failed, with the waits that begin
@@ -141,7 +160,7 @@ func (store *Store) recordStartedWaits(ctx context.Context, attempt *countedAtte
 	for _, wait := range attempt.startedWaits() {
 		entry := audit.Entry{
 			ActorType: audit.ActorSystem, Result: audit.ResultSuccess, SourceIP: sourceIP,
-			Details: map[string]any{"waitSeconds": wholeSeconds(wait.length)},
+			Details: map[string]any{waitSecondsDetail: wholeSeconds(wait.length)},
 		}
 		switch wait.counts {
 		case &store.limits.addresses:

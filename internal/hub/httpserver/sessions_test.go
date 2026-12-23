@@ -33,6 +33,10 @@ func (fixtureSessions) IsSessionOpen(_ context.Context, sessionID string) (bool,
 	return sessionID == fixtureSession.ID, nil
 }
 
+func (fixtureSessions) UnfinishedSignIn(context.Context, string) (accounts.UnfinishedSignIn, error) {
+	return accounts.UnfinishedSignIn{}, accounts.ErrNoUnfinishedSignIn
+}
+
 // newRequest is newRequestWithoutSession with fixtureSession's cookie.
 func newRequest(method, target string, body io.Reader) *http.Request {
 	request := newRequestWithoutSession(method, target, body)
@@ -43,6 +47,11 @@ func newRequest(method, target string, body io.Reader) *http.Request {
 // setSessionToken gives request the session's cookie, beside another one.
 func setSessionToken(request *http.Request, sessionToken string) {
 	request.Header.Set("Cookie", fmt.Sprintf("other=1; %s=%s", sessionCookieName, sessionToken))
+}
+
+// addCookie adds a cookie to those that request has.
+func addCookie(request *http.Request, name, value string) {
+	request.Header.Add("Cookie", fmt.Sprintf("%s=%s", name, value))
 }
 
 // isByFixtureUser says whether the entry has fixtureSession's user as its actor, from

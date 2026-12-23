@@ -291,6 +291,43 @@ func TestSecretStoreStoresReplacesReadsAndDeletes(test *testing.T) {
 	}
 }
 
+// m2/second-factor: a secret that is put in a transaction is stored with it, and only
+// then, encrypted as any other, and replaces an earlier one.
+func TestASecretIsStoredWithItsTransaction(test *testing.T) {
+	testContext := context.Background()
+	stores := openTestStores(test)
+	keyVault := openTestVault(test, stores)
+	secret := []byte("a secret in a transaction")
+	givenUpError := errors.New("given up")
+	for _, returnedError := range []error{givenUpError, nil} {
+		transactionError := database.InTransaction(testContext, stores.mainDatabase, func(transaction *sql.Tx) error {
+			if putError := keyVault.PutInTransaction(testContext, transaction, "authenticators/one", secret); putError != nil {
+				return putError
+			}
+			return returnedError
+		})
+		stored, getError := keyVault.Get(testContext, "authenticators/one")
+		if returnedError != nil {
+			if !errors.Is(transactionError, givenUpError) || !errors.Is(getError, ErrNotFound) {
+				test.Errorf("a transaction that is given up gives %v and leaves %q (%v), want no secret", transactionError, stored, getError)
+			}
+			continue
+		}
+		if transactionError != nil || getError != nil || !bytes.Equal(stored, secret) {
+			test.Errorf("the transaction gives %v and stores %q (%v), want the secret", transactionError, stored, getError)
+		}
+	}
+	if row := readRow(test, stores.mainDatabase, "authenticators/one"); bytes.Contains(row.ciphertext, secret) {
+		test.Error("the secret is stored as it is")
+	}
+	nameError := database.InTransaction(testContext, stores.mainDatabase, func(transaction *sql.Tx) error {
+		return keyVault.PutInTransaction(testContext, transaction, "signing-key:one", secret)
+	})
+	if !errors.Is(nameError, ErrInvalidName) {
+		test.Errorf("a name of the hub's own keys gives %v, want %v", nameError, ErrInvalidName)
+	}
+}
+
 // AC-5: names are limited to the allowed characters and 128 characters.
 func TestSecretStoreValidatesNames(test *testing.T) {
 	testContext := context.Background()

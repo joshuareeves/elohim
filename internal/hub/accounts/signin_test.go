@@ -22,8 +22,8 @@ func TestSignInBeginsASession(test *testing.T) {
 	testContext := context.Background()
 	store := newTestStore(test)
 	user := store.addUser(test, "Olga", RoleAdmin)
-	firstSignIn, firstError := store.SignIn(testContext, Credentials{Username: "Olga", Password: testPassword}, "", testSourceIP)
-	secondSignIn, secondError := store.SignIn(testContext, Credentials{Username: "oLGA", Password: testPassword}, firstSignIn.Session.ID, testSourceIP)
+	firstSignIn, firstError := store.SignIn(testContext, Credentials{Username: "Olga", Password: testPassword}, Replaced{}, testSourceIP)
+	secondSignIn, secondError := store.SignIn(testContext, Credentials{Username: "oLGA", Password: testPassword}, Replaced{SessionID: firstSignIn.Session.ID}, testSourceIP)
 	if firstError != nil || secondError != nil {
 		test.Fatalf("signing in twice gives %v and %v", firstError, secondError)
 	}
@@ -131,14 +131,14 @@ func TestUsernamesWaitWhetherOrNotTheyExist(test *testing.T) {
 	for _, username := range []string{"olga", "nobody"} {
 		for failureNumber := range 5 {
 			sourceIP := fmt.Sprintf("198.51.100.%d", failureNumber)
-			_, signInError := store.SignIn(context.Background(), Credentials{Username: username, Password: wrongPassword}, "", sourceIP)
+			_, signInError := store.SignIn(context.Background(), Credentials{Username: username, Password: wrongPassword}, Replaced{}, sourceIP)
 			if !errors.Is(signInError, ErrWrongPassword) {
 				test.Errorf("failure %d for %s gives %v, want %v", failureNumber+1, username, signInError, ErrWrongPassword)
 			}
 		}
 		freeTurns := store.fillHashingTurns()
 		impatientContext, stopWaiting := context.WithTimeout(context.Background(), time.Second)
-		_, signInError := store.SignIn(impatientContext, Credentials{Username: strings.ToUpper(username), Password: testPassword}, "", testSourceIP)
+		_, signInError := store.SignIn(impatientContext, Credentials{Username: strings.ToUpper(username), Password: testPassword}, Replaced{}, testSourceIP)
 		stopWaiting()
 		checkWait(test, "the right password for "+username, signInError, time.Minute)
 		freeTurns()
@@ -156,7 +156,7 @@ func TestAnAddressWaitsAfterTwentyFailures(test *testing.T) {
 		}
 	}
 	checkWait(test, "a username without failures", store.signIn("Olga", testPassword), 15*time.Minute)
-	_, signInError := store.SignIn(context.Background(), Credentials{Username: "Olga", Password: testPassword}, "", "192.0.2.8")
+	_, signInError := store.SignIn(context.Background(), Credentials{Username: "Olga", Password: testPassword}, Replaced{}, "192.0.2.8")
 	if signInError != nil {
 		test.Errorf("another address gives %v, want success", signInError)
 	}
@@ -249,7 +249,7 @@ func TestAnAttemptOfAClientThatGivesUpCounts(test *testing.T) {
 	goneContext, leave := context.WithCancel(context.Background())
 	leave()
 	for range 5 {
-		_, signInError := store.SignIn(goneContext, Credentials{Username: "Olga", Password: testPassword}, "", testSourceIP)
+		_, signInError := store.SignIn(goneContext, Credentials{Username: "Olga", Password: testPassword}, Replaced{}, testSourceIP)
 		if !errors.Is(signInError, context.Canceled) {
 			test.Fatalf("a client that has gone gets %v, want %v", signInError, context.Canceled)
 		}
@@ -276,7 +276,7 @@ func TestGivingUpHidesThatThePasswordWasRight(test *testing.T) {
 				return hash.isOf(testPassword)
 			},
 			complete: func(user User, hash passwordHash) error {
-				_, startError := store.startVerifiedSession(goneContext, user, hash, "", testSourceIP, false)
+				_, startError := store.followPassword(goneContext, user, hash, Replaced{}, testSourceIP, false)
 				return startError
 			},
 		})
@@ -358,7 +358,7 @@ func TestTheWaitOfANetworkIsAudited(test *testing.T) {
 	for hostNumber := range 19 {
 		store.beginAttempt(test, store.limits.address(fmt.Sprintf("2001:db8::1:%x", hostNumber)))
 	}
-	_, signInError := store.SignIn(context.Background(), Credentials{Username: "nobody", Password: wrongPassword}, "", "2001:db8::2")
+	_, signInError := store.SignIn(context.Background(), Credentials{Username: "nobody", Password: wrongPassword}, Replaced{}, "2001:db8::2")
 	entries := store.auditEntries(test, 0)
 	if !errors.Is(signInError, ErrWrongPassword) || len(entries) != 2 || entries[1].TargetID != "2001:db8::/64" || entries[1].SourceIP != "2001:db8::2" {
 		test.Errorf("the 20th failure gives %v and is audited as %+v, want a wait of 2001:db8::/64 from 2001:db8::2", signInError, entries)
@@ -402,7 +402,7 @@ func TestASignInWithTheOldPasswordCannotOutliveTheChange(test *testing.T) {
 				if changeError := store.ChangePassword(testContext, changingSession, change, testSourceIP); changeError != nil {
 					return changeError
 				}
-				_, startError := store.startVerifiedSession(testContext, user, oldHash, "", testSourceIP, false)
+				_, startError := store.followPassword(testContext, user, oldHash, Replaced{}, testSourceIP, false)
 				return startError
 			},
 		})
@@ -447,6 +447,33 @@ func TestSignOutEndsTheSession(test *testing.T) {
 	}
 	store.checkSession(test, otherSignIn.Token, true, store.current, true)
 	store.checkReported(test, reportedIDs...)
+}
+
+// m2/second-factor AC-14: if the client gives up, and the wait that begins with its
+// attempt can't be audited, the error is that of the audit log and none that has an
+// answer of its own.
+func TestAnUnauditedGivenUpAttemptFails(test *testing.T) {
+	store := newTestStore(test)
+	user := store.addUser(test, "Vera", RoleViewer)
+	store.failFrom(test, testSourceIP, 19)
+	attempt, waitError := store.beginOwnPassword(user, testSourceIP)
+	if waitError != nil {
+		test.Fatal(waitError)
+	}
+	store.breakAuditLog(test)
+	clientContext, leave := context.WithCancel(context.Background())
+	defer leave()
+	attemptError := store.runAttempt(clientContext, passwordAttempt{
+		countedAttempt: attempt, username: "Vera", sourceIP: testSourceIP,
+		isPasswordRight: func(passwordHash) bool { return true },
+		complete: func(User, passwordHash) error {
+			leave()
+			return ErrNoSession
+		},
+	})
+	if attemptError == nil || errors.Is(attemptError, ErrNoSession) {
+		test.Errorf("the attempt gives %v, want the error of the audit log", attemptError)
+	}
 }
 
 // usernameWaitEntry is the audit entry for a wait of the user's username.

@@ -91,14 +91,17 @@ func (store *Store) IsSessionOpen(ctx context.Context, sessionID string) (bool, 
 }
 
 // startSession stores a new session of the user, in the transaction that has
-// verified them, and deletes every session that has run out: this is where they
-// would otherwise add up.
+// verified them, and deletes every session and every authenticator's setup that has
+// run out: this is where they would otherwise add up.
 func (store *Store) startSession(ctx context.Context, transaction *sql.Tx, user User) (SignIn, error) {
 	now := store.now()
 	_, deleteError := transaction.ExecContext(ctx, "DELETE FROM sessions WHERE last_used_at <= ? OR created_at <= ?",
 		now.Add(-sessionIdleTime).UnixMilli(), now.Add(-SessionMaximumAge).UnixMilli())
 	if deleteError != nil {
 		return SignIn{}, fmt.Errorf("deleting the sessions that have run out: %w", deleteError)
+	}
+	if setupsError := store.deleteEndedSetups(ctx, transaction); setupsError != nil {
+		return SignIn{}, setupsError
 	}
 	signIn := SignIn{Session: Session{ID: strings.ToLower(rand.Text()), User: user}, Token: newToken()}
 	hash := hashToken(signIn.Token)

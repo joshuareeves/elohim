@@ -14,44 +14,62 @@ import (
 // too. It isn't a permission of the API, and no role has it.
 const publicAccess Permission = "public"
 
+// signInStepAccess is in routePermissions for a route that is a step of signing in:
+// it needs an unfinished sign-in, whether or not there is a session. It isn't a
+// permission of the API either.
+const signInStepAccess Permission = "signInStep"
+
 // routePermissions has what each route needs of whoever sends the request, by the
 // pattern that it's registered with. It's the only place that says so: a route that
-// isn't in it refuses everyone, so a new one is added here. A public one also gets
-// the small limit on bodies (limitRequestBodies). A HEAD request goes by its GET.
+// isn't in it refuses everyone, so a new one is added here. A public one and a step of
+// signing in also get the small limit on bodies (limitRequestBodies). A HEAD request
+// goes by its GET.
 var routePermissions = map[string]Permission{
-	"GET /api/v1/setup":    publicAccess,
-	"POST /api/v1/setup":   publicAccess,
-	"POST /api/v1/session": publicAccess,
+	"GET /api/v1/setup":        publicAccess,
+	"POST /api/v1/setup":       publicAccess,
+	"POST /api/v1/session":     publicAccess,
+	"GET /api/v1/session/step": publicAccess,
 
-	liveChannelRoute:                             Read,
-	"GET /api/v1/version":                        Read,
-	"GET /api/v1/session":                        Read,
-	"GET /api/v1/screens/{id}":                   Read,
-	"GET /api/v1/machines":                       Read,
-	"GET /api/v1/machines/{id}":                  Read,
-	"GET /api/v1/machines/{id}/metrics":          Read,
-	"GET /api/v1/machines/{id}/modules":          Read,
-	"GET /api/v1/machines/{id}/events":           Read,
-	"GET /api/v1/modules/{module}":               Read,
-	"GET /api/v1/metrics/latest":                 Read,
-	"GET /api/v1/metrics/thresholds":             Read,
-	"GET /api/v1/overview":                       Read,
-	"GET /api/v1/zones":                          Read,
-	"GET /api/v1/zones/{id}":                     Read,
-	"GET /api/v1/settings":                       Read,
-	"GET /api/v1/release":                        Read,
-	"GET /api/v1/demo":                           Read,
-	"DELETE /api/v1/session":                     OwnAccount,
-	"PUT /api/v1/account/password":               OwnAccount,
-	"POST /api/v1/machines/{id}/update":          OperateMachines,
-	"POST /api/v1/machines":                      ManageMachines,
-	"PATCH /api/v1/machines/{id}":                ManageMachines,
-	"POST /api/v1/machines/{id}/token":           ManageMachines,
-	"PUT /api/v1/machines/{id}/modules/{module}": ManageMachines,
-	"POST /api/v1/zones":                         ManageHub,
-	"PATCH /api/v1/zones/{id}":                   ManageHub,
-	"DELETE /api/v1/zones/{id}":                  ManageHub,
-	"PATCH /api/v1/settings":                     ManageHub,
+	"DELETE /api/v1/session/step":    signInStepAccess,
+	"POST /api/v1/session/step/code": signInStepAccess,
+
+	liveChannelRoute:                                    Read,
+	"GET /api/v1/version":                               Read,
+	"GET /api/v1/session":                               Read,
+	"GET /api/v1/screens/{id}":                          Read,
+	"GET /api/v1/machines":                              Read,
+	"GET /api/v1/machines/{id}":                         Read,
+	"GET /api/v1/machines/{id}/metrics":                 Read,
+	"GET /api/v1/machines/{id}/modules":                 Read,
+	"GET /api/v1/machines/{id}/events":                  Read,
+	"GET /api/v1/modules/{module}":                      Read,
+	"GET /api/v1/metrics/latest":                        Read,
+	"GET /api/v1/metrics/thresholds":                    Read,
+	"GET /api/v1/overview":                              Read,
+	"GET /api/v1/zones":                                 Read,
+	"GET /api/v1/zones/{id}":                            Read,
+	"GET /api/v1/settings":                              Read,
+	"GET /api/v1/release":                               Read,
+	"GET /api/v1/demo":                                  Read,
+	"GET /api/v1/account/second-factor":                 Read,
+	"GET /api/v1/account/second-factor/setup":           Read,
+	"DELETE /api/v1/session":                            OwnAccount,
+	"PUT /api/v1/account/password":                      OwnAccount,
+	"POST /api/v1/account/second-factor/turn-on":        OwnAccount,
+	"POST /api/v1/account/second-factor/replace":        OwnAccount,
+	"POST /api/v1/account/second-factor/setup/code":     OwnAccount,
+	"POST /api/v1/account/second-factor/recovery-codes": OwnAccount,
+	// Refused by the operation itself to a user whose role needs a second factor.
+	"POST /api/v1/account/second-factor/turn-off": OwnAccount,
+	"POST /api/v1/machines/{id}/update":           OperateMachines,
+	"POST /api/v1/machines":                       ManageMachines,
+	"PATCH /api/v1/machines/{id}":                 ManageMachines,
+	"POST /api/v1/machines/{id}/token":            ManageMachines,
+	"PUT /api/v1/machines/{id}/modules/{module}":  ManageMachines,
+	"POST /api/v1/zones":                          ManageHub,
+	"PATCH /api/v1/zones/{id}":                    ManageHub,
+	"DELETE /api/v1/zones/{id}":                   ManageHub,
+	"PATCH /api/v1/settings":                      ManageHub,
 
 	// Enough for a read-only capability, which panels run by themselves to show
 	// data. The module registry refuses any other to a user without OperateMachines.
@@ -80,8 +98,10 @@ func mayUse(user accounts.User, permission Permission) bool {
 // guardedRoutes are the API's routes. A handler gets among them only through guard,
 // so none is reached by a request that hasn't passed the check of its route.
 type guardedRoutes struct {
-	mux    *http.ServeMux
-	logger *slog.Logger
+	mux *http.ServeMux
+	// sessions has the unfinished sign-ins that the steps of signing in need.
+	sessions sessionStore
+	logger   *slog.Logger
 }
 
 // HandleFunc registers handler for the pattern, behind the check of that route. The
@@ -94,19 +114,26 @@ func (routes guardedRoutes) ServeHTTP(writer http.ResponseWriter, request *http.
 	routes.mux.ServeHTTP(writer, request)
 }
 
-// isPublic says whether the request is for a route that answers without a session.
-func (routes guardedRoutes) isPublic(request *http.Request) bool {
+// isBeforeSession says whether the request is for a route that answers without a
+// session: a public one or a step of signing in.
+func (routes guardedRoutes) isBeforeSession(request *http.Request) bool {
 	_, route := routes.mux.Handler(request) // "" if no route matches
-	return routePermissions[route] == publicAccess
+	permission := routePermissions[route]
+	return permission == publicAccess || permission == signInStepAccess
 }
 
 // guard returns handler behind the check of the route in routePermissions: a request
 // without a session gets a 401, and one whose user doesn't have the route's
-// permission a 403. Neither reaches handler, so nothing of its body is read.
+// permission a 403. A step of signing in needs an unfinished sign-in instead, and gives
+// the same 401 without one. None of these reaches handler, so nothing of its body is
+// read.
 func (routes guardedRoutes) guard(route string, handler http.Handler) http.Handler {
 	permission, isListed := routePermissions[route]
-	if permission == publicAccess {
+	switch permission {
+	case publicAccess:
 		return handler
+	case signInStepAccess:
+		return requireUnfinishedSignIn(routes.sessions, problemErrorHandlers{logger: routes.logger}, handler)
 	}
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		session, isSignedIn := requestSession(request.Context())

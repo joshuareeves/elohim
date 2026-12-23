@@ -19,6 +19,10 @@ const problemContentType = "application/problem+json"
 // error; the error itself goes to the log.
 const internalErrorDetail = "The hub hit an internal error. Details are in its log."
 
+// noSessionDetail is what a request hears that needs a session, or an unfinished
+// sign-in, and has none.
+const noSessionDetail = "Nobody is signed in, or the session has ended."
+
 // statusClientClosedRequest is what the request log shows for a request whose
 // client gave up on it, as nginx does: no standard status says that. Nobody
 // receives it.
@@ -47,7 +51,7 @@ func newFieldsProblem(fieldErrors []FieldError) Problem {
 
 // writeNoSessionProblem sends the 401 for a request that needs a session and has none.
 func writeNoSessionProblem(writer http.ResponseWriter) {
-	writeProblem(writer, http.StatusUnauthorized, "Nobody is signed in, or the session has ended.")
+	writeProblem(writer, http.StatusUnauthorized, noSessionDetail)
 }
 
 // writeProblem sends an RFC 9457 problem details response. detail is shown to

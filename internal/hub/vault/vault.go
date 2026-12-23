@@ -231,6 +231,15 @@ func (vault *Vault) Put(ctx context.Context, name string, value []byte) error {
 	return vault.store(ctx, vault.mainDatabase, name, value)
 }
 
+// PutInTransaction is Put as part of transaction (on elohim.db). Use it when a
+// record names the secret, so that neither is ever stored without the other.
+func (vault *Vault) PutInTransaction(ctx context.Context, transaction *sql.Tx, name string, value []byte) error {
+	if nameError := checkName(name); nameError != nil {
+		return nameError
+	}
+	return vault.store(ctx, transaction, name, value)
+}
+
 // Get decrypts and returns the secret stored under name. Any change to the
 // stored row, a ciphertext moved from another row, or a different master key
 // gives an error and no data. Errors are as documented on SecretStore.
@@ -269,7 +278,7 @@ func checkName(name string) error {
 }
 
 // statementExecutor runs a statement: the pool for Put, or the caller's
-// transaction for CreateSigner and DeleteSigner.
+// transaction for PutInTransaction, CreateSigner and DeleteSigner.
 type statementExecutor interface {
 	ExecContext(ctx context.Context, query string, arguments ...any) (sql.Result, error)
 }

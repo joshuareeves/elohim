@@ -60,6 +60,46 @@ func (failingOperations) ChangePassword(context.Context, ChangePasswordRequestOb
 	return nil, errors.New(internalErrorText)
 }
 
+func (failingOperations) GetSignInStep(context.Context, GetSignInStepRequestObject) (GetSignInStepResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) StartSignInOver(context.Context, StartSignInOverRequestObject) (StartSignInOverResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) EnterSignInCode(context.Context, EnterSignInCodeRequestObject) (EnterSignInCodeResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) GetSecondFactor(context.Context, GetSecondFactorRequestObject) (GetSecondFactorResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) TurnOnSecondFactor(context.Context, TurnOnSecondFactorRequestObject) (TurnOnSecondFactorResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) ReplaceAuthenticator(context.Context, ReplaceAuthenticatorRequestObject) (ReplaceAuthenticatorResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) GetAuthenticatorSetup(context.Context, GetAuthenticatorSetupRequestObject) (GetAuthenticatorSetupResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) ConfirmAuthenticator(context.Context, ConfirmAuthenticatorRequestObject) (ConfirmAuthenticatorResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) RenewRecoveryCodes(context.Context, RenewRecoveryCodesRequestObject) (RenewRecoveryCodesResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) TurnOffSecondFactor(context.Context, TurnOffSecondFactorRequestObject) (TurnOffSecondFactorResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
 func (failingOperations) GetScreen(context.Context, GetScreenRequestObject) (GetScreenResponseObject, error) {
 	return nil, errors.New(internalErrorText)
 }
@@ -189,6 +229,46 @@ func (panickingOperations) SignOut(context.Context, SignOutRequestObject) (SignO
 }
 
 func (panickingOperations) ChangePassword(context.Context, ChangePasswordRequestObject) (ChangePasswordResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) GetSignInStep(context.Context, GetSignInStepRequestObject) (GetSignInStepResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) StartSignInOver(context.Context, StartSignInOverRequestObject) (StartSignInOverResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) EnterSignInCode(context.Context, EnterSignInCodeRequestObject) (EnterSignInCodeResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) GetSecondFactor(context.Context, GetSecondFactorRequestObject) (GetSecondFactorResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) TurnOnSecondFactor(context.Context, TurnOnSecondFactorRequestObject) (TurnOnSecondFactorResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) ReplaceAuthenticator(context.Context, ReplaceAuthenticatorRequestObject) (ReplaceAuthenticatorResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) GetAuthenticatorSetup(context.Context, GetAuthenticatorSetupRequestObject) (GetAuthenticatorSetupResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) ConfirmAuthenticator(context.Context, ConfirmAuthenticatorRequestObject) (ConfirmAuthenticatorResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) RenewRecoveryCodes(context.Context, RenewRecoveryCodesRequestObject) (RenewRecoveryCodesResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) TurnOffSecondFactor(context.Context, TurnOffSecondFactorRequestObject) (TurnOffSecondFactorResponseObject, error) {
 	panic(internalErrorText)
 }
 

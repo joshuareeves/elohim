@@ -109,8 +109,10 @@ paths:
       operationId: signIn
       summary: Sign in with a username and a password.
       description: >-
-        Begins a session, and ends the one that the request came with. A wrong
-        username and a wrong password give the same 400, which has no field
+        Begins a session, and ends the one that the request came with. If the
+        user's second factor is on, it begins an unfinished sign-in instead,
+        which ends the unfinished one that the request came with, and answers
+        with the step that is missing. A wrong username and a wrong password give the same 400, which has no field
         errors. Five failures for one username make it wait one minute, and
         each one after that longer, up to 15 minutes; an address may fail 20
         times in 15 minutes. Then the answer is a 429, whether or not the
@@ -124,6 +126,18 @@ paths:
             schema:
               $ref: "#/components/schemas/SignInRequest"
       responses:
+        "200":
+          description: The password is right, and a step is missing.
+          headers:
+            Set-Cookie:
+              description: The cookie of the unfinished sign-in, which opens only its steps.
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignInStep"
         "201":
           description: The user, who is signed in.
           headers:
@@ -161,12 +175,81 @@ paths:
           $ref: "#/components/responses/NotSignedIn"
         default:
           $ref: "#/components/responses/Problem"
+  /api/v1/session/step:
+    get:
+      operationId: getSignInStep
+      summary: Which step the request's unfinished sign-in is at.
+      description: >-
+        Also answers without one, with no step in it: it has ended, or there
+        never was one. Ask after a reload.
+      responses:
+        "200":
+          description: The step, if a sign-in is unfinished.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CurrentSignInStep"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      operationId: startSignInOver
+      summary: Start over, which ends the request's unfinished sign-in.
+      description: 401 without an unfinished sign-in.
+      responses:
+        "204":
+          description: The unfinished sign-in has ended.
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/session/step/code:
+    post:
+      operationId: enterSignInCode
+      summary: Complete the request's unfinished sign-in with a code.
+      description: >-
+        Begins the session, and ends the one that the request came with. The
+        code comes from the authenticator app or is a recovery code, and works
+        once. A 400 points at /code or /recoveryCode. A wrong one is audited;
+        one that can't be a code isn't, and doesn't count. Five wrong ones in a
+        row, of either kind and also on the account page, make the user's codes
+        wait one minute, and each one after that twice as long, up to an hour.
+        They count for the address too. Then the answer is a 429. 401 without
+        an unfinished sign-in, which also ends five minutes after the password.
+        A body with an unknown field or a repeated name is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CodeEntry"
+      responses:
+        "201":
+          description: The user, who is signed in.
+          headers:
+            Set-Cookie:
+              description: The cookie of the new session.
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CodeSignIn"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        "429":
+          $ref: "#/components/responses/TooManyFailures"
+        default:
+          $ref: "#/components/responses/Problem"
   /api/v1/account/password:
     put:
       operationId: changePassword
       summary: Change the password of the user who is signed in.
       description: >-
-        Ends all other sessions of the user. A 400 points at what is wrong: at
+        Ends all other sessions of the user and their unfinished sign-ins. A
+        400 points at what is wrong: at
         /newPassword if it breaks the rules, before the current one is looked
         at, or at /currentPassword. A wrong current password counts as a failed
         sign-in too, but only this user's failed changes make a change wait,
@@ -190,6 +273,200 @@ paths:
           $ref: "#/components/responses/TooManyFailures"
         "503":
           $ref: "#/components/responses/HashingBusy"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/account/second-factor:
+    get:
+      operationId: getSecondFactor
+      summary: How the second factor of the user who is signed in stands.
+      responses:
+        "200":
+          description: Whether it's on, and what is left of the recovery codes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecondFactor"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/account/second-factor/turn-on:
+    post:
+      operationId: turnOnSecondFactor
+      summary: Start setting up the user's first authenticator.
+      description: >-
+        Takes the current password. It only starts the setup, which
+        getAuthenticatorSetup shows: the second factor is on once
+        confirmAuthenticator has the first code. The setup belongs to the session, takes the place of its earlier one, and
+        ends after 30 minutes. A wrong password is a 400 at /currentPassword,
+        and counts and waits as for changePassword. 409 if the second factor is
+        on. Audited, except a 409, a 429 and a 503. A body with an unknown field
+        or a repeated name is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordEntry"
+      responses:
+        "204":
+          description: The setup has started.
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/TooManyFailures"
+        "503":
+          $ref: "#/components/responses/HashingBusy"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/account/second-factor/replace:
+    post:
+      operationId: replaceAuthenticator
+      summary: Start replacing the user's authenticator.
+      description: >-
+        Takes a code, and a recovery code is spent also if the setup is never
+        confirmed. It only starts the setup, as turnOnSecondFactor does: until
+        confirmAuthenticator has the first code, the old authenticator stays
+        valid. A 400 points at /code or /recoveryCode; wrong ones count and
+        wait as for enterSignInCode, but here the address never waits. 409 if
+        the second factor is off. Audited, except a 409, a 429 and what can't
+        be a code. A body with an unknown field or a repeated name is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CodeEntry"
+      responses:
+        "204":
+          description: The setup has started.
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/TooManyFailures"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/account/second-factor/setup:
+    get:
+      operationId: getAuthenticatorSetup
+      summary: The authenticator that the session is setting up, with its secret.
+      description: >-
+        The same each time, also after a reload, until the setup is confirmed or
+        has ended. No other answer has an authenticator's secret.
+      responses:
+        "200":
+          description: The setup, if the session has one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CurrentAuthenticatorSetup"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/account/second-factor/setup/code:
+    post:
+      operationId: confirmAuthenticator
+      summary: Confirm the new authenticator with the first code that it shows.
+      description: >-
+        Turns the second factor on, or replaces the authenticator, and ends the
+        user's other sessions and unfinished sign-ins. The answer is the only
+        time that the recovery codes are given out: if it gets lost, the second
+        factor may be on all the same. A wrong code is a 400 at /code, is
+        audited and counts for the address only, whose limit gives a 429. 409 if
+        the session has no setup, or it has run out. A body with an unknown
+        field or a repeated name is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FirstCodeEntry"
+      responses:
+        "200":
+          description: >-
+            The authenticator is the user's. If it replaced another one, there
+            are no recovery codes in the answer, and the ones from before stay.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecoveryCodes"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/TooManyFailures"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/account/second-factor/recovery-codes:
+    post:
+      operationId: renewRecoveryCodes
+      summary: Make ten new recovery codes, which cancels the old ones.
+      description: >-
+        Takes a code as replaceAuthenticator does, with the same refusals. The
+        answer is the only time that the new ones are given out. The user's
+        sessions stay, their unfinished sign-ins end.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CodeEntry"
+      responses:
+        "200":
+          description: The new recovery codes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecoveryCodes"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/TooManyFailures"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/account/second-factor/turn-off:
+    post:
+      operationId: turnOffSecondFactor
+      summary: Turn the second factor off, which also removes the recovery codes.
+      description: >-
+        403 for a user whose role needs one (isRequired). Takes a code as
+        replaceAuthenticator does, with the same refusals. Ends the user's other
+        sessions and unfinished sign-ins.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CodeEntry"
+      responses:
+        "204":
+          description: The second factor is off.
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        "403":
+          $ref: "#/components/responses/NotPermitted"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/TooManyFailures"
         default:
           $ref: "#/components/responses/Problem"
   /api/v1/screens/{id}:
@@ -1128,6 +1405,12 @@ components:
             At sign-in, the caller's IP address as the hub sees it, if it
             knows it.
           type: string
+        isForCodes:
+          description: >-
+            Whether wrong codes of the user are a reason for the wait. It's left
+            out if they aren't. Somebody else may then know the password, if it
+            wasn't the user who typed them.
+          type: boolean
     SignedInUser:
       type: object
       required: [id, username, role, permissions]
@@ -1143,6 +1426,139 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Permission"
+    SignInStep:
+      description: >-
+        A step that is missing before an unfinished sign-in becomes a session.
+        code: enter one from the authenticator app, or a recovery code, with
+        enterSignInCode.
+      type: object
+      required: [step, username, remainingSeconds]
+      properties:
+        step:
+          type: string
+          enum: [code]
+        username:
+          description: Who is signing in.
+          type: string
+        remainingSeconds:
+          description: How long there is time for the step. Then sign-in starts at the password again.
+          type: integer
+        wait:
+          $ref: "#/components/schemas/StepWait"
+    StepWait:
+      description: >-
+        How long the step has to wait after too many failures. It's there only
+        while it does.
+      type: object
+      required: [retryAfterSeconds, isForCodes]
+      properties:
+        retryAfterSeconds: { type: integer }
+        address:
+          description: The caller's IP address as the hub sees it, if it knows it.
+          type: string
+        isForCodes:
+          description: As in WaitProblem.
+          type: boolean
+    CurrentSignInStep:
+      type: object
+      properties:
+        current:
+          $ref: "#/components/schemas/SignInStep"
+    CodeEntry:
+      description: Either of the two codes, and not both.
+      type: object
+      additionalProperties: false
+      # Decoded strictly by the hub, like MachineRegistration.
+      x-go-type: json.RawMessage
+      properties:
+        code:
+          description: The six digits that the authenticator app shows, without spaces.
+          type: string
+          pattern: "^[0-9]{6}$"
+        recoveryCode:
+          description: 16 characters from A to Z and 2 to 7, in any case, with or without dashes.
+          type: string
+    CodeSignIn:
+      allOf:
+        - $ref: "#/components/schemas/SignedInUser"
+        - type: object
+          required: [usedCode, recoveryCodesLeft]
+          properties:
+            usedCode:
+              description: Which kind of code the user signed in with.
+              type: string
+              enum: [authenticator, recoveryCode]
+            recoveryCodesLeft:
+              description: How many recovery codes the user still has.
+              type: integer
+    SecondFactor:
+      type: object
+      required: [isOn, isRequired, recoveryCodesLeft]
+      properties:
+        isOn: { type: boolean }
+        isRequired:
+          description: Whether the user can't turn it off. Go by this, not by the role.
+          type: boolean
+        recoveryCodesLeft: { type: integer }
+    PasswordEntry:
+      type: object
+      additionalProperties: false
+      required: [currentPassword]
+      # Decoded strictly by the hub, like MachineRegistration.
+      x-go-type: json.RawMessage
+      properties:
+        currentPassword:
+          type: string
+    CurrentAuthenticatorSetup:
+      type: object
+      properties:
+        current:
+          $ref: "#/components/schemas/AuthenticatorSetup"
+    AuthenticatorSetup:
+      type: object
+      required: [key, qrCode, accountName, remainingSeconds]
+      properties:
+        key:
+          description: >-
+            The secret, for an app that can't read the QR code: 32 characters
+            from A to Z and 2 to 7. Show it in groups of four.
+          type: string
+        qrCode:
+          description: >-
+            The QR code's rows from the top, all as long as there are rows. 1
+            is a dark module and 0 a light one. Draw it dark on light, with a
+            margin of four modules, which isn't in here.
+          type: array
+          items:
+            type: string
+            pattern: "^[01]+$"
+        accountName:
+          description: What the app calls the entry, beside the issuer Elohim.
+          type: string
+        remainingSeconds:
+          description: How long there is time for the first code. Then the setup has to be started again.
+          type: integer
+    FirstCodeEntry:
+      type: object
+      additionalProperties: false
+      required: [code]
+      # Decoded strictly by the hub, like MachineRegistration.
+      x-go-type: json.RawMessage
+      properties:
+        code:
+          description: The six digits that the authenticator app shows, without spaces.
+          type: string
+          pattern: "^[0-9]{6}$"
+    RecoveryCodes:
+      type: object
+      required: [recoveryCodes]
+      properties:
+        recoveryCodes:
+          description: >-
+            Ten, or none if the ones from before stay. Each is in groups of four
+            with dashes between them.
+          type: array
+          items: { type: string }
     Role:
       description: >-
         What a user may do. viewer: see everything and change nothing.
@@ -1154,9 +1570,10 @@ components:
       description: >-
         What an operation needs of its user. read: every GET, the live channel
         and read-only capabilities. ownAccount: sign out and change one's own
-        password. operateMachines: run a module's other capabilities and update
-        an agent. manageMachines: add a machine, issue its token, change it,
-        and enable and configure its modules. manageHub: zones and settings.
+        password and second factor. operateMachines: run a module's other
+        capabilities and update an agent. manageMachines: add a machine, issue
+        its token, change it, and enable and configure its modules. manageHub:
+        zones and settings.
       type: string
       enum: [read, ownAccount, operateMachines, manageMachines, manageHub]
     MachineRegistration:

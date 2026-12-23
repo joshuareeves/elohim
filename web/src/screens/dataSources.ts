@@ -297,18 +297,24 @@ export const screenDataSourcesKey: InjectionKey<ScreenDataSources> = Symbol("scr
 // The path of each GET operation in the contract, by operationId, so a
 // binding can name an operation as declarations do. The types tie each entry
 // to the contract: a missing GET operation, a wrong path or a path whose GET
-// is another operation fails the type check.
+// is another operation fails the type check. One is left out on purpose: no
+// declaration may put an authenticator's secret on a screen.
 type ReadPath<Operation extends keyof operations> = {
   [Path in keyof paths]: paths[Path] extends { get: operations[Operation] } ? Path : never;
 }[keyof paths];
-type ReadOperation = {
-  [Operation in keyof operations]: ReadPath<Operation> extends never ? never : Operation;
-}[keyof operations];
+type ReadOperation = Exclude<
+  {
+    [Operation in keyof operations]: ReadPath<Operation> extends never ? never : Operation;
+  }[keyof operations],
+  "getAuthenticatorSetup"
+>;
 
 const ReadOperationPaths: { [Operation in ReadOperation]: ReadPath<Operation> } = {
   getVersion: "/api/v1/version",
   getSetup: "/api/v1/setup",
   getSignedInUser: "/api/v1/session",
+  getSignInStep: "/api/v1/session/step",
+  getSecondFactor: "/api/v1/account/second-factor",
   getScreen: "/api/v1/screens/{id}",
   listMachines: "/api/v1/machines",
   getMachine: "/api/v1/machines/{id}",

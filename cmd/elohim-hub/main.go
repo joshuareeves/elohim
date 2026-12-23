@@ -68,7 +68,8 @@ runs out.
 const allowMessage = `Sign-ins from %s don't have to wait for the next %d minutes. That
 ends early with the first one that succeeds, or after %d that fail.
 
-The username and the password are still needed. To start afresh, run this again.
+The username, the password and, for a user with a second factor, a code are
+still needed. To start afresh, run this again.
 `
 
 func main() {
