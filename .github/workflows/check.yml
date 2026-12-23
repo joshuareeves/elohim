@@ -42,9 +42,9 @@ jobs:
 
       # What the browser tests need from the system (task playwright).
       - name: Install the browsers' system libraries
-        working-directory: web
         run: |
-          npm ci --no-fund --no-audit
+          task web-install
+          cd web
           npx --no-install playwright install-deps chromium firefox
       - name: Allow user namespaces without root
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
