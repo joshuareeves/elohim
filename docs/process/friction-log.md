@@ -918,3 +918,11 @@ Review entries:
 - **Impact:** two fix rounds.
 - **Triage:** review later
 - **Action:** at the spec review: the three tests, the `defer`, and what a made-up secret in a test may look like, now seen twice.
+
+### 2026-12-23: m2/second-factor task b merged
+- **Spec:** m2/second-factor, task b (the UI's part of ACs 1, 3, 4, 7, 9–11 and 15)
+- **What happened:** the owner approved the pages from pictures and scanned the QR code with a real authenticator app, whose code matched the key. That closes the open point of task a. Full review: security and spec raised the same question, ruled blocking (Cancel at the QR code ended the setup only on the page, so somebody at the same browser could finish it without a proof); spec 1 more question (the owner had approved the page) / 1 warning; quality 3 blocking / 4 warnings, all but one in test code. Asked for other controls of the same kind, the developer found two more. Verification round 1: security and spec clean, quality 2 blocking on the fix lines (a comment on the wrong constant, an error without context). Round 2: quality 1 warning, caused by the wording of the orchestrator's own brief (it gave a name that the function already used inside). Round 3: clean.
+- **Orchestrator:** it had told the owner how Cancel behaved, as a thing to know, without seeing the way in that it left open. The reviewers saw it.
+- **Impact:** three fix rounds; one more full check for the last rename.
+- **Triage:** review later
+- **Action:** at the spec review: whether the style guide should say that a QR code is dark on light in every theme (the developer's proposal).
