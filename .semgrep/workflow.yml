@@ -1,0 +1,116 @@
+# What GitHub's workflows may not do (docs/specs/m2/ci.md AC 5): they run the
+# code of strangers, from pull requests. Tests for these rules are in
+# workflow.test.yml (task semgrep-test).
+rules:
+  - id: elohim-workflow-action
+    languages: [yaml]
+    severity: ERROR
+    message: >-
+      Only GitHub's own actions are used, pinned by the full SHA of a commit,
+      with the version in a comment: a tag can be moved to other code.
+    paths: { include: [/.github/] }
+    patterns:
+      - pattern: "uses: $ACTION"
+      - metavariable-regex:
+          metavariable: $ACTION
+          # A quoted value comes with its quotes.
+          regex: ^(?!["']?(actions|github)/[\w./-]+@[0-9a-f]{40}["']?$)
+
+  - id: elohim-workflow-trigger
+    languages: [yaml]
+    severity: ERROR
+    message: >-
+      Workflows start only on push and pull_request. Others, such as
+      pull_request_target and workflow_run, give a stranger's code or text the
+      rights and secrets of this repository.
+    paths: { include: [/.github/] }
+    patterns:
+      - pattern-either:
+          - pattern: "on: $EVENT"
+          - pattern: "on: [..., $EVENT, ...]"
+          - pattern: |
+              on:
+                ...
+                $EVENT: ...
+          # Semgrep takes the bare word for a boolean, as YAML 1.1 does, and so
+          # for another key than the quoted one. For GitHub they are the same.
+          - pattern: '"on": $EVENT'
+          - pattern: '"on": [..., $EVENT, ...]'
+          - pattern: |
+              "on":
+                ...
+                $EVENT: ...
+      - focus-metavariable: $EVENT
+      - metavariable-regex:
+          metavariable: $EVENT
+          regex: ^(?!["']?(push|pull_request)["']?$)["'\w-]+$
+
+  - id: elohim-workflow-permissions
+    languages: [yaml]
+    severity: ERROR
+    message: >-
+      A workflow says at its top "permissions: contents: read", and no job has
+      any other right.
+    paths: { include: [/.github/] }
+    pattern-either:
+      - patterns:
+          - pattern: "permissions: $RIGHTS"
+          - pattern-not: |
+              permissions:
+                contents: read
+          - pattern-not: "permissions: {}"
+      - patterns:
+          - pattern: |
+              jobs: $JOBS
+          - pattern-not-inside: |
+              ...
+              permissions: $RIGHTS
+              ...
+              jobs: $JOBS
+              ...
+
+  - id: elohim-workflow-secret
+    languages: [generic]
+    severity: ERROR
+    message: No secret, nor GitHub's token, is given to a workflow.
+    paths: { include: [/.github/] }
+    pattern-regex: (?i)(\bsecrets\s*(\.\s*\w|\[|\)|:)|\bgithub\s*(\.\s*token\b|\[\s*'token))
+
+  - id: elohim-workflow-checkout-token
+    languages: [yaml]
+    severity: ERROR
+    message: >-
+      A checkout sets "persist-credentials: false". Otherwise its token stays
+      on the disk, where everything the check runs can read it.
+    paths: { include: [/.github/] }
+    patterns:
+      - pattern: |
+          - uses: $ACTION
+            ...
+      - pattern-not: |
+          - uses: $ACTION
+            ...
+            with:
+              ...
+              persist-credentials: false
+              ...
+      - metavariable-regex:
+          metavariable: $ACTION
+          regex: ^["']?actions/checkout@
+
+  - id: elohim-workflow-time-limit
+    languages: [yaml]
+    severity: ERROR
+    message: "Every job has a time limit (timeout-minutes): GitHub's own is six hours."
+    paths: { include: [/.github/] }
+    patterns:
+      - pattern: |
+          $JOB:
+            ...
+            runs-on: $RUNNER
+            ...
+      - pattern-not: |
+          $JOB:
+            ...
+            timeout-minutes: $MINUTES
+            ...
