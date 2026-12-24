@@ -1,0 +1,352 @@
+# Test cases for workflow.yml, one workflow per document. Run with: task semgrep-test
+#
+# "ruleid" marks a line that a rule must report, "ok" one that it must not.
+name: everything as it should be
+# ok: elohim-workflow-trigger
+on:
+  push:
+    branches: [main]
+  pull_request:
+# ok: elohim-workflow-permissions
+permissions:
+  contents: read
+# ok: elohim-workflow-permissions
+jobs:
+  # ok: elohim-workflow-time-limit
+  linux:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    # ok: elohim-workflow-permissions
+    permissions: {}
+    steps:
+      # ok: elohim-workflow-action
+      # ok: elohim-workflow-checkout-token
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # ok: elohim-workflow-action
+      - uses: github/codeql-action/init@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4.0.0
+      # ok: elohim-workflow-secret
+      - run: gitleaks git # looks for secrets in the history
+      - run: git branch --force main HEAD^1
+        # ok: elohim-workflow-secret
+        if: github.ref == 'refs/heads/main'
+---
+name: actions
+on: push
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      # ruleid: elohim-workflow-action
+      - uses: actions/setup-go@v7
+      # ruleid: elohim-workflow-action
+      - uses: actions/setup-go@3d3c42e
+      # ruleid: elohim-workflow-action
+      - uses: "actions/setup-go@main"
+      # ruleid: elohim-workflow-action
+      - uses: someone/setup-go@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # ruleid: elohim-workflow-action
+      - uses: actions-of-someone/setup-go@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # ruleid: elohim-workflow-action
+      - uses: docker://alpine:3
+      - name: named
+        # ruleid: elohim-workflow-action
+        uses: someone/setup-go@v7
+        with:
+          go-version: stable
+  called:
+    # ruleid: elohim-workflow-action
+    uses: someone/workflows/.github/workflows/build.yml@main
+---
+name: one trigger
+# ruleid: elohim-workflow-trigger
+on: pull_request_target
+permissions:
+  contents: read
+jobs: {}
+---
+name: a list of triggers
+# ruleid: elohim-workflow-trigger
+on: [push, workflow_run]
+permissions:
+  contents: read
+jobs: {}
+---
+name: triggers with settings
+on:
+  push:
+  # ruleid: elohim-workflow-trigger
+  pull_request_target:
+    types: [opened]
+  # ruleid: elohim-workflow-trigger
+  workflow_run:
+    workflows: [check]
+  # ruleid: elohim-workflow-trigger
+  issue_comment:
+permissions:
+  contents: read
+jobs: {}
+---
+name: triggers under a quoted key
+"on":
+  # ruleid: elohim-workflow-trigger
+  pull_request_target:
+permissions:
+  contents: read
+jobs: {}
+---
+name: one trigger under a quoted key
+# ruleid: elohim-workflow-trigger
+"on": pull_request_target
+permissions:
+  contents: read
+jobs: {}
+---
+name: a list under a quoted key
+# ruleid: elohim-workflow-trigger
+'on': [push, "workflow_run"]
+permissions:
+  contents: read
+jobs: {}
+---
+name: other quoted keys
+# ok: elohim-workflow-trigger
+"on": ["push", 'pull_request']
+# ruleid: elohim-workflow-permissions
+"permissions":
+  "contents": "write"
+"jobs":
+  # ruleid: elohim-workflow-time-limit
+  "linux":
+    "runs-on": ubuntu-26.04
+    "steps":
+      # ruleid: elohim-workflow-action
+      - "uses": "someone/setup-go@v7"
+      # ok: elohim-workflow-action
+      # ruleid: elohim-workflow-checkout-token
+      - "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+---
+name: a list of triggers on lines of their own
+on:
+  - push
+  # ruleid: elohim-workflow-trigger
+  - pull_request_target
+permissions:
+  contents: read
+jobs: {}
+---
+name: settings in braces
+# ruleid: elohim-workflow-trigger
+on: { pull_request_target: { types: [opened] } }
+permissions:
+  contents: read
+jobs: {}
+---
+name: no permissions, so those of the repository's settings
+on: push
+# ruleid: elohim-workflow-permissions
+jobs:
+  linux:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+---
+name: every right to write
+on: push
+# ruleid: elohim-workflow-permissions
+permissions: write-all
+jobs: {}
+---
+name: every right to read
+on: push
+# ruleid: elohim-workflow-permissions
+permissions: read-all
+jobs: {}
+---
+name: one right to write
+on: push
+# ruleid: elohim-workflow-permissions
+permissions:
+  contents: write
+jobs: {}
+---
+name: a second right
+on: push
+# ruleid: elohim-workflow-permissions
+permissions:
+  contents: read
+  packages: write
+jobs: {}
+---
+name: a right of one job
+on: push
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    # ruleid: elohim-workflow-permissions
+    permissions:
+      contents: read
+      id-token: write
+---
+name: secrets
+on: push
+permissions:
+  contents: read
+env:
+  # ruleid: elohim-workflow-secret
+  FromMap: ${{ secrets.SIGNING_KEY }}
+  # ruleid: elohim-workflow-secret
+  ByName: ${{ secrets['SIGNING_KEY'] }}
+  # ruleid: elohim-workflow-secret
+  ByComputedName: ${{ secrets[format('{0}_KEY', github.ref_name)] }}
+  # ruleid: elohim-workflow-secret
+  Everything: ${{ toJSON(secrets) }}
+  # ruleid: elohim-workflow-secret
+  EveryValue: ${{ join(secrets.*, ' ') }}
+  # ruleid: elohim-workflow-secret
+  EveryValueAsJson: ${{ toJSON(secrets.*) }}
+  # ruleid: elohim-workflow-secret
+  InCapitals: ${{ SECRETS.SIGNING_KEY }}
+  # ruleid: elohim-workflow-secret
+  Spaced: ${{ secrets . SIGNING_KEY }}
+  # ruleid: elohim-workflow-secret
+  WithoutSpaces: ${{secrets.SIGNING_KEY}}
+  # ruleid: elohim-workflow-secret
+  AmongOthers: ${{ github.ref }} ${{ github.ref == 'main' && secrets.SIGNING_KEY }}
+  # ruleid: elohim-workflow-secret
+  AfterBracesInText: ${{ format('}}{0}', secrets.SIGNING_KEY) }}
+  # ruleid: elohim-workflow-secret
+  AfterBracesInQuotedText: '${{ format(''}}{0}'', secrets.SIGNING_KEY) }}'
+  AfterBracesOnAnotherLine: >-
+    ${{ format('{{ "key": "{0}" }}',
+      # ruleid: elohim-workflow-secret
+      secrets.SIGNING_KEY) }}
+  # ruleid: elohim-workflow-secret
+  InQuotes: "${{ secrets.SIGNING_KEY }}"
+  # ruleid: elohim-workflow-secret
+  InBraces: { Nested: "${{ secrets.SIGNING_KEY }}" }
+  # ruleid: elohim-workflow-secret
+  Token: ${{ github.token }}
+  # ruleid: elohim-workflow-secret
+  TokenByName: ${{ github['token'] }}
+  # ruleid: elohim-workflow-secret
+  TokenByComputedName: ${{ github[format('to{0}', 'ken')] }}
+  # ruleid: elohim-workflow-secret
+  TokenInCapitals: ${{ GitHub.TOKEN }}
+  # ruleid: elohim-workflow-secret
+  TokenSpaced: ${{ github . token }}
+  # ruleid: elohim-workflow-secret
+  TokenByNameSpaced: ${{ github [ 'token' ] }}
+  # ruleid: elohim-workflow-secret
+  WholeContext: ${{ toJSON(github) }}
+  # ruleid: elohim-workflow-secret
+  WholeContextInCapitals: ${{ toJson( GITHUB ) }}
+  # ruleid: elohim-workflow-secret
+  WholeContextAlone: ${{ github }}
+  # ruleid: elohim-workflow-secret
+  WholeContextInCondition: ${{ toJSON(github.ref && github || null) }}
+  # ruleid: elohim-workflow-secret
+  EveryValueOfContext: ${{ join(github.*, ' ') }}
+  OnSeveralLines: >-
+    ${{ format('{0}',
+      # ruleid: elohim-workflow-secret
+      secrets
+        .SIGNING_KEY) }}
+  # ok: elohim-workflow-secret
+  Branch: ${{ github.ref }} # GitHub's name of it, no secrets
+  # ok: elohim-workflow-secret
+  BranchInCapitals: ${{ GITHUB . Ref }}
+  # ok: elohim-workflow-secret
+  Event: ${{ toJSON(github.event) }}
+  # ok: elohim-workflow-secret
+  PullRequest: ${{ github.event_name == 'pull_request' && github.event.number }}
+  # ok: elohim-workflow-secret
+  OutsideOfExpression: ${{ github.sha }} has no secrets, says GitHub
+jobs:
+  called:
+    uses: actions/reusable/.github/workflows/build.yml@3d3c42e5aac5ba805825da76410c181273ba90b1
+    # ruleid: elohim-workflow-secret
+    secrets: inherit
+  calledWithOne:
+    uses: actions/reusable/.github/workflows/build.yml@3d3c42e5aac5ba805825da76410c181273ba90b1
+    # ruleid: elohim-workflow-secret
+    "secrets":
+      # ruleid: elohim-workflow-secret
+      SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+  conditions:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    # ruleid: elohim-workflow-secret
+    if: github.token != ''
+    steps:
+      - run: task check
+        # ruleid: elohim-workflow-secret
+        if: contains(toJSON(github), 'text')
+      # ruleid: elohim-workflow-secret
+      - if: secrets.SIGNING_KEY != ''
+        run: task check
+      - run: task check
+        if: |
+          github.ref == 'refs/heads/main' &&
+          # ruleid: elohim-workflow-secret
+          github['token'] != ''
+      - run: task check
+        # ok: elohim-workflow-secret
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' # no secrets
+---
+name: checkouts
+on: push
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      # ruleid: elohim-workflow-checkout-token
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # ruleid: elohim-workflow-checkout-token
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # ruleid: elohim-workflow-checkout-token
+      - name: named
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true
+      # ok: elohim-workflow-checkout-token
+      - name: named and without its token
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          show-progress: false
+---
+name: jobs without a time limit
+on: push
+permissions:
+  contents: read
+jobs:
+  # ruleid: elohim-workflow-time-limit
+  first:
+    runs-on: ubuntu-26.04
+    steps:
+      - run: task check
+        timeout-minutes: 5
+  # ok: elohim-workflow-time-limit
+  second:
+    needs: first
+    timeout-minutes: 5
+    runs-on: windows-2025
+    steps:
+      - run: task check
+  # ruleid: elohim-workflow-time-limit
+  third:
+    name: third
+    runs-on: [self-hosted, linux]

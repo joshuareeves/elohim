@@ -4,19 +4,11 @@
 # browser tests need unprivileged user namespaces.
 version: "3"
 
+# The versions of the tools, also as variables (bufVersion).
+dotenv: [tools/versions.env]
+
 vars:
   CLAUDE_MD_BUDGET: 100
-  # buf compiles api/proto (task generate). Install exactly this version:
-  #   go install github.com/bufbuild/buf/cmd/buf@v<BUF_VERSION>
-  BUF_VERSION: 1.76.0
-  # shellcheck checks the Linux scripts (task shellcheck). Debian 13 has
-  # exactly this version as a package.
-  SHELLCHECK_VERSION: 0.10.0
-  # PowerShell runs the Windows scripts' checks (task powershell-scripts):
-  # PSScriptAnalyzer and Pester, modules from the PowerShell Gallery.
-  POWERSHELL_VERSION: 7.7.1
-  SCRIPT_ANALYZER_VERSION: 1.25.0
-  PESTER_VERSION: 6.3.0
   # Release targets per binary (ARCHITECTURE.md §2.2).
   HUB_TARGETS: linux/amd64 linux/arm64
   AGENT_TARGETS: linux/amd64 linux/arm64 windows/amd64
@@ -26,6 +18,7 @@ tasks:
   check:
     desc: Run every gate. Green here means green in CI.
     cmds:
+      - task: tool-versions
       - task: claude-md-budget
       - task: generate-check
       - task: proto-breaking
@@ -36,6 +29,9 @@ tasks:
       - task: go-lint-windows
       - task: depguard-test
       - task: shellcheck
+      - task: tool-versions-test
+      - task: tools-install-test
+      - task: tools-install-settings-test
       - task: powershell-scripts
       - task: go-test
       - task: go-test-integration
@@ -47,14 +43,153 @@ tasks:
       - task: e2e
       - task: semgrep-test
       - task: semgrep
+      - task: semgrep-scan-test
       - task: govulncheck
       - task: osv-scanner
       - task: gitleaks
+      - task: gitleaks-test
 
   hooks:
     desc: Enable the repo's git hooks (pre-push runs task check). Once per clone.
     cmds:
       - git config core.hooksPath .githooks
+
+  tool-versions:
+    desc: Fail unless every tool of check is installed in the version of tools/versions.env.
+    cmds:
+      - tools/check-versions.sh
+
+  tool-versions-test:
+    desc: Verify that check stops at once, and names the tool, for each tool in another version than the one written down.
+    # Spec m2/ci AC 3. It runs check itself, in a folder that has only this
+    # file and tools/: a check that doesn't stop at once fails there at
+    # generate-check, with other messages, and never comes back to this test.
+    vars:
+      SCRATCH: { sh: mktemp -d -t tool-versions-test.XXXXXX }
+    cmds:
+      - defer: rm -rf "{{.SCRATCH}}"
+      - |
+        set -eu
+        cp -r Taskfile.yml tools "{{.SCRATCH}}"
+        cd "{{.SCRATCH}}"
+        sed -i 's/^\([A-Za-z]*Version\)=.*/\1=0.0.0/' tools/versions.env
+        result=0
+        output=$(task --silent check 2>&1) || result=1
+        failed=0
+        # Task names the step that failed.
+        echo "$output" | grep --quiet --fixed-strings 'Failed to run task "tool-versions"' || failed=1
+        for tool in Go Node Task golangci-lint govulncheck osv-scanner gitleaks buf shellcheck PowerShell PSScriptAnalyzer Pester Semgrep; do
+          echo "$output" | grep --quiet "^$tool 0\.0\.0 is required, but the installed version is: [0-9]" || { echo "Not reported: $tool"; failed=1; }
+        done
+        # As many as there are versions, so a new tool can't be left out.
+        [ "$(echo "$output" | grep --count ' is required, but ')" -eq "$(grep --count '^[A-Za-z]*Version=' tools/versions.env)" ] || failed=1
+        if [ "$failed" -ne 0 ]; then
+          echo "check didn't stop at exactly the tools in other versions (exit $result). It said:"
+          echo "$output"
+          exit 1
+        fi
+
+  tools-install-test:
+    desc: Verify that tools/install.sh stops, with nothing installed, at any download with a wrong SHA-256.
+    # Spec m2/ci AC 4. curl is a stand-in that makes up each file, so nothing
+    # is fetched. Go's checksum database and pip check the rest themselves.
+    vars:
+      SCRATCH: { sh: mktemp -d -t tools-install-test.XXXXXX }
+    cmds:
+      - defer: rm -rf "{{.SCRATCH}}"
+      - |
+        set -eu
+        cp -r tools "{{.SCRATCH}}"
+        cd "{{.SCRATCH}}"
+        mkdir standins home temporary
+        cat > standins/curl <<'StandIn'
+        #!/bin/sh
+        while [ "$1" != --output ]; do shift; done
+        echo "made up" > "$2"
+        StandIn
+        chmod +x standins/curl
+        madeUpHash=$(echo "made up" | sha256sum | cut -d ' ' -f 1)
+        wrongHash=$(echo "another file" | sha256sum | cut -d ' ' -f 1)
+        sed -i "s/^\([A-Za-z]*Sha256\)=.*/\1=$madeUpHash/" tools/versions.env
+        cp tools/versions.env right.env
+
+        tested=0
+        for entry in goSha256:go nodeSha256:node shellcheckSha256:shellcheck powershellSha256:powershell scriptAnalyzerSha256:PSScriptAnalyzer pesterSha256:Pester; do
+          sed "s/^${entry%:*}=.*/${entry%:*}=$wrongHash/" right.env > tools/versions.env
+          result=0
+          output=$(HOME="$PWD/home" TMPDIR="$PWD/temporary" PATH="$PWD/standins:$PATH" tools/install.sh "$PWD/installed" 2>&1) || result=1
+          # Neither a tool nor a module, nor the downloads themselves.
+          leftOver=$(find installed home temporary -type f -o -type l)
+          if [ "$result" -ne 1 ] || [ -n "$leftOver" ] || ! echo "$output" | grep --quiet "^The download of ${entry#*:} isn't the file"; then
+            echo "tools/install.sh, with a wrong SHA-256 for ${entry#*:}: result $result, want 1 and nothing installed. It said:"
+            echo "$output"
+            echo "$leftOver"
+            exit 1
+          fi
+          rm -r installed
+          tested=$((tested + 1))
+        done
+        [ "$tested" -eq "$(grep --count '^[A-Za-z]*Sha256=' right.env)" ] || { echo "Not every download was tried with a wrong SHA-256."; exit 1; }
+
+  tools-install-settings-test:
+    desc: Verify that tools/install.sh builds with Go's own settings, whatever those of the machine are.
+    # Spec m2/ci AC 4: they decide whether Go's checksum database checks the
+    # source code, and which one does. Nothing is fetched or built: the
+    # stand-in for the downloaded Go asks the real one for its settings.
+    vars:
+      SCRATCH: { sh: mktemp -d -t tools-install-settings-test.XXXXXX }
+    cmds:
+      - defer: rm -rf "{{.SCRATCH}}"
+      - |
+        set -eu
+        cp -r tools "{{.SCRATCH}}"
+        cd "{{.SCRATCH}}"
+        mkdir -p standins temporary archive/go/bin
+        # Every setting that isn't as Go has it by itself.
+        cat > archive/go/bin/go <<StandIn
+        #!/bin/sh
+        exec "$(command -v go)" env -changed >> "$PWD/changedSettings"
+        StandIn
+        touch archive/pwsh
+        chmod +x archive/go/bin/go
+        # Every download is the same archive, with a Go and a PowerShell.
+        tar -cf archive.tar -C archive go pwsh
+        sed -i "s/^\([A-Za-z]*Sha256\)=.*/\1=$(sha256sum archive.tar | cut -d ' ' -f 1)/" tools/versions.env
+        cat > standins/curl <<StandIn
+        #!/bin/sh
+        while [ "\$1" != --output ]; do shift; done
+        cp "$PWD/archive.tar" "\$2"
+        StandIn
+        # Unpacks no module, and makes a pip that installs nothing.
+        cat > standins/python3 <<'StandIn'
+        #!/bin/sh
+        [ "$2" = venv ] || exit 0
+        mkdir -p "$3/bin"
+        ln -s /bin/true "$3/bin/pip"
+        StandIn
+        chmod +x standins/curl standins/python3
+
+        settings="GOSUMDB=off GONOSUMDB=github.com GOPRIVATE=github.com GONOPROXY=github.com GOINSECURE=github.com GOPROXY=https://proxy.example.com GOCACHEPROG=standins/cache"
+        for settingsSource in environment file; do
+          rm -rf installed home changedSettings
+          mkdir -p home/.config/go
+          environment=$settings
+          if [ "$settingsSource" = file ]; then
+            # GOENV names the file, so that it can't be the real one.
+            GOENV="$PWD/home/.config/go/env" go env -w $settings
+            environment=
+          fi
+          result=0
+          output=$(env -u GOENV -u XDG_CONFIG_HOME $environment HOME="$PWD/home" TMPDIR="$PWD/temporary" PATH="$PWD/standins:$PATH" tools/install.sh "$PWD/installed" 2>&1) || result=1
+          # Only those that the script itself sets.
+          changedNames=$(sed 's/=.*//' changedSettings | sort -u | tr '\n' ' ')
+          if [ "$result" -ne 0 ] || [ "$changedNames" != "GOBIN GOCACHE GOFLAGS GOMODCACHE GOTOOLCHAIN " ]; then
+            echo "tools/install.sh, with Go's settings changed in the $settingsSource: result $result, want 0 and none of them used. It said:"
+            echo "$output"
+            cat changedSettings
+            exit 1
+          fi
+        done
 
   claude-md-budget:
     desc: Fail if CLAUDE.md grows past its line budget.
@@ -75,8 +210,8 @@ tasks:
     desc: Regenerate the Go server and TypeScript types from api/openapi.yaml, TypeScript types from the JSON Schemas in api/, and the Go code of the hub ↔ agent and module protocols from api/proto.
     deps: [web-install]
     preconditions: &bufInstalled
-      - sh: '[ "$(buf --version)" = "{{.BUF_VERSION}}" ]'
-        msg: "buf {{.BUF_VERSION}} is required: go install github.com/bufbuild/buf/cmd/buf@v{{.BUF_VERSION}}"
+      - sh: '[ "$(buf --version)" = "{{.bufVersion}}" ]'
+        msg: "buf {{.bufVersion}} is required: go install github.com/bufbuild/buf/cmd/buf@v{{.bufVersion}}"
     vars:
       # buf writes each file under this folder at its Go package's path.
       PROTO_OUTPUT: '{{.PROTO_OUTPUT | default "."}}'
@@ -180,7 +315,10 @@ tasks:
         repository="{{.SCRATCH}}/repository"
         branch="{{.SCRATCH}}/branch"
         mkdir "$repository"
-        cp -r Taskfile.yml api "$repository"
+        # The command that the workflow gives a pull request, tried at the end.
+        namingCommand=$(sed -n 's/^ *run: \(git branch .*HEAD.*\)$/\1/p' .github/workflows/check.yml)
+        [ -n "$namingCommand" ] || { echo "The workflow doesn't name main for a pull request."; exit 1; }
+        cp -r Taskfile.yml tools api "$repository"
         cd "$repository"
         git init --quiet --initial-branch main
         git add .
@@ -220,6 +358,34 @@ tasks:
         git -C "$repository" branch --move main trunk
         expect "no local branch main" 1 "There is no local branch main"
 
+        # Pull requests on GitHub (spec m2/ci AC 2): the checkout is the commit
+        # that merges one into main, here called trunk, without a local main.
+        gitAsTest() {
+          git -c user.name=test -c user.email=test@example.com -c commit.gpgSign=false "$@" --quiet --no-verify
+        }
+        mergeBranchAsGitHub() {
+          gitAsTest commit --all --message "a pull request"
+          git checkout --quiet --detach trunk
+          gitAsTest merge --no-ff --message "merged by GitHub" branch > /dev/null
+        }
+        sed -i 's/^message HeartbeatRequest {}/message HeartbeatRequest { string note = 1; }/' {{.AGENT_PROTO_PATH}}
+        mergeBranchAsGitHub
+        # The newest main has more than the pull request was merged with.
+        (
+          cd "$repository"
+          echo 'message AddedLater {}' >> {{.AGENT_PROTO_PATH}}
+          gitAsTest commit --all --message "a message added later"
+          git update-ref refs/remotes/origin/main trunk
+        )
+        sh -c "$namingCommand"
+        expect "a pull request that adds a field" 0 ""
+
+        git checkout --quiet branch
+        sed -i '/agent_time_unix_milliseconds = 1;/d' {{.AGENT_PROTO_PATH}}
+        mergeBranchAsGitHub
+        sh -c "$namingCommand"
+        expect "a pull request that removes a field" 1 'Previously present field "1" with name "agent_time_unix_milliseconds"'
+
   web-build:
     desc: Build the UI into web/dist, which the hub embeds. Go code that imports elohim/web needs it.
     deps: [web-install]
@@ -247,10 +413,10 @@ tasks:
       - golangci-lint run ./...
 
   shellcheck:
-    desc: shellcheck on the Linux installer, as the hub generates it, and on the removal.
+    desc: shellcheck on the Linux installer, as the hub generates it, on the removal, and on the scripts in tools/.
     preconditions:
-      - sh: '[ "$(shellcheck --version | sed -n "s/^version: //p")" = "{{.SHELLCHECK_VERSION}}" ]'
-        msg: "shellcheck {{.SHELLCHECK_VERSION}} is required: https://github.com/koalaman/shellcheck/releases/tag/v{{.SHELLCHECK_VERSION}}"
+      - sh: '[ "$(shellcheck --version | sed -n "s/^version: //p")" = "{{.shellcheckVersion}}" ]'
+        msg: "shellcheck {{.shellcheckVersion}} is required: https://github.com/koalaman/shellcheck/releases/tag/v{{.shellcheckVersion}}"
     vars:
       SCRIPTS: internal/hub/bundles/install.expected.sh internal/hub/bundles/remove.sh
     cmds:
@@ -259,6 +425,8 @@ tasks:
       # script is what's between its first and last line.
       - for: { var: SCRIPTS, split: " " }
         cmd: sed '1d;$d' {{.ITEM}} | shellcheck --shell=sh -
+      # They read versions.env, which shellcheck has to follow.
+      - shellcheck --external-sources tools/*.sh
 
   powershell-scripts:
     desc: PSScriptAnalyzer and Pester on the Windows installer, as the hub generates it, and on the removal.
@@ -267,19 +435,19 @@ tasks:
       DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
       POWERSHELL_TELEMETRY_OPTOUT: "1"
     preconditions:
-      - sh: '[ "$(pwsh -NoProfile -Command ''$PSVersionTable.PSVersion.ToString()'')" = "{{.POWERSHELL_VERSION}}" ]'
-        msg: "PowerShell {{.POWERSHELL_VERSION}} is required, as pwsh: https://github.com/PowerShell/PowerShell/releases/tag/v{{.POWERSHELL_VERSION}}"
-      - sh: pwsh -NoProfile -Command 'Import-Module PSScriptAnalyzer -RequiredVersion {{.SCRIPT_ANALYZER_VERSION}} -ErrorAction Stop'
-        msg: "PSScriptAnalyzer {{.SCRIPT_ANALYZER_VERSION}} is required: pwsh -Command 'Install-Module PSScriptAnalyzer -RequiredVersion {{.SCRIPT_ANALYZER_VERSION}} -Scope CurrentUser'"
-      - sh: pwsh -NoProfile -Command 'Import-Module Pester -RequiredVersion {{.PESTER_VERSION}} -ErrorAction Stop'
-        msg: "Pester {{.PESTER_VERSION}} is required: pwsh -Command 'Install-Module Pester -RequiredVersion {{.PESTER_VERSION}} -Scope CurrentUser'"
+      - sh: '[ "$(pwsh -NoProfile -Command ''$PSVersionTable.PSVersion.ToString()'')" = "{{.powershellVersion}}" ]'
+        msg: "PowerShell {{.powershellVersion}} is required, as pwsh: https://github.com/PowerShell/PowerShell/releases/tag/v{{.powershellVersion}}"
+      - sh: pwsh -NoProfile -Command 'Import-Module PSScriptAnalyzer -RequiredVersion {{.scriptAnalyzerVersion}} -ErrorAction Stop'
+        msg: "PSScriptAnalyzer {{.scriptAnalyzerVersion}} is required: pwsh -Command 'Install-Module PSScriptAnalyzer -RequiredVersion {{.scriptAnalyzerVersion}} -Scope CurrentUser'"
+      - sh: pwsh -NoProfile -Command 'Import-Module Pester -RequiredVersion {{.pesterVersion}} -ErrorAction Stop'
+        msg: "Pester {{.pesterVersion}} is required: pwsh -Command 'Install-Module Pester -RequiredVersion {{.pesterVersion}} -Scope CurrentUser'"
     vars:
       BUNDLES: internal/hub/bundles
     cmds:
       - |
         pwsh -NoProfile -Command '
           $ErrorActionPreference = "Stop"
-          Import-Module PSScriptAnalyzer -RequiredVersion {{.SCRIPT_ANALYZER_VERSION}}
+          Import-Module PSScriptAnalyzer -RequiredVersion {{.scriptAnalyzerVersion}}
           $findings = @(foreach ($script in "install.expected.ps1", "remove.ps1") {
             Invoke-ScriptAnalyzer -Path "{{.BUNDLES}}/$script" -Settings {{.BUNDLES}}/analyzer-settings.psd1
           })
@@ -289,7 +457,7 @@ tasks:
       - |
         pwsh -NoProfile -Command '
           $ErrorActionPreference = "Stop"
-          Import-Module Pester -RequiredVersion {{.PESTER_VERSION}}
+          Import-Module Pester -RequiredVersion {{.pesterVersion}}
           Invoke-Pester -Configuration @{ Run = @{ Path = "{{.BUNDLES}}/install.Tests.ps1", "{{.BUNDLES}}/remove.Tests.ps1"; Exit = $true }; Output = @{ Verbosity = "Normal" } }
         '
 
@@ -427,7 +595,8 @@ tasks:
       # when it's killed: every hub, agent and browser of the run ends with it.
       # Ctrl-C reaches every process of the run, as without the namespace:
       # Playwright stops its tests, which stop their hubs and agents.
-      - cd web && TMPDIR="$PWD/.e2e/tmp" unshare --map-root-user --net --pid --fork --kill-child sh -c 'ip link set lo up && exec npx --no-install playwright test {{.PLAYWRIGHT_FLAGS}}'
+      # e2e/fonts.conf has the same letters drawn on every Linux.
+      - cd web && FONTCONFIG_FILE="$PWD/e2e/fonts.conf" TMPDIR="$PWD/.e2e/tmp" unshare --map-root-user --net --pid --fork --kill-child sh -c 'ip link set lo up && exec npx --no-install playwright test {{.PLAYWRIGHT_FLAGS}}'
 
   depguard-test:
     desc: Verify that depguard fails each import the module contract forbids (ARCHITECTURE.md §8).
@@ -468,10 +637,44 @@ tasks:
     desc: Verify the project's own Semgrep rules against their test cases.
     cmds:
       - semgrep --test --metrics=off --config .semgrep/naming.yml .semgrep/naming.go
+      - semgrep --test --metrics=off --config .semgrep/workflow.yml .semgrep/workflow.test.yml
 
   semgrep:
     cmds:
       - semgrep scan --metrics=off --error --quiet --config .semgrep --exclude .semgrep
+
+  semgrep-scan-test:
+    desc: Verify that task semgrep applies each rule of workflow.yml to the workflows in .github.
+    # Spec m2/ci AC 5: semgrep-test doesn't look at a rule's paths, nor at what
+    # the scan leaves out. The rules' test cases, which break each of them, are
+    # a workflow here.
+    vars:
+      SCRATCH: { sh: mktemp -d -t semgrep-scan-test.XXXXXX }
+    cmds:
+      - defer: rm -rf "{{.SCRATCH}}"
+      - |
+        set -eu
+        # In a hook these name the real repository, which must not be touched.
+        unset $(git rev-parse --local-env-vars)
+        git init --quiet "{{.SCRATCH}}"
+        cp -r Taskfile.yml tools .semgrep .semgrepignore .gitignore "{{.SCRATCH}}"
+        cd "{{.SCRATCH}}"
+        mkdir -p .github/workflows
+        cp .semgrep/workflow.test.yml .github/workflows/check.yml
+        result=0
+        output=$(task --silent semgrep 2>&1) || result=1
+        failed=0
+        [ "$result" -eq 1 ] || failed=1
+        rules=$(sed -n 's/^  - id: //p' .semgrep/workflow.yml)
+        [ -n "$rules" ] || failed=1
+        for rule in $rules; do
+          echo "$output" | grep --quiet "semgrep\.$rule *$" || { echo "Not reported: $rule"; failed=1; }
+        done
+        if [ "$failed" -ne 0 ]; then
+          echo "semgrep didn't report a workflow that breaks every rule of workflow.yml (exit $result). It said:"
+          echo "$output"
+          exit 1
+        fi
 
   govulncheck:
     cmds:
@@ -484,5 +687,33 @@ tasks:
 
   gitleaks:
     desc: Secrets anywhere in git history.
+    preconditions:
+      - sh: '[ "$(git rev-parse --is-shallow-repository)" = false ]'
+        msg: "This is a shallow clone, without the whole history to look for secrets in. Fetch it: git fetch --unshallow"
     cmds:
       - gitleaks git --no-banner --redact .
+
+  gitleaks-test:
+    desc: Verify that gitleaks refuses a clone without the whole history.
+    # Spec m2/ci AC 2: it would pass there, having seen only the last commit.
+    vars:
+      SCRATCH: { sh: mktemp -d -t gitleaks-test.XXXXXX }
+    cmds:
+      - defer: rm -rf "{{.SCRATCH}}"
+      - |
+        set -eu
+        # In a hook these name the real repository, which must not be touched.
+        unset $(git rev-parse --local-env-vars)
+        git init --quiet "{{.SCRATCH}}/repository"
+        for message in first second; do
+          git -C "{{.SCRATCH}}/repository" -c user.name=test -c user.email=test@example.com -c commit.gpgSign=false commit --quiet --no-verify --allow-empty --message "$message"
+        done
+        git clone --quiet --depth 1 "file://{{.SCRATCH}}/repository" "{{.SCRATCH}}/shallow"
+        cp Taskfile.yml "{{.SCRATCH}}/shallow"
+        result=0
+        output=$(cd "{{.SCRATCH}}/shallow" && task --silent gitleaks 2>&1) || result=1
+        if [ "$result" -ne 1 ] || ! echo "$output" | grep --quiet --fixed-strings "This is a shallow clone"; then
+          echo "gitleaks didn't refuse a shallow clone (exit $result). It said:"
+          echo "$output"
+          exit 1
+        fi

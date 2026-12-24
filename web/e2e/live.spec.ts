@@ -174,6 +174,10 @@ test.describe("live channel", () => {
     const missed = await newestEvent(page);
     expect(await shownEvent(page)).toBe(shownBefore);
 
+    // The missed event can come before the page has tried again at all; then
+    // that first attempt would get through, and none would have failed.
+    await expect.poll(() => sockets.length).toBeGreaterThanOrEqual(2);
+
     // Let the next attempt through: the values catch up.
     hubReachable = true;
     await sockets[sockets.length - 1]?.close();

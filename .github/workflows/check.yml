@@ -1,0 +1,61 @@
+# The full check (task check) on a fresh machine of GitHub's: for every push to
+# main, and for every pull request, which may come from a stranger. So the
+# workflow may only read the repository and has no secrets (docs/specs/m2/ci.md).
+# The rules in .semgrep/workflow.yml hold every workflow to that.
+name: check
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the whole history, in which gitleaks looks for secrets
+          persist-credentials: false
+
+      # proto-breaking compares with the local branch main. For a push to main
+      # that is the push itself, which the checkout names so. For a pull request
+      # it's the commit that GitHub merged it with: the newest main may have
+      # new fields, which would look as if the pull request removed them.
+      - name: Name main for the comparison of api/proto
+        if: github.event_name == 'pull_request'
+        run: git branch --force main HEAD^1
+
+      - name: Install the tools
+        run: |
+          tools/install.sh "$HOME/elohim-tools"
+          echo "$HOME/elohim-tools/bin" >> "$GITHUB_PATH"
+
+      # What the browser tests need from the system (task playwright).
+      - name: Install the browsers' system libraries
+        run: |
+          task web-install
+          cd web
+          npx --no-install playwright install-deps chromium firefox
+      - name: Allow user namespaces without root
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # Its limit is below the job's, so that the pictures are kept when the
+      # time runs out.
+      - name: task check
+        run: task check
+        timeout-minutes: 60
+
+      - name: Keep the browser tests' pictures and traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-tests
+          path: web/test-results/
+          if-no-files-found: ignore # when something else failed
+          retention-days: 7
