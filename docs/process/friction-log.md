@@ -1018,3 +1018,12 @@ Review entries:
 - **Orchestrator:** the question passes for the later tasks ran while task a was built. The one for the image found a question for the owner early, and a mistake in what the orchestrator had told them about older hubs.
 - **Impact:** one fix round.
 - **Triage:** nothing to do
+
+### 2026-12-24: m2/hub-image task b merged
+- **Spec:** m2/hub-image, task b (ACs 3 and 4)
+- **What happened:** the hub's log has no usernames and no text from clients. About 130 attempts to get round it found nothing. Full review: security 1 question, spec 1 question, quality 2 warnings, all about tests or already ruled. Verification round 1: all clean.
+- **Orchestrator:** two rulings of the question pass left room. The developer took the address of the release server out of the log too, and one kind of panic lost its text. Both were put right before the review.
+- **Developer:** two runs of `task check` went on in one worktree. The first had been sent SIGINT and SIGTERM and only logged them. Both wrote to `web/test-results`, and a browser test failed in each. The same happened in task a, without a failure.
+- **Impact:** one round before the review, one fix round.
+- **Triage:** review later
+- **Action:** at the spec review: whether `task check` should refuse to start twice in one worktree. Until then the briefs say to see that the process has ended.
