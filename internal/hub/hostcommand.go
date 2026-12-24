@@ -43,6 +43,9 @@ func openAndWork(ctx context.Context, dataDirectory string, logger *slog.Logger,
 		return openError
 	}
 	defer closeAfterCommand(mainDatabase, logger)
+	if temporaryFilesError := database.KeepTemporaryFilesIn(ctx, mainDatabase, dataDirectory); temporaryFilesError != nil {
+		return temporaryFilesError
+	}
 	auditDatabase, openAuditError := openForCommand(ctx, auditDatabasePath(dataDirectory), database.AuditMigrations(), true, logger)
 	if openAuditError != nil {
 		return openAuditError

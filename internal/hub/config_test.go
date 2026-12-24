@@ -27,6 +27,7 @@ func TestLoadConfigReadsEnvironmentVariables(test *testing.T) {
 	}
 	want := Config{
 		DataDirectory: dataDirectory, MasterKeyFile: filepath.Join(dataDirectory, "master.key"), ListenAddress: "127.0.0.1:9000", LogLevel: slog.LevelDebug,
+		MountTable: "/proc/self/mountinfo",
 	}
 	if config != want {
 		test.Errorf("config %+v, want %+v", config, want)
@@ -48,6 +49,7 @@ func TestLoadConfigFlagsOverrideEnvironmentVariables(test *testing.T) {
 	}
 	want := Config{
 		DataDirectory: flagDataDirectory, MasterKeyFile: filepath.Join(flagDataDirectory, "master.key"), ListenAddress: "127.0.0.1:9001", LogLevel: slog.LevelError,
+		MountTable: "/proc/self/mountinfo",
 	}
 	if config != want {
 		test.Errorf("config %+v, want %+v", config, want)
@@ -126,6 +128,34 @@ func TestLoadConfigReportsHelpRequests(test *testing.T) {
 	// m2/hub-image AC-1: the setting for the demo is gone.
 	if strings.Contains(strings.ToLower(usage.String()), "demo") {
 		test.Errorf("help mentions the demo:\n%s", usage.String())
+	}
+}
+
+// m2/hub-image, "The hub knows that it's in its container": by ELOHIM_PACKAGING, which
+// the image sets. Any other value is an error, and it has neither a flag nor a place in
+// the help.
+func TestLoadConfigPackaging(test *testing.T) {
+	for _, testCase := range []struct {
+		value           string
+		wantInContainer bool
+		wantError       bool
+	}{{"", false, false}, {"container", true, false}, {"Container", false, true}, {"native", false, true}, {"1", false, true}} {
+		config, loadError := LoadConfig([]string{"--data-dir", "/srv/elohim"}, environment(map[string]string{"ELOHIM_PACKAGING": testCase.value}), io.Discard)
+		if config.InContainer != testCase.wantInContainer || (loadError != nil) != testCase.wantError {
+			test.Errorf("with ELOHIM_PACKAGING=%q: in the container %t (%v), want %t and an error: %t",
+				testCase.value, config.InContainer, loadError, testCase.wantInContainer, testCase.wantError)
+		}
+		if loadError != nil && !strings.Contains(loadError.Error(), "ELOHIM_PACKAGING") {
+			test.Errorf("error %q doesn't name the setting", loadError)
+		}
+	}
+
+	var usage strings.Builder
+	if _, flagError := LoadConfig([]string{"--data-dir", "/srv/elohim", "--packaging", "container"}, environment(nil), &usage); flagError == nil {
+		test.Error("there is a flag --packaging")
+	}
+	if strings.Contains(strings.ToLower(usage.String()), "elohim_packaging") {
+		test.Errorf("the help has the packaging, which isn't for users to choose:\n%s", &usage)
 	}
 }
 

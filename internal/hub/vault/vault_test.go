@@ -628,3 +628,55 @@ func TestOpenExistingNeverGeneratesAKey(test *testing.T) {
 		test.Errorf("the secret reads as %q (%v), want \"value\"", value, getError)
 	}
 }
+
+// The ruling "check first, then change" of m2/hub-image: CheckMasterKey finds what Open
+// would fail on, also for a database without a table for secrets and for none at all,
+// and changes nothing.
+func TestCheckMasterKeyFindsWhatOpenWouldFailOn(test *testing.T) {
+	withSecret := openTestStores(test)
+	if putError := openTestVault(test, withSecret).Put(context.Background(), "example", []byte("value")); putError != nil {
+		test.Fatal(putError)
+	}
+	olderDatabase := openDatabase(test, filepath.Join(test.TempDir(), "elohim.db"))
+	folder := test.TempDir()
+	otherKeyFile, looseKeyFile := filepath.Join(folder, "other.key"), filepath.Join(folder, "loose.key")
+	createKeyFile(test, otherKeyFile)
+	writeKeyFile(test, looseKeyFile, randomKeyLine(test), 0o644)
+	missingKeyFile := filepath.Join(folder, "missing.key")
+	entriesBefore, listError := os.ReadDir(folder)
+	if listError != nil {
+		test.Fatal(listError)
+	}
+
+	cases := []struct {
+		name          string
+		mainDatabase  *sql.DB
+		masterKeyFile string
+		wantError     error
+	}{
+		{"the right key", withSecret.mainDatabase, withSecret.masterKeyFile, nil},
+		{"another key", withSecret.mainDatabase, otherKeyFile, ErrMasterKeyMismatch},
+		{"no key for the secrets", withSecret.mainDatabase, missingKeyFile, ErrMasterKeyMissing},
+		{"a key that others can read", withSecret.mainDatabase, looseKeyFile, ErrMasterKeyPermissions},
+		{"a key and a database without secrets", olderDatabase, otherKeyFile, nil},
+		{"no key and a database without secrets", olderDatabase, missingKeyFile, nil},
+		{"a bad key and no database", nil, looseKeyFile, ErrMasterKeyPermissions},
+		{"neither", nil, missingKeyFile, nil},
+		{"neither, and no folder for the key", nil, filepath.Join(folder, "missing", "master.key"), os.ErrNotExist},
+	}
+	for _, testCase := range cases {
+		test.Run(testCase.name, func(test *testing.T) {
+			checkError := CheckMasterKey(context.Background(), testCase.mainDatabase, testCase.masterKeyFile)
+			if !errors.Is(checkError, testCase.wantError) || (testCase.wantError == nil) != (checkError == nil) {
+				test.Errorf("error %v, want %v", checkError, testCase.wantError)
+			}
+		})
+	}
+	entriesAfter, listError := os.ReadDir(folder)
+	if listError != nil {
+		test.Fatal(listError)
+	}
+	if len(entriesAfter) != len(entriesBefore) {
+		test.Errorf("the checks left %d files in the key's folder, want %d", len(entriesAfter), len(entriesBefore))
+	}
+}

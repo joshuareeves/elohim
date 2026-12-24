@@ -19,6 +19,12 @@ import (
 // network until whoever runs it says so.
 const defaultListenAddress = "127.0.0.1:8443"
 
+// containerPackaging is the one value of ELOHIM_PACKAGING. The hub's image sets it.
+const containerPackaging = "container"
+
+// linuxMountTable is where Linux lists the mounts that a process sees.
+const linuxMountTable = "/proc/self/mountinfo"
+
 // logLevels are the accepted log level names. slog's own parser also takes
 // forms like "INFO+2", which aren't part of the documented setting.
 var logLevels = map[string]slog.Level{
@@ -40,6 +46,12 @@ type Config struct {
 	ListenAddress string
 	// LogLevel is the minimum level logged.
 	LogLevel slog.Level
+	// InContainer is whether the hub runs in the container of its image, where it
+	// refuses to start unless its data and its master key outlive the container.
+	InContainer bool
+	// MountTable is the file that says what is mounted in that container.
+	// LoadConfig always sets Linux's.
+	MountTable string
 }
 
 // LoadConfig reads the bootstrap configuration from environment variables
@@ -52,7 +64,9 @@ type Config struct {
 // naming the setting at fault. An argument that isn't expected, which is neither
 // a flag nor a flag's value, is never repeated in an error, here or for another
 // command: people paste passwords into the wrong place. A new bootstrap value is
-// added here, as an ELOHIM_* variable with a matching flag.
+// added here, as an ELOHIM_* variable with a matching flag. Only ELOHIM_PACKAGING
+// has none: the hub's image sets it, and it isn't for a user to choose, so the
+// usage text doesn't have it either.
 func LoadConfig(arguments []string, lookupEnvironment func(string) string, usageOutput io.Writer) (Config, error) {
 	flags := flag.NewFlagSet("elohim-hub", flag.ContinueOnError)
 	flags.SetOutput(usageOutput)
@@ -84,9 +98,14 @@ func LoadConfig(arguments []string, lookupEnvironment func(string) string, usage
 	if !knownLevel {
 		return Config{}, fmt.Errorf("ELOHIM_LOG_LEVEL (--log-level) %q: must be debug, info, warn or error", *logLevel)
 	}
+	packaging := lookupEnvironment("ELOHIM_PACKAGING")
+	if packaging != "" && packaging != containerPackaging {
+		return Config{}, fmt.Errorf("ELOHIM_PACKAGING %q: must be %s, as the hub's image sets it, or not be set", packaging, containerPackaging)
+	}
 
 	return Config{
 		DataDirectory: absoluteDataDirectory, MasterKeyFile: absoluteMasterKeyFile, ListenAddress: *listenAddress, LogLevel: level,
+		InContainer: packaging == containerPackaging, MountTable: linuxMountTable,
 	}, nil
 }
 

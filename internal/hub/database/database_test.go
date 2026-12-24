@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -231,5 +232,62 @@ func TestAPoolHasALimitedNumberOfConnections(test *testing.T) {
 			}
 			release(held)
 		})
+	}
+}
+
+// temporaryFileFolders returns the folders of the files that this process has open and
+// that have no name any more, as SQLite's temporary files have none.
+func temporaryFileFolders(test *testing.T) []string {
+	test.Helper()
+	const openFilesDirectory = "/proc/self/fd"
+	entries, listError := os.ReadDir(openFilesDirectory)
+	if listError != nil {
+		test.Fatal(listError)
+	}
+	var folders []string
+	for _, entry := range entries {
+		// The listing's own file is closed by now.
+		target, _ := os.Readlink(filepath.Join(openFilesDirectory, entry.Name()))
+		if namedPath, isDeleted := strings.CutSuffix(target, " (deleted)"); isDeleted {
+			folders = append(folders, filepath.Dir(namedPath))
+		}
+	}
+	return folders
+}
+
+// The ruling on temporary files of m2/hub-image: a sort that doesn't fit into memory
+// writes to the directory given, whatever characters its name has. One that can't be
+// written to is an error.
+func TestKeepTemporaryFilesInADirectory(test *testing.T) {
+	testContext := context.Background()
+	pool := openForTest(test, filepath.Join(test.TempDir(), "elohim.db"))
+	directory := filepath.Join(test.TempDir(), `the hub's "data"; %Q`)
+	if missingError := KeepTemporaryFilesIn(testContext, pool, directory); missingError == nil {
+		test.Error("a directory that doesn't exist was accepted")
+	}
+	if createDirectoryError := os.Mkdir(directory, 0o700); createDirectoryError != nil {
+		test.Fatal(createDirectoryError)
+	}
+
+	if keepError := KeepTemporaryFilesIn(testContext, pool, directory); keepError != nil {
+		test.Fatal(keepError)
+	}
+
+	rows, queryError := pool.QueryContext(testContext, `
+		WITH RECURSIVE numbers (number) AS (SELECT 1 UNION ALL SELECT number + 1 FROM numbers WHERE number < 15000)
+		SELECT hex(randomblob(100)) AS text FROM numbers ORDER BY text`)
+	if queryError != nil {
+		test.Fatal(queryError)
+	}
+	defer func() {
+		if closeError := rows.Close(); closeError != nil {
+			test.Error(closeError)
+		}
+	}()
+	if !rows.Next() {
+		test.Fatalf("the sort gave no rows: %v", rows.Err())
+	}
+	if folders := temporaryFileFolders(test); len(folders) != 1 || folders[0] != directory {
+		test.Errorf("the sort's temporary files are in %q, want one in %q", folders, directory)
 	}
 }

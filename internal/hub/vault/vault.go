@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"regexp"
 
 	"elohim/internal/hub/audit"
@@ -100,22 +101,18 @@ const masterKeyWarning = "generated a new master key: back up the key file off-h
 // ErrMasterKeyFormat, ErrMasterKeyVersion or ErrMasterKeyMismatch for each
 // way the key file can be unusable. No error contains key material.
 func Open(ctx context.Context, mainDatabase *sql.DB, masterKeyFile string, auditLog *audit.Log, logger *slog.Logger) (*Vault, error) {
-	existingVault, openError := OpenExisting(ctx, mainDatabase, masterKeyFile)
-	if !errors.Is(openError, ErrMasterKeyMissing) {
-		return existingVault, openError
+	existingKey, canGenerate, findError := findMasterKey(ctx, mainDatabase, masterKeyFile)
+	if canGenerate {
+		generatedKey, createError := createMasterKey(ctx, masterKeyFile, auditLog, logger)
+		if createError != nil {
+			return nil, createError
+		}
+		return &Vault{mainDatabase: mainDatabase, masterKey: generatedKey}, nil
 	}
-	storedKeyIDs, readIDsError := storedMasterKeyIDs(ctx, mainDatabase)
-	if readIDsError != nil {
-		return nil, readIDsError
+	if findError != nil {
+		return nil, findError
 	}
-	if len(storedKeyIDs) > 0 {
-		return nil, openError
-	}
-	generatedKey, createError := createMasterKey(ctx, masterKeyFile, auditLog, logger)
-	if createError != nil {
-		return nil, createError
-	}
-	return &Vault{mainDatabase: mainDatabase, masterKey: generatedKey}, nil
+	return &Vault{mainDatabase: mainDatabase, masterKey: existingKey}, nil
 }
 
 // OpenExisting is Open for a command beside the hub: it never generates a
@@ -123,30 +120,59 @@ func Open(ctx context.Context, mainDatabase *sql.DB, masterKeyFile string, audit
 // file is always an error that wraps ErrMasterKeyMissing; the other errors are
 // Open's.
 func OpenExisting(ctx context.Context, mainDatabase *sql.DB, masterKeyFile string) (*Vault, error) {
-	storedKeyIDs, readIDsError := storedMasterKeyIDs(ctx, mainDatabase)
-	if readIDsError != nil {
-		return nil, readIDsError
+	key, _, findError := findMasterKey(ctx, mainDatabase, masterKeyFile)
+	if findError != nil {
+		return nil, findError
+	}
+	return &Vault{mainDatabase: mainDatabase, masterKey: key}, nil
+}
+
+// CheckMasterKey returns the error that Open would, and changes nothing. Call it
+// before migrating the main database: a hub that migrates and then finds its key
+// unusable leaves a database that the version before it refuses. mainDatabase may
+// be of an older version, without a table for secrets, or nil if there is none yet.
+// Where Open would generate a key, its folder has to be one that a file can be
+// created in.
+func CheckMasterKey(ctx context.Context, mainDatabase *sql.DB, masterKeyFile string) error {
+	_, canGenerate, findError := findMasterKey(ctx, mainDatabase, masterKeyFile)
+	if canGenerate {
+		return checkCanCreateIn(filepath.Dir(masterKeyFile))
+	}
+	return findError
+}
+
+// findMasterKey reads the master key from masterKeyFile and checks that the
+// secrets of mainDatabase, if there is one, were stored under it. canGenerate is
+// whether the file is missing and no stored secret needs it, so that a new key may
+// take its place; findError is then not nil either.
+func findMasterKey(ctx context.Context, mainDatabase *sql.DB, masterKeyFile string) (key masterKey, canGenerate bool, findError error) {
+	var storedKeyIDs []string
+	if mainDatabase != nil {
+		var readIDsError error
+		if storedKeyIDs, readIDsError = storedMasterKeyIDs(ctx, mainDatabase); readIDsError != nil {
+			return masterKey{}, false, readIDsError
+		}
 	}
 
 	key, readError := readMasterKeyFile(masterKeyFile)
 	if errors.Is(readError, os.ErrNotExist) {
 		if len(storedKeyIDs) > 0 {
-			return nil, fmt.Errorf("%w: %s doesn't exist, but the database holds secrets encrypted with master key %s; restore the file from its off-host backup (a new key would make every secret unreadable)",
+			return masterKey{}, false, fmt.Errorf("%w: %s doesn't exist, but the database holds secrets encrypted with master key %s; restore the file from its off-host backup (a new key would make every secret unreadable)",
 				ErrMasterKeyMissing, masterKeyFile, storedKeyIDs[0])
 		}
-		return nil, fmt.Errorf("%w: %s doesn't exist; the hub creates it at its first start", ErrMasterKeyMissing, masterKeyFile)
+		return masterKey{}, true, fmt.Errorf("%w: %s doesn't exist; the hub creates it at its first start", ErrMasterKeyMissing, masterKeyFile)
 	}
 	if readError != nil {
-		return nil, readError
+		return masterKey{}, false, readError
 	}
 
 	for _, storedKeyID := range storedKeyIDs {
 		if subtle.ConstantTimeCompare([]byte(storedKeyID), []byte(key.id)) != 1 {
-			return nil, fmt.Errorf("%w: %s holds master key %s, but the stored secrets were encrypted with master key %s; use the key file that belongs to this database",
+			return masterKey{}, false, fmt.Errorf("%w: %s holds master key %s, but the stored secrets were encrypted with master key %s; use the key file that belongs to this database",
 				ErrMasterKeyMismatch, masterKeyFile, key.id, storedKeyID)
 		}
 	}
-	return &Vault{mainDatabase: mainDatabase, masterKey: key}, nil
+	return key, false, nil
 }
 
 // createMasterKey generates a master key, then warns and audits, and only
@@ -177,8 +203,17 @@ func createMasterKey(ctx context.Context, masterKeyFile string, auditLog *audit.
 }
 
 // storedMasterKeyIDs lists the master key IDs the stored secrets were wrapped
-// with: none for a database without secrets.
+// with: none for a database without secrets, or from before there was a table for
+// them.
 func storedMasterKeyIDs(ctx context.Context, mainDatabase *sql.DB) (_ []string, readError error) {
+	var hasSecretsTable bool
+	tableError := mainDatabase.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'secrets')").Scan(&hasSecretsTable)
+	if tableError != nil {
+		return nil, fmt.Errorf("looking for stored secrets: %w", tableError)
+	}
+	if !hasSecretsTable {
+		return nil, nil
+	}
 	rows, queryError := mainDatabase.QueryContext(ctx, "SELECT DISTINCT master_key_id FROM secrets ORDER BY master_key_id")
 	if queryError != nil {
 		return nil, fmt.Errorf("reading the master key IDs of stored secrets: %w", queryError)

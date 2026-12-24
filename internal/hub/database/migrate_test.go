@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -157,50 +158,70 @@ func TestMigrateMainSnapshotsTheExistingDatabaseBeforeApplyingPendingMigrations(
 	}
 }
 
-// AC-6: only the newest 3 snapshots are kept, and files that aren't
-// snapshots are left alone.
-func TestMigrateMainKeepsTheNewestThreeSnapshots(test *testing.T) {
-	pool := openForTest(test, filepath.Join(test.TempDir(), "elohim.db"))
-	snapshotDirectory := filepath.Join(test.TempDir(), "snapshots")
-	migrateForTest(test, pool, 1, snapshotDirectory)
-	olderSnapshots := []string{
-		"elohim-20200101T000000Z-v1.db",
-		"elohim-20200102T000000Z-v1.db",
-		"elohim-20200103T000000Z-v1.db",
-		"elohim-20200104T000000Z-v1.db",
-	}
-	unrelatedFiles := []string{"notes.txt", "elohim-manual-copy.db"}
+// writeSnapshotFixtures puts files with names into snapshotDirectory.
+func writeSnapshotFixtures(test *testing.T, snapshotDirectory string, names []string) {
+	test.Helper()
 	if createDirectoryError := os.MkdirAll(snapshotDirectory, 0o700); createDirectoryError != nil {
 		test.Fatal(createDirectoryError)
 	}
-	for _, name := range append(append([]string{}, olderSnapshots...), unrelatedFiles...) {
+	for _, name := range names {
 		if writeError := os.WriteFile(filepath.Join(snapshotDirectory, name), []byte("fixture"), 0o600); writeError != nil {
 			test.Fatal(writeError)
 		}
 	}
+}
+
+// AC-6 and the ruling on snapshots of m2/hub-image: the newest snapshot of each of
+// the last three schema versions is kept, so a migration that fails at every restart
+// doesn't push out the one from before the update. Files that aren't snapshots are
+// left alone.
+func TestPruneSnapshotsKeepsTheNewestOfEachOfTheLastThreeVersions(test *testing.T) {
+	cases := []struct {
+		name          string
+		kept, deleted []string
+	}{
+		{"a migration that fails at every restart",
+			[]string{"elohim-20260101T000000Z-v5.db", "elohim-20260401T000500Z-v7.db"},
+			[]string{"elohim-20260401T000100Z-v7.db", "elohim-20260401T000200Z-v7.db", "elohim-20260401T000300Z-v7.db", "elohim-20260401T000400Z-v7.db"}},
+		{"many updates",
+			[]string{"elohim-20260301T000000Z-v9.db", "elohim-20260401T000000Z-v10.db", "elohim-20260501T000000Z-v11.db"},
+			[]string{"elohim-20260101T000000Z-v7.db", "elohim-20260201T000000Z-v8.db"}},
+		{"an older version again",
+			[]string{"elohim-20260301T000000Z-v9.db", "elohim-20260401T000000Z-v10.db", "elohim-20260501T000000Z-v7.db"},
+			[]string{"elohim-20260101T000000Z-v7.db", "elohim-20260201T000000Z-v8.db"}},
+		{"files of others", []string{"notes.txt", "elohim-manual-copy.db", "elohim-20260101T000000Z-v5.db.bak"}, nil},
+	}
+	for _, testCase := range cases {
+		test.Run(testCase.name, func(test *testing.T) {
+			snapshotDirectory := test.TempDir()
+			writeSnapshotFixtures(test, snapshotDirectory, testCase.kept)
+			writeSnapshotFixtures(test, snapshotDirectory, testCase.deleted)
+
+			if pruneError := pruneSnapshots(context.Background(), snapshotDirectory); pruneError != nil {
+				test.Fatal(pruneError)
+			}
+
+			remaining := snapshotFileNames(test, snapshotDirectory)
+			wanted := slices.Sorted(slices.Values(testCase.kept))
+			if !slices.Equal(remaining, wanted) {
+				test.Errorf("kept %v, want %v", remaining, wanted)
+			}
+		})
+	}
+}
+
+// AC-6: a new snapshot is followed by the deletion of old ones.
+func TestMigrateMainDeletesOldSnapshots(test *testing.T) {
+	pool := openForTest(test, filepath.Join(test.TempDir(), "elohim.db"))
+	snapshotDirectory := filepath.Join(test.TempDir(), "snapshots")
+	migrateForTest(test, pool, 1, snapshotDirectory)
+	olderSnapshot := "elohim-20200101T000000Z-v1.db"
+	writeSnapshotFixtures(test, snapshotDirectory, []string{olderSnapshot})
 
 	migrateForTest(test, pool, 2, snapshotDirectory)
 
-	remaining := map[string]struct{}{}
-	snapshotCount := 0
-	for _, name := range snapshotFileNames(test, snapshotDirectory) {
-		remaining[name] = struct{}{}
-		if snapshotNamePattern.MatchString(name) {
-			snapshotCount++
-		}
-	}
-	if snapshotCount != snapshotsKept {
-		test.Errorf("%d snapshots kept, want %d (all files: %v)", snapshotCount, snapshotsKept, remaining)
-	}
-	for _, name := range olderSnapshots[:2] {
-		if _, found := remaining[name]; found {
-			test.Errorf("oldest snapshot %s was kept", name)
-		}
-	}
-	for _, name := range append(olderSnapshots[2:], unrelatedFiles...) {
-		if _, found := remaining[name]; !found {
-			test.Errorf("%s was deleted", name)
-		}
+	if names := snapshotFileNames(test, snapshotDirectory); len(names) != 1 || names[0] == olderSnapshot {
+		test.Errorf("snapshots %v, want only the new one of version 1", names)
 	}
 }
 
@@ -310,7 +331,7 @@ func TestWriteSnapshotNeverReplacesAnExistingFile(test *testing.T) {
 // AC-17: pruning stops when a shutdown signal cancels its context.
 func TestPruneSnapshotsStopsWhenCancelled(test *testing.T) {
 	snapshotDirectory := test.TempDir()
-	for day := 1; day <= snapshotsKept+2; day++ {
+	for day := 1; day <= 5; day++ {
 		name := fmt.Sprintf("elohim-202001%02dT000000Z-v1.db", day)
 		if writeError := os.WriteFile(filepath.Join(snapshotDirectory, name), []byte("fixture"), 0o600); writeError != nil {
 			test.Fatal(writeError)
@@ -324,8 +345,8 @@ func TestPruneSnapshotsStopsWhenCancelled(test *testing.T) {
 	if !errors.Is(pruneError, context.Canceled) {
 		test.Errorf("pruneSnapshots error = %v, want context.Canceled", pruneError)
 	}
-	if names := snapshotFileNames(test, snapshotDirectory); len(names) != snapshotsKept+2 {
-		test.Errorf("%d files left, want all %d (nothing deleted after cancellation)", len(names), snapshotsKept+2)
+	if names := snapshotFileNames(test, snapshotDirectory); len(names) != 5 {
+		test.Errorf("%d files left, want all 5 (nothing deleted after cancellation)", len(names))
 	}
 }
 

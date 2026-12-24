@@ -90,7 +90,7 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 }
 
 // OpenExisting is Open for a command that works on a hub's database, also while
-// the hub runs: it fails if there's no file at path, and opening changes
+// the hub runs, and for a look into it before the hub's start changes anything: it fails if there's no file at path, and opening changes
 // nothing in the file. It leaves the journal mode as it is, which is WAL once a
 // hub has used Open. The caller must Close the pool as Open's.
 func OpenExisting(ctx context.Context, path string) (*sql.DB, error) {
@@ -122,6 +122,26 @@ func open(ctx context.Context, path string, parameters url.Values) (*sql.DB, err
 		return nil, fmt.Errorf("opening database %s: %w", absolutePath, errors.Join(pingError, closeError))
 	}
 	return pool, nil
+}
+
+// KeepTemporaryFilesIn has SQLite write its temporary files, for a large sort or a
+// statement that changes many rows, into directory. That goes for every database of
+// this process; pool is any that is open. Call it before the first migration:
+// otherwise SQLite takes the system's directory for them, and what needs one fails
+// where that can't be written to, as in the hub's container. Returns an error if
+// directory can't be written to.
+func KeepTemporaryFilesIn(ctx context.Context, pool *sql.DB, directory string) error {
+	// A PRAGMA takes no parameters, so SQLite itself quotes the path. Its variable
+	// SQLITE_TMPDIR would do too, but the Go port reads the variables only once, when
+	// it is first used, and ignores a directory that can't be written to.
+	var statement string
+	if quoteError := pool.QueryRowContext(ctx, "SELECT format('PRAGMA temp_store_directory = %Q', ?)", directory).Scan(&statement); quoteError != nil {
+		return fmt.Errorf("quoting %s for SQLite: %w", directory, quoteError)
+	}
+	if _, setError := pool.ExecContext(ctx, statement); setError != nil {
+		return fmt.Errorf("having SQLite keep its temporary files in %s: %w", directory, setError)
+	}
+	return nil
 }
 
 // primaryCodeMask leaves the primary code of a SQLite result code, whose

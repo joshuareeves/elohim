@@ -466,7 +466,7 @@ func TestAddressToOpen(test *testing.T) {
 		{net.TCPAddr{IP: net.IPv4zero, Port: 8443}, failToReadHostName, "https://localhost:8443"},
 	}
 	for _, testCase := range cases {
-		if url := addressToOpen(&testCase.boundAddress, testCase.hostName); url != testCase.want {
+		if url := addressToOpen(&testCase.boundAddress, false, testCase.hostName); url != testCase.want {
 			test.Errorf("the address to open for %s is %s, want %s", testCase.boundAddress.String(), url, testCase.want)
 		}
 	}

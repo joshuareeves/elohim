@@ -24,6 +24,10 @@ const masterKeyPrefix = "elohim-master-key-"
 // masterKeyVersion is the only file format version this hub reads and writes.
 const masterKeyVersion = "v1"
 
+// temporaryKeyPattern names the files that become a master key file, for
+// os.CreateTemp.
+const temporaryKeyPattern = ".master.key-*"
+
 // maxMasterKeyFileSize caps how much of the file is read. A v1 file is under
 // 70 bytes; anything far larger isn't a master key.
 const maxMasterKeyFileSize = 1024
@@ -32,7 +36,7 @@ const maxMasterKeyFileSize = 1024
 // named in an error, so no other part of the file is ever echoed.
 var versionPattern = regexp.MustCompile(`^v[0-9]{1,4}$`)
 
-// Errors from Open about the master key file, one per way it can be
+// Errors from Open and CheckMasterKey about the master key file, one per way it can be
 // unusable. Compare with errors.Is; the wrapping error names the file and
 // says how to fix it.
 var (
@@ -157,7 +161,7 @@ func writeMasterKeyFile(path string, key masterKey) error {
 	line := []byte(fmt.Sprintf("%s%s:%s\n", masterKeyPrefix, masterKeyVersion, base64.StdEncoding.EncodeToString(key.material)))
 
 	directory := filepath.Dir(path)
-	temporaryFile, createError := os.CreateTemp(directory, ".master.key-*")
+	temporaryFile, createError := os.CreateTemp(directory, temporaryKeyPattern)
 	if createError != nil {
 		return fmt.Errorf("creating the master key file in %s: %w", directory, createError)
 	}
@@ -171,6 +175,20 @@ func writeMasterKeyFile(path string, key masterKey) error {
 		return errors.Join(fmt.Errorf("moving the master key file into place at %s: %w", path, renameError), removeError)
 	}
 	return syncDirectory(directory)
+}
+
+// checkCanCreateIn returns an error unless writeMasterKeyFile could write a key
+// into directory. It really creates a file there, and removes it: a folder's mode
+// doesn't tell of a read-only mount or a full disk.
+func checkCanCreateIn(directory string) error {
+	probeFile, createError := os.CreateTemp(directory, temporaryKeyPattern)
+	if createError != nil {
+		return fmt.Errorf("the hub has no master key yet and can't create its file in %s: %w", directory, createError)
+	}
+	if cleanupError := errors.Join(probeFile.Close(), os.Remove(probeFile.Name())); cleanupError != nil {
+		return fmt.Errorf("checking that the master key file can be created in %s: %w", directory, cleanupError)
+	}
+	return nil
 }
 
 // writeAndClose writes content to file, syncs it, makes it owner read-only

@@ -3,6 +3,8 @@ package hub
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
+	"log/slog"
 	"net"
 	"net/url"
 	"strconv"
@@ -54,7 +56,7 @@ func (certificate *servedCertificate) forHandshake(*tls.ClientHelloInfo) (*tls.C
 // every interval until ctx is cancelled. The first check is an interval away:
 // the certificate's store did the start's when it loaded it. Connections that
 // are open keep what they have. hubURL, the address to open, is logged with
-// each new certificate, for comparing its fingerprint in a browser.
+// each new certificate (logWithAddress), for comparing its fingerprint in a browser.
 func (certificate *servedCertificate) checkUntilDone(ctx context.Context, interval time.Duration, hubURL string) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -85,8 +87,8 @@ func (certificate *servedCertificate) replaceIfDue(ctx context.Context, hubURL s
 	certificate.mutex.Lock()
 	certificate.currentCertificate = replacement
 	certificate.mutex.Unlock()
-	certificate.store.Logger.Info("new connections get another TLS certificate",
-		"certificate_fingerprint", replacement.Fingerprint(), "url", hubURL)
+	logWithAddress(ctx, certificate.store.Logger, slog.LevelInfo, "new connections get another TLS certificate", hubURL,
+		"certificate_fingerprint", replacement.Fingerprint())
 }
 
 // startCertificateChecks runs checkUntilDone in the background and returns
@@ -105,10 +107,13 @@ func startCertificateChecks(ctx context.Context, certificate *servedCertificate,
 }
 
 // addressToOpen returns the URL at which a browser reaches a hub that listens
-// on boundAddress. On every interface that's the machine's host name, which
-// is all the hub knows of: in a container it can't see the machine's
-// addresses.
-func addressToOpen(boundAddress *net.TCPAddr, hostName func() (string, error)) string {
+// on boundAddress. On every interface that's the machine's host name. It returns ""
+// in a container, where the host name is the container's ID and the addresses are
+// Docker's, and nobody can open either.
+func addressToOpen(boundAddress *net.TCPAddr, inContainer bool, hostName func() (string, error)) string {
+	if inContainer {
+		return ""
+	}
 	host := boundAddress.IP.String()
 	if boundAddress.Zone != "" {
 		host = host + "%" + boundAddress.Zone
@@ -124,4 +129,16 @@ func addressToOpen(boundAddress *net.TCPAddr, hostName func() (string, error)) s
 	// HTTPS's own port is left out, as browsers do.
 	authority := strings.TrimSuffix(net.JoinHostPort(host, strconv.Itoa(boundAddress.Port)), ":443")
 	return (&url.URL{Scheme: "https", Host: authority}).String()
+}
+
+// logWithAddress logs message and fields with the address at which to open the hub,
+// hubURL. Without one, as addressToOpen has none in a container, the message says
+// which address to open instead.
+func logWithAddress(ctx context.Context, logger *slog.Logger, level slog.Level, message, hubURL string, fields ...any) {
+	if hubURL == "" {
+		message = fmt.Sprintf("%s; in a browser, open https:// and the address of the machine that the hub's container runs on", message)
+	} else {
+		fields = append(fields, "url", hubURL)
+	}
+	logger.Log(ctx, level, message, fields...)
 }

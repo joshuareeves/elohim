@@ -10,14 +10,17 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/pressly/goose/v3"
 )
 
-// snapshotsKept is how many pre-migration snapshots stay on disk; older ones
-// are deleted after each new snapshot.
-const snapshotsKept = 3
+// snapshotVersionsKept is of how many schema versions a pre-migration snapshot
+// stays on disk, the newest of each; the others are deleted after each new
+// snapshot. A plain number of snapshots wouldn't do: a migration that fails at
+// every restart would soon push out the one from before the update.
+const snapshotVersionsKept = 3
 
 // snapshotTimeLayout is a fixed-width UTC timestamp, so snapshot file names
 // sort in the order they were taken.
@@ -25,8 +28,8 @@ const snapshotTimeLayout = "20060102T150405Z"
 
 // snapshotNamePattern matches the files writeSnapshot creates and nothing
 // else, so pruning never deletes a file an operator put in the snapshots
-// directory.
-var snapshotNamePattern = regexp.MustCompile(`^elohim-\d{8}T\d{6}Z-v\d+\.db$`)
+// directory. Its group is the schema version.
+var snapshotNamePattern = regexp.MustCompile(`^elohim-\d{8}T\d{6}Z-v(\d+)\.db$`)
 
 // MigrateMain brings the main database (elohim.db) up to the newest of
 // migrations, following its forward-only policy (ARCHITECTURE.md §10.1):
@@ -35,8 +38,8 @@ var snapshotNamePattern = regexp.MustCompile(`^elohim-\d{8}T\d{6}Z-v\d+\.db$`)
 //     naming both versions, and the database is left as it was;
 //   - when migrations are pending on a database that already has a schema,
 //     a consistent snapshot is written to snapshotDirectory first, and only
-//     the newest few snapshots are kept. If the snapshot fails, nothing is
-//     applied;
+//     the newest one of each of the last few schema versions is kept. If the
+//     snapshot fails, nothing is applied;
 //   - a new database, or one with nothing pending, gets no snapshot.
 //
 // Call it at startup before anything else uses the database. Other databases
@@ -126,29 +129,32 @@ func removePartialSnapshot(snapshotRoot *os.Root, name string) error {
 	return nil
 }
 
-// pruneSnapshots deletes all but the newest snapshotsKept snapshots. It stops
-// between deletions if ctx is cancelled.
+// pruneSnapshots deletes all but the newest snapshot of each of the last
+// snapshotVersionsKept schema versions, the last being those snapshotted last: after
+// a way back to an older version, that isn't the highest number. It stops between
+// deletions if ctx is cancelled.
 func pruneSnapshots(ctx context.Context, snapshotDirectory string) error {
 	entries, readError := os.ReadDir(snapshotDirectory)
 	if readError != nil {
 		return fmt.Errorf("listing %s: %w", snapshotDirectory, readError)
 	}
-	// os.ReadDir sorts by name, and names start with a fixed-width
-	// timestamp, so snapshots come oldest first.
-	snapshots := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.Type().IsRegular() && snapshotNamePattern.MatchString(entry.Name()) {
-			snapshots = append(snapshots, entry.Name())
+	keptVersions := make(map[string]struct{}, snapshotVersionsKept)
+	// os.ReadDir sorts by name, and names start with a fixed-width timestamp, so
+	// the newest snapshot comes last.
+	for _, entry := range slices.Backward(entries) {
+		nameParts := snapshotNamePattern.FindStringSubmatch(entry.Name())
+		if nameParts == nil || !entry.Type().IsRegular() {
+			continue
 		}
-	}
-	if len(snapshots) <= snapshotsKept {
-		return nil
-	}
-	for _, name := range snapshots[:len(snapshots)-snapshotsKept] {
+		schemaVersion := nameParts[1]
+		if _, hasNewer := keptVersions[schemaVersion]; !hasNewer && len(keptVersions) < snapshotVersionsKept {
+			keptVersions[schemaVersion] = struct{}{}
+			continue
+		}
 		if contextError := ctx.Err(); contextError != nil {
 			return fmt.Errorf("deleting old snapshots: %w", contextError)
 		}
-		snapshotPath := filepath.Join(snapshotDirectory, name)
+		snapshotPath := filepath.Join(snapshotDirectory, entry.Name())
 		if removeError := os.Remove(snapshotPath); removeError != nil {
 			return fmt.Errorf("deleting %s: %w", snapshotPath, removeError)
 		}

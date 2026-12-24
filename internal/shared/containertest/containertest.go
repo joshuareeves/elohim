@@ -62,6 +62,14 @@ type Network struct {
 	Gateway string
 }
 
+// Volume is a Docker volume of a test's own, from NewVolume.
+type Volume struct {
+	Name string
+	// Folder is where the volume's files are on this machine. A folder below it, mounted
+	// into a container by its path, stands in for one that a user has made there.
+	Folder string
+}
+
 // Container is a container of a test's own, running since Start,
 // StartDebianHost or StartDockerHost returned it. That function also has it
 // removed when its test ends, so a test never removes it itself.
@@ -121,6 +129,19 @@ func NewNetwork(test *testing.T) Network {
 	removeAtEnd(test, "network", "rm", networkID)
 	gateway := mustRunDocker(test, "", "network", "inspect", "--format", "{{(index .IPAM.Config 0).Gateway}}", networkID)
 	return Network{ID: networkID, Gateway: gateway}
+}
+
+// NewVolume creates an empty volume with a name for test and removes it when test ends.
+// Pass its name to Start (--volume). Only root can write to it at first, so a container
+// of the test's has to give it to another user. createArguments are more options of
+// docker volume create. A volume in memory (--opt type=tmpfs --opt device=tmpfs) has its
+// files only while a container that uses it runs.
+func NewVolume(test *testing.T, createArguments ...string) Volume {
+	test.Helper()
+	arguments := append([]string{"volume", "create", "--label", label(test)}, createArguments...)
+	name := mustRunDocker(test, "", append(arguments, fmt.Sprintf("elohim-test-%d", time.Now().UnixNano()))...)
+	removeAtEnd(test, "volume", "rm", name)
+	return Volume{Name: name, Folder: mustRunDocker(test, "", "volume", "inspect", "--format", "{{.Mountpoint}}", name)}
 }
 
 // Start creates a container and starts it. The arguments are those of docker

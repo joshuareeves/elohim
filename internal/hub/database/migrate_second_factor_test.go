@@ -4,6 +4,8 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+
+	"elohim/internal/hub/database/databasetest"
 )
 
 // AC-8 of m2/second-factor: the update ends every session, also a Viewer's, and with them
@@ -13,7 +15,7 @@ import (
 func TestTheUpdateEndsAllSessionsOnce(test *testing.T) {
 	testContext := context.Background()
 	pool := openForTest(test, filepath.Join(test.TempDir(), "elohim.db"))
-	if migrateError := MigrateMain(testContext, pool, migrationsBefore(test, "00018"), test.TempDir(), discardLogger()); migrateError != nil {
+	if migrateError := MigrateMain(testContext, pool, databasetest.MigrationsBefore(test, MainMigrations(), "00018"), test.TempDir(), discardLogger()); migrateError != nil {
 		test.Fatal(migrateError)
 	}
 	execute := func(statement string) {

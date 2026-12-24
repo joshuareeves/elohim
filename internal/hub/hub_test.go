@@ -135,7 +135,8 @@ type runningHub struct {
 	stop    func() error
 }
 
-// What the hub logs once it serves: at one address, or on every interface.
+// What the hub logs once it serves: at one address, or on every interface. In its
+// container it is startedInContainerMessage.
 const (
 	startedMessage                 = "hub started"
 	startedOnEveryInterfaceMessage = "hub started; the machine's IP addresses work in the URL too"
@@ -191,7 +192,7 @@ func startHubSignedOut(test *testing.T, runHub func(ctx context.Context, logger 
 
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		for _, message := range []string{startedMessage, startedOnEveryInterfaceMessage} {
+		for _, message := range []string{startedMessage, startedOnEveryInterfaceMessage, startedInContainerMessage} {
 			if started, found := findLogEntry(test, logs.String(), message); found {
 				address, _ := started["address"].(string)
 				return runningHub{address: address, logs: logs, stop: stop}

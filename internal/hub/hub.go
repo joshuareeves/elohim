@@ -64,9 +64,11 @@ func snapshotDirectory(dataDirectory string) string {
 // and closes the main database, which checkpoints its
 // WAL.
 //
-// Before serving, it creates the data directory if needed (owner-only;
-// an existing one must already be), and opens and migrates elohim.db (database.MigrateMain), so nothing is served
-// on a schema the hub doesn't know. It then opens audit.db
+// Before anything else it checks its folders and the master key file (checkStart), and
+// creates the data directory if needed (owner-only; an existing one must already be).
+// In its container it refuses to start unless its data and its master key are on volumes
+// with a name or folders of the machine. It then opens and migrates elohim.db (database.MigrateMain),
+// so nothing is served on a schema the hub doesn't know. It then opens audit.db
 // (database.MigrateAudit) before anything is audited, opens the vault with
 // the master key file, and loads the agent CA, the hub identity and the TLS
 // certificate, creating whichever doesn't exist yet (first start) and
@@ -114,13 +116,9 @@ type releaseSource struct {
 func run(
 	ctx context.Context, config Config, logger *slog.Logger, source releaseSource, certificateChecks certificateSchedule, uiFiles fs.FS,
 ) (runError error) {
-	if createDirectoryError := createDataDirectory(config.DataDirectory); createDirectoryError != nil {
-		return createDirectoryError
-	}
-
-	hasMainDatabase, inspectError := fileExists(mainDatabasePath(config.DataDirectory))
-	if inspectError != nil {
-		return inspectError
+	hasMainDatabase, checkError := checkStart(ctx, config, logger)
+	if checkError != nil {
+		return unlessInterrupted(ctx, logger, namingHubUser(checkError))
 	}
 	mainDatabase, openError := database.Open(ctx, mainDatabasePath(config.DataDirectory))
 	if openError != nil {
@@ -131,6 +129,9 @@ func run(
 			runError = errors.Join(runError, fmt.Errorf("closing the main database: %w", closeError))
 		}
 	}()
+	if temporaryFilesError := database.KeepTemporaryFilesIn(ctx, mainDatabase, config.DataDirectory); temporaryFilesError != nil {
+		return unlessInterrupted(ctx, logger, temporaryFilesError)
+	}
 	migrateError := database.MigrateMain(ctx, mainDatabase, database.MainMigrations(), snapshotDirectory(config.DataDirectory), logger)
 	if migrateError != nil {
 		return unlessInterrupted(ctx, logger, migrateError)
@@ -237,19 +238,19 @@ func run(
 		return unlessInterrupted(ctx, logger, fmt.Errorf("listening on ELOHIM_LISTEN %s: %w", config.ListenAddress, listenError))
 	}
 	boundAddress := listener.Addr().(*net.TCPAddr) // what a "tcp" listener has
-	hubURL := addressToOpen(boundAddress, os.Hostname)
+	hubURL := addressToOpen(boundAddress, config.InContainer, os.Hostname)
 	if setupToken != "" {
 		// The only place where the token ever appears. A warning, so that
 		// ELOHIM_LOG_LEVEL=warn doesn't hide it.
-		logger.Warn("the hub has no users yet: create the first admin with this setup token, which the next start of the hub replaces",
-			"setup_token", setupToken, "valid_for", accounts.SetupTokenLifetime.String(), "url", hubURL)
+		logWithAddress(ctx, logger, slog.LevelWarn, "the hub has no users yet: create the first admin with this setup token, which the next start of the hub replaces",
+			hubURL, "setup_token", setupToken, "valid_for", accounts.SetupTokenLifetime.String())
 	}
 	startedMessage := "hub started"
-	if boundAddress.IP.IsUnspecified() {
+	if boundAddress.IP.IsUnspecified() && !config.InContainer {
 		startedMessage = "hub started; the machine's IP addresses work in the URL too"
 	}
-	logger.Info(startedMessage, "version", version.String(), "address", boundAddress.String(),
-		"url", hubURL, "certificate_fingerprint", keys.tlsCertificate.inUse().Fingerprint())
+	logWithAddress(ctx, logger, slog.LevelInfo, startedMessage, hubURL, "version", version.String(), "address", boundAddress.String(),
+		"certificate_fingerprint", keys.tlsCertificate.inUse().Fingerprint())
 	stopCertificateChecks := startCertificateChecks(ctx, keys.tlsCertificate, certificateChecks.interval, hubURL)
 	defer stopCertificateChecks()
 
@@ -381,18 +382,9 @@ func fileExists(path string) (bool, error) {
 	return true, nil
 }
 
-// createDataDirectory creates the data directory, owner-only, if it's
-// missing. An existing one must pass checkDataDirectory.
-func createDataDirectory(dataDirectory string) error {
-	checkError := checkDataDirectory(dataDirectory)
-	if !errors.Is(checkError, os.ErrNotExist) {
-		return checkError
-	}
-	if createDirectoryError := os.MkdirAll(dataDirectory, 0o700); createDirectoryError != nil {
-		return fmt.Errorf("creating ELOHIM_DATA_DIR %s: %w", dataDirectory, createDirectoryError)
-	}
-	return nil
-}
+// errOpenToOthers is in checkDataDirectory's error for a data directory that others
+// than its owner can use.
+var errOpenToOthers = errors.New("group or others can access it")
 
 // checkDataDirectory returns an error unless the data directory exists and is
 // owner-only: it holds the database, its WAL and snapshots, and the hub doesn't
@@ -407,8 +399,8 @@ func checkDataDirectory(dataDirectory string) error {
 		return fmt.Errorf("ELOHIM_DATA_DIR %s is not a directory", dataDirectory)
 	}
 	if permissions := directoryInformation.Mode().Perm(); permissions&0o077 != 0 {
-		return fmt.Errorf("ELOHIM_DATA_DIR %s has mode %04o, which group or others can access: it must be 0700 (chmod 0700 %s)",
-			dataDirectory, permissions, dataDirectory)
+		return fmt.Errorf("ELOHIM_DATA_DIR %s has mode %04o, so %w: it must be 0700 (chmod 0700 %s)",
+			dataDirectory, permissions, errOpenToOthers, dataDirectory)
 	}
 	return nil
 }
