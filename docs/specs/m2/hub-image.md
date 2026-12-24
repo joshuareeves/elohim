@@ -85,6 +85,7 @@ The hub as a Docker image with a compose file, and a user page on installing it.
   - **A secret and a folder on another disk together** have a corner: if the folder was made while the disk was missing, an empty hub starts with only a warning when the disk is missing again. Nothing is lost, and the page says it in both places: mount the disk first, then create the folder.
   - **A hub that doesn't start** has a short section: how it shows, that the log says what to do, and to check the data's line before removing the key's volume. No list of all refusals.
   - **Versions:** forward, also skipping some; back only as long as the hub doesn't refuse. With `latest`, `docker compose pull` comes first. One optional command removes old images by their label. The page on updating agents links here where it speaks of going back.
+  - **Saving the master key** (decided by the owner, 2026-12-24): the page shows it, since the hub's log asks for it at the first start. One command copies the key file out of its volume; then the user puts it into a password manager and deletes the copy. Backing up and restoring the hub stay with `m2/backup-and-upgrade`.
   - **Backups:** the page says what a backup of all volumes holds in the default case, with a folder and with a secret, and that a tested way to back up comes later.
   - **`tls reset`** in both forms (hub running or not), then a restart, then comparing the fingerprint again.
   - **Style:** a root shell at the top and no `sudo` in the commands, "the hub", and no mention of the API, as on the page on updating agents.
@@ -123,6 +124,7 @@ The hub as a Docker image with a compose file, and a user page on installing it.
     - what is needed: Linux with Docker Engine, not Docker Desktop; a disk that isn't a network share; port 443 free; and that the hub doesn't belong on the internet;
     - where to find the setup token and the fingerprint, why the browser warns, and how to compare the two fingerprints before continuing;
     - that the certificate, and so the fingerprint, changes about every two years, and what `tls reset` is for, with its command in Docker;
+    - how to save the master key off the machine;
     - how to add the hub's own machine, and what a firewall on it has to let in;
     - how to use a folder, a secret or another port, and how to change to another version;
     - that a backup of all Docker volumes has the master key too, and that a missing log limit or a port forwarded for IPv6 isn't noticed by the hub.
@@ -132,7 +134,7 @@ The hub as a Docker image with a compose file, and a user page on installing it.
 ## Out of scope
 
 - Publishing the image, the tag `latest`, scanning the image, and filling in the version and digest of a release (`m2/release-workflow`).
-- Backups, the way back to an older version, and saving the master key off the machine (`m2/backup-and-upgrade`).
+- Backups, restoring with a saved master key, and the way back to an older version (`m2/backup-and-upgrade`).
 - The agent in the hub's compose file (`m2/hub-machine-agent`), and the hub updating itself (`m2/hub-update`).
 - A visitor from another machine: the trial showed it in containers, and `m2/first-release` tries it for real. Tests here use the machine's own network address.
 - Collecting logs and their analysis ([ARCHITECTURE §11.8](../../ARCHITECTURE.md#118-collected-logs-and-analysis-later)).
