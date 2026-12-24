@@ -2,7 +2,7 @@
 
 **Status:** Drafting · **Milestone:** M2 · **Depends on:** [m2/ci](ci.md) · [M2 index](README.md)
 
-The hub as a Docker image with a compose file, and a user page on installing it.
+The hub as a Docker image with a compose file, and a user page on installing it. It ends in a hub that starts with `docker compose up -d` on a Linux machine, and that a new user can set up with the page alone. Publishing it comes with [`m2/release-workflow`](README.md).
 
 ## Decisions
 
@@ -28,3 +28,57 @@ The hub as a Docker image with a compose file, and a user page on installing it.
   - `m2/hub-update` has to deal with compose files that still name another version, or `latest`, after the hub has updated itself: the next `docker compose up` must not bring the old version back unnoticed.
 - **In its container, the hub refuses to start without its volumes** (decided by the owner, 2026-12-24). If the data folder or the master key's folder lies inside the container, everything seems to work until the next update throws it away. The message names the folder and what is missing in the compose file. The cost: a bare `docker run` without volumes doesn't work, not even to try the hub out.
   - **What the hub can't notice** is a missing log limit, and a port that is forwarded for IPv6 too. The compose file's comments and the user page cover those.
+- *Proposed by the orchestrator, for the owner to agree to with the whole spec:*
+  - **The demo goes for good,** as [m1/ui-shell](../m1/ui-shell.md) had planned: the fake live source, its screen, its operation in the API and the setting `ELOHIM_DEMO`. The browser tests that use it, among them the one for a dropped and restored connection, move to the real screens.
+  - **The fixture pages stay for development and tests only.** A normal build of the UI doesn't have them. The browser tests make a second build that does, use it only for these pages, and test everything else with the build that ships.
+  - **The hub is built outside the image and copied in,** as for the agent's image. The image then holds nothing but the program, the certificates of the public authorities, which the hub needs to fetch releases from GitHub, and its empty folders. No shell and no other programs means less to update and less for an attacker to use.
+  - **Docker gives the hub 30 seconds to stop** instead of 10. The hub lets requests finish for up to 10 seconds and then closes the live connections for up to 10 more. Docker would cut it off before it has closed its databases.
+  - **The container starts again by itself** after a crash and after a restart of the machine, unless the user stopped it.
+  - **The user page** is `docs/installing-the-hub.md`, in the style of [updating-agents.md](../../updating-agents.md).
+- **Tasks,** in sequence: **a** the demo and the fixture pages (ACs 1, 2); **b** what the hub logs (ACs 3, 4); **c** the image, the compose file and the hub's behavior in its container (ACs 5–12); **d** the user page and the other docs (ACs 13–15).
+
+## Acceptance criteria
+
+### What ships
+
+1. The demo is gone from the hub, the API and the UI. What its browser tests covered is covered on the real screens.
+2. The UI that is built into the hub has no fixture pages: `/fixtures/list` shows the "not found" page, and the check fails if a fixture page is in a normal build. The browser tests of the real pages run against that build.
+
+### The hub's log
+
+3. The hub's log never holds a username. The user's ID stands for it.
+4. Nothing that a client without a session sends is in the hub's log as text: not the path, the query, a header, the body, or an error that quotes one of them. A request is logged with its route, or as an unknown path. A test sends a marked text in each of these places, also in a failed TLS handshake and a refused live channel, and finds it nowhere in the log.
+
+### The image
+
+5. The image is built for `linux/amd64` and `linux/arm64`, from the same program for each that the build made outside. It holds the program, the public authorities' certificates and empty folders, and no shell.
+6. The hub runs as an ordinary user, without any special rights and with a read-only file system, and serves on port 443 in the container. Everything works that way, including a migration with its snapshot, `tls reset` and the `login` commands. A test checks the running container's user, rights and mounts.
+7. In the container, the hub refuses to start if its data folder or the master key's folder isn't on a volume or a folder of the machine. The message names the folder and what to add to the compose file. It has created nothing by then.
+
+### The compose file
+
+8. `docker compose up -d` with the compose file starts a hub that answers over HTTPS on port 443 of the machine's IPv4 addresses. Over IPv6 the port is closed.
+9. The hub sees a visitor's own address and not Docker's: a failed sign-in through the forwarded port is in the audit log with the address it came from.
+10. The data and the master key have a volume each, and both survive `docker compose down` and `up`, and a new image. The file's comments show how to use a folder on another disk instead of the data's volume, with the command that creates it, and the hub refuses to start when that disk isn't there. A Docker secret as the master key works too.
+11. The file limits the hub's log to five files of 20 MB, names the image by version and digest, and lets the container start again by itself. A hub started with the tag `latest` works the same.
+12. `docker compose stop` ends the hub cleanly, with its databases closed, also while a request is running and live connections are open. In the container, the start's log line has the certificate's fingerprint, and tells the user to open the machine's address instead of naming the container's ID.
+
+### Docs
+
+13. A user page leads from an empty Linux machine to the first signed-in admin. It says:
+    - what is needed: Linux with Docker Engine, not Docker Desktop; a disk that isn't a network share; port 443 free; and that the hub doesn't belong on the internet;
+    - where to find the setup token and the fingerprint, why the browser warns, and how to compare the two fingerprints before continuing;
+    - that the certificate, and so the fingerprint, changes about every two years, and what `tls reset` is for, with its command in Docker;
+    - how to add the hub's own machine, and what a firewall on it has to let in;
+    - how to use a folder, a secret or another port, and how to change to another version;
+    - that a backup of all Docker volumes has the master key too, and that a missing log limit or a port forwarded for IPv6 isn't noticed by the hub.
+14. Tests run the page's commands as they are written, as far as they can run in a container.
+15. [release.md](../../process/release.md) builds the hub's image with commands that work. [ARCHITECTURE](../../ARCHITECTURE.md) and [security.md](../../standards/security.md) are current, the latter with the rule of ACs 3 and 4.
+
+## Out of scope
+
+- Publishing the image, the tag `latest`, scanning the image, and filling in the version and digest of a release (`m2/release-workflow`).
+- Backups, the way back to an older version, and saving the master key off the machine (`m2/backup-and-upgrade`).
+- The agent in the hub's compose file (`m2/hub-machine-agent`), and the hub updating itself (`m2/hub-update`).
+- A visitor from another machine: the trial showed it in containers, and `m2/first-release` tries it for real. Tests here use the machine's own network address.
+- Collecting logs and their analysis ([ARCHITECTURE §11.8](../../ARCHITECTURE.md#118-collected-logs-and-analysis-later)).

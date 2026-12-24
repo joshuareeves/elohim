@@ -655,6 +655,8 @@ The hub's DNS record is created manually (Elohim doesn't manage local DNS, §8).
 - **Where the hub's container keeps it** (decided):
   - The data folder has one fixed path in the container. The hub's compose file mounts a **named volume** there by default, which works on any machine without preparing a folder or its permissions.
   - A machine whose SSD isn't where Docker keeps its volumes (say it boots from an SD card) uses **a folder on the SSD** instead, by changing that one line. The compose file's comment shows how, with `create_host_path: false` and a folder *below* the mount point: if the SSD didn't mount, the hub then refuses to start, rather than starting with an empty database on the SD card.
+  - **The master key has a named volume of its own** (decided 2026-12-24), so that a copy of the data alone doesn't give away the secrets.
+  - **In the container, the hub refuses to start** if one of the two folders lies inside the container, where an update would delete it (decided 2026-12-24).
   - **Never a network share** (NFS, SMB): SQLite's WAL mode doesn't work over one. Backups may go there (§10.4).
 
 **Three database files** (decided):
