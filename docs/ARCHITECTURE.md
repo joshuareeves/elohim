@@ -789,7 +789,7 @@ A direction, not a design (2026-12-24). Nothing of it is in v1.
 - **Analysis by an AI:** a hub plugin with one interface for cloud services and local models looks through logs and settings, finds problems and helps with plans.
   - **It starts with reading and advising only** (decided by the owner, 2026-12-24). The user makes every change, through the normal screens. Whether it may do more is decided later.
   - **Collected logs can carry instructions for the AI,** since anyone who gets text into a log can write them there. What protects is what the AI may do, not a filter.
-  - **What a cloud service may see is chosen per source,** since logs hold private data and sometimes passwords.
+  - **What a cloud service may see is chosen per source,** since logs hold private data and sometimes passwords. From the audit log, an AI gets users' IDs and not their names.
 
 ---
 
