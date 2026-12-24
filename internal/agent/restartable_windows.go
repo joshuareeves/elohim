@@ -7,7 +7,7 @@ import (
 	"golang.org/x/sys/windows/svc"
 )
 
-// Nothing in this file has a test: CI has no Windows.
+// No test covers the Windows service: that takes a real one.
 
 // checkRestartable returns why nothing would start this process again after
 // it exits, or nil if it's a Windows service.

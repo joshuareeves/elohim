@@ -32,6 +32,7 @@ tasks:
       - task: tool-versions-test
       - task: tools-install-test
       - task: tools-install-settings-test
+      - task: tools-test-windows-test
       - task: powershell-scripts
       - task: go-test
       - task: go-test-integration
@@ -190,6 +191,155 @@ tasks:
             exit 1
           fi
         done
+
+  tools-test-windows-test:
+    desc: Verify that tools/test-windows.sh tests every package outside the hub, with Go's own settings, and fails whenever something is wrong.
+    # Spec m2/ci AC 8 and AC 9. Go is a stand-in that answers from files, so no
+    # test runs. Only GitHub's Windows machine runs the tests themselves.
+    vars:
+      SCRATCH: { sh: mktemp -d -t tools-test-windows-test.XXXXXX }
+    cmds:
+      - defer: rm -rf "{{.SCRATCH}}"
+      - |
+        set -eu
+        cp -r tools "{{.SCRATCH}}"
+        cd "{{.SCRATCH}}"
+        mkdir standins right
+        cat > standins/go <<'StandIn'
+        #!/bin/sh
+        case "$1" in
+          env) cat answers/version ;;
+          list) cat answers/packages ;;
+          test)
+            echo "$*" >> answers/testRuns
+            env | grep '^GO' | sort > answers/settings
+            case " $* " in
+              *" -run "*) output=answers/usageOutput ;;
+              *) output=answers/mainOutput ;;
+            esac
+            cat "$output"
+            ! grep --quiet '^FAIL' "$output"
+            ;;
+        esac
+        StandIn
+        chmod +x standins/go
+        echo "go{{.goVersion}}" > right/version
+        printf 'elohim/%s\n' cmd/elohim-agent cmd/elohim-hub internal/hub internal/hub/vault internal/hubless sdk web > right/packages
+        cat > right/mainOutput <<'Output'
+        === RUN   TestSkipped
+            some_test.go:1: the reason
+        --- SKIP: TestSkipped (0.00s)
+        === RUN   TestPassed
+            some_test.go:2: not a reason
+        --- PASS: TestPassed (0.00s)
+        ok  	elohim/sdk	0.010s
+        Output
+        echo "--- PASS: TestRealProcessorUsageRisesUnderLoad (9.00s)" > right/usageOutput
+
+        # runScript <name> <wanted result> <wanted number of test runs> <line it must say>
+        runScript() {
+          result=0
+          output=$(GOSUMDB=off GOFLAGS=-insecure PATH="$PWD/standins:$PATH" tools/test-windows.sh 2>&1) || result=1
+          testRunCount=$(cat answers/testRuns 2> /dev/null | wc -l)
+          if [ "$result" -ne "$2" ] || [ "$testRunCount" -ne "$3" ] || ! echo "$output" | grep --quiet --line-regexp --fixed-strings -e "$4"; then
+            echo "tools/test-windows.sh, $1: result $result after $testRunCount test runs, want $2 after $3, and the line: $4. It said:"
+            echo "$output"
+            exit 1
+          fi
+        }
+        # startCase: from here on Go answers as it should, but for what the case changes.
+        startCase() {
+          rm -rf answers
+          cp -r right answers
+        }
+
+        startCase
+        runScript "when all is right" 0 2 none
+        summary=$(echo "$output" | sed -n '/^Skipped tests/,$p')
+        wantSummary=$(printf '%s\n' "Skipped tests, with the reason before each:" "    some_test.go:1: the reason" "--- SKIP: TestSkipped (0.00s)" "" "Failures (the details are above):" none)
+        packages=$(sed -n '1s/.* elohim\/cmd/elohim\/cmd/p' answers/testRuns)
+        settings=$(tr '\n' ' ' < answers/settings)
+        if [ "$summary" != "$wantSummary" ] || [ "$packages" != "elohim/cmd/elohim-agent elohim/internal/hubless elohim/sdk" ] ||
+          [ "$(grep --count -e '-tags faultinjection ' answers/testRuns)" -ne 2 ] || [ "$settings" != "GOENV=off GOTOOLCHAIN=go{{.goVersion}} " ]; then
+          echo "tools/test-windows.sh ran these tests, with the settings $settings:"
+          cat answers/testRuns
+          echo "$summary"
+          exit 1
+        fi
+
+        # Tests that take turns, a test that another package has too, and output
+        # without a line end before Go's own words.
+        startCase
+        cat >> answers/mainOutput <<'Output'
+        === RUN   TestPassed
+            other_test.go:1: the reason in another package
+        --- SKIP: TestPassed (0.00s)
+        === RUN   TestParent
+        half a line=== RUN   TestParent/skipped
+            other_test.go:2: the subtest's reason
+        === NAME  TestParent
+            other_test.go:3: not a reason
+        === RUN   TestParent/passed
+            other_test.go:4: not a reason
+        --- PASS: TestParent (0.00s)
+            --- SKIP: TestParent/skipped (0.00s)
+            --- PASS: TestParent/passed (0.00s)
+        === RUN   TestParallel
+        === PAUSE TestParallel
+        === RUN   TestOtherParallel
+        === PAUSE TestOtherParallel
+        === CONT  TestParallel
+            other_test.go:5: before the reason
+        === CONT  TestOtherParallel
+            other_test.go:6: not a reason
+        === NAME  TestParallel
+            other_test.go:7: the parallel test's reason
+        half a line--- SKIP: TestParallel (0.01s)
+        === NAME  TestOtherParallel
+            other_test.go:8: not a reason
+        --- PASS: TestOtherParallel (0.02s)
+        ok  	elohim/internal/hubless	0.010s
+        Output
+        echo "half a line$(cat right/usageOutput)" > answers/usageOutput
+        runScript "with tests that take turns" 0 2 none
+        summary=$(echo "$output" | sed -n '/^Skipped tests/,$p')
+        wantSummary=$(cat <<'Summary'
+        Skipped tests, with the reason before each:
+            some_test.go:1: the reason
+        --- SKIP: TestSkipped (0.00s)
+            other_test.go:1: the reason in another package
+        --- SKIP: TestPassed (0.00s)
+            other_test.go:2: the subtest's reason
+            --- SKIP: TestParent/skipped (0.00s)
+            other_test.go:5: before the reason
+            other_test.go:7: the parallel test's reason
+        half a line--- SKIP: TestParallel (0.01s)
+
+        Failures (the details are above):
+        none
+        Summary
+        )
+        [ "$summary" = "$wantSummary" ] || { echo "The skipped tests of several that take turns aren't listed right:"; echo "$summary"; exit 1; }
+
+        startCase
+        echo go1.0.0 > answers/version
+        runScript "with another Go" 1 0 "Go {{.goVersion}} is required (tools/versions.env), but go1.0.0 answers."
+        startCase
+        echo elohim/web > answers/packages
+        runScript "without packages" 1 0 "There are no packages to test."
+        startCase
+        rm answers/packages
+        runScript "when Go can't list the packages" 1 0 "cat: answers/packages: No such file or directory"
+        startCase
+        printf '%s\n' "--- FAIL: TestFailed (0.00s)" "half a line--- FAIL: TestOther (0.00s)" "half a linepanic: test timed out after 3m0s" "FAIL	elohim/sdk	0.010s" >> answers/mainOutput
+        runScript "with a test that fails" 1 2 "--- FAIL: TestFailed (0.00s)"
+        [ "$(echo "$output" | tail -n 4)" = "$(tail -n 4 answers/mainOutput)" ] || { echo "The failures aren't at the end:"; echo "$output"; exit 1; }
+        startCase
+        echo "FAIL	elohim/internal/agent/collector	0.010s" >> answers/usageOutput
+        runScript "when the processor's test fails" 1 2 "FAIL	elohim/internal/agent/collector	0.010s"
+        startCase
+        echo "testing: warning: no tests to run" > answers/usageOutput
+        runScript "when the processor's test has another name" 1 2 "The test of the processor's usage didn't run."
 
   claude-md-budget:
     desc: Fail if CLAUDE.md grows past its line budget.

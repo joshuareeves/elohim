@@ -266,6 +266,11 @@ func (installer *nativeInstaller) download(ctx context.Context, update Update, o
 	if _, isWriteError := errors.AsType[*UpdateError](copyError); isWriteError {
 		return copyError
 	}
+	// One that ended with ctx can look like a whole file, or like a connection
+	// that broke off.
+	if endError := ctx.Err(); endError != nil {
+		return downloadFailed(endError)
+	}
 	if copyError != nil {
 		return downloadFailed(copyError)
 	}

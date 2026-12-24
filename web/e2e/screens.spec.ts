@@ -109,7 +109,11 @@ test.describe("panel gallery", () => {
   test("the code panel copies its text", async ({ page, context, browserName }) => {
     test.skip(browserName !== "chromium", "Only Chromium lets a test grant clipboard access.");
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.clock.install();
     await openGallerySection(page, "public");
+    // The message goes away by itself after a few seconds, so the page's time stops, a
+    // little ahead of its own: it can't go back.
+    await page.clock.pauseAt(Date.now() + 30_000);
     await page.getByRole("button", { name: "Copy Install bundle" }).click();
     await expect(page.getByText("Copied.")).toBeVisible();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("ELOHIM-BUNDLE-1");

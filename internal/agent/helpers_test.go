@@ -11,7 +11,11 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"io"
+	"io/fs"
 	"math/big"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +27,30 @@ import (
 
 // testTimeout bounds every wait in these tests.
 const testTimeout = 20 * time.Second
+
+// fileModeOnThisSystem returns the mode that Go reports for a file that was
+// given mode. Windows has no modes: for every file that isn't read-only, as none
+// of the agent's may be, Go makes up the same one.
+func fileModeOnThisSystem(mode fs.FileMode) fs.FileMode {
+	if runtime.GOOS == "windows" {
+		return 0o666
+	}
+	return mode
+}
+
+// unenrolledStateDirectory returns the path of a state folder before the first
+// enrollment: a missing one, except on Windows, where only the installer may
+// create it (checkStateFolderExists).
+func unenrolledStateDirectory(test *testing.T) string {
+	test.Helper()
+	stateDirectory := filepath.Join(test.TempDir(), "nested", "state")
+	if runtime.GOOS == "windows" {
+		if createError := os.MkdirAll(stateDirectory, 0o700); createError != nil {
+			test.Fatal(createError)
+		}
+	}
+	return stateDirectory
+}
 
 // newToken returns a random token and its text form, as the hub would show
 // it.

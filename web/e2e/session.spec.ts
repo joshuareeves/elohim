@@ -294,7 +294,14 @@ test("a wrong password says so, and too many of them have to wait (AC-13)", asyn
     await expect(failure).toHaveText(
       /^Too many attempts have failed\. Try again in (1 minute|\d+ seconds)\. The hub sees your address as 127\.0\.0\.1\.$/,
     );
-    await expect(failure).toContainText("59 seconds");
+    // It counts down. Compared, since a look now and then can miss any one second.
+    const secondsLeft = async () => {
+      const [, count, unit] =
+        /Try again in (\d+) (minute|second)/.exec(await failure.innerText()) ?? [];
+      return Number(count) * (unit === "minute" ? 60 : 1);
+    };
+    const firstSecondsLeft = await secondsLeft();
+    await expect.poll(secondsLeft).toBeLessThan(firstSecondsLeft);
     await expect(page.getByText("login allow")).toHaveCount(0);
     await expectNoAccessibilityViolations(page);
     await expect(password).toHaveValue(Maple.password);

@@ -629,7 +629,8 @@ func TestFailedListenerEndsTheStream(test *testing.T) {
 }
 
 // AC-11: the run command's agent serves metric streams from its buffer. The
-// buffer is empty here, so what shows it is that a second stream ends the
+// buffer is empty here, except on Windows, which has no host root: there it holds
+// the machine's own metrics. So what shows it is that a second stream ends the
 // first.
 func TestRunServesMetricStreams(test *testing.T) {
 	hub := newTestHub(test)
@@ -644,7 +645,10 @@ func TestRunServesMetricStreams(test *testing.T) {
 	ends := make(chan error, len(streams))
 	for _, stream := range streams {
 		go func() {
-			_, receiveError := stream.Recv()
+			var receiveError error
+			for receiveError == nil {
+				_, receiveError = stream.Recv()
+			}
 			ends <- receiveError
 		}()
 	}
