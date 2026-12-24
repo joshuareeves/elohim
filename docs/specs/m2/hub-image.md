@@ -71,6 +71,25 @@ The hub as a Docker image with a compose file, and a user page on installing it.
   - **The compose file** is `deploy/compose.yaml`, with placeholders for the version and the digest, which the test fills in as the release workflow will. It names the log driver `json-file`.
   - **The programs for the image** go into a folder of their own, `dist/hub`, since the manifest's tool refuses anything else beside the agents'. The authorities' certificates come from a Debian image pinned by digest, which release.md lists among the things that nothing reports a new version of.
   - **The tests** need a Docker host with a network and forwarded ports, which the one that we have doesn't do. It gets no more rights than that one. If that isn't enough, the developer stops and asks.
+- **Settled before building task e (ACs 13–15)** *(pre-build question pass, 2026-12-24)*:
+  - **When the page is true:** it's written as for a published release, with one notice at the top until `v0.1.0`: not released yet, and hubs before that version are for trials only. `m2/first-release` removes it.
+  - **The compose file comes from the release's page,** where it's called `compose.yaml`. The page links there, gives no download command, and says not to take the file from the source code, which has placeholders.
+  - **What is needed, besides AC 13's list:** Docker Engine 20.10 or later with Compose v2, not rootless (with a link to Docker's own page and no commands for it); a 64-bit system, amd64 or arm64; a machine with the right time and a fixed address; an app for the second factor, without which nobody gets signed in; and a Linux file system for a folder on another disk.
+  - **The internet:** the page says that Docker's forwarded ports go past ufw and that firewalld lets them in, so a firewall on the machine doesn't keep the hub off the internet. The router has to.
+  - **The log:** without following it, and with the advice to take the last token and the last fingerprint, since the lines of earlier starts stay. `docker compose restart` gives a new token, `docker compose up -d` doesn't.
+  - **The fingerprint** to compare is the certificate's, by SHA-256, not the public key's. Colons, spaces and capitals don't matter. It's compared before continuing past the warning, once in each browser. With another port, the address to open has it too.
+  - **The hub's own machine** is added with its IPv4 address in the network, not as `localhost`, which would be the hub's container. A firewall has to let in TCP 7475 from the present network of the hub's container, which the page shows how to look up; `docker compose down` can change it. No firewall commands, since no test can run them.
+  - **Hub and agent get a folder each,** since both have a `compose.yaml`. The page on removing the agent warns that its command with `--volumes`, run in the hub's folder, deletes the hub's data and master key. No step on the new page uses `down`.
+  - **"Add host" needs two settings first:** the address of the release's files and the agent's image. The page gives both values. Whether a release has them as defaults is decided in `m2/release-workflow`.
+  - **A folder or a secret is chosen before the first start.** Moving a hub that has run comes with `m2/backup-and-upgrade`. The page shows how to make the key for the secret, and that the first start warns about it once.
+  - **A secret and a folder on another disk together** have a corner: if the folder was made while the disk was missing, an empty hub starts with only a warning when the disk is missing again. Nothing is lost, and the page says it in both places: mount the disk first, then create the folder.
+  - **A hub that doesn't start** has a short section: how it shows, that the log says what to do, and to check the data's line before removing the key's volume. No list of all refusals.
+  - **Versions:** forward, also skipping some; back only as long as the hub doesn't refuse. With `latest`, `docker compose pull` comes first. One optional command removes old images by their label. The page on updating agents links here where it speaks of going back.
+  - **Backups:** the page says what a backup of all volumes holds in the default case, with a folder and with a secret, and that a tested way to back up comes later.
+  - **`tls reset`** in both forms (hub running or not), then a restart, then comparing the fingerprint again.
+  - **Style:** a root shell at the top and no `sudo` in the commands, "the hub", and no mention of the API, as on the page on updating agents.
+  - **The tests of AC 14** read the commands from the page, in its order, and fail on a block that they don't know. Commands stand only in such blocks. The snippets for the compose file are put into the real one as they stand on the page. release.md's commands for the hub's image are run from the document too.
+  - **The rule for the log in security.md** covers clients, not agents: what agents send stays an untrusted value, in fields of its own.
 
 ## Acceptance criteria
 
