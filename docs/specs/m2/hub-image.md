@@ -1,11 +1,12 @@
 # Spec m2/hub-image
 
-**Status:** Drafting · **Milestone:** M2 · **Depends on:** [m2/ci](ci.md) · [M2 index](README.md)
+**Status:** Agreed · **Milestone:** M2 · **Depends on:** [m2/ci](ci.md) · [M2 index](README.md)
 
 The hub as a Docker image with a compose file, and a user page on installing it. It ends in a hub that starts with `docker compose up -d` on a Linux machine, and that a new user can set up with the page alone. Publishing it comes with [`m2/release-workflow`](README.md).
 
 ## Decisions
 
+- **Agreed by the owner on 2026-12-24,** with everything below.
 - **The hub's container has a Docker network of its own,** with port 443 forwarded to it, as Docker normally does it (decided by the owner, 2026-12-24). The machine's own network (`network_mode: host`) was the alternative. A trial on Docker 29.10, with a second container as the visitor, showed what this means:
   - **Visitors over IPv4 keep their own address,** which the limits on sign-ins and connections count by. Exceptions are visitors on the hub's own machine, who can appear under Docker's address.
   - **Visitors over IPv6 would all appear under one address of Docker's,** and so share one limit. The compose file therefore forwards the port for IPv4 only: over IPv6 the hub can't be reached, instead of being reachable with limits that don't work.
@@ -28,7 +29,7 @@ The hub as a Docker image with a compose file, and a user page on installing it.
   - `m2/hub-update` has to deal with compose files that still name another version, or `latest`, after the hub has updated itself: the next `docker compose up` must not bring the old version back unnoticed.
 - **In its container, the hub refuses to start without its volumes** (decided by the owner, 2026-12-24). If the data folder or the master key's folder lies inside the container, everything seems to work until the next update throws it away. The message names the folder and what is missing in the compose file. The cost: a bare `docker run` without volumes doesn't work, not even to try the hub out.
   - **What the hub can't notice** is a missing log limit, and a port that is forwarded for IPv6 too. The compose file's comments and the user page cover those.
-- *Proposed by the orchestrator, for the owner to agree to with the whole spec:*
+- **Proposed by the orchestrator and agreed with the whole spec:**
   - **The demo goes for good,** as [m1/ui-shell](../m1/ui-shell.md) had planned: the fake live source, its screen, its operation in the API and the setting `ELOHIM_DEMO`. The browser tests that use it, among them the one for a dropped and restored connection, move to the real screens.
   - **The fixture pages stay for development and tests only.** A normal build of the UI doesn't have them. The browser tests make a second build that does, use it only for these pages, and test everything else with the build that ships.
   - **The hub is built outside the image and copied in,** as for the agent's image. The image then holds nothing but the program, the certificates of the public authorities, which the hub needs to fetch releases from GitHub, and its empty folders. No shell and no other programs means less to update and less for an attacker to use.
