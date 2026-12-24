@@ -1011,3 +1011,10 @@ Review entries:
 - **CLAUDE.md:** no change beyond the exception for the Windows installation test, agreed during the spec.
 - **Standards:** quality.md now says how shell and PowerShell scripts write initialisms (`agentUrl`, `ProcessId`). The developer agent's definition names the Windows installation test as the exception to tests on real machines.
 - **Left open:** the network adapter that Windows can list twice is looked at in the first real deployment (`m2/first-release`). The Linux check could run on three machines at once, 15 minutes instead of 30, if the wait becomes a nuisance.
+
+### 2026-12-24: m2/hub-image task a merged
+- **Spec:** m2/hub-image, task a (ACs 1 and 2)
+- **What happened:** the demo is gone, and the fixture pages are in a build of their own for the browser tests. Full review: security clean, spec 1 warning / 1 question, quality 1 warning (a new check built the UI a second time). The spec reviewer's warning was wrong: the wait in a moved test had the longer bound before. The developer disputed it with evidence. Verification round 1: all clean.
+- **Orchestrator:** the question passes for the later tasks ran while task a was built. The one for the image found a question for the owner early, and a mistake in what the orchestrator had told them about older hubs.
+- **Impact:** one fix round.
+- **Triage:** nothing to do
