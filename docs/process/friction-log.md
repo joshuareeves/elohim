@@ -996,3 +996,10 @@ Review entries:
 - **Impact:** two fix rounds.
 - **Triage:** review later
 - **Action:** at the spec review: the developer agent's definition says that tests never touch real machines, without the exception for the installation test that CLAUDE.md has.
+
+### 2026-12-24: Blocks for `git stash` and `--no-verify`
+- **Spec:** process
+- **What happened:** a developer agent used `git stash` in two specs (m1/settings-screens task f, m2/ci task b), the second time although its brief forbade it. The orchestrator used `--no-verify` once.
+- **Impact:** none so far. Worktrees share one stash, so it could have taken the work of another agent.
+- **Triage:** tooling
+- **Action:** `.claude/settings.json` refuses `--no-verify` to every Claude session in this project, and `git stash` to sub-agents only, since the orchestrator may need it (decided by the owner). Tried with a real sub-agent. It stops the usual ways to write the commands, not every one.

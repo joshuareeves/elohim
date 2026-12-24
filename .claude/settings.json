@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "deny": [
+      "Bash(git * --no-verify*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "jq -c 'if .agent_id and (.tool_input.command // \"\" | test(\"(^|[\\\\s;&|(])git(\\\\s+-[Cc]\\\\s+\\\\S+|\\\\s+-\\\\S+)*\\\\s+stash\\\\b\")) then {hookSpecificOutput: {hookEventName: \"PreToolUse\", permissionDecision: \"deny\", permissionDecisionReason: \"Sub-agents must not use git stash: worktrees share one stash, so it can take or bury the work of others. Commit on your branch, or try things out in a throwaway copy.\"}} else empty end'"
+          }
+        ]
+      }
+    ]
+  }
+}
