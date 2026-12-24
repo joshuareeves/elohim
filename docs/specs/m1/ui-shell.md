@@ -46,13 +46,13 @@ The UI foundation every screen is built on: the app shell, design tokens and bun
   - **A panel that fails to refetch keeps its data** (and a form what was typed); the error state is for a panel with nothing to show.
   - **Text a code panel shows is copied exactly,** but the panel flags hidden characters (bidi overrides, zero-width, control characters) so pasted text can't differ from what was read.
 - **Settled in review of task 10d** *(2026-12-17)*:
-  - **The demo's fake source is development-only and off by default:** it runs only with `ELOHIM_DEMO=1` (or `--demo`), and is served through `GET /api/v1/demo` so its panels have a real operation to bind and refetch. The source, that operation, the setting and the `demo` core screen go with the fixture pages before M2.
+  - **The demo's fake source is development-only and off by default:** it runs only with `ELOHIM_DEMO=1` (or `--demo`), and is served through `GET /api/v1/demo` so its panels have a real operation to bind and refetch. The source, that operation, the setting and the `demo` core screen go with the fixture pages before M2. *(Superseded by [m2/hub-image](../m2/hub-image.md), ACs 1 and 2: the demo is gone, and the fixture pages are only in a build for tests.)*
   - **The dev server's proxy forwards the live channel** (with the hub-skeleton dev proxy), rewriting `Origin` only for handshakes whose Host is a loopback name, so the dev server can't be used to get around the hub's own-origin and DNS-rebinding checks.
   - **The live client treats event data as hostile:** a panel holds at most as many series as the REST path accepts, samples dated in the future are dropped, label names are bounded in the schema, refetches from events are coalesced (one in flight, one trailing), and backoff resets only once a connection has stayed up. A socket that opens but leaves its subscribes unanswered is closed and retried. A panel refetches once its topic's subscription is acknowledged, so nothing published in between is missed (capability panels excepted, per 10c).
   - **Payloads are defined for the topics something reads:** metric samples and module events. Machine state data stays an open object until `m1/host-screens` defines it.
   - **The table panel has no records-over-time layout yet** (newest first, no health strip or State column); the demo lists items that have health, and shows module events in the code panel. Audit and alert history add that layout when they need it.
   - **Known gap, for later:** a half-open connection (after sleep or a network change) isn't detected by the client until the browser notices; browsers don't expose the hub's pings.
-- **Fixture pages for tests ship in M1 builds** (e.g. `/fixtures/list`), because the end-to-end tests run against the real hub binary. The M1 hub is development-only (no sign-in); they're removed or gated out of release builds before the first deployment (M2). *(Ruled in review, 2026-12-17.)*
+- **Fixture pages for tests ship in M1 builds** (e.g. `/fixtures/list`), because the end-to-end tests run against the real hub binary. The M1 hub is development-only (no sign-in); they're removed or gated out of release builds before the first deployment (M2). *(Ruled in review, 2026-12-17.)* *(Superseded by [m2/hub-image](../m2/hub-image.md), ACs 1 and 2: the demo is gone, and the fixture pages are only in a build for tests.)*
 - **Panel types M1 builds** (what the M1 screens need): public: summary strip, table (table and tile layouts), stat, chart, form (from JSON Schema), banner, code (read-only, with copy), header action; internal: host tiles, Needs attention, Hot spots, grouped temperatures. *(Since replaced in [m1/host-screens](host-screens.md): the host list, and one Overview panel with the counts, Needs attention and Hot spots.)*
 
 ## Acceptance criteria
@@ -84,7 +84,7 @@ The UI foundation every screen is built on: the app shell, design tokens and bun
 
 ### Demo and end-to-end
 
-14. A demo screen, declared from panels and fed by a fake live source, uses every M1 panel type. Playwright runs it in Chromium and Firefox: it renders, axe-core reports no violations, and the screenshots match their per-browser baselines.
+14. A demo screen, declared from panels and fed by a fake live source, uses every M1 panel type. Playwright runs it in Chromium and Firefox: it renders, axe-core reports no violations, and the screenshots match their per-browser baselines. *(Superseded by [m2/hub-image](../m2/hub-image.md), ACs 1 and 2: the demo is gone, and the fixture pages are only in a build for tests.)*
 
 ## Out of scope
 

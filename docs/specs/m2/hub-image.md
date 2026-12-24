@@ -38,6 +38,14 @@ The hub as a Docker image with a compose file, and a user page on installing it.
   - **The user page** is `docs/installing-the-hub.md`, in the style of [updating-agents.md](../../updating-agents.md).
 - **Tasks,** in sequence: **a** the demo and the fixture pages (ACs 1, 2); **b** what the hub logs (ACs 3, 4); **c** the image, the compose file and the hub's behavior in its container (ACs 5–12); **d** the user page and the other docs (ACs 13–15).
 
+- **Settled before building task a (ACs 1, 2)** *(pre-build question pass, 2026-12-24)*:
+  - **The fixture screens' declarations leave the hub too** (`fixture`, `panel-gallery`, `chart-cases`). The fixture pages bring them along themselves, so they also work with the development server. The check of their form against the schema stays. The hub gets no opening for tests.
+  - **The second UI build** goes into a folder of its own and never into `web/dist`, which the hub embeds. A start mode of the hub's test program serves it (`TestHubForBrowserTests`), so that these pages still come with the hub's own headers. One such hub is shared by all tests of fixture pages, with a session of its own.
+  - **The dropped connection** is tested on a host's Diagnostics section, with a real hub and agent and an event sent while the connection is down. Its table isn't fetched again at intervals, so only the reconnect can bring the event in. On most other pages the test would pass even if that were broken. The accessibility check while "Live updates paused" shows stays.
+  - **Panel types that no real screen has** (banner and code, and stat and header action, which only a made-up module's screen has) stay covered by the gallery of panels in the fixture build. For these, AC 1's "on the real screens" doesn't apply.
+  - **Tests of the app's frame that only borrow a fixture page** (fonts, breadcrumbs, the Save bar, native controls) move to real pages. The font test in particular has to show something about the build that ships.
+  - **The check for fixture pages in a normal build** searches the built files for the text `/fixtures/`. A companion shows that it fails on the fixture build. The browser test of `/fixtures/list` comes on top.
+
 ## Acceptance criteria
 
 ### What ships
