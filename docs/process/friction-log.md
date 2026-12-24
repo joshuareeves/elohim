@@ -1035,3 +1035,11 @@ Review entries:
 - **Spec reviewer:** found a volume without a name that the hub missed when Docker's volumes are on a disk of their own. The trials with real Docker only had the usual place.
 - **Impact:** one round before the review, one fix round.
 - **Triage:** none
+
+### 2026-12-24: m2/hub-image task d merged
+- **Spec:** m2/hub-image, task d (ACs 5, 6, 8 to 12)
+- **What happened:** the ruling "no more rights than the other Docker host" kept the tests from running a current Docker. The developer added no right, went back to Docker 26 and reported it. Two reviewers questioned the old version as well. The owner allowed `CAP_SYS_PTRACE` for that one test container, and Docker 29 runs there now. Full review: security 1 warning, spec 1 warning and 1 question, quality 3 warnings and 1 question, all about tests. Verification round 1: all clean.
+- **Question pass:** the one for task e found that a test host without a named volume for Docker's folder would make the hub refuse to start. It reached the developer of task d in time.
+- **Developer:** repeating the edits on Docker 29 showed that one of them had changed nothing in that run, so its test proved less than reported. Replaced by edits that do change the address.
+- **Impact:** one fix round, one question to the owner.
+- **Triage:** none
