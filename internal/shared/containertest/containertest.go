@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"net"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +50,9 @@ var debianDockerfile string
 //go:embed docker-host.Dockerfile
 var dockerHostDockerfile string
 
+//go:embed networked-docker-host.Dockerfile
+var networkedDockerHostDockerfile string
+
 //go:embed registry.Dockerfile
 var registryDockerfile string
 
@@ -71,7 +75,7 @@ type Volume struct {
 }
 
 // Container is a container of a test's own, running since Start,
-// StartDebianHost or StartDockerHost returned it. That function also has it
+// StartDebianHost, StartDockerHost or StartNetworkedDockerHost returned it. That function also has it
 // removed when its test ends, so a test never removes it itself.
 type Container struct {
 	ID string
@@ -103,11 +107,29 @@ type Result struct {
 // image by digest.
 func BuildImage(test *testing.T, dockerfile string) string {
 	test.Helper()
+	return BuildImageFrom(test, dockerfile, test.TempDir())
+}
+
+// BuildImageFrom is BuildImage for a Dockerfile that copies files from folder, which is on
+// this machine. buildArguments are more options of docker build.
+func BuildImageFrom(test *testing.T, dockerfile, folder string, buildArguments ...string) string {
+	test.Helper()
 	// The label makes this image the test's own: without it, tests side by
 	// side would build the same ID, and remove it from under each other.
-	imageID := mustRunDocker(test, dockerfile, "build", "--quiet", "--label", label(test), "--label", fmt.Sprintf("elohim.run=%d", time.Now().UnixNano()), "-")
+	arguments := append([]string{"build", "--quiet", "--label", label(test), "--label", fmt.Sprintf("elohim.run=%d", time.Now().UnixNano()), "--file", "-"}, buildArguments...)
+	imageID := mustRunDocker(test, dockerfile, append(arguments, folder)...)
 	removeAtEnd(test, "image", "rm", imageID)
 	return imageID
+}
+
+// ExportImage builds an image from the text of a Dockerfile that copies files from folder,
+// for platform (linux/arm64), and returns the path of a tar archive with all that is in it.
+// The platform may be another than this machine's as long as the Dockerfile runs nothing.
+func ExportImage(test *testing.T, dockerfile, folder, platform string) (archivePath string) {
+	test.Helper()
+	archivePath = filepath.Join(test.TempDir(), "image.tar")
+	mustRunDocker(test, dockerfile, "build", "--quiet", "--platform", platform, "--output", fmt.Sprintf("type=tar,dest=%s", archivePath), "--file", "-", folder)
+	return archivePath
 }
 
 // BuildDebianImage builds the image of a Debian machine with systemd, for
@@ -213,7 +235,8 @@ const (
 // containers are the test's own: it shares nothing with the Docker that runs
 // the test, and all it holds is removed with the container. Its root is a
 // shared mount, as on a machine with systemd, but it doesn't run systemd or
-// D-Bus. Its containers can only use the host's network. It pulls images from
+// D-Bus. Its containers can only use the host's network
+// (StartNetworkedDockerHost is for others). It pulls images from
 // registryAddress (StartRegistry) without TLS, and keeps them in store.
 // createArguments are more options of docker create.
 //
@@ -227,21 +250,49 @@ const (
 // our own code in it.
 func StartDockerHost(test *testing.T, network Network, registryAddress string, store ImageStore, createArguments ...string) Container {
 	test.Helper()
-	arguments := append([]string{
-		"--network", network.ID, "--cap-add", "SYS_ADMIN", "--cap-add", "NET_ADMIN",
-		"--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined",
-	}, createArguments...)
-	arguments = append(arguments, BuildImage(test, dockerHostDockerfile),
+	host := startDocker(test, dockerHostDockerfile, network, createArguments,
 		fmt.Sprintf("--insecure-registry=%s", registryAddress), fmt.Sprintf("--feature=containerd-snapshotter=%t", store == ContainerdStore))
-	host := Start(test, arguments...)
-	waitForBoot(test, host, "the host's Docker daemon to answer", func() (progress string, hasBooted bool) {
-		result := host.Run(test, Command{Arguments: []string{"docker", "version"}})
-		return result.Output, result.ExitCode == 0
-	})
 	status := host.MustRun(test, "docker", "info", "--format", "{{.DriverStatus}}")
 	if isContainerd := strings.Contains(status, "io.containerd.snapshotter"); isContainerd != (store == ContainerdStore) {
 		test.Fatalf("the host's Docker doesn't have the %s image store: %s", store, status)
 	}
+	return host
+}
+
+// StartNetworkedDockerHost is StartDockerHost for containers that have a
+// Docker network of their own and forwarded ports, which are open at the
+// host's address. Volumes with a name look to their containers as they do on a
+// real machine.
+//
+// It has one more right, CAP_SYS_PTRACE: Docker opens a container's network,
+// and docker exec its other namespaces, through /proc, which the kernel
+// refuses without it once the container runs as another user than root. It only
+// reaches the host's own processes, not this machine's.
+func StartNetworkedDockerHost(test *testing.T, network Network, registryAddress string) Container {
+	test.Helper()
+	// Without it, Docker would keep the host's volumes below one without a name,
+	// which the hub takes them for then.
+	storage := NewVolume(test)
+	return startDocker(test, networkedDockerHostDockerfile, network,
+		[]string{"--cap-add", "SYS_PTRACE", "--volume", fmt.Sprintf("%s:/var/lib/docker", storage.Name)},
+		fmt.Sprintf("--insecure-registry=%s", registryAddress))
+}
+
+// startDocker starts a container with a Docker daemon from the image of
+// dockerfile, and waits until the daemon answers. StartDockerHost says what
+// rights it has, and why; createArguments can give it more.
+func startDocker(test *testing.T, dockerfile string, network Network, createArguments []string, daemonArguments ...string) Container {
+	test.Helper()
+	arguments := append([]string{
+		"--network", network.ID, "--cap-add", "SYS_ADMIN", "--cap-add", "NET_ADMIN",
+		"--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined",
+	}, createArguments...)
+	arguments = append(arguments, BuildImage(test, dockerfile))
+	host := Start(test, append(arguments, daemonArguments...)...)
+	waitForBoot(test, host, "the host's Docker daemon to answer", func() (progress string, hasBooted bool) {
+		result := host.Run(test, Command{Arguments: []string{"docker", "version"}})
+		return result.Output, result.ExitCode == 0
+	})
 	return host
 }
 
@@ -273,7 +324,7 @@ func waitForBoot(test *testing.T, container Container, awaited string, condition
 	hasBooted := false
 	test.Cleanup(func() {
 		if !hasBooted {
-			test.Logf("the log of container %.12s:\n%s", container.ID, container.log(test))
+			test.Logf("the log of container %.12s:\n%s", container.ID, container.Logs(test))
 		}
 	})
 	WaitUntil(test, bootTimeout, awaited, condition)
@@ -314,9 +365,32 @@ func (container Container) WriteFile(test *testing.T, path, content string) {
 	}
 }
 
-// log returns what the container wrote to its terminal. It's for a cleanup,
-// so it doesn't use the test's context, which has ended by then.
-func (container Container) log(test *testing.T) string {
+// ExitCode returns the exit code of the container's command, once it has ended.
+func (container Container) ExitCode(test *testing.T) (exitCode int, hasEnded bool) {
+	test.Helper()
+	state := mustRunDocker(test, "", "inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", container.ID)
+	if _, scanError := fmt.Sscanf(state, "exited %d", &exitCode); scanError != nil {
+		return 0, false
+	}
+	return exitCode, true
+}
+
+// Stop ends the container as docker stop does, but gives its command half a
+// minute for that, and returns the command's exit code. It fails the test if
+// the container hasn't ended then.
+func (container Container) Stop(test *testing.T) (exitCode int) {
+	test.Helper()
+	mustRunDocker(test, "", "stop", "--time", "30", container.ID)
+	exitCode, hasEnded := container.ExitCode(test)
+	if !hasEnded {
+		test.Fatalf("container %.12s was stopped, but hasn't ended", container.ID)
+	}
+	return exitCode
+}
+
+// Logs returns what the container's command has written so far. A cleanup may
+// call it too, so it doesn't use the test's context, which has ended by then.
+func (container Container) Logs(test *testing.T) string {
 	test.Helper()
 	cleanupContext, cancelCleanup := context.WithTimeout(context.Background(), cleanupTimeout)
 	defer cancelCleanup()

@@ -88,10 +88,11 @@ func isWithin(path, folder string) bool {
 }
 
 // withoutSymbolicLinks returns the absolute path with every symbolic link in it
-// followed. What doesn't exist of it stays as it is.
+// followed. What doesn't exist of it, or can't be looked into, stays as it is: memory that
+// Docker mounts over a folder of the hub's image belongs to root.
 func withoutSymbolicLinks(path string) (string, error) {
 	resolvedPath, resolveError := filepath.EvalSymlinks(path)
-	if errors.Is(resolveError, os.ErrNotExist) {
+	if errors.Is(resolveError, os.ErrNotExist) || errors.Is(resolveError, os.ErrPermission) {
 		resolvedFolder, folderError := withoutSymbolicLinks(filepath.Dir(path))
 		return filepath.Join(resolvedFolder, filepath.Base(path)), folderError
 	}

@@ -107,3 +107,19 @@ func TestWithoutSymbolicLinks(test *testing.T) {
 		}
 	}
 }
+
+// AC-7: what the hub can't look into stays as it is, so that the hub still finds the mount,
+// such as memory that belongs to root.
+func TestWithoutSymbolicLinksInAClosedFolder(test *testing.T) {
+	if os.Geteuid() == 0 {
+		test.Skip("root can look into every folder")
+	}
+	closedFolder := filepath.Join(test.TempDir(), "closed")
+	if createDirectoryError := os.Mkdir(closedFolder, 0); createDirectoryError != nil {
+		test.Fatal(createDirectoryError)
+	}
+	path := filepath.Join(closedFolder, "file")
+	if resolvedPath, resolveError := withoutSymbolicLinks(path); resolveError != nil || resolvedPath != path {
+		test.Errorf("%s is %s (%v), want it as it is", path, resolvedPath, resolveError)
+	}
+}
