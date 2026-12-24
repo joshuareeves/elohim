@@ -1,6 +1,6 @@
 # Spec m2/ci
 
-**Status:** In build · **Milestone:** M2 · **Depends on:** [m2/second-factor](second-factor.md) · [M2 index](README.md)
+**Status:** Done · **Milestone:** M2 · **Depends on:** [m2/second-factor](second-factor.md) · [M2 index](README.md)
 
 GitHub runs the full check on its own machines for every push to `main` and every pull request, and tests the agent on Windows, where nothing has been tested automatically so far. It ends in a green commit on GitHub, and in one that turns red when something breaks on either system.
 

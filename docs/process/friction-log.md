@@ -961,3 +961,38 @@ Review entries:
 - **CLAUDE.md:** no change.
 - **Style guide:** a QR code is dark on light in every theme (§6), as the pages already have it.
 - **Left open:** the three tests that fail only under heavy overload, the missing `defer` in `allowances_test.go`, and what a made-up secret in a test may look like (seen in two specs, minutes each time).
+
+### 2026-12-24: m2/ci task a merged
+- **Spec:** m2/ci, task a (ACs 1 to 7)
+- **What happened:** the browsers drew 71 Firefox pictures differently on GitHub's Ubuntu, because Firefox uses the system's FreeType. The tests now have font settings of their own, and the owner agreed to the new pictures. A wrong hash and a changed picture each made a run red, as they should. Full review: security 3 warnings, spec 2 warnings (both also in the security review) / 1 question, quality 2 warnings / 1 question. Verification round 1: all clean.
+- **Orchestrator:** ran `git push --dry-run` with `--no-verify` once. Nothing was sent, but the rule has no exception for trials. Told the owner.
+- **Orchestrator:** started the ten runs one after the other, about five hours, for a version that changed the same day. The owner asked why it took so long. They were stopped, and ten ran at the same time at the end, in 34 minutes.
+- **Impact:** one fix round; several hours of runs without use.
+- **Triage:** review later
+- **Action:** the spec says that the ten runs are done once, at the same time, for the finished version.
+
+### 2026-12-24: m2/ci task b merged
+- **Spec:** m2/ci, task b (ACs 8 and 9)
+- **What happened:** the first run on Windows was red: four tests took Linux for granted. The tests also found a small fault in the agent: when it was stopped during an update's download, it could report a wrong hash. Two browser tests waited for a text that shows for one second only; both are fixed at their cause. Full review: security clean, spec 1 warning, quality 1 blocking (a load test whose workers never stop if it fails). Verification round 1: all clean.
+- **A known limit, seen for the first time:** GitHub's Windows machine shows its one network adapter twice, so the agent counts its traffic twice.
+- **Developer:** used `git stash` against its instructions, and restored it at once. Nothing was lost.
+- **Impact:** one fix round.
+- **Triage:** review later
+- **Action:** at the spec review: when the doubled adapter gets fixed.
+
+### 2026-12-24: m2/ci task c merged
+- **Spec:** m2/ci, task c (ACs 10 and 11)
+- **What happened:** the first real installation in a test found a real fault that the stand-ins and the trials by hand had missed: the account that ran the installer stayed the owner of the agent's program and state file. The installer now gives them to the Administrators group. Full review: security 2 warnings (the installer trusted the exit code of `icacls.exe`; the test let some permissions pass), spec 1 question, quality 1 blocking (comments that repeat a name) / 1 warning / 1 question. Verification round 1: all clean.
+- **Owner's decisions:** an install resets permissions that somebody set by hand on the program's folder. Accepted risk: a file with the agent's key can stay behind if an enrollment is cut off.
+- **Impact:** one fix round, one more run on Windows.
+- **Triage:** review later
+- **Action:** at the spec review: whether quality.md should say how abbreviations are written in PowerShell (`ProcessId`, as in the scripts so far).
+
+### 2026-12-24: m2/ci task d merged
+- **Spec:** m2/ci, task d (ACs 12 and 13)
+- **What happened:** Dependabot's settings and the docs. Full review: security 2 warnings (a test of the workflow rules had become weaker, also found by quality; npm took versions of any age), spec 2 warnings / 2 questions, quality 1 warning. A trial showed 37 npm versions younger than 3 days that an update would have taken. Verification round 1: spec and quality clean but for 1 question, security 1 warning on a command that the orchestrator had added itself. Round 2: clean.
+- **The ten runs:** all twenty jobs green at the first try, Linux in 24 to 34 minutes, Windows in 4 to 5.
+- **Orchestrator:** kept its scripts in the temporary folder, which a restart of the PC emptied. They are beside the review files now.
+- **Impact:** two fix rounds.
+- **Triage:** review later
+- **Action:** at the spec review: the developer agent's definition says that tests never touch real machines, without the exception for the installation test that CLAUDE.md has.
