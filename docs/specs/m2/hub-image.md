@@ -56,7 +56,7 @@ The hub as a Docker image with a compose file, and a user page on installing it.
   - **The hub's log** is what the running hub writes, on both of its output streams. The commands on the host go on printing usernames, since that is their purpose.
   - **The test** is a new one that runs the real program at the level `debug`, with usernames that appear nowhere else. The search for secrets ends its exception for a password in a URL, as far as the log is concerned.
 - **Settled before building tasks c and d (ACs 5–12)** *(pre-build question pass, 2026-12-24)*:
-  - **Open, for the owner:** a master key without a database, which happens when the data's volume or folder is the wrong one.
+  - **A master key without a main database stops the hub** (decided by the owner, 2026-12-24), in its container. The usual cause is a data line in the compose file that names the wrong volume or folder, and an empty hub would look as if everything were lost. The message says so, and how to start over on purpose: by removing the key's volume too. The hub has created nothing by then. The one exception is a key file that is itself the mount, as a Docker secret is: a first start looks the same there, so the hub starts, with a warning.
   - **What counts as a volume or a folder of the machine** (AC 7): for the key, the file itself may also be the mount, as a Docker secret is. Memory (`tmpfs`) doesn't count. Neither does a volume without a name, which `down` and `up` replace with an empty one, if the hub can recognize it reliably. If data and key lie on one volume, or the key inside the data folder, the hub starts with a warning. One message names both folders if both are wrong. The image declares no volumes itself.
   - **The hub knows that it's in its container** by a variable that the image sets, as for the agent. It has no flag, and any other value is an error.
   - **Check first, then change:** the hub checks that the master key can be read and fits, or that its folder can be written to, before it migrates a database, logs that it made a key or writes that to the audit log. Otherwise a new version could migrate and then refuse, and the old version would refuse the newer database.
@@ -87,7 +87,7 @@ The hub as a Docker image with a compose file, and a user page on installing it.
 
 5. The image is built for `linux/amd64` and `linux/arm64`, from the same program for each that the build made outside. It holds the program, the public authorities' certificates and empty folders, and no shell.
 6. The hub runs as an ordinary user, without any special rights and with a read-only file system, and serves on port 443 in the container. Everything works that way, including a migration with its snapshot, `tls reset` and the `login` commands. A test checks the running container's user, rights and mounts.
-7. In the container, the hub refuses to start if its data folder or the master key's folder isn't on a volume or a folder of the machine. The message names the folder and what to add to the compose file. It has created nothing by then.
+7. In the container, the hub refuses to start if its data folder or the master key's folder isn't on a volume or a folder of the machine. The message names the folder and what to add to the compose file. It also refuses if there is a master key but no main database, unless the key file is itself the mount, and says that the data folder is probably the wrong one. It has created nothing by then.
 
 ### The compose file
 
