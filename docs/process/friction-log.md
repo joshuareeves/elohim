@@ -1003,3 +1003,11 @@ Review entries:
 - **Impact:** none so far. Worktrees share one stash, so it could have taken the work of another agent.
 - **Triage:** tooling
 - **Action:** `.claude/settings.json` refuses `--no-verify` to every Claude session in this project, and `git stash` to sub-agents only, since the orchestrator may need it (decided by the owner). Tried with a real sub-agent. It stops the usual ways to write the commands, not every one.
+
+### 2026-12-24: Review: m2/ci
+- **Went well:** all 13 ACs in four tasks, none with more than two fix rounds. The first real installation in a test found a security fault in the installer that stand-ins and trials by hand had missed. The final twenty jobs were green at the first try, and so was the first run on `main`.
+- **Didn't:** the orchestrator ran ten long checks one after the other for a version that was about to change, and the owner noticed it. Rules against `git stash` and `--no-verify` existed and were broken all the same.
+- **Improvement for next spec:** those two are blocked in `.claude/settings.json` (entry above). Proposed by the owner.
+- **CLAUDE.md:** no change beyond the exception for the Windows installation test, agreed during the spec.
+- **Standards:** quality.md now says how shell and PowerShell scripts write initialisms (`agentUrl`, `ProcessId`). The developer agent's definition names the Windows installation test as the exception to tests on real machines.
+- **Left open:** the network adapter that Windows can list twice is looked at in the first real deployment (`m2/first-release`). The Linux check could run on three machines at once, 15 minutes instead of 30, if the wait becomes a nuisance.
