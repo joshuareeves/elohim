@@ -374,7 +374,7 @@ func TestAnOperationWithoutACallerFails(test *testing.T) {
 }
 
 // checkRefusalLogged checks that the hub's log has who tried which route without
-// which permission.
+// which permission, and names the user by their ID only (m2/hub-image AC-3).
 func checkRefusalLogged(test *testing.T, logs string, session accounts.Session, row expectedResult) {
 	test.Helper()
 	for line := range strings.Lines(logs) {
@@ -385,8 +385,12 @@ func checkRefusalLogged(test *testing.T, logs string, session accounts.Session, 
 		if entry["permission"] == nil {
 			continue
 		}
+		method, route, _ := strings.Cut(row.route, " ")
+		if strings.Contains(line, fmt.Sprintf("%q", session.User.Username)) {
+			test.Errorf("logged %v, which has the username", entry)
+		}
 		if entry["level"] != "WARN" || entry["user_id"] != session.User.ID || entry["session_id"] != session.ID ||
-			entry["route"] != row.route || entry["permission"] != string(row.missing) {
+			entry["method"] != method || entry["route"] != route || entry["permission"] != string(row.missing) {
 			test.Errorf("logged %v, want the user, the session, the route %s and the permission %s", entry, row.route, row.missing)
 		}
 		return
@@ -574,7 +578,7 @@ func TestARouteWithoutAPermissionRefusesEveryone(test *testing.T) {
 	var logs bytes.Buffer
 	routes := guardedRoutes{mux: http.NewServeMux(), logger: slog.New(slog.NewJSONHandler(&logs, nil))}
 	routes.HandleFunc("POST /api/v1/unlisted", func(http.ResponseWriter, *http.Request) { test.Error("the handler was called") })
-	handler := rememberSession(fixtureSessions{}, problemErrorHandlers{logger: routes.logger}, routes)
+	handler := logRequests(slog.New(slog.DiscardHandler), routes, fixtureUI, rememberSession(fixtureSessions{}, problemErrorHandlers{logger: routes.logger}, routes))
 
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, newRequestWithoutSession(http.MethodPost, "/api/v1/unlisted", nil))

@@ -56,14 +56,14 @@ const (
 		GROUP BY series.machine_id`
 )
 
-// ReadHistory implements MetricsStore.
+// ReadHistory implements MetricsStore. Its error doesn't say which metric it was: the name
+// can be any text of a client's, and the error goes into the hub's log.
 func (store *SQLiteStore) ReadHistory(ctx context.Context, query Query) (Answer, error) {
 	timeoutContext, cancel := context.WithTimeoutCause(ctx, store.readTimeout, ErrReadTimeout)
 	defer cancel()
 	answer, readError := store.readHistory(timeoutContext, query)
 	if readError != nil {
-		return Answer{}, store.explainRead(timeoutContext,
-			fmt.Errorf("reading the history of %s.%s of machine %s: %w", query.Namespace, query.Name, query.MachineID, readError))
+		return Answer{}, store.explainRead(timeoutContext, fmt.Errorf("reading a metric's history: %w", readError))
 	}
 	return answer, nil
 }
@@ -326,13 +326,14 @@ func (bucket bucket) point() Point {
 	return Point{Time: bucket.start, Average: average, Minimum: bucket.minimum, Maximum: bucket.maximum}
 }
 
-// ReadLatest implements MetricsStore.
+// ReadLatest implements MetricsStore. Its error doesn't name the metrics, as ReadHistory's
+// doesn't.
 func (store *SQLiteStore) ReadLatest(ctx context.Context, query LatestQuery) ([]LatestSample, error) {
 	timeoutContext, cancel := context.WithTimeoutCause(ctx, store.readTimeout, ErrReadTimeout)
 	defer cancel()
 	samples, readError := store.readLatest(timeoutContext, query)
 	if readError != nil {
-		return nil, store.explainRead(timeoutContext, fmt.Errorf("reading the latest samples of %v in %s: %w", query.Names, query.Namespace, readError))
+		return nil, store.explainRead(timeoutContext, fmt.Errorf("reading the latest samples of metrics: %w", readError))
 	}
 	return samples, nil
 }

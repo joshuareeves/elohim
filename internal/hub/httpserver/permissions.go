@@ -140,6 +140,9 @@ func (routes guardedRoutes) guard(route string, handler http.Handler) http.Handl
 	}
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		session, isSignedIn := requestSession(request.Context())
+		if isSignedIn {
+			loggedRequestOf(request).rememberID(request)
+		}
 		switch {
 		case !isSignedIn:
 			writeNoSessionProblem(writer)
@@ -169,8 +172,7 @@ func (permissionError *missingPermissionError) Error() string {
 // logs who tried what. It isn't audited: nothing happened.
 func refuseWithoutPermission(logger *slog.Logger, writer http.ResponseWriter, request *http.Request, permission Permission) {
 	session, _ := requestSession(request.Context()) // there is one, or the answer would be a 401
-	logger.Warn("refused a request: its user doesn't have the permission",
-		"user_id", session.User.ID, "username", session.User.Username, "session_id", session.ID,
-		"source_ip", sourceIP(request.Context()), "route", request.Pattern, "permission", string(permission))
+	withRequest(logger, request).Warn("refused a request: its user doesn't have the permission",
+		"user_id", session.User.ID, "session_id", session.ID, "source_ip", sourceIP(request.Context()), "permission", string(permission))
 	writeProblem(writer, http.StatusForbidden, "Your role doesn't allow this.")
 }

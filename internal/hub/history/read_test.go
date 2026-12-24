@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -542,6 +543,24 @@ func TestReadsWaitForTheirTurnUntilTheTimeout(test *testing.T) {
 	for name, read := range reads {
 		if readError := read(testContext); readError != nil {
 			test.Errorf("%s after the others were done returned %v", name, readError)
+		}
+	}
+}
+
+// m2/hub-image AC-4: the errors of reads, which go into the hub's log, don't quote the
+// names that a client asked for.
+func TestReadErrorsDoNotQuoteTheNames(test *testing.T) {
+	const clientText = "platypus"
+	store := newTestStore(test)
+	canceledContext, cancel := context.WithCancel(context.Background())
+	cancel()
+	query := queryOf(clientText, testStart, testStart.Add(time.Hour), 300)
+	query.Namespace, query.MachineID, query.Labels = clientText, clientText, map[string]string{clientText: clientText}
+	_, historyError := store.ReadHistory(canceledContext, query)
+	_, latestError := store.ReadLatest(canceledContext, LatestQuery{Namespace: clientText, Names: []string{clientText}})
+	for name, readError := range map[string]error{"ReadHistory": historyError, "ReadLatest": latestError} {
+		if readError == nil || strings.Contains(readError.Error(), clientText) {
+			test.Errorf("%s returned %v, want an error without the names", name, readError)
 		}
 	}
 }

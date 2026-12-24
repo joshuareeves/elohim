@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -43,8 +44,8 @@ type hubRecording struct {
 	// storedKeys are the keys of the authenticators that the hub has at the end: one that is
 	// in use, and one that is being set up.
 	storedKeys []string
-	// sent has the bodies of the requests, the messages to the live channel, and a password
-	// that a command was given, to show that they had the secrets.
+	// sent has the bodies of the requests, the messages to the live channel, the passwords
+	// in URLs, and one that a command was given, to show that they had the secrets.
 	sent bytes.Buffer
 	// routes has every route of the hub, and uncalledRoutes those that no request
 	// has reached yet, by their patterns.
@@ -509,6 +510,19 @@ func (recording *hubRecording) sendMalformedBodies(from caller, method, path str
 	}
 }
 
+// sendPasswordsInURLs sends requests with a password in the path or the query, for a page
+// of the UI and for the API, as a form that isn't handled by the UI's code would. The
+// answers don't repeat it.
+func (recording *hubRecording) sendPasswordsInURLs(from caller, wantAPIStatus int) {
+	recording.test.Helper()
+	pathPassword, queryPassword := recording.newPassword(), recording.newPassword()
+	recording.sent.WriteString(pathPassword + queryPassword)
+	path, query := url.PathEscape(pathPassword), url.Values{"username": {"admin"}, "password": {queryPassword}}.Encode()
+	recording.call(from, http.MethodHead, fmt.Sprintf("/%s?%s", path, query), "", http.StatusOK)
+	recording.call(from, http.MethodGet, fmt.Sprintf("/api/%s?%s", path, query), "", wantAPIStatus)
+	recording.call(from, http.MethodPost, fmt.Sprintf("/api/v1/version/%s?%s", path, query), "", wantAPIStatus)
+}
+
 // failSetups attempts to set the hub up with passwords in the wrong places and with
 // setup tokens that aren't its own.
 func (recording *hubRecording) failSetups(nobody caller, setupToken string, wrongTokens ...string) {
@@ -646,6 +660,8 @@ func recordHub(test *testing.T) *hubRecording {
 	recording.call(nobody, http.MethodGet, setupPath, "", http.StatusOK)
 	recording.call(nobody, http.MethodGet, sessionPath, "", http.StatusUnauthorized)
 	recording.sendMalformedBodies(nobody, http.MethodPost, sessionPath)
+	recording.sendPasswordsInURLs(nobody, http.StatusUnauthorized)
+	recording.sendPasswordsInURLs(admin, http.StatusNotFound)
 	recording.call(nobody, http.MethodPost, sessionPath, signInBody("admin", strings.Repeat(password, 1000)), http.StatusRequestEntityTooLarge)
 
 	// Another session of the admin's, with an open page, which the change of the
@@ -668,7 +684,7 @@ func recordHub(test *testing.T) *hubRecording {
 	recording.addStoredHashes()
 	recording.call(otherAdmin, http.MethodGet, sessionPath, "", http.StatusUnauthorized)
 
-	addViewer(test, recording.dataDirectory)
+	addViewer(test, recording.dataDirectory, "viewer")
 	recording.secrets = append(recording.secrets, passwordSecrets(accountstest.Password)...)
 	recording.addStoredHashes()
 	const viewerAddress = "127.0.0.3" // so that the failures of each user count for another one
@@ -713,8 +729,8 @@ func recordHub(test *testing.T) *hubRecording {
 	return recording
 }
 
-// addViewer adds the user "viewer", who can only look, beside a running hub.
-func addViewer(test *testing.T, dataDirectory string) {
+// addViewer adds a user who can only look, beside a running hub.
+func addViewer(test *testing.T, dataDirectory, username string) {
 	test.Helper()
 	mainDatabase, openError := database.Open(context.Background(), filepath.Join(dataDirectory, "elohim.db"))
 	if openError != nil {
@@ -725,7 +741,7 @@ func addViewer(test *testing.T, dataDirectory string) {
 			test.Error(closeError)
 		}
 	}()
-	accountstest.AddUser(test, mainDatabase, "viewer", accounts.RoleViewer)
+	accountstest.AddUser(test, mainDatabase, username, accounts.RoleViewer)
 }
 
 // addDatabaseValues adds what is in each database of a hub that has stopped.
@@ -755,6 +771,8 @@ func (recording *hubRecording) snapshotPaths() []string {
 // needs in elohim.db and its snapshots. These have an authenticator's key too, but only
 // encrypted. The test fails if it looked at nothing: at a route that wasn't called, an
 // audit entry that is missing, no live message, or a secret that isn't where it belongs.
+//
+// m2/hub-image AC-4: a password in a URL isn't in the log either.
 func TestNoSecretInAnyOutput(test *testing.T) {
 	test.Parallel() // it waits for an agent and hashes many passwords
 	recording := recordHub(test)

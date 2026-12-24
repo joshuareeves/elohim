@@ -75,9 +75,10 @@ type problemErrorHandlers struct {
 }
 
 // respondToParameterError answers 400 to a request whose path or query the
-// generated code couldn't bind.
+// generated code couldn't bind. The log has a text of the hub's own in place of the
+// error, which quotes the parameter's value.
 func (handlers problemErrorHandlers) respondToParameterError(writer http.ResponseWriter, request *http.Request, parameterError error) {
-	handlers.refuseMalformedRequest(writer, request, parameterError.Error())
+	handlers.refuseMalformedRequest(writer, request, parameterErrorText(parameterError))
 }
 
 // respondToBodyError handles a request whose body the generated code couldn't
@@ -92,9 +93,20 @@ func (handlers problemErrorHandlers) respondToBodyError(writer http.ResponseWrit
 }
 
 func (handlers problemErrorHandlers) refuseMalformedRequest(writer http.ResponseWriter, request *http.Request, errorText string) {
-	handlers.logger.Info("rejected a malformed API request",
-		"method", request.Method, "path", request.URL.Path, "error", errorText)
+	withRequest(handlers.logger, request).Info("rejected a malformed API request", "error", errorText)
 	writeProblem(writer, http.StatusBadRequest, "The request is malformed.")
+}
+
+// parameterErrorText returns which parameter the generated code couldn't bind and why,
+// without its value. The names are those of api/openapi.yaml.
+func parameterErrorText(parameterError error) string {
+	if missing, isMissing := errors.AsType[*RequiredParamError](parameterError); isMissing {
+		return fmt.Sprintf("the parameter %s is missing", missing.ParamName)
+	}
+	if malformed, isMalformed := errors.AsType[*InvalidParamFormatError](parameterError); isMalformed {
+		return fmt.Sprintf("the parameter %s isn't in its format", malformed.ParamName)
+	}
+	return "a parameter couldn't be read"
 }
 
 // bodyErrorText returns what kind of error decoding a body gave, without anything
@@ -114,7 +126,8 @@ func bodyErrorText(bodyError error) string {
 }
 
 // respondToServerError logs an operation's error and sends a generic 500:
-// internal error text stays in the log, never in the response. Two errors
+// internal error text stays in the log, never in the response. So an operation must
+// not return an error that quotes what the client sent. Two errors
 // aren't failures of the hub: a client that gave up on its request, as charts
 // do whenever their range changes, and a metric that took too long to read,
 // which is a 503. Nor is a *missingPermissionError, which is a 403.
@@ -123,7 +136,7 @@ func (handlers problemErrorHandlers) respondToServerError(writer http.ResponseWr
 		refuseWithoutPermission(handlers.logger, writer, request, missing.permission)
 		return
 	}
-	logger := handlers.logger.With("method", request.Method, "path", request.URL.Path, "error", serverError)
+	logger := withRequest(handlers.logger, request).With("error", serverError)
 	switch {
 	// The request's own context decides, not the error: an operation can
 	// also fail because something else was canceled.

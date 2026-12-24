@@ -8,10 +8,10 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"path"
 	"runtime/debug"
 	"strings"
-	"time"
 )
 
 const (
@@ -46,12 +46,17 @@ func setSecurityHeaders(next http.Handler) http.Handler {
 		header.Set("Content-Security-Policy", contentSecurityPolicy)
 		header.Set("X-Content-Type-Options", "nosniff")
 		header.Set("Referrer-Policy", "no-referrer")
-		if request.URL.Path == "/api" || strings.HasPrefix(request.URL.Path, "/api/") {
+		if isAPIPath(request.URL.Path) {
 			// So that nothing of a user's stays in the browser after they sign out.
 			header.Set("Cache-Control", "no-store")
 		}
 		next.ServeHTTP(writer, request)
 	})
+}
+
+// isAPIPath says whether a path is under /api/, whether or not the API has it.
+func isAPIPath(urlPath string) bool {
+	return urlPath == "/api" || strings.HasPrefix(urlPath, "/api/")
 }
 
 // limitRequestBodies caps every request body, at maximumPublicBodyBytes on the
@@ -80,17 +85,22 @@ func limitRequestBodies(apiRoutes guardedRoutes, next http.Handler) http.Handler
 // m2/accounts-and-sessions, AC 19). Neither the UI nor the agent uses such paths.
 func refuseUncleanPaths(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		escapedPath := request.URL.EscapedPath()
-		cleanedPath := path.Clean(escapedPath)
-		if strings.HasSuffix(escapedPath, "/") && cleanedPath != "/" {
-			cleanedPath += "/"
-		}
-		if escapedPath != cleanedPath {
+		if !isPlainPath(request.URL) {
 			writeProblem(writer, http.StatusNotFound, "Nothing has this path: it has an empty part, or one that is \".\" or \"..\".")
 			return
 		}
 		next.ServeHTTP(writer, request)
 	})
+}
+
+// isPlainPath says whether http.ServeMux would leave the path of a request as it is.
+func isPlainPath(requestURL *url.URL) bool {
+	escapedPath := requestURL.EscapedPath()
+	cleanedPath := path.Clean(escapedPath)
+	if strings.HasSuffix(escapedPath, "/") && cleanedPath != "/" {
+		cleanedPath += "/"
+	}
+	return escapedPath == cleanedPath
 }
 
 // requireLocalHost refuses requests whose Host header doesn't name the hub,
@@ -141,15 +151,20 @@ type sourceIPKey struct{}
 // client can set.
 func rememberSourceIP(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		// A remote address that doesn't parse (net/http always sets an
-		// IP and port for TCP) leaves the source unknown: the entry is
-		// still written, with an empty source IP.
-		var source string
-		if remoteAddress, parseError := netip.ParseAddrPort(request.RemoteAddr); parseError == nil {
-			source = remoteAddress.Addr().Unmap().WithZone("").String()
-		}
+		// If it isn't known, the entry is still written, with an empty source IP.
+		source := ipOf(request.RemoteAddr)
 		next.ServeHTTP(writer, request.WithContext(context.WithValue(request.Context(), sourceIPKey{}, source)))
 	})
+}
+
+// ipOf returns the IP address of a connection's remoteAddress, without the port. It's ""
+// for text that isn't an IP and a port, which net/http always has for TCP.
+func ipOf(remoteAddress string) string {
+	address, parseError := netip.ParseAddrPort(remoteAddress)
+	if parseError != nil {
+		return ""
+	}
+	return address.Addr().Unmap().WithZone("").String()
 }
 
 // sourceIP is the address the request behind ctx came from, or "" if it
@@ -186,32 +201,13 @@ func recoverPanics(logger *slog.Logger, next http.Handler) http.Handler {
 			if abortError, isError := recovered.(error); isError && errors.Is(abortError, http.ErrAbortHandler) {
 				panic(recovered) // net/http's own way to abort a response; it logs nothing
 			}
-			logger.Error("HTTP handler panicked",
-				"method", request.Method, "path", request.URL.Path,
-				"panic", fmt.Sprint(recovered), "stack", string(debug.Stack()))
+			withRequest(logger, request).Error("HTTP handler panicked", "panic", fmt.Sprint(recovered), "stack", string(debug.Stack()))
 			if recorder.writtenStatus != 0 {
 				panic(http.ErrAbortHandler)
 			}
 			writeProblem(writer, http.StatusInternalServerError, internalErrorDetail)
 		}()
 		next.ServeHTTP(recorder, request)
-	})
-}
-
-// logRequests logs one line per request, with its details as structured
-// fields: the path is client input and must not be formatted into the
-// message (log injection).
-func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		started := time.Now()
-		recorder := &statusRecorder{ResponseWriter: writer}
-		next.ServeHTTP(recorder, request)
-		logger.Info("http request",
-			slog.String("method", request.Method),
-			slog.String("path", request.URL.Path),
-			slog.Int("status", recorder.status()),
-			slog.Duration("duration", time.Since(started)),
-		)
 	})
 }
 

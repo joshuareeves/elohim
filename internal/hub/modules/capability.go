@@ -139,7 +139,7 @@ func (registry *Registry) RunCapability(
 			if ctx.Err() != nil {
 				// Returned, it would count as a request that was given up,
 				// which isn't logged as an error.
-				registry.logger.Error("a capability call wasn't audited", "machine", machineID, "module", moduleID, "error", auditError)
+				registry.logger.Error("a capability call wasn't audited", "machine", machineID, "error", auditError)
 			}
 			return agents.CapabilityResult{}, fmt.Errorf("auditing a capability call: %w", auditError)
 		}

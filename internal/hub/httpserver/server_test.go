@@ -632,6 +632,7 @@ func TestUndeclaredOversizedBodiesFailWhenRead(test *testing.T) {
 		test.Fatalf("reading an oversized body gave %v, want *http.MaxBytesError", readError)
 	}
 
+	request = request.WithContext(context.WithValue(request.Context(), loggedRequestKey{}, &loggedRequest{}))
 	handlers := problemErrorHandlers{logger: slog.New(slog.DiscardHandler)}
 	recorder := httptest.NewRecorder()
 	handlers.respondToBodyError(recorder, request, fmt.Errorf("decoding the body: %w", readError))
@@ -669,30 +670,6 @@ func TestNewSetsReadAndIdleTimeouts(test *testing.T) {
 	if server.ReadHeaderTimeout <= 0 || server.ReadTimeout <= 0 || server.IdleTimeout <= 0 {
 		test.Errorf("ReadHeaderTimeout %v, ReadTimeout %v, IdleTimeout %v, want all set",
 			server.ReadHeaderTimeout, server.ReadTimeout, server.IdleTimeout)
-	}
-}
-
-// AC-4: each request logs one line with method, path, status and duration
-// as structured fields, never formatted into the message.
-func TestEachRequestLogsOneStructuredLine(test *testing.T) {
-	_, logs := serve(operations{}, newRequest(http.MethodGet, "/api/v1/nothing-here", nil))
-
-	lines := strings.Split(strings.TrimSpace(logs), "\n")
-	if len(lines) != 1 {
-		test.Fatalf("%d log lines, want 1:\n%s", len(lines), logs)
-	}
-	var entry map[string]any
-	if decodeError := json.Unmarshal([]byte(lines[0]), &entry); decodeError != nil {
-		test.Fatalf("log line isn't JSON: %v", decodeError)
-	}
-	if entry["method"] != "GET" || entry["path"] != "/api/v1/nothing-here" || entry["status"] != float64(http.StatusNotFound) {
-		test.Errorf("log entry %v, want method GET, path /api/v1/nothing-here, status 404", entry)
-	}
-	if _, hasDuration := entry["duration"].(float64); !hasDuration {
-		test.Errorf("log entry %v has no numeric duration", entry)
-	}
-	if message, _ := entry["msg"].(string); strings.Contains(message, "/api/") {
-		test.Errorf("message %q contains the path", message)
 	}
 }
 

@@ -11,6 +11,7 @@
 package bundles
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 
@@ -109,7 +110,7 @@ func Generate(request Request) (string, error) {
 	case machines.PlatformWindows:
 		return powerShellScript(request)
 	default:
-		return "", fmt.Errorf("making an install bundle: unknown platform %q", request.Platform)
+		return "", errors.New("making an install bundle: the platform is unknown")
 	}
 }
 

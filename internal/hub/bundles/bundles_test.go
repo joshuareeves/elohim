@@ -140,6 +140,16 @@ func TestGenerateRefusesMalformedValues(test *testing.T) {
 	}
 }
 
+// m2/hub-image AC-4: the error for an unknown platform, which goes into the hub's log,
+// doesn't quote it.
+func TestAnUnknownPlatformIsNotQuoted(test *testing.T) {
+	request := dockerRequest(test)
+	request.Platform = "platypus"
+	if bundle, generateError := Generate(request); generateError == nil || bundle != "" || strings.Contains(generateError.Error(), "platypus") {
+		test.Errorf("Generate returned %q and %v, want an error without the platform", bundle, generateError)
+	}
+}
+
 // mustBeUnavailable calls Generate, which must refuse with an *UnavailableError.
 func mustBeUnavailable(test *testing.T, request Request) UnavailableError {
 	test.Helper()

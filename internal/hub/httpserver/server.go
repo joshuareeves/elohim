@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"strings"
 	"time"
 
 	"elohim/internal/hub/accounts"
@@ -57,29 +56,7 @@ const (
 	// more only once the hub has read some.
 	maximumFrameBytes      = 16 << 10
 	maximumUnreadBodyBytes = 64 << 10
-
-	// maxErrorLogTextBytes is enough for net/http's own words, and for the
-	// top of the stack when it reports a panic.
-	maxErrorLogTextBytes = 1024
 )
-
-// errorLogWriter is the output of the server's ErrorLog, to which net/http
-// writes each error as one finished text. That text can hold what a client sent
-// before anything about it was checked, such as the protocol names of a failed
-// TLS handshake. So it's logged as a field, never as the message, and cut after
-// maxErrorLogTextBytes: a client can make it tens of kilobytes long.
-type errorLogWriter struct {
-	logger *slog.Logger
-}
-
-func (writer errorLogWriter) Write(line []byte) (int, error) {
-	text := strings.TrimSuffix(string(line), "\n")
-	if len(text) > maxErrorLogTextBytes {
-		text = text[:maxErrorLogTextBytes] + " … (cut)"
-	}
-	writer.logger.Warn("the HTTPS server reported an error", "error", text)
-	return len(line), nil
-}
 
 // New returns the hub's HTTPS server, for HTTP/1.1 and HTTP/2: the API from
 // api/openapi.yaml under /api/, liveChannel's WebSocket at /api/v1/live, and
@@ -161,7 +138,7 @@ func newHandler(
 	routes.Handle("/api", apiHandler)
 	routes.Handle("/", serveUI(uiFiles))
 
-	return logRequests(logger,
+	return logRequests(logger, apiRoutes, uiFiles,
 		setSecurityHeaders(
 			recoverPanics(logger,
 				requireLocalHost(boundAddress,

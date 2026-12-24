@@ -349,47 +349,100 @@ func TestRunNegotiatesTLS(test *testing.T) {
 	}
 }
 
-// security.md, Logs: what a client sent in a TLS handshake that failed goes in a
-// field of the log line, cut to a sensible length, and never in its message.
-func TestRunLogsAFailedHandshakeWithoutTheClientsTextInTheMessage(test *testing.T) {
-	const message = "the HTTPS server reported an error"
+// m2/hub-image AC-4: an error on a connection is logged by its kind and the client's
+// address, and a failed handshake with a reason in the hub's own words. Nothing that the
+// client sent is in the log.
+func TestRunLogsConnectionErrorsWithoutTheClientsText(test *testing.T) {
+	const clientText = "platypus"
+	const http2Greeting = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x00\x04\x00\x00\x00\x00\x00" // with an empty SETTINGS frame
 	longProtocols := make([]string, 200)
 	for protocolIndex := range longProtocols {
-		longProtocols[protocolIndex] = strings.Repeat("x", 255) // the longest that TLS allows
+		longProtocols[protocolIndex] = clientText + strings.Repeat("x", 247) // the longest that TLS allows
 	}
-	cases := []struct {
-		name            string
-		protocols       []string
-		wantErrorEnding string
+	offering := func(protocols ...string) *tls.Config {
+		tlsConfig := uncheckedTLSConfig.Clone()
+		tlsConfig.NextProtos = protocols
+		return tlsConfig
+	}
+	hub := startHub(test, ownerOnlyDirectory(test), "127.0.0.1:0")
+	for _, testCase := range []struct {
+		name string
+		// tlsConfig is for the client's handshake, or nil for a client that sends sentText
+		// without one.
+		tlsConfig            *tls.Config
+		sentText             string
+		wantKind, wantReason string
 	}{
-		{"a short name", []string{"unknown-protocol"}, `client requested unsupported application protocols (["unknown-protocol"])`},
-		{"50 kilobytes of names", longProtocols, "xxx … (cut)"},
-	}
-	for _, testCase := range cases {
+		{"an unknown protocol", offering(clientText), "", "TLS handshake", "the client asked for a protocol that the hub doesn't have"},
+		{
+			"a protocol that looks like a panic", offering("http: panic serving 192.0.2.1:1: platypus\ngoroutine 1 [running]:"), "",
+			"TLS handshake", "the client asked for a protocol that the hub doesn't have",
+		},
+		{"50 kilobytes of protocols", offering(longProtocols...), "", "TLS handshake", "the client asked for a protocol that the hub doesn't have"},
+		//nolint:gosec // G402: a client with an old version is the point of this case.
+		{"an old version", &tls.Config{MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS11, ServerName: "elohim.example"}, "", "TLS handshake", "the client has no TLS version that the hub takes"},
+		{"an unknown certificate", &tls.Config{ServerName: clientText, RootCAs: x509.NewCertPool()}, "", "TLS handshake", "the client doesn't trust the certificate"},
+		{"HTTP", nil, "GET /platypus HTTP/1.1\r\nHost: platypus\r\n\r\n", "TLS handshake", "the client sent HTTP without TLS"},
+		{"another protocol", nil, "platypus: EOF\r\n", "TLS handshake", "the client sent something else than TLS"},
+		{"nothing", nil, "", "TLS handshake", "the client closed the connection"},
+		{"a broken handshake", nil, "\x16\x03\x01\x00\x0c\x01\x00\x00\x08platypus", "TLS handshake", "other"},
+		{"a wrong HTTP/2 greeting", offering("h2"), "platypusplatypusplatypus", "HTTP/2", ""},
+		{"HTTP/2's last words", offering("h2"), http2Greeting + "\x00\x00\x10\x07\x00\x00\x00\x00\x00" + "\x00\x00\x00\x00\x00\x00\x00\x01" + clientText, "HTTP/2", ""},
+		{
+			"HTTP/2's last words, like a panic", offering("h2"),
+			http2Greeting + "\x00\x00\x27\x07\x00\x00\x00\x00\x00" + "\x00\x00\x00\x00\x00\x00\x00\x01" + "http: panic serving x: platypus", "HTTP/2", "",
+		},
+		{"HTTP/2 data for no request", offering("h2"), http2Greeting + "\x00\x00\x08\x00\x00\x00\x00\x00\x00" + clientText, "HTTP/2", ""},
+	} {
 		test.Run(testCase.name, func(test *testing.T) {
-			hub := startHub(test, ownerOnlyDirectory(test), "127.0.0.1:0")
-			dialContext, cancelDial := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancelDial()
-			offeringTLSConfig := uncheckedTLSConfig.Clone()
-			offeringTLSConfig.NextProtos = testCase.protocols
-			dialer := tls.Dialer{NetDialer: &net.Dialer{Control: refuseOtherMachines}, Config: offeringTLSConfig}
-			if connection, dialError := dialer.DialContext(dialContext, "tcp", hub.address); dialError == nil {
-				_ = connection.Close() // the test has failed already
-				test.Fatal("the handshake succeeded with protocols that the hub doesn't speak")
-			}
-			waitUntil(test, "the failed handshake is logged", func() bool { return strings.Contains(hub.logs.String(), "TLS handshake error") })
+			logLengthBefore := len(hub.logs.String())
+			sendOnConnection(test, hub.address, testCase.tlsConfig, testCase.sentText)
 
-			errorText := loggedField(test, hub.logs.String(), message, "error")
-			if !strings.HasPrefix(errorText, "http: TLS handshake error from 127.0.0.1:") || !strings.HasSuffix(errorText, testCase.wantErrorEnding) {
-				test.Errorf("logged the error %q, want Go's text, ending in %q", errorText, testCase.wantErrorEnding)
+			const message = "the HTTPS server reported an error"
+			newLogs := func() string { return hub.logs.String()[logLengthBefore:] }
+			waitUntil(test, "the error is logged", func() bool { return strings.Contains(newLogs(), message) })
+			entry, _ := findLogEntry(test, newLogs(), message)
+			reason, _ := entry["reason"].(string)
+			if entry["kind"] != testCase.wantKind || reason != testCase.wantReason || entry["level"] != "WARN" {
+				test.Errorf("logged %v, want a warning of the kind %s with the reason %q", entry, testCase.wantKind, testCase.wantReason)
 			}
-			for _, line := range strings.Split(hub.logs.String(), "\n") {
-				if strings.Contains(line, "TLS handshake error") && len(line) > 1500 {
-					test.Errorf("the log entry has %d bytes, want at most 1500", len(line))
-				}
+			if sourceIP, hasSource := entry["source_ip"]; hasSource && sourceIP != "127.0.0.1" || !hasSource && testCase.wantKind == "TLS handshake" {
+				test.Errorf("logged %v, want the client's address", entry)
+			}
+			if entry["panic"] != nil || strings.Contains(newLogs(), clientText) {
+				test.Errorf("logged %s, which has text of the client's", newLogs())
 			}
 		})
 	}
+}
+
+// sendOnConnection connects to the hub, with a TLS handshake if tlsConfig isn't nil, and
+// sends text. The handshake may fail. The connection ends with the test, or at once if
+// there's no text.
+func sendOnConnection(test *testing.T, address string, tlsConfig *tls.Config, text string) {
+	test.Helper()
+	dialContext, cancelDial := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelDial()
+	connection, dialError := (&net.Dialer{Control: refuseOtherMachines}).DialContext(dialContext, "tcp", address)
+	if dialError != nil {
+		test.Fatal(dialError)
+	}
+	closeConnection := func() { _ = connection.Close() } // the hub may have closed it already
+	if text == "" {
+		defer closeConnection()
+	} else {
+		test.Cleanup(closeConnection)
+	}
+	var writer io.Writer = connection
+	if tlsConfig != nil {
+		securedConnection := tls.Client(connection, tlsConfig)
+		if handshakeError := securedConnection.HandshakeContext(dialContext); handshakeError != nil {
+			return
+		}
+		writer = securedConnection
+	}
+	// It may fail: the hub closes a connection as soon as it finds an error.
+	_, _ = io.WriteString(writer, text)
 }
 
 // AC-5: the address to open is the one that the hub listens on, or the

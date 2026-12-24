@@ -13,11 +13,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"runtime/debug"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
@@ -321,11 +323,35 @@ func (channel *Channel) Serve(writer http.ResponseWriter, request *http.Request,
 	connection, acceptError := websocket.Accept(takeover, request, nil)
 	if acceptError != nil {
 		// Accept has already answered the request.
-		channel.logger.Info("refused a live channel handshake", "error", acceptError)
+		channel.logRefusedHandshake(takeover.status, acceptError)
 		return
 	}
 	connection.SetReadLimit(maxClientMessageSize)
 	channel.serveConnection(request.Context(), connection, takeover.taken, session)
+}
+
+// refusedHandshakeReasons has why the WebSocket library refuses a handshake, by the
+// status that it answers with. Its error quotes the request's headers.
+var refusedHandshakeReasons = map[int]string{
+	http.StatusUpgradeRequired:  "the request doesn't ask for a WebSocket",
+	http.StatusBadRequest:       "the request's WebSocket version or key is wrong",
+	http.StatusForbidden:        "the request comes from another origin",
+	http.StatusMethodNotAllowed: "the request isn't a GET",
+}
+
+// logRefusedHandshake logs why a handshake ended with acceptError, which was answered
+// with status. Of a request that was refused it logs nothing that the client sent (spec
+// m2/hub-image, AC 4). A server error is the hub's own failure, and its text is too.
+func (channel *Channel) logRefusedHandshake(status int, acceptError error) {
+	if status >= http.StatusInternalServerError {
+		channel.logger.Error("a live channel handshake failed", "error", acceptError)
+		return
+	}
+	reason, isKnown := refusedHandshakeReasons[status]
+	if !isKnown {
+		reason = "other"
+	}
+	channel.logger.Info("refused a live channel handshake", "reason", reason)
 }
 
 // admit counts a new connection in, and reports whether it may be served:
@@ -531,7 +557,9 @@ func readGuarded(disconnect context.CancelCauseFunc, read func() error) {
 
 // logDisconnect logs, once, why a connection ended. A shutdown isn't
 // logged, and a client that closed the connection itself only at debug
-// level: both are routine.
+// level: both are routine. The WebSocket library's errors are logged only by their
+// kind: they quote what the client gave as its reason for closing (spec m2/hub-image,
+// AC 4).
 func (channel *Channel) logDisconnect(cause error) {
 	reason, isCloseReason := errors.AsType[*closeReason](cause)
 	switch {
@@ -541,9 +569,26 @@ func (channel *Channel) logDisconnect(cause error) {
 	case isCloseReason:
 		channel.logger.Info("disconnected a live channel client", "cause", cause)
 	case isClientClose(cause):
-		channel.logger.Debug("a live channel client closed its connection", "cause", cause)
+		channel.logger.Debug("a live channel client closed its connection")
 	default:
-		channel.logger.Info("a live channel connection broke", "error", cause)
+		channel.logger.Info("a live channel connection broke", "reason", breakReason(cause))
+	}
+}
+
+// breakReason returns why a connection ended that neither the hub nor the client closed
+// in the normal way, in words of the hub's own.
+func breakReason(cause error) string {
+	switch {
+	case websocket.CloseStatus(cause) != -1:
+		return "the client closed it with an error, or without saying why"
+	case errors.Is(cause, websocket.ErrMessageTooBig):
+		return "the client sent a message that is too large"
+	case errors.Is(cause, context.DeadlineExceeded):
+		return "the client didn't answer or read in time"
+	case errors.Is(cause, io.EOF), errors.Is(cause, net.ErrClosed), errors.Is(cause, syscall.ECONNRESET), errors.Is(cause, syscall.EPIPE):
+		return "the connection was dropped"
+	default:
+		return "other, such as a message that breaks the WebSocket protocol"
 	}
 }
 
@@ -626,7 +671,7 @@ func (channel *Channel) parseClientMessage(message []byte) (clientMessage, error
 	sentTopic, marshalError := json.Marshal(envelope["topic"])
 	if marshalError != nil {
 		// The topic holds only what JSON decoding produces, which encodes.
-		return clientMessage{}, fmt.Errorf("re-encoding a topic: %w", marshalError)
+		return clientMessage{}, errors.New("re-encoding a topic failed")
 	}
 	parsed := clientMessage{Type: messageType, sentTopic: sentTopic}
 	if channel.topicSchema.Validate(envelope["topic"]) != nil {
@@ -635,7 +680,7 @@ func (channel *Channel) parseClientMessage(message []byte) (clientMessage, error
 	if unmarshalError := json.Unmarshal(sentTopic, &parsed.topic); unmarshalError != nil {
 		// sentTopic was just encoded from a topic that matched the schema,
 		// so this is a bug.
-		return clientMessage{}, fmt.Errorf("decoding a topic that matched the schema: %w", unmarshalError)
+		return clientMessage{}, errors.New("decoding a topic that matched the schema failed")
 	}
 	parsed.isTopicValid = true
 	return parsed, nil
@@ -791,11 +836,20 @@ func encode(message any) []byte {
 // takeoverWriter lets websocket.Accept take over the connection, and clears
 // the read deadline http.Server's ReadTimeout left on it: a live connection
 // lasts as long as its page, and a deadline left set would cut it off
-// (docs/specs/m1/hub-skeleton.md AC 12). It keeps the connection taken.
+// (docs/specs/m1/hub-skeleton.md AC 12). It keeps the connection taken, and the
+// status that Accept answers with.
 type takeoverWriter struct {
 	http.ResponseWriter
+	// status is the last one that was written.
+	status int
 	// taken is the connection taken over, once Hijack has succeeded.
 	taken net.Conn
+}
+
+// WriteHeader writes the answer's status, and keeps it.
+func (writer *takeoverWriter) WriteHeader(status int) {
+	writer.status = status
+	writer.ResponseWriter.WriteHeader(status)
 }
 
 // Hijack takes over the connection through the wrapped writers, and clears

@@ -4,6 +4,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
 )
@@ -27,7 +28,7 @@ const (
 func serveUI(files fs.FS) http.Handler {
 	fileServer := http.FileServerFS(files)
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.Method != http.MethodGet && request.Method != http.MethodHead {
+		if !isUIMethod(request.Method) {
 			writer.Header().Set("Allow", "GET, HEAD")
 			writeProblem(writer, http.StatusMethodNotAllowed, "The UI is read-only: use GET.")
 			return
@@ -43,7 +44,7 @@ func serveUI(files fs.FS) http.Handler {
 		request.Header.Del("Range")
 		request.Header.Del("If-Range")
 		writer = fileWriter{writer}
-		name := strings.TrimPrefix(path.Clean(request.URL.Path), "/")
+		name := uiFileName(request.URL)
 		if name != "index.html" && isFile(files, name) {
 			if strings.HasPrefix(name, hashedAssetsDirectory) {
 				writer.Header().Set("Cache-Control", immutableCache)
@@ -57,6 +58,16 @@ func serveUI(files fs.FS) http.Handler {
 		writer.Header().Set("Cache-Control", revalidateCache)
 		http.ServeFileFS(writer, request, files, "index.html")
 	})
+}
+
+// isUIMethod says whether the UI answers requests with this method.
+func isUIMethod(method string) bool {
+	return method == http.MethodGet || method == http.MethodHead
+}
+
+// uiFileName returns the name that a file of the UI must have for a request to get it.
+func uiFileName(requestURL *url.URL) string {
+	return strings.TrimPrefix(path.Clean(requestURL.Path), "/")
 }
 
 // fileWriter makes net/http copy a file in pieces of fileCopyBytes. Its own are

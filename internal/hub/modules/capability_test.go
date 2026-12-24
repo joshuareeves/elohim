@@ -261,8 +261,10 @@ func TestACapabilityCallThatIsNotAuditedFails(test *testing.T) {
 		cancelRequest()
 		return agents.CapabilityResult{}, context.Canceled
 	}
-	if _, runError := registry.run(goneContext, "act"); runError == nil || !strings.Contains(registry.logs.String(), `"level":"ERROR","msg":"a capability call wasn't audited"`) {
-		test.Errorf("without its caller the call gives %v and logs %q, want an error in the log", runError, registry.logs)
+	// The module's name isn't in it: it came with the request (m2/hub-image AC-4).
+	wantLine := fmt.Sprintf(`"level":"ERROR","msg":"a capability call wasn't audited","machine":%q,"error":`, firstMachineID)
+	if _, runError := registry.run(goneContext, "act"); runError == nil || !strings.Contains(registry.logs.String(), wantLine) {
+		test.Errorf("without its caller the call gives %v and logs %q, want %s in the log", runError, registry.logs, wantLine)
 	}
 	if _, runError := registry.run(context.Background(), "look"); !errors.Is(runError, context.Canceled) {
 		test.Errorf("a read-only call gives %v, want the dialer's answer", runError)

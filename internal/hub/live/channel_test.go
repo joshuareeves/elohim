@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -14,6 +16,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -531,6 +534,13 @@ func (recorder *logRecorder) Write(data []byte) (int, error) {
 	return written, nil
 }
 
+// reset forgets the lines logged so far.
+func (recorder *logRecorder) reset() {
+	recorder.mutex.Lock()
+	defer recorder.mutex.Unlock()
+	recorder.buffer.Reset()
+}
+
 // lines returns the lines logged so far.
 func (recorder *logRecorder) lines() []string {
 	recorder.mutex.Lock()
@@ -564,7 +574,7 @@ func TestConnectionEndsAreLoggedOnce(test *testing.T) {
 		},
 		{
 			"a dropped connection",
-			`msg="a live channel connection broke"`,
+			`msg="a live channel connection broke" reason="the connection was dropped"`,
 			func(test *testing.T, connection *websocket.Conn) {
 				if closeError := connection.CloseNow(); closeError != nil {
 					test.Fatal(closeError)
@@ -592,6 +602,144 @@ func TestConnectionEndsAreLoggedOnce(test *testing.T) {
 				test.Errorf("logged %q, want one line with %s", lines, testCase.wantLine)
 			}
 		})
+	}
+}
+
+// m2/hub-image AC-4: how a client ended its connection is logged in the hub's own words,
+// without what the client gave as its reason for closing.
+func TestTheClientsReasonForClosingIsNotLogged(test *testing.T) {
+	const clientText = "platypus"
+	closeWith := func(status websocket.StatusCode) func(test *testing.T, connection *websocket.Conn) {
+		return func(test *testing.T, connection *websocket.Conn) {
+			test.Helper()
+			if closeError := connection.Close(status, clientText); closeError != nil {
+				test.Fatal(closeError)
+			}
+		}
+	}
+	for _, testCase := range []struct {
+		name, wantLine string
+		end            func(test *testing.T, connection *websocket.Conn)
+	}{
+		{"a page that is left", `level=DEBUG msg="a live channel client closed its connection"`, closeWith(websocket.StatusNormalClosure)},
+		{"a page that goes away", `level=DEBUG msg="a live channel client closed its connection"`, closeWith(websocket.StatusGoingAway)},
+		{
+			"a client's error",
+			`level=INFO msg="a live channel connection broke" reason="the client closed it with an error, or without saying why"`,
+			closeWith(websocket.StatusInternalError),
+		},
+		{
+			"a status of the client's own",
+			`level=INFO msg="a live channel connection broke" reason="the client closed it with an error, or without saying why"`,
+			closeWith(4321),
+		},
+		{
+			"a message that is too large",
+			`level=INFO msg="a live channel connection broke" reason="the client sent a message that is too large"`,
+			func(test *testing.T, connection *websocket.Conn) {
+				send(test, connection, strings.Repeat(clientText, maxClientMessageSize))
+			},
+		},
+	} {
+		test.Run(testCase.name, func(test *testing.T) {
+			recorder := &logRecorder{}
+			channel := newTestChannel(test, slog.New(slog.NewTextHandler(recorder, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			connection := dial(test, serveChannel(test, channel))
+			testCase.end(test, connection)
+			waitFor(test, "the end to be logged", func() bool { return recorder.lines()[0] != "" })
+			lines := recorder.lines()
+			if len(lines) != 1 || !strings.HasSuffix(lines[0], testCase.wantLine) {
+				test.Errorf("logged %q, want one line that ends in %s", lines, testCase.wantLine)
+			}
+		})
+	}
+}
+
+// m2/hub-image AC-4: why a connection ended that broke is one of the hub's own texts,
+// whatever the error says.
+func TestReasonsForABrokenConnectionAreTheHubsOwn(test *testing.T) {
+	for wantReason, causes := range map[string][]error{
+		"the client closed it with an error, or without saying why": {websocket.CloseError{Code: websocket.StatusProtocolError, Reason: "platypus"}},
+		"the client sent a message that is too large":               {fmt.Errorf("platypus: %w", websocket.ErrMessageTooBig)},
+		"the client didn't answer or read in time":                  {fmt.Errorf("platypus: %w", context.DeadlineExceeded)},
+		"the connection was dropped": {
+			fmt.Errorf("platypus: %w", io.EOF), fmt.Errorf("platypus: %w", net.ErrClosed),
+			fmt.Errorf("platypus: %w", syscall.ECONNRESET), fmt.Errorf("platypus: %w", syscall.EPIPE),
+		},
+		"other, such as a message that breaks the WebSocket protocol": {errors.New("received header with unexpected rsv bits: platypus"), errors.New("EOF")},
+	} {
+		for _, cause := range causes {
+			if reason := breakReason(cause); reason != wantReason {
+				test.Errorf("%v is logged as %q, want %q", cause, reason, wantReason)
+			}
+		}
+	}
+}
+
+// m2/hub-image AC-4: a refused handshake is logged with a reason in the hub's own words,
+// and nothing of the request.
+func TestARefusedHandshakeIsLoggedWithoutItsHeaders(test *testing.T) {
+	recorder := &logRecorder{}
+	channel := newTestChannel(test, slog.New(slog.NewTextHandler(recorder, nil)))
+	url := "http" + strings.TrimPrefix(serveChannel(test, channel), "ws")
+	handshakeKey := base64.StdEncoding.EncodeToString(make([]byte, 16))
+	for _, testCase := range []struct {
+		name, wantReason string
+		header           map[string]string
+	}{
+		{"no upgrade", "the request doesn't ask for a WebSocket", map[string]string{"Connection": "platypus", "Upgrade": "platypus"}},
+		{"another upgrade", "the request doesn't ask for a WebSocket", map[string]string{"Connection": "Upgrade", "Upgrade": "platypus"}},
+		{"another version", "the request's WebSocket version or key is wrong", map[string]string{"Sec-WebSocket-Version": "platypus"}},
+		{"a malformed key", "the request's WebSocket version or key is wrong", map[string]string{"Sec-WebSocket-Key": "platypus"}},
+		{"another origin", "the request comes from another origin", map[string]string{"Origin": "https://platypus"}},
+		{"a malformed origin", "the request comes from another origin", map[string]string{"Origin": "%platypus"}},
+	} {
+		test.Run(testCase.name, func(test *testing.T) {
+			requestContext, cancelRequest := context.WithTimeout(context.Background(), testTimeout)
+			defer cancelRequest()
+			request, requestError := http.NewRequestWithContext(requestContext, http.MethodGet, url, nil)
+			if requestError != nil {
+				test.Fatal(requestError)
+			}
+			for name, value := range map[string]string{
+				"Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": handshakeKey,
+				"Sec-WebSocket-Protocol": "platypus", "Sec-WebSocket-Extensions": "platypus",
+			} {
+				request.Header.Set(name, value)
+			}
+			for name, value := range testCase.header {
+				request.Header.Set(name, value)
+			}
+			response, sendError := http.DefaultClient.Do(request)
+			if sendError != nil {
+				test.Fatal(sendError)
+			}
+			closeBody(test, response)
+
+			waitFor(test, "the refusal to be logged", func() bool { return strings.Contains(recorder.lines()[0], "msg=") })
+			lines := recorder.lines()
+			recorder.reset()
+			if want := fmt.Sprintf("level=INFO msg=\"refused a live channel handshake\" reason=%q", testCase.wantReason); len(lines) != 1 || !strings.HasSuffix(lines[0], want) {
+				test.Errorf("logged %q, want one line that ends in %s", lines, want)
+			}
+		})
+	}
+}
+
+// m2/hub-image AC-4: a handshake that fails in the hub itself is logged with its whole
+// error, which is the hub's own.
+func TestAHandshakeThatFailsInTheHubIsLoggedWhole(test *testing.T) {
+	recorder := &logRecorder{}
+	channel := newTestChannel(test, slog.New(slog.NewTextHandler(recorder, nil)))
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
+	request.Header = http.Header{
+		"Connection": {"Upgrade"}, "Upgrade": {"websocket"}, "Sec-Websocket-Version": {"13"},
+		"Sec-Websocket-Key": {base64.StdEncoding.EncodeToString(make([]byte, 16))},
+	}
+	// Its connection can't be taken over.
+	channel.Serve(httptest.NewRecorder(), request, openSession)
+	if line := recorder.lines()[0]; !strings.Contains(line, `level=ERROR msg="a live channel handshake failed" error=`) || !strings.Contains(line, "hijack") {
+		test.Errorf("logged %q, want the error", line)
 	}
 }
 

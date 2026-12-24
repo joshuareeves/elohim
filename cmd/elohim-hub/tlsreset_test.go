@@ -173,14 +173,15 @@ func everythingIn(test *testing.T, directory string) map[string]string {
 	return modeAndHashByPath
 }
 
-// executeOn executes statement on a database file of a hub.
-func executeOn(test *testing.T, path, statement string) {
+// executeOn executes statement on a database file of a hub, with arguments for its
+// placeholders.
+func executeOn(test *testing.T, path, statement string, arguments ...any) {
 	test.Helper()
 	pool, openError := database.Open(context.Background(), path)
 	if openError != nil {
 		test.Fatal(openError)
 	}
-	_, executeError := pool.ExecContext(context.Background(), statement)
+	_, executeError := pool.ExecContext(context.Background(), statement, arguments...)
 	if closeError := pool.Close(); executeError != nil || closeError != nil {
 		test.Fatal(errors.Join(executeError, closeError))
 	}
