@@ -51,7 +51,7 @@ A single-pane-of-glass monitoring and management app for home-lab servers. It's 
 
 ## Never
 
-- **Act on real machines.** `../elohim-homelab/homelab.md` (private companion repo, cloned beside this one) describes production hosts: read it, don't act on it. Tests use containers and fixtures only.
+- **Act on real machines.** `../elohim-homelab/homelab.md` (private companion repo, cloned beside this one) describes production hosts: read it, don't act on it. Tests use containers and fixtures only, except the Windows installation test, which runs only on GitHub's throwaway machines.
 - Skip or weaken gates: no `--no-verify`, no disabled tests, and no `//nolint` or ESLint disables without a comment explaining why (reported to the orchestrator).
 - Add a dependency without stating why in your report.
 - Edit this file, `docs/standards/`, specs or agent definitions unless that is your task. Propose changes in your report. Exception: keep the table in **Where things are** current when you add, move or rename docs.
