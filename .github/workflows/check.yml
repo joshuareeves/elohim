@@ -1,8 +1,9 @@
-# The full check (task check) on a fresh machine of GitHub's, and the Go tests of
-# every package outside the hub on a Windows one: for every push to main, and for
-# every pull request, which may come from a stranger. So the workflow may only read
-# the repository and has no secrets (docs/specs/m2/ci.md). The rules in
-# .semgrep/workflow.yml hold every workflow to that.
+# The full check (task check) on a fresh machine of GitHub's, and on a Windows one
+# the Go tests of every package outside the hub and a real installation and removal
+# of the agent: for every push to main, and for every pull request, which may come
+# from a stranger. So the workflow may only read the repository and has no secrets
+# (docs/specs/m2/ci.md). The rules in .semgrep/workflow.yml hold every workflow to
+# that.
 name: check
 
 on:
@@ -63,11 +64,13 @@ jobs:
 
   windows:
     runs-on: windows-2025
-    timeout-minutes: 10 # the first run took 2
+    # The tests' own limits are 10 minutes together (tools/test-windows.sh), so that
+    # those that hang end first and say where. The rest took less than 2.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Go tests of every package outside the hub
+      - name: Go tests of every package outside the hub, and the agent's installation
         run: tools/test-windows.sh
         shell: bash # Git's, which comes with the machine

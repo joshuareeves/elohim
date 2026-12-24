@@ -15,7 +15,7 @@ import (
 
 // Tests for spec m1/install-bundles; AC numbers refer to it. What the script
 // does is tested in install.Tests.ps1, on the expected file and with stand-ins
-// for Windows' commands.
+// for Windows' commands, and on a real Windows in installation_windows_test.go.
 
 // expectedPowerShellScript is the bundle for windowsRequest.
 //

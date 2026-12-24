@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Runs the Go tests of every package outside the hub on GitHub's Windows
-# machine, with Git Bash (docs/specs/m2/ci.md, ACs 8 and 9):
+# machine, with Git Bash, and then installs and removes the real agent there
+# (docs/specs/m2/ci.md, ACs 8 to 11):
 #
 #   tools/test-windows.sh
 #
-# A failure doesn't keep the rest from running. At the end it lists the tests
-# that were skipped, with their reasons, and what failed.
+# On any other machine the installation's tests refuse to start, and fail. A
+# failure doesn't keep the rest from running. At the end it lists the tests that
+# were skipped, with their reasons, and what failed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=tools/versions.env
@@ -34,22 +36,31 @@ mapfile -t packages <<< "$packageList"
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 hasFailed=false
-# runTests <arguments of go test>: a test that hangs ends with its package after
-# the time limit, and Go prints where it was. The slowest package takes 36
-# seconds there. Both runs can hang within the job's limit of 10 minutes.
+# runTests <time limit> <arguments of go test>: a test that hangs ends with its
+# package after the time limit, and Go prints where it was. All three runs can hang
+# within the job's limit of 15 minutes: together they have 10.
 runTests() {
-  go test -v -count=1 -tags faultinjection -timeout 3m "$@" 2>&1 | tee -a "$log" || hasFailed=true
+  go test -v -count=1 -tags faultinjection -timeout "$@" 2>&1 | tee -a "$log" || hasFailed=true
+}
+# requireTest <name>: Go calls it a success when no test has that name.
+requireTest() {
+  if ! grep --quiet --extended-regexp -e "--- (PASS|FAIL): $1 " "$log"; then
+    echo "The test $1 didn't run to its end." | tee -a "$log"
+    hasFailed=true
+  fi
 }
 
-# The processor's test needs a machine that has nothing else to do.
-usageTest='^TestRealProcessorUsageRisesUnderLoad$'
-runTests -skip "$usageTest" "${packages[@]}"
-runTests -run "$usageTest" ./internal/agent/collector
-# Go calls it a success when no test has that name.
-if ! grep --quiet --extended-regexp -e '--- (PASS|FAIL): TestRealProcessorUsageRisesUnderLoad ' "$log"; then
-  echo "The test of the processor's usage didn't run." | tee -a "$log"
-  hasFailed=true
-fi
+# The slowest package takes 37 seconds there. The processor's test takes 6, and needs
+# a machine that has nothing else to do.
+usageTest=TestRealProcessorUsageRisesUnderLoad
+runTests 2m -skip "^$usageTest\$" "${packages[@]}"
+runTests 1m -run "^$usageTest\$" ./internal/agent/collector
+requireTest "$usageTest"
+# Last, since an installed agent would disturb the others. It takes a bit
+# more than 2 minutes.
+runTests 7m -run '^TestInstallAndRemoveAgent' ./internal/hub/bundles
+requireTest TestInstallAndRemoveAgentRefusesOtherMachines
+requireTest TestInstallAndRemoveAgent
 
 echo
 echo "Skipped tests, with the reason before each:"
@@ -70,5 +81,5 @@ awk '
 ' "$log"
 echo
 echo "Failures (the details are above):"
-grep --extended-regexp -e '--- FAIL: |^FAIL.|panic: |^The test of ' "$log" || echo "none"
+grep --extended-regexp -e '--- FAIL: |^FAIL.|panic: |^The test [^ ]+ didn.t run' "$log" || echo "none"
 [ "$hasFailed" = false ]

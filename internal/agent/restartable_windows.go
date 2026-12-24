@@ -7,7 +7,9 @@ import (
 	"golang.org/x/sys/windows/svc"
 )
 
-// No test covers the Windows service: that takes a real one.
+// No test covers this in a Windows service: the one that installs the agent as
+// one (internal/hub/bundles/installation_windows_test.go) has no hub, and only an
+// update from a hub asks for this.
 
 // checkRestartable returns why nothing would start this process again after
 // it exits, or nil if it's a Windows service.

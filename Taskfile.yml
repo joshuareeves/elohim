@@ -193,8 +193,8 @@ tasks:
         done
 
   tools-test-windows-test:
-    desc: Verify that tools/test-windows.sh tests every package outside the hub, with Go's own settings, and fails whenever something is wrong.
-    # Spec m2/ci AC 8 and AC 9. Go is a stand-in that answers from files, so no
+    desc: Verify that tools/test-windows.sh tests every package outside the hub and the installation, with Go's own settings, and fails whenever something is wrong.
+    # Spec m2/ci ACs 8 to 10. Go is a stand-in that answers from files, so no
     # test runs. Only GitHub's Windows machine runs the tests themselves.
     vars:
       SCRATCH: { sh: mktemp -d -t tools-test-windows-test.XXXXXX }
@@ -214,6 +214,7 @@ tasks:
             echo "$*" >> answers/testRuns
             env | grep '^GO' | sort > answers/settings
             case " $* " in
+              *" ./internal/hub/bundles ") output=answers/installationOutput ;;
               *" -run "*) output=answers/usageOutput ;;
               *) output=answers/mainOutput ;;
             esac
@@ -235,6 +236,7 @@ tasks:
         ok  	elohim/sdk	0.010s
         Output
         echo "--- PASS: TestRealProcessorUsageRisesUnderLoad (9.00s)" > right/usageOutput
+        printf '%s (99.00s)\n' "--- PASS: TestInstallAndRemoveAgentRefusesOtherMachines" "--- PASS: TestInstallAndRemoveAgent" > right/installationOutput
 
         # runScript <name> <wanted result> <wanted number of test runs> <line it must say>
         runScript() {
@@ -254,13 +256,13 @@ tasks:
         }
 
         startCase
-        runScript "when all is right" 0 2 none
+        runScript "when all is right" 0 3 none
         summary=$(echo "$output" | sed -n '/^Skipped tests/,$p')
         wantSummary=$(printf '%s\n' "Skipped tests, with the reason before each:" "    some_test.go:1: the reason" "--- SKIP: TestSkipped (0.00s)" "" "Failures (the details are above):" none)
         packages=$(sed -n '1s/.* elohim\/cmd/elohim\/cmd/p' answers/testRuns)
         settings=$(tr '\n' ' ' < answers/settings)
         if [ "$summary" != "$wantSummary" ] || [ "$packages" != "elohim/cmd/elohim-agent elohim/internal/hubless elohim/sdk" ] ||
-          [ "$(grep --count -e '-tags faultinjection ' answers/testRuns)" -ne 2 ] || [ "$settings" != "GOENV=off GOTOOLCHAIN=go{{.goVersion}} " ]; then
+          [ "$(grep --count -e '-tags faultinjection ' answers/testRuns)" -ne 3 ] || [ "$settings" != "GOENV=off GOTOOLCHAIN=go{{.goVersion}} " ]; then
           echo "tools/test-windows.sh ran these tests, with the settings $settings:"
           cat answers/testRuns
           echo "$summary"
@@ -301,7 +303,7 @@ tasks:
         ok  	elohim/internal/hubless	0.010s
         Output
         echo "half a line$(cat right/usageOutput)" > answers/usageOutput
-        runScript "with tests that take turns" 0 2 none
+        runScript "with tests that take turns" 0 3 none
         summary=$(echo "$output" | sed -n '/^Skipped tests/,$p')
         wantSummary=$(cat <<'Summary'
         Skipped tests, with the reason before each:
@@ -332,14 +334,23 @@ tasks:
         runScript "when Go can't list the packages" 1 0 "cat: answers/packages: No such file or directory"
         startCase
         printf '%s\n' "--- FAIL: TestFailed (0.00s)" "half a line--- FAIL: TestOther (0.00s)" "half a linepanic: test timed out after 3m0s" "FAIL	elohim/sdk	0.010s" >> answers/mainOutput
-        runScript "with a test that fails" 1 2 "--- FAIL: TestFailed (0.00s)"
+        runScript "with a test that fails" 1 3 "--- FAIL: TestFailed (0.00s)"
         [ "$(echo "$output" | tail -n 4)" = "$(tail -n 4 answers/mainOutput)" ] || { echo "The failures aren't at the end:"; echo "$output"; exit 1; }
         startCase
         echo "FAIL	elohim/internal/agent/collector	0.010s" >> answers/usageOutput
-        runScript "when the processor's test fails" 1 2 "FAIL	elohim/internal/agent/collector	0.010s"
+        runScript "when the processor's test fails" 1 3 "FAIL	elohim/internal/agent/collector	0.010s"
         startCase
         echo "testing: warning: no tests to run" > answers/usageOutput
-        runScript "when the processor's test has another name" 1 2 "The test of the processor's usage didn't run."
+        runScript "when the processor's test has another name" 1 3 "The test TestRealProcessorUsageRisesUnderLoad didn't run to its end."
+        startCase
+        echo "FAIL	elohim/internal/hub/bundles	0.010s" >> answers/installationOutput
+        runScript "when the installation's test fails" 1 3 "FAIL	elohim/internal/hub/bundles	0.010s"
+        for installationTest in TestInstallAndRemoveAgentRefusesOtherMachines TestInstallAndRemoveAgent; do
+          startCase
+          sed -i "/ $installationTest /d" answers/installationOutput
+          runScript "without $installationTest" 1 3 "The test $installationTest didn't run to its end."
+          [ "$(echo "$output" | tail -n 1)" = "The test $installationTest didn't run to its end." ] || { echo "Missing in the list of failures: $installationTest"; echo "$output"; exit 1; }
+        done
 
   claude-md-budget:
     desc: Fail if CLAUDE.md grows past its line budget.
@@ -579,7 +590,7 @@ tasks:
       - shellcheck --external-sources tools/*.sh
 
   powershell-scripts:
-    desc: PSScriptAnalyzer and Pester on the Windows installer, as the hub generates it, and on the removal.
+    desc: PSScriptAnalyzer and Pester on the Windows installer, as the hub generates it, and on the removal. PSScriptAnalyzer also on the script that reads what they left.
     env:
       # .NET otherwise needs the ICU library, which a minimal Linux doesn't have.
       DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
@@ -598,7 +609,7 @@ tasks:
         pwsh -NoProfile -Command '
           $ErrorActionPreference = "Stop"
           Import-Module PSScriptAnalyzer -RequiredVersion {{.scriptAnalyzerVersion}}
-          $findings = @(foreach ($script in "install.expected.ps1", "remove.ps1") {
+          $findings = @(foreach ($script in "install.expected.ps1", "remove.ps1", "installedparts.ps1") {
             Invoke-ScriptAnalyzer -Path "{{.BUNDLES}}/$script" -Settings {{.BUNDLES}}/analyzer-settings.psd1
           })
           $findings | Format-List -Property ScriptName, RuleName, Severity, Line, Message

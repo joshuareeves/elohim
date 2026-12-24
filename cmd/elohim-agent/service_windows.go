@@ -10,8 +10,10 @@ import (
 	"golang.org/x/sys/windows/svc/eventlog"
 )
 
-// Nothing in this file has a test: it takes a real service. Keep it to what
-// only Windows can do, and the rest in service.go and eventlog.go.
+// Only the installation on GitHub's Windows machine tests this file
+// (internal/hub/bundles/installation_windows_test.go), and only as a whole: it
+// takes a real service. Keep it to what only Windows can do, and the rest in
+// service.go and eventlog.go.
 
 // serviceName names the service and its source in the Event Log, as the
 // installer registers both.

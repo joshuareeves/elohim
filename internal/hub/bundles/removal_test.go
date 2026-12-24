@@ -10,7 +10,8 @@ import (
 
 // Tests for spec m1/install-bundles, AC-14 and AC-15, of the two blocks that
 // remove an agent, as text. What they do is tested in containers
-// (internal/hub, the integration tests) and in remove.Tests.ps1.
+// (internal/hub, the integration tests), in remove.Tests.ps1, and on a real
+// Windows in installation_windows_test.go.
 
 //go:embed remove.sh
 var shellRemoval string

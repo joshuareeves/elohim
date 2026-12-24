@@ -16,6 +16,11 @@ BeforeAll {
   $binary = 'C:\Program Files\Elohim\elohim-agent.exe'
   $binaryFolder = 'C:\Program Files\Elohim'
   $stateFolder = 'C:\Program Files\Elohim\state'
+  $stateFile = "$stateFolder\agent-state.json"
+  # The administrator who runs the installer.
+  $installingAccount = 'S-1-5-21-1-2-3-1001'
+  # Windows' own installer.
+  $trustedInstaller = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
 
   # More .NET types the installer uses that only work on Windows, or that would
   # reach the network.
@@ -34,6 +39,17 @@ BeforeAll {
         PropagationFlags = [System.Security.AccessControl.PropagationFlags]::None
         IsInherited = $isInherited
       }
+    }
+    # An entry that is only for what is created in the folder.
+    static [object] NewPassedOnRule([string]$holder, [int]$rights) {
+      $rule = [FakePermissions]::NewRule($holder, [FakePermissions]::ToRights($rights), $true)
+      $rule.PropagationFlags = [System.Security.AccessControl.PropagationFlags]::InheritOnly
+      return $rule
+    }
+    # PowerShell refuses to convert a number that has a right without a name,
+    # but Windows' own entries have such.
+    static [System.Security.AccessControl.FileSystemRights] ToRights([int]$rights) {
+      return [System.Enum]::ToObject([System.Security.AccessControl.FileSystemRights], $rights)
     }
     [object] GetOwner([type]$form) {
       if ($form.Name -ne 'SecurityIdentifier') { throw "the owner was asked for as $form" }
@@ -206,12 +222,15 @@ BeforeAll {
   }
   function Get-Acl {
     [CmdletBinding()] param([string]$LiteralPath)
-    return $machine.Folders[$LiteralPath]
+    if ($machine.Folders.ContainsKey($LiteralPath)) { return $machine.Folders[$LiteralPath] }
+    if ($machine.FilePermissions.ContainsKey($LiteralPath)) { return $machine.FilePermissions[$LiteralPath] }
+    Write-Error "$LiteralPath does not exist"
   }
   function Copy-Item {
     [CmdletBinding()] param([string]$LiteralPath, [string]$Destination, [switch]$Force)
     Add-Call Copy-Item $PSBoundParameters
     $machine.Files[$Destination] = $machine.DownloadedSha256
+    $machine.FilePermissions[$Destination] = New-InheritedPermissions
   }
   function Move-Item {
     [CmdletBinding()] param([string]$LiteralPath, [string]$Destination, [switch]$Force)
@@ -239,23 +258,44 @@ BeforeAll {
     $global:LASTEXITCODE = $machine.ServiceControllerExitCode
     'what sc.exe wrote'
   }
+  # As Windows does, it maps the entry for the owner to whoever owns the folder
+  # when the inherited ones are worked out.
+  function Invoke-PermissionTool {
+    $call = "icacls.exe $args"
+    $machine.Calls.Add($call)
+    $isFailing = $call -eq $machine.FailingPermissionChange
+    if (-not $isFailing -and $call -ne $machine.SilentPermissionChange) {
+      $permissions = Get-Acl -LiteralPath $args[0]
+      if ($args[1] -eq '/setowner') { $permissions.Owner = $args[2].TrimStart('*') }
+      if ($args[1] -eq '/reset') {
+        $inheritedPermissions = if ($args[0] -eq $stateFile) { New-StateFilePermissions -Owner $permissions.Owner } else { New-InheritedPermissions -Owner $permissions.Owner }
+        $permissions.AreAccessRulesProtected = $false
+        $permissions.Rules = $inheritedPermissions.Rules
+      }
+    }
+    $global:LASTEXITCODE = if ($isFailing) { 5 } else { 0 }
+    'what icacls.exe wrote'
+  }
   function Invoke-Agent {
     $machine.Calls.Add("elohim-agent.exe $args")
     $machine.AgentEnvironment = '{0} {1}' -f $env:ELOHIM_AGENT_HUB_PIN, $env:ELOHIM_AGENT_TOKEN
     if ($machine.IsAgentBlocked) { throw 'Operation did not complete successfully because the file contains a virus' }
+    # A token that the agent has used already leaves its file as it is.
+    if (-not $machine.FilePermissions.ContainsKey($stateFile)) { $machine.FilePermissions[$stateFile] = New-StateFilePermissions }
     $global:LASTEXITCODE = $machine.EnrollExitCode
     'what the agent wrote'
   }
   Set-Alias -Name 'C:\Windows\System32\sc.exe' -Value Invoke-ServiceController
+  Set-Alias -Name 'C:\Windows\System32\icacls.exe' -Value Invoke-PermissionTool
   Set-Alias -Name $binary -Value Invoke-Agent
 
   # Nothing below runs unless everything the installer uses is either one of
   # these or has a stand-in above.
-  $harmlessCommands = 'Out-Null', 'New-Object', 'Write-Information', 'Write-Warning', 'Enter-Step', 'Get-AllowedServer', 'Save-Download', 'Save-Content', 'Assert-LockedFolder'
+  $harmlessCommands = 'Out-Null', 'New-Object', 'Write-Information', 'Write-Warning', 'Enter-Step', 'Get-AllowedServer', 'Save-Download', 'Save-Content', 'Assert-LockedFolder', 'Protect-Path'
   $harmlessTypes = 'string', 'int', 'Version', 'System.DateTime', 'System.StringComparison', 'System.IO.File', 'System.IO.Stream', 'System.Net.ServicePointManager',
     'System.Net.SecurityProtocolType', 'System.Security.Principal.SecurityIdentifier', 'System.Security.Principal.WindowsBuiltInRole'
   Assert-StandIn -Script $installer -HarmlessCommands $harmlessCommands -HarmlessTypes $harmlessTypes -StandInTypes $fakeTypes `
-    -CalledVariables '$binary', '$serviceController'
+    -CalledVariables '$binary', '$serviceController', '$permissionTool'
 
   function Invoke-Installer { return , (Invoke-Script -Script $installer) }
 
@@ -270,17 +310,48 @@ BeforeAll {
       Rules = @(foreach ($holder in 'S-1-5-32-544', 'S-1-5-18') { [FakePermissions]::NewRule($holder, 'FullControl', $false) })
     }
   }
-  # What a folder in Program Files gets unless it's told otherwise: every user
-  # (the last one) may read it.
+  # What a folder in Program Files gets unless it's told otherwise, as GitHub's
+  # Windows machine showed it: full access for its owner, which is the account
+  # that creates it, and all users and application packages (S-1-15-2) may read
+  # and run what is in it. A file gets the same, without the entries that are
+  # only for what is created in a folder.
   function New-InheritedPermissions {
+    param([string]$Owner = $installingAccount)
     return [FakePermissions]@{
-      Owner = 'S-1-5-32-544'
+      Owner = $Owner
       Rules = @(
-        [FakePermissions]::NewRule('S-1-5-18', 'FullControl', $true)
-        [FakePermissions]::NewRule('S-1-5-32-544', 'FullControl', $true)
-        [FakePermissions]::NewRule('S-1-5-32-545', 'ReadAndExecute', $true)
+        if ($Owner -ne 'S-1-5-32-544') { [FakePermissions]::NewRule($Owner, 'FullControl', $true) }
+        foreach ($holder in $trustedInstaller, 'S-1-5-18', 'S-1-5-32-544') {
+          [FakePermissions]::NewRule($holder, 'FullControl', $true)
+          [FakePermissions]::NewPassedOnRule($holder, 0x10000000)
+        }
+        # CREATOR OWNER.
+        [FakePermissions]::NewPassedOnRule('S-1-3-0', 0x10000000)
+        foreach ($holder in 'S-1-5-32-545', 'S-1-15-2-1', 'S-1-15-2-2') {
+          [FakePermissions]::NewRule($holder, 'ReadAndExecute, Synchronize', $true)
+          [FakePermissions]::NewPassedOnRule($holder, 0xa0000000)
+        }
       )
     }
+  }
+  # What a file in the state folder gets.
+  function New-StateFilePermissions {
+    param([string]$Owner = $installingAccount)
+    return [FakePermissions]@{
+      Owner = $Owner
+      Rules = @(foreach ($holder in 'S-1-5-18', 'S-1-5-32-544') { [FakePermissions]::NewRule($holder, 'FullControl', $true) })
+    }
+  }
+
+  # The program's folder has only what it inherits, and nothing for the account
+  # that ran the installer.
+  function Assert-ProgramFolder {
+    $permissions = $machine.Folders[$binaryFolder]
+    $permissions.Owner | Should -Be 'S-1-5-32-544'
+    $permissions.AreAccessRulesProtected | Should -BeFalse
+    $permissions.Rules | Where-Object { -not $_.IsInherited } | Should -BeNullOrEmpty
+    $permissions.Rules.IdentityReference.Value | Sort-Object -Unique |
+      Should -Be (@('S-1-5-18', 'S-1-5-32-544', 'S-1-5-32-545', 'S-1-3-0', 'S-1-15-2-1', 'S-1-15-2-2', $trustedInstaller) | Sort-Object)
   }
 
   # The calls that every install makes, up to the first that changes anything.
@@ -347,7 +418,13 @@ Describe 'the Windows installer' {
       AppearingPermissions = $null
       # By path: the SHA-256 of what is in Program Files and not in place yet.
       Files = @{}
+      # By path: the permissions of the files in Program Files.
+      FilePermissions = @{}
       ServiceControllerExitCode = 0
+      # The call of icacls.exe that fails, '' for none.
+      FailingPermissionChange = ''
+      # The one that changes nothing and ends with 0 all the same, '' for none.
+      SilentPermissionChange = ''
       EnrollExitCode = 0
       IsAgentBlocked = $false
       AgentEnvironment = ''
@@ -369,8 +446,12 @@ Describe 'the Windows installer' {
     $machine.Calls | Should -Be (Get-ExpectedCalls ($callsUntilHash + @(
           "Get-CimInstance -ClassName <Win32_Service> -Filter <Name = 'elohim-agent'>"
           'New-Item -Force -ItemType <Directory> -Path <C:\Program Files\Elohim>'
+          "icacls.exe $binaryFolder /setowner *S-1-5-32-544 /l"
+          "icacls.exe $binaryFolder /reset /l"
           'CreateDirectory C:\Program Files\Elohim\state'
           "Copy-Item -Destination <$binary.new> -Force -LiteralPath <TEMPORARY>"
+          "icacls.exe $binary.new /setowner *S-1-5-32-544 /l"
+          "icacls.exe $binary.new /reset /l"
           "Get-FileHash -Algorithm <SHA256> -ErrorAction <Stop> -LiteralPath <$binary.new>"
           "Move-Item -Destination <$binary> -Force -LiteralPath <$binary.new>"
           'New-Service -BinaryPathName <"C:\Program Files\Elohim\elohim-agent.exe" run --state-dir "C:\Program Files\Elohim\state" --listen :7475> -DisplayName <Elohim agent> -Name <elohim-agent> -StartupType <Automatic>'
@@ -380,6 +461,8 @@ Describe 'the Windows installer' {
           'Remove-NetFirewallRule -ErrorAction <SilentlyContinue> -Name <elohim-agent>'
           'New-NetFirewallRule -Action <Allow> -Direction <Inbound> -DisplayName <Elohim agent> -ErrorAction <Stop> -LocalPort <7475> -Name <elohim-agent> -Profile <Any> -Protocol <TCP> -RemoteAddress <192.0.2.10>'
           'elohim-agent.exe enroll --state-dir C:\Program Files\Elohim\state'
+          "icacls.exe $stateFolder\agent-state.json /setowner *S-1-5-32-544 /l"
+          "icacls.exe $stateFolder\agent-state.json /reset /l"
           'Restart-Service -Name <elohim-agent>'
           ('Start-Sleep -Seconds <1>', 'Get-Service -Name <elohim-agent>') * 5
           'Remove-Item -ErrorAction <Continue> -Force -LiteralPath <TEMPORARY>'
@@ -410,9 +493,7 @@ Describe 'the Windows installer' {
     $permissions.Owner | Should -Be 'S-1-5-32-544'
     $permissions.AreAccessRulesProtected | Should -BeTrue
     $permissions.Rules | ForEach-Object { '{0} {1}' -f $_.IdentityReference.Value, $_.FileSystemRights } | Should -Be 'S-1-5-18 FullControl', 'S-1-5-32-544 FullControl'
-    # The folder around it has only what it inherits.
-    $machine.Folders[$binaryFolder].AreAccessRulesProtected | Should -BeFalse
-    $machine.Folders[$binaryFolder].Rules | Where-Object { -not $_.IsInherited } | Should -BeNullOrEmpty
+    Assert-ProgramFolder
   }
 
   It 'AC-10, AC-11: replaces the binary, the service settings and the rule of an agent that is there' {
@@ -425,7 +506,12 @@ Describe 'the Windows installer' {
           "Get-CimInstance -ClassName <Win32_Service> -Filter <Name = 'elohim-agent'>"
           'Stop-Service -Name <elohim-agent> -NoWait'
           'Wait-Process -ErrorAction <SilentlyContinue> -Id <4321> -Timeout <30>'
+          'New-Item -Force -ItemType <Directory> -Path <C:\Program Files\Elohim>'
+          "icacls.exe $binaryFolder /setowner *S-1-5-32-544 /l"
+          "icacls.exe $binaryFolder /reset /l"
           "Copy-Item -Destination <$binary.new> -Force -LiteralPath <TEMPORARY>"
+          "icacls.exe $binary.new /setowner *S-1-5-32-544 /l"
+          "icacls.exe $binary.new /reset /l"
           "Get-FileHash -Algorithm <SHA256> -ErrorAction <Stop> -LiteralPath <$binary.new>"
           "Move-Item -Destination <$binary> -Force -LiteralPath <$binary.new>"
           'Invoke-CimMethod -Arguments <DisplayName=<Elohim agent> PathName=<"C:\Program Files\Elohim\elohim-agent.exe" run --state-dir "C:\Program Files\Elohim\state" --listen :7475> StartMode=<Automatic> StartName=<LocalSystem> StartPassword=<>> -InputObject <elohim-agent> -MethodName <Change>'
@@ -435,6 +521,8 @@ Describe 'the Windows installer' {
           'Remove-NetFirewallRule -ErrorAction <SilentlyContinue> -Name <elohim-agent>'
           'New-NetFirewallRule -Action <Allow> -Direction <Inbound> -DisplayName <Elohim agent> -ErrorAction <Stop> -LocalPort <7475> -Name <elohim-agent> -Profile <Any> -Protocol <TCP> -RemoteAddress <192.0.2.10>'
           'elohim-agent.exe enroll --state-dir C:\Program Files\Elohim\state'
+          "icacls.exe $stateFolder\agent-state.json /setowner *S-1-5-32-544 /l"
+          "icacls.exe $stateFolder\agent-state.json /reset /l"
           'Restart-Service -Name <elohim-agent>'
           ('Start-Sleep -Seconds <1>', 'Get-Service -Name <elohim-agent>') * 5
           'Remove-Item -ErrorAction <Continue> -Force -LiteralPath <TEMPORARY>'
@@ -474,8 +562,10 @@ Describe 'the Windows installer' {
     $output = Invoke-Installer
 
     $output -join "`n" | Should -BeLike "*WARNING: elohim: FAILED while checking the copied file. Its SHA-256 is $('E' * 64), but this release's is $agentSha256.*"
-    $machine.Calls[-5..-1] | Should -Be (Get-ExpectedCalls @(
+    $machine.Calls[-7..-1] | Should -Be (Get-ExpectedCalls @(
         "Copy-Item -Destination <$binary.new> -Force -LiteralPath <TEMPORARY>"
+        "icacls.exe $binary.new /setowner *S-1-5-32-544 /l"
+        "icacls.exe $binary.new /reset /l"
         "Get-FileHash -Algorithm <SHA256> -ErrorAction <Stop> -LiteralPath <$binary.new>"
         'Start-Service -ErrorAction <Continue> -Name <elohim-agent>'
         'Remove-Item -ErrorAction <Continue> -Force -LiteralPath <TEMPORARY>'
@@ -570,14 +660,31 @@ Describe 'the Windows installer' {
     }
   }
 
-  It 'AC-10: leaves C:\Program Files\Elohim as an administrator set it up, and makes the state folder in it' {
-    $administratorsPermissions = [FakePermissions]@{ Owner = 'S-1-5-21-1-2-3-1001'; AreAccessRulesProtected = $true }
-    $machine.Folders[$binaryFolder] = $administratorsPermissions
+  Context "AC-10 of m2/ci: the program's folder that is there already" {
+    It 'is taken from the account that ran an earlier installer, and the state folder stays as it is' {
+      Add-InstalledFolders
+      $statePermissions = $machine.Folders[$stateFolder]
+      $machine.Folders[$binaryFolder].Owner | Should -Be $installingAccount
 
-    (Invoke-Installer)[-2] | Should -BeLike 'elohim: done.*'
+      (Invoke-Installer)[-2] | Should -BeLike 'elohim: done.*'
 
-    $machine.Folders[$binaryFolder] | Should -Be $administratorsPermissions
-    $machine.Calls | Should -Contain "CreateDirectory $stateFolder"
+      Assert-ProgramFolder
+      $machine.Folders[$stateFolder] | Should -Be $statePermissions
+      $machine.Calls -join "`n" | Should -Not -BeLike "*icacls.exe $stateFolder /*"
+    }
+
+    It 'gets the permissions of a new one, and the state folder in it' {
+      $machine.Folders[$binaryFolder] = [FakePermissions]@{
+        Owner = $installingAccount
+        AreAccessRulesProtected = $true
+        Rules = @([FakePermissions]::NewRule('S-1-5-32-545', 'FullControl', $false))
+      }
+
+      (Invoke-Installer)[-2] | Should -BeLike 'elohim: done.*'
+
+      Assert-ProgramFolder
+      $machine.Calls | Should -Contain "CreateDirectory $stateFolder"
+    }
   }
 
   It 'AC-10: works in a session with strict mode on' {
@@ -787,8 +894,8 @@ Describe 'the Windows installer' {
     }
 
     It 'says whether anything was changed when it fails at <Call> over an agent that has stopped' -ForEach @(
-      @{ Call = 'Copy-Item'; NothingChanged = $true }
-      @{ Call = 'Invoke-CimMethod'; NothingChanged = $false }
+      @{ Call = 'Get-CimInstance -ClassName <Win32_Service>'; NothingChanged = $true }
+      @{ Call = 'Copy-Item'; NothingChanged = $false }
     ) {
       $runningService.State = 'Stopped'
       $machine.Service = $runningService
@@ -797,7 +904,7 @@ Describe 'the Windows installer' {
 
       $output = Invoke-Installer
 
-      $output -join "`n" | Should -BeLike "*$Call failed*"
+      $output -join "`n" | Should -BeLike "*$($Call.Split(' ')[0]) failed*"
       $output -contains 'WARNING: elohim: nothing on this machine was changed.' | Should -Be $NothingChanged
     }
 
@@ -812,6 +919,89 @@ Describe 'the Windows installer' {
       $output -join "`n" | Should -BeLike $Want
       $machine.Calls | Should -Contain 'Start-Service -ErrorAction <Continue> -Name <elohim-agent>'
       $machine.Calls | Should -Not -Contain 'Restart-Service -Name <elohim-agent>'
+    }
+
+    It 'stops at icacls.exe <Change>, and starts the old agent again' -ForEach @(
+      @{ Change = 'C:\Program Files\Elohim /setowner *S-1-5-32-544 /l'; Step = 'preparing C:\Program Files\Elohim\state' }
+      @{ Change = 'C:\Program Files\Elohim /reset /l'; Step = 'preparing C:\Program Files\Elohim\state' }
+      @{ Change = 'C:\Program Files\Elohim\elohim-agent.exe.new /setowner *S-1-5-32-544 /l'; Step = 'copying the agent to C:\Program Files\Elohim' }
+      @{ Change = 'C:\Program Files\Elohim\elohim-agent.exe.new /reset /l'; Step = 'copying the agent to C:\Program Files\Elohim' }
+      @{ Change = 'C:\Program Files\Elohim\state\agent-state.json /setowner *S-1-5-32-544 /l'; Step = 'enrolling the agent' }
+      @{ Change = 'C:\Program Files\Elohim\state\agent-state.json /reset /l'; Step = 'enrolling the agent' }
+    ) {
+      $machine.Service = $runningService
+      $machine.FailingPermissionChange = "icacls.exe $Change"
+      $path, $option = $Change -split ' (?=/)' | Select-Object -First 2
+
+      $output = Invoke-Installer
+
+      $output -join "`n" | Should -BeLike "*WARNING: elohim: FAILED while $Step. icacls.exe $($option.Split(' ')[0]) for $path ended with exit code 5: what icacls.exe wrote*"
+      $output -join "`n" | Should -Not -BeLike '*nothing on this machine was changed*'
+      $machine.Calls | Where-Object { -not $_.StartsWith('Remove-Item') } | Select-Object -Last 2 |
+        Should -Be "icacls.exe $Change", 'Start-Service -ErrorAction <Continue> -Name <elohim-agent>'
+      $machine.Files.Count | Should -Be 0
+    }
+
+    # The state file has an entry that only a reset takes away. The others have
+    # one anyway, for the account that ran the installer.
+    It 'stops when icacls.exe <Change> says 0 and has changed nothing' -ForEach @(
+      @{ Change = 'C:\Program Files\Elohim /setowner *S-1-5-32-544 /l'; Step = 'preparing C:\Program Files\Elohim\state' }
+      @{ Change = 'C:\Program Files\Elohim /reset /l'; Step = 'preparing C:\Program Files\Elohim\state' }
+      @{ Change = 'C:\Program Files\Elohim\elohim-agent.exe.new /setowner *S-1-5-32-544 /l'; Step = 'copying the agent to C:\Program Files\Elohim' }
+      @{ Change = 'C:\Program Files\Elohim\elohim-agent.exe.new /reset /l'; Step = 'copying the agent to C:\Program Files\Elohim' }
+      @{ Change = 'C:\Program Files\Elohim\state\agent-state.json /setowner *S-1-5-32-544 /l'; Step = 'enrolling the agent' }
+      @{ Change = 'C:\Program Files\Elohim\state\agent-state.json /reset /l'; Step = 'enrolling the agent' }
+    ) {
+      $machine.Service = $runningService
+      $machine.FilePermissions[$stateFile] = New-StateFilePermissions
+      $machine.FilePermissions[$stateFile].Rules += [FakePermissions]::NewRule($installingAccount, 'Read', $false)
+      $machine.SilentPermissionChange = "icacls.exe $Change"
+      $path, $option = $Change -split ' (?=/)' | Select-Object -First 2
+      $reason = if ($option -eq '/reset') { "Only administrators may change the agent or read its key, but $installingAccount has the rights * on $path." }
+      else { "The owner of $path is still $installingAccount, not the Administrators group." }
+
+      $output = Invoke-Installer
+
+      $output -join "`n" | Should -BeLike "*WARNING: elohim: FAILED while $Step. $reason*"
+      $machine.Calls | Where-Object { -not $_.StartsWith('Remove-Item') } | Select-Object -Last 2 |
+        Should -Be "icacls.exe $path /reset /l", 'Start-Service -ErrorAction <Continue> -Name <elohim-agent>'
+      $machine.Files.Count | Should -Be 0
+    }
+
+    It "stops when others than administrators may <Name> the program's folder after the reset" -ForEach @(
+      @{ Name = 'create files in'; Rights = 0x2 }
+      @{ Name = 'create folders in'; Rights = 0x4 }
+      @{ Name = 'change the extended attributes of'; Rights = 0x10 }
+      @{ Name = 'delete what is in'; Rights = 0x40 }
+      @{ Name = 'change the attributes of'; Rights = 0x100 }
+      @{ Name = 'delete'; Rights = 0x10000 }
+      @{ Name = 'change the permissions of'; Rights = 0x40000 }
+      @{ Name = 'change the owner of'; Rights = 0x80000 }
+      @{ Name = 'by a general right do anything with'; Rights = 0x10000000 }
+      @{ Name = 'by a general right write to'; Rights = 0x40000000 }
+      # What .NET makes of a folder without an access list.
+      @{ Name = 'do anything with'; Rights = -1 }
+    ) {
+      Add-InstalledFolders
+      $machine.SilentPermissionChange = "icacls.exe $binaryFolder /reset /l"
+      # For the folder itself, and only for what is created in it.
+      foreach ($rule in [FakePermissions]::NewRule('S-1-1-0', [FakePermissions]::ToRights($Rights), $true), [FakePermissions]::NewPassedOnRule('S-1-1-0', $Rights)) {
+        $machine.Folders[$binaryFolder] = New-InheritedPermissions -Owner 'S-1-5-32-544'
+        $machine.Folders[$binaryFolder].Rules += $rule
+
+        (Invoke-Installer) -join "`n" | Should -BeLike "*FAILED while preparing $stateFolder. Only administrators may change the agent or read its key, but S-1-1-0 has the rights * on $binaryFolder.*"
+      }
+    }
+
+    It 'goes on when something is denied to others' {
+      Add-InstalledFolders
+      $machine.SilentPermissionChange = "icacls.exe $binaryFolder /reset /l"
+      $rule = [FakePermissions]::NewRule('S-1-5-32-545', 'Write', $true)
+      $rule.AccessControlType = [System.Security.AccessControl.AccessControlType]::Deny
+      $machine.Folders[$binaryFolder] = New-InheritedPermissions -Owner 'S-1-5-32-544'
+      $machine.Folders[$binaryFolder].Rules += $rule
+
+      (Invoke-Installer)[-2] | Should -BeLike 'elohim: done.*'
     }
 
     It 'goes on when there is no firewall rule to remove' {

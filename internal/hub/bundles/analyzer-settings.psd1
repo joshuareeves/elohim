@@ -1,6 +1,7 @@
-# PSScriptAnalyzer's settings for the Windows installer and the removal (task
-# powershell-scripts). They run on Windows PowerShell 5.1, which no test here
-# has, so on top of the default rules these check their syntax,
+# PSScriptAnalyzer's settings for the Windows installer, the removal, and the
+# script that reads what they left (task powershell-scripts). They run on Windows
+# PowerShell 5.1, which only GitHub's Windows machine has for our tests, so on top
+# of the default rules these check their syntax,
 # commands, parameters and .NET types against what two systems with 5.1 have:
 # the profiles that come with PSScriptAnalyzer.
 @{

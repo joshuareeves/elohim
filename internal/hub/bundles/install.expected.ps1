@@ -123,6 +123,41 @@
       throw "The permissions of $Path are not full access for LocalSystem and the Administrators group only, but: $($rules -join '; '). $advice"
     }
   }
+  # Makes the Administrators group the owner of a folder or file of ours, and
+  # leaves it only the permissions it inherits. Windows can make the account that
+  # runs this the owner of what it creates, and gives the owner full access in
+  # Program Files. That account could then replace the agent, which runs as
+  # LocalSystem, or read its key, also once it isn't an administrator any more.
+  # Fails if anybody but LocalSystem, the Administrators group and Windows' own
+  # installer then has more than $RightsOfOthers.
+  function Protect-Path {
+    param([string]$Path, [int]$RightsOfOthers = 0)
+    # The owner first, since it decides what is inherited. The number is the
+    # group's, whose name depends on the language. With /l a link is changed
+    # itself, not what it leads to. What else is in a folder keeps its owner and
+    # the permissions of its own.
+    $ownerOutput = & $permissionTool $Path /setowner '*S-1-5-32-544' /l
+    if ($LASTEXITCODE -ne 0) { throw "icacls.exe /setowner for $Path ended with exit code ${LASTEXITCODE}: $ownerOutput" }
+    $resetOutput = & $permissionTool $Path /reset /l
+    if ($LASTEXITCODE -ne 0) { throw "icacls.exe /reset for $Path ended with exit code ${LASTEXITCODE}: $resetOutput" }
+    # Microsoft doesn't say when icacls.exe ends with another code than 0, so
+    # what counts is read back. That takes both: an owner may change the
+    # permissions whatever they are, and an earlier owner keeps its entry until
+    # the reset, marked as inherited like all the others.
+    $permissions = Get-Acl -LiteralPath $Path
+    $owner = $permissions.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+    if ($owner -ne 'S-1-5-32-544') { throw "The owner of $Path is still $owner, not the Administrators group." }
+    # The last one is CREATOR OWNER. It stands for whoever creates something in
+    # the folder, which only the others here can.
+    $trustedHolders = 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464', 'S-1-3-0'
+    foreach ($rule in $permissions.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
+      $holder = $rule.IdentityReference.Value
+      if ($rule.AccessControlType -ne 'Allow' -or $holder -in $trustedHolders) { continue }
+      if ([int]$rule.FileSystemRights -band -bnot $RightsOfOthers) {
+        throw "Only administrators may change the agent or read its key, but $holder has the rights $($rule.FileSystemRights) on $Path. If the folder it is in gives them, take them away there."
+      }
+    }
+  }
   try {
     Enter-Step 'checking this machine'
     # First, because this mode refuses most of what follows.
@@ -152,10 +187,14 @@
     $programFiles = [System.Environment]::GetFolderPath('ProgramFiles')
     if (-not $programFiles) { throw 'Windows did not say where its Program Files folder is.' }
     $serviceController = "$([System.Environment]::SystemDirectory)\sc.exe"
+    $permissionTool = "$([System.Environment]::SystemDirectory)\icacls.exe"
     $binaryFolder = "$programFiles\Elohim"
     $binary = "$binaryFolder\elohim-agent.exe"
     $newBinary = "$binary.new"
     $stateFolder = "$binaryFolder\state"
+    # ReadAndExecute with Synchronize, and the general rights to read and to
+    # execute, which Program Files passes on to what is created in it.
+    $readAndRunRights = 0xa01200a9
     # The path is in quotes because it has a space: Windows would otherwise try
     # C:\Program.exe first.
     $serviceCommand = '"{0}" run --state-dir "{1}" --listen :{2}' -f $binary, $stateFolder, $agentPort
@@ -186,11 +225,16 @@
       Wait-Process -Id $service.ProcessId -Timeout 30 -ErrorAction SilentlyContinue
     }
     Enter-Step "preparing $stateFolder"
-    if (-not (Test-Path -LiteralPath $stateFolder)) {
-      $install.MachineChanged = $true
-      # The folder it goes in comes first, with the permissions it inherits:
-      # CreateDirectory would create a missing one with the state folder's.
-      New-Item -Path $binaryFolder -ItemType Directory -Force | Out-Null
+    $stateFolderExists = Test-Path -LiteralPath $stateFolder
+    # Before anything is changed.
+    if ($stateFolderExists) { Assert-LockedFolder -Path $stateFolder }
+    $install.MachineChanged = $true
+    # The folder it goes in comes first, with the permissions it inherits:
+    # CreateDirectory would create a missing one with the state folder's.
+    New-Item -Path $binaryFolder -ItemType Directory -Force | Out-Null
+    # Also one that is there, since earlier installers didn't do this.
+    Protect-Path -Path $binaryFolder -RightsOfOthers $readAndRunRights
+    if (-not $stateFolderExists) {
       # Everyone may read what is in Program Files, but must never be able to
       # read the agent's key. So the state folder gets its owner and
       # permissions as it is created, not afterwards.
@@ -199,12 +243,13 @@
       $permissions = [System.Security.AccessControl.DirectorySecurity]::new()
       $permissions.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', 'Owner, Access')
       [System.IO.Directory]::CreateDirectory($stateFolder, $permissions) | Out-Null
+      Assert-LockedFolder -Path $stateFolder
     }
-    Assert-LockedFolder -Path $stateFolder
     Enter-Step "copying the agent to $binaryFolder" $blockedHint
     # Copied, because a moved file keeps the permissions it had in the
     # temporary folder, where programs of this user may change it.
     Copy-Item -LiteralPath $downloadedFile -Destination $newBinary -Force
+    Protect-Path -Path $newBinary -RightsOfOthers $readAndRunRights
     # Checked again, because such a program may have changed the file since the
     # first check. The copy can only be changed with administrator rights.
     $copiedSha256 = (Get-FileHash -LiteralPath $newBinary -Algorithm SHA256 -ErrorAction Stop).Hash
@@ -213,7 +258,6 @@
       throw "Its SHA-256 is $copiedSha256, but this release's is $agentSha256. Something on this machine changed the file after it was downloaded, so it was not installed."
     }
     Enter-Step "installing $binary" "The old file may still be in use. $blockedHint"
-    $install.MachineChanged = $true
     Move-Item -LiteralPath $newBinary -Destination $binary -Force
     Enter-Step 'setting up the service'
     if ($service) {
@@ -251,6 +295,8 @@
     $env:ELOHIM_AGENT_TOKEN = $token
     & $binary enroll --state-dir $stateFolder
     if ($LASTEXITCODE -ne 0) { throw "elohim-agent enroll ended with exit code $LASTEXITCODE. What it wrote above says why." }
+    # It inherits from the state folder, so from nobody but the two accounts.
+    Protect-Path -Path "$stateFolder\agent-state.json"
     Enter-Step 'starting the service' $logHint
     # Not Start-Service, which leaves a running service alone: Windows may have
     # restarted an agent that failed, and it wouldn't see the new enrollment.
