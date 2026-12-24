@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"elohim/internal/hub/accounts"
-	"elohim/internal/hub/demo"
 	"elohim/internal/hub/history"
 	"elohim/internal/hub/hubrelease"
 	"elohim/internal/hub/live"
@@ -85,12 +84,11 @@ func (writer errorLogWriter) Write(line []byte) (int, error) {
 // New returns the hub's HTTPS server, for HTTP/1.1 and HTTP/2: the API from
 // api/openapi.yaml under /api/, liveChannel's WebSocket at /api/v1/live, and
 // the single-page UI in uiFiles (the built web/dist) everywhere else.
-// demoSource, when not nil, is the demo's fake live source, which GET
-// /api/v1/demo serves (only with ELOHIM_DEMO). machineRegistry backs the
-// machine operations, which hand out hubPin, the hub identity's pin, with each
-// enrollment token. moduleRegistry backs the module operations and
-// zoneRegistry the zone ones. accountStore backs setup, signing in and out, and
-// changing a password or a second factor, and finds the session of each API request.
+// machineRegistry backs the machine operations, which hand out hubPin, the hub
+// identity's pin, with each enrollment token. moduleRegistry backs the module
+// operations and zoneRegistry the zone ones. accountStore backs setup, signing
+// in and out, and changing a password or a second factor, and finds the session
+// of each API request.
 // settingsStore backs the settings operations, metricsStore the metric
 // operations, and releaseFetcher reports the release status; the machine
 // operations make install bundles from the settings and the release.
@@ -115,13 +113,13 @@ func (writer errorLogWriter) Write(line []byte) (int, error) {
 // clear the read deadline readTimeout leaves on it.
 func New(
 	logger *slog.Logger, getCertificate func(*tls.ClientHelloInfo) (*tls.Certificate, error),
-	uiFiles fs.FS, boundAddress net.Addr, liveChannel *live.Channel, demoSource *demo.Source,
+	uiFiles fs.FS, boundAddress net.Addr, liveChannel *live.Channel,
 	accountStore *accounts.Store,
 	machineRegistry *machines.Registry, moduleRegistry *modules.Registry, zoneRegistry *zones.Registry, hubPin string, settingsStore *settings.Store, metricsStore history.MetricsStore,
 	releaseFetcher *hubrelease.Fetcher,
 ) *http.Server {
 	api := operations{
-		accounts: accountStore, demo: demoSource, machines: machineRegistry, modules: moduleRegistry, zones: zoneRegistry, hubPin: hubPin,
+		accounts: accountStore, machines: machineRegistry, modules: moduleRegistry, zones: zoneRegistry, hubPin: hubPin,
 		settings: settingsStore, metrics: metricsStore, release: releaseFetcher,
 	}
 	return &http.Server{

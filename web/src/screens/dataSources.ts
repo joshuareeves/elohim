@@ -329,7 +329,6 @@ const ReadOperationPaths: { [Operation in ReadOperation]: ReadPath<Operation> } 
   getZone: "/api/v1/zones/{id}",
   getSettings: "/api/v1/settings",
   getRelease: "/api/v1/release",
-  getDemo: "/api/v1/demo",
 };
 
 /** The path a binding's operation reads from, or undefined for an operation that isn't a GET in the contract. */

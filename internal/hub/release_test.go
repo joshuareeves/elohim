@@ -15,6 +15,7 @@ import (
 
 	"elohim/internal/shared/release"
 	"elohim/internal/shared/release/releasetest"
+	"elohim/web"
 )
 
 // Tests for spec m1/release-manifest; AC numbers refer to it.
@@ -124,7 +125,7 @@ func TestRunVerifiesItsReleaseAndLoadsItBeforeServingOnRestart(test *testing.T) 
 	}
 	startReleaseHub := func() runningHub {
 		return startHubRunning(test, dataDirectory, func(ctx context.Context, logger *slog.Logger) error {
-			return run(ctx, testConfig(dataDirectory, "127.0.0.1:0"), logger, source, dailyCertificateSchedule())
+			return run(ctx, testConfig(dataDirectory, "127.0.0.1:0"), logger, source, dailyCertificateSchedule(), web.BuiltUI())
 		})
 	}
 

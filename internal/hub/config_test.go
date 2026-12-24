@@ -5,7 +5,6 @@ import (
 	"flag"
 	"io"
 	"log/slog"
-	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -86,7 +85,6 @@ func TestLoadConfigRejectsBadSettingsNamingThem(test *testing.T) {
 		{"listen with empty port", nil, map[string]string{"ELOHIM_DATA_DIR": "/srv/elohim", "ELOHIM_LISTEN": "127.0.0.1:"}, "ELOHIM_LISTEN"},
 		{"listen with named port", []string{"--data-dir", "/srv/elohim", "--listen", "127.0.0.1:http"}, nil, "ELOHIM_LISTEN"},
 		{"listen port out of range", []string{"--data-dir", "/srv/elohim", "--listen", "127.0.0.1:70000"}, nil, "ELOHIM_LISTEN"},
-		{"demo neither true nor false", nil, map[string]string{"ELOHIM_DATA_DIR": "/srv/elohim", "ELOHIM_DEMO": "yes please"}, "ELOHIM_DEMO"},
 	}
 	for _, testCase := range cases {
 		test.Run(testCase.name, func(test *testing.T) {
@@ -113,47 +111,21 @@ func TestLoadConfigAcceptsNetworkListenAddresses(test *testing.T) {
 	}
 }
 
-// ui-shell AC-14: the demo's fake live source is off unless ELOHIM_DEMO or
-// --demo asks for it.
-func TestLoadConfigDemo(test *testing.T) {
-	cases := []struct {
-		name      string
-		arguments []string
-		variables map[string]string
-		wantDemo  bool
-	}{
-		{"off by default", nil, nil, false},
-		{"on from the environment", nil, map[string]string{"ELOHIM_DEMO": "1"}, true},
-		{"on from the flag", []string{"--demo"}, nil, true},
-		{"the flag overriding the environment", []string{"--demo=false"}, map[string]string{"ELOHIM_DEMO": "true"}, false},
-	}
-	for _, testCase := range cases {
-		test.Run(testCase.name, func(test *testing.T) {
-			variables := map[string]string{"ELOHIM_DATA_DIR": "/srv/elohim"}
-			maps.Copy(variables, testCase.variables)
-			config, loadError := LoadConfig(testCase.arguments, environment(variables), io.Discard)
-			if loadError != nil {
-				test.Fatal(loadError)
-			}
-			if config.Demo != testCase.wantDemo {
-				test.Errorf("demo %v, want %v", config.Demo, testCase.wantDemo)
-			}
-		})
-	}
-}
-
 func TestLoadConfigReportsHelpRequests(test *testing.T) {
 	var usage strings.Builder
 	_, loadError := LoadConfig([]string{"-help"}, environment(nil), &usage)
 	if !errors.Is(loadError, flag.ErrHelp) {
 		test.Errorf("error %v, want flag.ErrHelp", loadError)
 	}
-	// ui-shell AC-14: the help is where the hub's settings are documented,
-	// the demo's among them.
-	for _, want := range []string{"-demo", "ELOHIM_DEMO", "/fixtures/demo", "development only, off by default"} {
+	// The help is where the hub's settings are documented.
+	for _, want := range []string{"-data-dir", "ELOHIM_DATA_DIR", "-listen", "ELOHIM_LISTEN", "-log-level", "ELOHIM_LOG_LEVEL", "-master-key-file", "ELOHIM_MASTER_KEY_FILE"} {
 		if !strings.Contains(usage.String(), want) {
 			test.Errorf("help doesn't mention %q:\n%s", want, usage.String())
 		}
+	}
+	// m2/hub-image AC-1: the setting for the demo is gone.
+	if strings.Contains(strings.ToLower(usage.String()), "demo") {
+		test.Errorf("help mentions the demo:\n%s", usage.String())
 	}
 }
 
@@ -211,7 +183,7 @@ func TestLoadTLSResetConfig(test *testing.T) {
 		{"the key file's default", []string{"--data-dir", "/srv/elohim/"}, nil,
 			TLSResetConfig{DataDirectory: "/srv/elohim", MasterKeyFile: "/srv/elohim/master.key"}},
 		{"the hub's other variables, also bad ones", nil,
-			map[string]string{"ELOHIM_DATA_DIR": "/srv/elohim", "ELOHIM_LISTEN": "nowhere", "ELOHIM_LOG_LEVEL": "loud", "ELOHIM_DEMO": "perhaps"},
+			map[string]string{"ELOHIM_DATA_DIR": "/srv/elohim", "ELOHIM_LISTEN": "nowhere", "ELOHIM_LOG_LEVEL": "loud"},
 			TLSResetConfig{DataDirectory: "/srv/elohim", MasterKeyFile: "/srv/elohim/master.key"}},
 	}
 	for _, testCase := range cases {

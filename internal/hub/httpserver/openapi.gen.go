@@ -13,8 +13,6 @@ import (
 	"fmt"
 	"net/http"
 
-	"elohim/internal/hub/demo"
-
 	"github.com/oapi-codegen/runtime"
 )
 
@@ -976,9 +974,6 @@ type CurrentSignInStep struct {
 	// Current A step that is missing before an unfinished sign-in becomes a session. code: enter one from the authenticator app, or a recovery code, with enterSignInCode, within five minutes of the password. newPassword: replace the temporary password that a command on the hub's host made, with chooseNewPassword, within 30 minutes of it. setup: set up the second factor, which the user's role needs, with getSignInSetup and confirmSignInSetup, within 30 minutes of the password.
 	Current *SignInStep `json:"current,omitempty"`
 }
-
-// DemoState Everything the demo screen shows: each panel's binding picks its part with a JSON pointer. Made up by internal/hub/demo.
-type DemoState = demo.State
 
 // DroppedSampleCount defines model for DroppedSampleCount.
 type DroppedSampleCount struct {
@@ -2008,9 +2003,6 @@ type ServerInterface interface {
 	// TurnOnSecondFactor Start setting up the user's first authenticator.
 	// (POST /api/v1/account/second-factor/turn-on)
 	TurnOnSecondFactor(w http.ResponseWriter, r *http.Request)
-	// GetDemo The demo screen's data, from the hub's fake live source.
-	// (GET /api/v1/demo)
-	GetDemo(w http.ResponseWriter, r *http.Request)
 	// ListMachines Every registered machine, with its connection state.
 	// (GET /api/v1/machines)
 	ListMachines(w http.ResponseWriter, r *http.Request)
@@ -2247,20 +2239,6 @@ func (siw *ServerInterfaceWrapper) TurnOnSecondFactor(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.TurnOnSecondFactor(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// GetDemo operation middleware
-func (siw *ServerInterfaceWrapper) GetDemo(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetDemo(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3266,7 +3244,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/settings", wrapper.GetSettings)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/settings", wrapper.UpdateSettings)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/release", wrapper.GetRelease)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/demo", wrapper.GetDemo)
 
 	return m
 }
@@ -4123,76 +4100,6 @@ type TurnOnSecondFactordefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response TurnOnSecondFactordefaultApplicationProblemPlusJSONResponse) VisitTurnOnSecondFactorResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(response.StatusCode)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetDemoRequestObject struct {
-}
-
-type GetDemoResponseObject interface {
-	VisitGetDemoResponse(w http.ResponseWriter) error
-}
-
-type GetDemo200JSONResponse DemoState
-
-func (response GetDemo200JSONResponse) VisitGetDemoResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetDemo401ApplicationProblemPlusJSONResponse struct {
-	NotSignedInApplicationProblemPlusJSONResponse
-}
-
-func (response GetDemo401ApplicationProblemPlusJSONResponse) VisitGetDemoResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.NotSignedInApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetDemo404ApplicationProblemPlusJSONResponse struct {
-	ProblemApplicationProblemPlusJSONResponse
-}
-
-func (response GetDemo404ApplicationProblemPlusJSONResponse) VisitGetDemoResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetDemodefaultApplicationProblemPlusJSONResponse struct {
-	Body       Problem
-	StatusCode int
-}
-
-func (response GetDemodefaultApplicationProblemPlusJSONResponse) VisitGetDemoResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -7326,9 +7233,6 @@ type StrictServerInterface interface {
 	// TurnOnSecondFactor Start setting up the user's first authenticator.
 	// (POST /api/v1/account/second-factor/turn-on)
 	TurnOnSecondFactor(ctx context.Context, request TurnOnSecondFactorRequestObject) (TurnOnSecondFactorResponseObject, error)
-	// GetDemo The demo screen's data, from the hub's fake live source.
-	// (GET /api/v1/demo)
-	GetDemo(ctx context.Context, request GetDemoRequestObject) (GetDemoResponseObject, error)
 	// ListMachines Every registered machine, with its connection state.
 	// (GET /api/v1/machines)
 	ListMachines(ctx context.Context, request ListMachinesRequestObject) (ListMachinesResponseObject, error)
@@ -7732,30 +7636,6 @@ func (sh *strictHandler) TurnOnSecondFactor(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(TurnOnSecondFactorResponseObject); ok {
 		if err := validResponse.VisitTurnOnSecondFactorResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// GetDemo operation middleware
-func (sh *strictHandler) GetDemo(w http.ResponseWriter, r *http.Request) {
-	var request GetDemoRequestObject
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.GetDemo(ctx, request.(GetDemoRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "GetDemo")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(GetDemoResponseObject); ok {
-		if err := validResponse.VisitGetDemoResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -23,7 +23,6 @@ import (
 	"elohim/internal/hub/accounts/accountstest"
 	"elohim/internal/hub/agents"
 	"elohim/internal/hub/audit"
-	"elohim/internal/hub/demo"
 	"elohim/internal/hub/live"
 	"elohim/internal/hub/vault/vaulttest"
 )
@@ -60,7 +59,6 @@ func newWholeAPI(test *testing.T) wholeAPI {
 	api.accountStore = accounts.NewStore(api.mainDatabase, vaulttest.Open(test, api.mainDatabase), api.auditLog,
 		func() time.Time { return api.current }, quietLogger, liveChannel.EndSessions)
 	api.operations.accounts = api.accountStore
-	api.operations.demo = demo.NewSource(nil, quietLogger)
 	api.handler = newHandler(slog.New(slog.NewJSONHandler(api.logs, nil)), api.operations, api.accountStore, fixtureUI, fixtureBoundAddress, liveChannel)
 	return api
 }
@@ -223,7 +221,6 @@ func expectedResults(test *testing.T, api wholeAPI) []expectedResult {
 		{"GET /api/v1/zones/{id}", zonePath(zoneID), "", 401, 200, 200, 200, ""},
 		{"GET /api/v1/settings", "/api/v1/settings", "", 401, 200, 200, 200, ""},
 		{"GET /api/v1/release", "/api/v1/release", "", 401, 200, 200, 200, ""},
-		{"GET /api/v1/demo", "/api/v1/demo", "", 401, 200, 200, 200, ""},
 		// Not a WebSocket's handshake, which the live channel itself says.
 		{"GET /api/v1/live", liveChannelPath, "", 401, 426, 426, 426, ""},
 

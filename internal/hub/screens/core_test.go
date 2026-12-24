@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io/fs"
 	"os"
-	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -76,19 +75,36 @@ func openAPIOperations(test *testing.T) map[string]apiOperation {
 // schema, and checks that its API bindings name OpenAPI operations and its
 // metrics bindings core series. Each file is named after its screen's ID.
 func TestEveryEmbeddedCoreScreenIsValid(test *testing.T) {
+	coreScreenFiles, subError := fs.Sub(coreFiles, coreDirectory)
+	if subError != nil {
+		test.Fatal(subError)
+	}
+	checkScreenFiles(test, coreScreenFiles)
+}
+
+// The screens of the UI's fixture pages, which the hub doesn't have, keep to the
+// same rules (m2/hub-image, "Settled before building task a").
+func TestEveryFixtureScreenIsValid(test *testing.T) {
+	checkScreenFiles(test, os.DirFS("../../../web/src/fixtures/screens"))
+}
+
+// checkScreenFiles checks each declaration in screenFiles as
+// TestEveryEmbeddedCoreScreenIsValid says, and fails if there is none.
+func checkScreenFiles(test *testing.T, screenFiles fs.FS) {
+	test.Helper()
 	validator := newTestValidator(test)
 	operations := openAPIOperations(test)
 
-	entries, listError := fs.ReadDir(coreFiles, coreDirectory)
+	entries, listError := fs.ReadDir(screenFiles, ".")
 	if listError != nil {
 		test.Fatal(listError)
 	}
 	if len(entries) == 0 {
-		test.Fatal("no core screens are embedded")
+		test.Fatal("there are no screens")
 	}
 	for _, entry := range entries {
 		test.Run(entry.Name(), func(test *testing.T) {
-			declaration, readError := fs.ReadFile(coreFiles, path.Join(coreDirectory, entry.Name()))
+			declaration, readError := fs.ReadFile(screenFiles, entry.Name())
 			if readError != nil {
 				test.Fatal(readError)
 			}
@@ -147,18 +163,18 @@ func TestTheSettingsScreenHasTheHubsDefaultRedirectServers(test *testing.T) {
 
 // AC-6: core screens are served from the embedded defaults, by ID.
 func TestCoreScreenReturnsTheEmbeddedDeclaration(test *testing.T) {
-	declaration, found := CoreScreen("fixture")
+	declaration, found := CoreScreen("hosts")
 	if !found {
-		test.Fatal("the fixture core screen isn't found")
+		test.Fatal("the hosts core screen isn't found")
 	}
 	var decoded struct {
 		ID string `json:"id"`
 	}
-	if decodeError := json.Unmarshal(declaration, &decoded); decodeError != nil || decoded.ID != "fixture" {
-		test.Fatalf("declaration %s decodes to ID %q (%v), want fixture", declaration, decoded.ID, decodeError)
+	if decodeError := json.Unmarshal(declaration, &decoded); decodeError != nil || decoded.ID != "hosts" {
+		test.Fatalf("declaration %s decodes to ID %q (%v), want hosts", declaration, decoded.ID, decodeError)
 	}
 
-	for _, unknownID := range []string{"", "nothing-here", "../core/fixture", "fixture.json", "FIXTURE"} {
+	for _, unknownID := range []string{"", "nothing-here", "../core/hosts", "hosts.json", "HOSTS"} {
 		if _, unknownFound := CoreScreen(unknownID); unknownFound {
 			test.Errorf("CoreScreen(%q) found a screen, want none", unknownID)
 		}
@@ -168,10 +184,10 @@ func TestCoreScreenReturnsTheEmbeddedDeclaration(test *testing.T) {
 // CoreScreen hands out copies, so a caller can't change what the next
 // request is served.
 func TestCoreScreenReturnsACopy(test *testing.T) {
-	first, _ := CoreScreen("fixture")
+	first, _ := CoreScreen("hosts")
 	original := string(first)
 	first[0] = 'X'
-	second, _ := CoreScreen("fixture")
+	second, _ := CoreScreen("hosts")
 	if string(second) != original || strings.HasPrefix(string(second), "X") {
 		test.Error("changing a returned declaration changed the embedded one")
 	}

@@ -1,6 +1,8 @@
-import { hubDataSources, PanelLoadError, type ScreenDataSources } from "../screens/dataSources";
+import type { Screen } from "../api/screen.gen";
+import { PanelLoadError, type ScreenDataSources } from "../screens/dataSources";
 import type { MetricsPoint, MetricsSeries } from "../screens/metrics";
 import { syntheticPoints } from "./metricSeries";
+import declaration from "./screens/chart-cases.json";
 
 const StepMilliseconds = 30_000;
 const PointCount = 120;
@@ -140,12 +142,11 @@ const seriesByPanel = new Map<string, MetricsSeries[]>([
 ]);
 
 /**
- * Data sources for the chart cases page: its declaration comes from the
- * hub; each panel's history is made up, by panel ID, and the same on every
- * run. It ends at `fixtureEnd`, so freeze the clock there.
+ * Data sources for the chart cases page: its declaration is a fixture too, and
+ * each panel's history is made up, by panel ID, and the same on every run. It ends at `fixtureEnd`, so freeze the clock there.
  */
 export const chartCasesSources: ScreenDataSources = {
-  fetchScreen: (id, signal) => hubDataSources.fetchScreen(id, signal),
+  fetchScreen: () => Promise.resolve(declaration as unknown as Screen),
   fetchOperation: () => Promise.reject(new PanelLoadError("The chart cases only have metrics.")),
   fetchMetrics: (query) =>
     Promise.resolve({

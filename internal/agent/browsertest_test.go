@@ -23,8 +23,8 @@ import (
 const madeUpCollectionInterval = 15 * time.Second
 
 // TestAgentForBrowserTests is the agent of the browser tests' live flows
-// (web/e2e/liveHost.spec.ts and settingsFlow.spec.ts), which task e2e builds
-// with go test -c and starts with ELOHIM_BROWSER_TEST_AGENT set. It's the
+// (web/e2e/live.spec.ts, liveHost.spec.ts and settingsFlow.spec.ts), which task
+// e2e builds with go test -c and starts with ELOHIM_BROWSER_TEST_AGENT set. It's the
 // agent's own run command, configured from its ELOHIM_AGENT_* variables, with
 // metrics that are made up and all below the hub's thresholds: a nearly full
 // disk on the machine that runs the tests can't turn the host critical.

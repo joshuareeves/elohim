@@ -15,6 +15,7 @@ import (
 	"elohim/internal/hub/accounts/accountstest"
 	"elohim/internal/shared/release"
 	"elohim/internal/shared/release/releasetest"
+	"elohim/web"
 )
 
 // The values of ELOHIM_BROWSER_TEST_HUB: what the hub of TestHubForBrowserTests
@@ -26,11 +27,19 @@ const (
 	// browserTestHubWithNothingSet has no setting changed: the browser sets it
 	// up, from the distribution point that the hub logs.
 	browserTestHubWithNothingSet = "withNothingSet"
+	// browserTestHubWithFixturePages is the same, but serves the build of the UI
+	// in fixturePagesBuild instead of the one that the hub has.
+	browserTestHubWithFixturePages = "withFixturePages"
 )
 
+// fixturePagesBuild is the folder of the UI's build with its fixture pages (task
+// web-build-with-fixtures), from web/, where the browser tests start the hub.
+const fixturePagesBuild = "dist-with-fixtures"
+
 // TestHubForBrowserTests is the hub of the browser tests' live flows
-// (web/e2e/liveHost.spec.ts and settingsFlow.spec.ts), which task e2e builds
-// with go test -c and starts with ELOHIM_BROWSER_TEST_HUB set to what it has at
+// (web/e2e/liveHost.spec.ts and settingsFlow.spec.ts), and of their tests of the
+// fixture pages (patterns.spec.ts and screens.spec.ts). Task e2e builds it
+// with go test -c and starts it with ELOHIM_BROWSER_TEST_HUB set to what it has at
 // the start. The shipped hub trusts only the release keys built into it, and a
 // development build has no release, so it can't make a bundle: this one runs as
 // v0.3.0, with a release signed by a test key on a loopback distribution point.
@@ -42,11 +51,12 @@ const (
 func TestHubForBrowserTests(test *testing.T) {
 	startMode := os.Getenv("ELOHIM_BROWSER_TEST_HUB")
 	switch startMode {
-	case browserTestHubWithRelease, browserTestHubWithNothingSet:
+	case browserTestHubWithRelease, browserTestHubWithNothingSet, browserTestHubWithFixturePages:
 	case "":
 		test.Skip("only the browser tests run this hub (task e2e)")
 	default:
-		test.Fatalf("ELOHIM_BROWSER_TEST_HUB is %q, want %q or %q", startMode, browserTestHubWithRelease, browserTestHubWithNothingSet)
+		test.Fatalf("ELOHIM_BROWSER_TEST_HUB is %q, want %q, %q or %q",
+			startMode, browserTestHubWithRelease, browserTestHubWithNothingSet, browserTestHubWithFixturePages)
 	}
 	config, configError := LoadConfig(nil, os.Getenv, io.Discard)
 	if configError != nil {
@@ -60,8 +70,12 @@ func TestHubForBrowserTests(test *testing.T) {
 	}
 	signalContext, stopSignals := signal.NotifyContext(test.Context(), syscall.SIGTERM, syscall.SIGINT)
 	defer stopSignals()
+	uiFiles := web.BuiltUI()
+	if startMode == browserTestHubWithFixturePages {
+		uiFiles = os.DirFS(fixturePagesBuild)
+	}
 	hub := startHubSignedOut(test, func(ctx context.Context, logger *slog.Logger) error {
-		return run(ctx, config, logger, source, dailyCertificateSchedule())
+		return run(ctx, config, logger, source, dailyCertificateSchedule(), uiFiles)
 	})
 	if startMode == browserTestHubWithRelease {
 		// As an admin that is gone again before the browser sets the hub up.

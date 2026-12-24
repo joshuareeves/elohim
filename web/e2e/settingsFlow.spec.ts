@@ -10,8 +10,8 @@ import {
   hasLinesOfTwoPoints,
   watchPage,
   withAgent,
+  withDiagnosticsHost,
   withHubToSetUp,
-  withOwnHub,
 } from "./support";
 
 // m1/settings-screens AC-11: Settings and a host's modules with nothing
@@ -265,58 +265,23 @@ test("what the hub refuses of a capability's input shows at its field (AC-11)", 
   page,
 }) => {
   test.setTimeout(240_000);
-  await withOwnHub(page, async (hubOrigin) => {
-    const watch = await watchPage(page);
-    /** Asks the hub's API for what the test needs before its page opens. */
-    const ask = async (method: string, path: string, data?: object) => {
-      const response = await page.request.fetch(`${hubOrigin}/api/v1${path}`, { method, data });
-      expect(response.ok(), `${method} ${path}`).toBe(true);
-      return (await response.json()) as Record<string, unknown>;
-    };
-    const port = await freePort();
-    const registered = await ask("POST", "/machines", {
-      address: "127.0.0.1",
-      port,
-      displayName: "cedar",
-      platform: "docker",
-    });
-    const machinePath = `/machines/${String(registered.machineId)}`;
-    await ask("PATCH", "/settings", { developerMode: true });
-    const enrollment = { hubPin: String(registered.pin), token: String(registered.token), port };
-    await withAgent(enrollment, async () => {
-      /** The states of the host's modules, once the hub has them from its agent. */
-      const moduleStates = async () => {
-        const { modules } = (await ask("GET", `${machinePath}/modules`)) as {
-          modules: { id: string; state: string; stale: boolean }[];
-        };
-        const states: string[] = [];
-        for (const { id, state, stale } of modules) if (!stale) states.push(`${id} ${state}`);
-        return states;
-      };
-      await expect
-        .poll(moduleStates, { timeout: UpWithinMilliseconds })
-        .toEqual(["diagnostics disabled"]);
-      await ask("PUT", `${machinePath}/modules/diagnostics`, { enabled: true });
-      await expect.poll(moduleStates).toEqual(["diagnostics running"]);
-
-      await page.goto(
-        `${hubOrigin}/hosts/${String(registered.machineId)}?section=diagnostics--section`,
-      );
-      const sendEvent = modulePanel(page, "send-test-event");
-      const message = sendEvent.getByLabel("Message");
-      // A character that no one sees, which only the hub's check of the input knows.
-      await message.fill("Hidden\u200B character");
-      await sendEvent.getByRole("button", { name: "Send event" }).click();
-      await expect(message).toHaveAttribute("aria-invalid", "true");
-      await expect(sendEvent.getByRole("status")).toContainText("Fix the highlighted fields.");
-      await expectNoAccessibilityViolations(page);
-      await message.fill("Visible characters");
-      await expect(message).not.toHaveAttribute("aria-invalid", "true");
-      await sendEvent.getByRole("button", { name: "Send event" }).click();
-      await expect(modulePanel(page, "test-events").locator("tbody tr")).toHaveText(
-        /Visible characters/,
-      );
-    });
+  const watch = await watchPage(page);
+  await withDiagnosticsHost(page, async ({ hubOrigin, sectionUrl }) => {
+    await page.goto(sectionUrl);
+    const sendEvent = modulePanel(page, "send-test-event");
+    const message = sendEvent.getByLabel("Message");
+    // A character that no one sees, which only the hub's check of the input knows.
+    await message.fill("Hidden\u200B character");
+    await sendEvent.getByRole("button", { name: "Send event" }).click();
+    await expect(message).toHaveAttribute("aria-invalid", "true");
+    await expect(sendEvent.getByRole("status")).toContainText("Fix the highlighted fields.");
+    await expectNoAccessibilityViolations(page);
+    await message.fill("Visible characters");
+    await expect(message).not.toHaveAttribute("aria-invalid", "true");
+    await sendEvent.getByRole("button", { name: "Send event" }).click();
+    await expect(modulePanel(page, "test-events").locator("tbody tr")).toHaveText(
+      /Visible characters/,
+    );
     // Chromium reports the refusal on the console itself, which no page can prevent.
     watch.consoleErrors = watch.consoleErrors.filter(
       ({ text, url }) => !text.includes("status of 400") || !url.endsWith("/emit_test_event"),

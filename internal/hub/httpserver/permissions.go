@@ -53,7 +53,6 @@ var routePermissions = map[string]Permission{
 	"GET /api/v1/zones/{id}":                            Read,
 	"GET /api/v1/settings":                              Read,
 	"GET /api/v1/release":                               Read,
-	"GET /api/v1/demo":                                  Read,
 	"GET /api/v1/account/second-factor":                 Read,
 	"GET /api/v1/account/second-factor/setup":           Read,
 	"DELETE /api/v1/session":                            OwnAccount,

@@ -1,7 +1,7 @@
 import type { Panel, Screen } from "../api/screen.gen";
-// The gallery the hub embeds and validates against api/screen.schema.json
-// (internal/hub/screens tests): the panel declarations tests render.
-import declaration from "../../../internal/hub/screens/core/panel-gallery.json";
+// The gallery, which a Go test validates against api/screen.schema.json
+// (internal/hub/screens): the panel declarations tests render.
+import declaration from "../fixtures/screens/panel-gallery.json";
 
 /** The panel gallery screen declaration. */
 export const GalleryScreen = declaration as Screen;

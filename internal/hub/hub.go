@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -17,7 +18,6 @@ import (
 	"elohim/internal/hub/agents"
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/database"
-	"elohim/internal/hub/demo"
 	"elohim/internal/hub/history"
 	"elohim/internal/hub/httpserver"
 	"elohim/internal/hub/hubkeys"
@@ -95,7 +95,7 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		return fmt.Errorf("reading the trusted release keys: %w", keysError)
 	}
 	source := releaseSource{buildVersion: version.String(), trustedKeys: trustedKeys, httpClient: &http.Client{}}
-	return run(ctx, config, logger, source, dailyCertificateSchedule())
+	return run(ctx, config, logger, source, dailyCertificateSchedule(), web.BuiltUI())
 }
 
 // releaseSource is what the hub's release fetcher works from: the build's
@@ -109,10 +109,10 @@ type releaseSource struct {
 	httpClient   *http.Client
 }
 
-// run is Run with the release source and the schedule of the TLS
-// certificate's checks as parameters.
+// run is Run with the release source, the schedule of the TLS certificate's
+// checks and the UI's files as parameters.
 func run(
-	ctx context.Context, config Config, logger *slog.Logger, source releaseSource, certificateChecks certificateSchedule,
+	ctx context.Context, config Config, logger *slog.Logger, source releaseSource, certificateChecks certificateSchedule, uiFiles fs.FS,
 ) (runError error) {
 	if createDirectoryError := createDataDirectory(config.DataDirectory); createDirectoryError != nil {
 		return createDirectoryError
@@ -178,9 +178,9 @@ func run(
 		return channelError
 	}
 	// Deferred here, so that it runs after the deferred stops below of the
-	// dialer, the comparison of machines and the demo: each waits until nothing
-	// of it runs any more, and whatever still published once the channel is
-	// closed would fail and log that as an error at a normal shutdown.
+	// dialer and the comparison of machines: each waits until nothing of it runs
+	// any more, and whatever still published once the channel is closed would fail
+	// and log that as an error at a normal shutdown.
 	defer func() {
 		// Like the drain, it gets a deadline of its own.
 		closeContext, cancelClose := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
@@ -231,13 +231,6 @@ func run(
 	stopPublishingChanges := startPublishingChanges(ctx, machineRegistry, liveChannel, releaseFetcher)
 	defer stopPublishingChanges()
 
-	var demoSource *demo.Source
-	if config.Demo {
-		var stopDemo func()
-		demoSource, stopDemo = startDemo(ctx, liveChannel, logger)
-		defer stopDemo()
-	}
-
 	var listenConfig net.ListenConfig
 	listener, listenError := listenConfig.Listen(ctx, "tcp", config.ListenAddress)
 	if listenError != nil {
@@ -260,28 +253,9 @@ func run(
 	stopCertificateChecks := startCertificateChecks(ctx, keys.tlsCertificate, certificateChecks.interval, hubURL)
 	defer stopCertificateChecks()
 
-	return serveUntilDone(ctx, httpserver.New(logger, keys.tlsCertificate.forHandshake, web.BuiltUI(), boundAddress, liveChannel, demoSource,
+	return serveUntilDone(ctx, httpserver.New(logger, keys.tlsCertificate.forHandshake, uiFiles, boundAddress, liveChannel,
 		accountStore, machineRegistry, moduleRegistry, zoneRegistry, keys.identity.Pin, settingsStore, metricsStore, releaseFetcher),
 		limitConnections(listener, hubConnectionLimits, time.Now, logger), drainTimeout, logger)
-}
-
-// startDemo starts the demo's fake live source, publishing to liveChannel,
-// and returns it with the function that stops it and waits for it to end.
-// It's development-only (ELOHIM_DEMO), so it says so in the log.
-func startDemo(ctx context.Context, liveChannel *live.Channel, logger *slog.Logger) (*demo.Source, func()) {
-	source := demo.NewSource(liveChannel, logger)
-	demoContext, cancelDemo := context.WithCancel(ctx)
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		source.Run(demoContext)
-	}()
-	logger.Warn("the demo's fake live source is running (ELOHIM_DEMO): it's for development only",
-		"machine", demo.MachineID)
-	return source, func() {
-		cancelDemo()
-		<-stopped
-	}
 }
 
 // startReleaseFetcher runs the release fetcher in the background and

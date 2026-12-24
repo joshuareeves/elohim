@@ -278,6 +278,27 @@ func TestRunServesTheAPIAndUIThenShutsDownCleanly(test *testing.T) {
 	}
 }
 
+// m2/hub-image AC-1, AC-2: a hub has neither the demo, also when its variable is
+// still set, nor the screens of the UI's fixture pages.
+func TestRunServesNoDemoAndNoFixtureScreens(test *testing.T) {
+	config, configError := LoadConfig(nil, environment(map[string]string{
+		"ELOHIM_DATA_DIR": ownerOnlyDirectory(test), "ELOHIM_LISTEN": "127.0.0.1:0", "ELOHIM_DEMO": "1",
+	}), io.Discard)
+	if configError != nil {
+		test.Fatal(configError)
+	}
+	hub := startHubWithConfig(test, config)
+	// The test is signed in, or the hub would answer 401 for any path.
+	if status, body := get(test, fmt.Sprintf("https://%s/api/v1/screens/hosts", hub.address)); status != http.StatusOK {
+		test.Fatalf("GET /api/v1/screens/hosts answered %d %s, want 200", status, body)
+	}
+	for _, path := range []string{"demo", "screens/demo", "screens/fixture", "screens/panel-gallery", "screens/chart-cases"} {
+		if status, body := get(test, fmt.Sprintf("https://%s/api/v1/%s", hub.address, path)); status != http.StatusNotFound {
+			test.Errorf("GET /api/v1/%s answered %d %s, want 404", path, status, body)
+		}
+	}
+}
+
 // checkSchemaVersion asserts the embedded migrations were applied, through a
 // connection of the test's own.
 func checkSchemaVersion(test *testing.T, path string) {

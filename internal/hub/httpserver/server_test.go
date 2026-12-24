@@ -120,10 +120,6 @@ func (failingOperations) GetScreen(context.Context, GetScreenRequestObject) (Get
 	return nil, errors.New(internalErrorText)
 }
 
-func (failingOperations) GetDemo(context.Context, GetDemoRequestObject) (GetDemoResponseObject, error) {
-	return nil, errors.New(internalErrorText)
-}
-
 func (failingOperations) ListMachines(context.Context, ListMachinesRequestObject) (ListMachinesResponseObject, error) {
 	return nil, errors.New(internalErrorText)
 }
@@ -305,10 +301,6 @@ func (panickingOperations) TurnOffSecondFactor(context.Context, TurnOffSecondFac
 }
 
 func (panickingOperations) GetScreen(context.Context, GetScreenRequestObject) (GetScreenResponseObject, error) {
-	panic(internalErrorText)
-}
-
-func (panickingOperations) GetDemo(context.Context, GetDemoRequestObject) (GetDemoResponseObject, error) {
 	panic(internalErrorText)
 }
 
@@ -673,7 +665,7 @@ func TestMalformedBodiesAreLoggedWithoutTheirContent(test *testing.T) {
 
 // AC-12: the server sets read-header, read and idle timeouts.
 func TestNewSetsReadAndIdleTimeouts(test *testing.T) {
-	server := New(slog.New(slog.DiscardHandler), nil, fixtureUI, fixtureBoundAddress, nil, nil, nil, nil, nil, nil, "", nil, nil, nil)
+	server := New(slog.New(slog.DiscardHandler), nil, fixtureUI, fixtureBoundAddress, nil, nil, nil, nil, nil, "", nil, nil, nil)
 	if server.ReadHeaderTimeout <= 0 || server.ReadTimeout <= 0 || server.IdleTimeout <= 0 {
 		test.Errorf("ReadHeaderTimeout %v, ReadTimeout %v, IdleTimeout %v, want all set",
 			server.ReadHeaderTimeout, server.ReadTimeout, server.IdleTimeout)

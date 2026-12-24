@@ -9,7 +9,7 @@ import type { MetricsRange } from "../screens/metrics";
 
 /**
  * The charts of a section that shares its time axis and crosshair, rendered
- * from the hub's `chart-cases` declaration with made-up data: gaps, lone
+ * from the `chart-cases` declaration with made-up data: gaps, lone
  * points, mirrored detail, a missing part, and "Other" as an average
  * (screenshot baselines and axe run against it).
  */

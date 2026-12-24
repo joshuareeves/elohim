@@ -11,6 +11,7 @@ import (
 
 	"elohim/internal/shared/release"
 	"elohim/internal/shared/release/releasetest"
+	"elohim/web"
 )
 
 // Tests for spec m1/install-bundles; AC numbers refer to it.
@@ -45,7 +46,7 @@ func TestRunGivesInstallBundlesOnceItsReleaseIsVerified(test *testing.T) {
 	}
 	dataDirectory := ownerOnlyDirectory(test)
 	hub := startHubRunning(test, dataDirectory, func(ctx context.Context, logger *slog.Logger) error {
-		return run(ctx, testConfig(dataDirectory, "127.0.0.1:0"), logger, source, dailyCertificateSchedule())
+		return run(ctx, testConfig(dataDirectory, "127.0.0.1:0"), logger, source, dailyCertificateSchedule(), web.BuiltUI())
 	})
 	pin := loggedField(test, hub.logs.String(), "hub identity ready", "pin")
 	if status, body := patchSettings(test, hub.address, `{"agentImageRepository": "localhost:5000/elohim-agent"}`); status != http.StatusOK {

@@ -27,6 +27,7 @@ const outsideNames = [
   "queryFn", // TanStack Query's query option
   "CONNECTING", "OPEN", "CLOSED", // WebSocket's ready-state constants, on test fakes
   "ignoreDefaultArgs", // Playwright's option for launching a browser
+  "baseURL", // Playwright's option for the origin of a test's pages
   "env", // Node's option for a child process's environment (child_process.spawn)
 ];
 
@@ -108,6 +109,7 @@ export default defineConfigWithVueTs(
   {
     ignores: [
       "dist/**",
+      "dist-with-fixtures/**",
       "coverage/**",
       "test-results/**",
       ".e2e/**",

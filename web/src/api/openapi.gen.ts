@@ -710,26 +710,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/demo": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * The demo screen's data, from the hub's fake live source.
-         * @description Development only, like the fixture pages: a hub serves it only when started with ELOHIM_DEMO=1 (404 otherwise), and it's removed before the first deployment (M2). It's everything the demo screen shows, as it is now; the same source publishes each change on the live channel (machine "demo"), so a page that reconnects refetches it to catch up.
-         */
-        get: operations["getDemo"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1542,60 +1522,6 @@ export interface components {
         /** @description A screen declaration, in the format of api/screen.schema.json (JSON Schema 2020-12, which OpenAPI 3.0 can't express in full). The UI's type for it is generated from that schema (web/src/api/screen.gen.ts). */
         Screen: {
             [key: string]: unknown;
-        };
-        /** @description Everything the demo screen shows: each panel's binding picks its part with a JSON pointer. Made up by internal/hub/demo. */
-        DemoState: {
-            /** @description The made-up fleet, summed up. */
-            overview: components["schemas"]["Overview"];
-            /** @description A problem to show at the top of the page; absent while there's none. */
-            banner?: {
-                message: string;
-                /** @enum {string} */
-                severity: "down" | "critical" | "warning";
-            };
-            /** @description The made-up fleet, with the fields of a Machine that the host list shows. */
-            hosts: {
-                id: string;
-                displayName: string;
-                address: string;
-                platform: components["schemas"]["Platform"];
-                chipColor: components["schemas"]["ChipColor"];
-                icon: components["schemas"]["MachineIcon"];
-                health: components["schemas"]["MachineHealth"];
-                /** @description Absent for a healthy host. */
-                healthCause?: {
-                    code?: components["schemas"]["MachineConditionCode"];
-                    reason: string;
-                };
-                agent: {
-                    hardwareModel: string;
-                    cpuCoreCount: number;
-                    osId: string;
-                    osVersion: string;
-                };
-                /** Format: int64 */
-                totalMemoryBytes: number;
-                meters: components["schemas"]["MachineMeters"];
-                update?: components["schemas"]["MachineUpdate"];
-            }[];
-            /** @description The latest module events, newest first. */
-            events: {
-                id: string;
-                module: string;
-                event: string;
-                summary: string;
-                /** @description Unix milliseconds. */
-                time: number;
-            }[];
-            /** @description The demo machine's series as the metrics store will return them (docs/specs/m1/metrics-store.md): CPU and temperatures over the last five minutes, and each sensor's high and critical marks. */
-            metrics: {
-                name: string;
-                labels: {
-                    [key: string]: string;
-                };
-                /** @description [time (Unix milliseconds), average, minimum, maximum], oldest first. */
-                points: number[][];
-            }[];
         };
         Version: {
             version: string;
@@ -2922,29 +2848,6 @@ export interface operations {
                 };
             };
             401: components["responses"]["NotSignedIn"];
-            default: components["responses"]["Problem"];
-        };
-    };
-    getDemo: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The demo's state now. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DemoState"];
-                };
-            };
-            401: components["responses"]["NotSignedIn"];
-            404: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
     };

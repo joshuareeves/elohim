@@ -29,7 +29,7 @@ export type EventMessage = EventDataRules & {
   data: MetricSamplesData | ChangeData | ModuleEventData;
 };
 /**
- * Which data each topic kind's events carry (json2ts doesn't follow these if/then rules; tsType is its hint, which validators ignore). A module event is published as the hub receives it from the machine's agent (internal/hub/agents); the demo machine's come from its fake source (internal/hub/demo).
+ * Which data each topic kind's events carry (json2ts doesn't follow these if/then rules; tsType is its hint, which validators ignore). A module event is published as the hub receives it from the machine's agent (internal/hub/agents).
  */
 export type EventDataRules = unknown;
 

@@ -1368,29 +1368,6 @@ paths:
           $ref: "#/components/responses/NotSignedIn"
         default:
           $ref: "#/components/responses/Problem"
-  /api/v1/demo:
-    get:
-      operationId: getDemo
-      summary: The demo screen's data, from the hub's fake live source.
-      description: >-
-        Development only, like the fixture pages: a hub serves it only when
-        started with ELOHIM_DEMO=1 (404 otherwise), and it's removed before
-        the first deployment (M2). It's everything the demo screen shows, as
-        it is now; the same source publishes each change on the live channel
-        (machine "demo"), so a page that reconnects refetches it to catch up.
-      responses:
-        "200":
-          description: The demo's state now.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/DemoState"
-        "401":
-          $ref: "#/components/responses/NotSignedIn"
-        "404":
-          $ref: "#/components/responses/Problem"
-        default:
-          $ref: "#/components/responses/Problem"
 components:
   parameters:
     MetricName:
@@ -3132,101 +3109,6 @@ components:
       # builds one field by field. A json.RawMessage type here would lose its
       # MarshalJSON in the generated response type and encode as base64.
       x-go-type: any
-    DemoState:
-      description: >-
-        Everything the demo screen shows: each panel's binding picks its part
-        with a JSON pointer. Made up by internal/hub/demo.
-      # The hub encodes the demo package's own type, which this describes.
-      x-go-type: demo.State
-      x-go-type-import:
-        path: elohim/internal/hub/demo
-      type: object
-      required: [overview, hosts, events, metrics]
-      properties:
-        overview:
-          description: The made-up fleet, summed up.
-          allOf:
-            - $ref: "#/components/schemas/Overview"
-        banner:
-          description: A problem to show at the top of the page; absent while there's none.
-          type: object
-          required: [message, severity]
-          properties:
-            message: { type: string }
-            severity: { type: string, enum: [down, critical, warning] }
-        hosts:
-          description: The made-up fleet, with the fields of a Machine that the host list shows.
-          type: array
-          items:
-            type: object
-            required: [id, displayName, address, platform, chipColor, icon, health, agent, totalMemoryBytes, meters]
-            properties:
-              id: { type: string }
-              displayName: { type: string }
-              address: { type: string }
-              platform:
-                $ref: "#/components/schemas/Platform"
-              chipColor:
-                $ref: "#/components/schemas/ChipColor"
-              icon:
-                $ref: "#/components/schemas/MachineIcon"
-              health:
-                $ref: "#/components/schemas/MachineHealth"
-              healthCause:
-                description: Absent for a healthy host.
-                type: object
-                required: [reason]
-                properties:
-                  code:
-                    $ref: "#/components/schemas/MachineConditionCode"
-                  reason: { type: string }
-              agent:
-                type: object
-                required: [hardwareModel, cpuCoreCount, osId, osVersion]
-                properties:
-                  hardwareModel: { type: string }
-                  cpuCoreCount: { type: integer }
-                  osId: { type: string }
-                  osVersion: { type: string }
-              totalMemoryBytes: { type: integer, format: int64 }
-              meters:
-                $ref: "#/components/schemas/MachineMeters"
-              update:
-                $ref: "#/components/schemas/MachineUpdate"
-        events:
-          description: The latest module events, newest first.
-          type: array
-          items:
-            type: object
-            required: [id, module, event, summary, time]
-            properties:
-              id: { type: string }
-              module: { type: string }
-              event: { type: string }
-              summary: { type: string }
-              time: { type: integer, description: Unix milliseconds. }
-        metrics:
-          description: >-
-            The demo machine's series as the metrics store will return them
-            (docs/specs/m1/metrics-store.md): CPU and temperatures over the
-            last five minutes, and each sensor's high and critical marks.
-          type: array
-          items:
-            type: object
-            required: [name, labels, points]
-            properties:
-              name: { type: string }
-              labels:
-                type: object
-                additionalProperties: { type: string }
-              points:
-                description: "[time (Unix milliseconds), average, minimum, maximum], oldest first."
-                type: array
-                items:
-                  type: array
-                  minItems: 4
-                  maxItems: 4
-                  items: { type: number }
     Version:
       type: object
       required: [version]

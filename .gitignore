@@ -14,6 +14,7 @@ go.work.sum
 # --- Frontend (web/) ---
 node_modules/
 web/dist/
+web/dist-with-fixtures/
 .vite/
 *.tsbuildinfo
 

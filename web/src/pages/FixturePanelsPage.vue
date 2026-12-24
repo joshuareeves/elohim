@@ -6,7 +6,7 @@ import { panelGallerySources } from "../fixtures/panelGallery";
 import { screenDataSourcesKey } from "../screens/dataSources";
 
 /**
- * Every panel type, rendered by the screen renderer from the hub's
+ * Every panel type, rendered by the screen renderer from the
  * `panel-gallery` declaration with made-up data (screenshot baselines and
  * axe run against it), plus a panel in each of the loading, error and empty
  * states.

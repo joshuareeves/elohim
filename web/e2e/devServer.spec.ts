@@ -4,8 +4,8 @@ import { createServer, type ViteDevServer } from "vite";
 import { LocalHubUrl } from "../vite.config";
 import { Maple, withOwnHubAt } from "./support";
 
-/** Signs in at the dev server in a browser of its own, and leaves it reloaded, on Hosts. */
-async function signInAndReload(browserType: BrowserType, devServerUrl: string): Promise<void> {
+/** Signs in at the dev server in a browser of its own, reloads Hosts there, and opens a fixture page. */
+async function checkDevServer(browserType: BrowserType, devServerUrl: string): Promise<void> {
   const browser = await browserType.launch();
   try {
     const page = await browser.newPage();
@@ -27,6 +27,10 @@ async function signInAndReload(browserType: BrowserType, devServerUrl: string): 
     // The browser has kept the session's cookie, which is Secure, from http://localhost.
     await page.reload();
     await expect(page.getByText("No hosts yet")).toBeVisible();
+
+    // m2/hub-image AC-2: here the fixture pages are, with screens that this hub doesn't have.
+    await page.goto(new URL("/fixtures/panels", devServerUrl).href);
+    await expect(page.locator('[data-panel="agent-version"]')).toContainText("v0.3.0");
   } finally {
     await browser.close();
   }
@@ -51,8 +55,8 @@ test("the dev server passes signing in, API calls and the live channel on to the
       await devServer.listen();
       const devServerUrl = devServer.resolvedUrls?.local[0] ?? "";
       expect(new URL(devServerUrl).hostname).toBe("localhost");
-      await signInAndReload(playwright.chromium, devServerUrl);
-      await signInAndReload(playwright.firefox, devServerUrl);
+      await checkDevServer(playwright.chromium, devServerUrl);
+      await checkDevServer(playwright.firefox, devServerUrl);
     });
   } finally {
     await devServer?.close();

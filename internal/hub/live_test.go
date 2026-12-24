@@ -90,43 +90,6 @@ func TestRunServesTheLiveChannelAndClosesItOnShutdown(test *testing.T) {
 	}
 }
 
-// ui-shell AC-14: a hub started with the demo serves its state and publishes
-// its changes on the live channel; the demo is off by default.
-func TestRunWithTheDemoPublishesItsChanges(test *testing.T) {
-	config := testConfig(ownerOnlyDirectory(test), "127.0.0.1:0")
-	config.Demo = true
-	hub := startHubWithConfig(test, config)
-
-	if status, body := get(test, fmt.Sprintf("https://%s/api/v1/demo", hub.address)); status != http.StatusOK {
-		test.Fatalf("GET /api/v1/demo answered %d %s, want 200", status, body)
-	}
-	exchangeContext, cancelExchange := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancelExchange()
-	connection := dialLive(exchangeContext, test, hub.address)
-	subscribe := `{"type": "subscribe", "topic": {"kind": "metricSamples", "machineId": "demo", "series": "core.cpu_usage_ratio"}}`
-	if writeError := connection.Write(exchangeContext, websocket.MessageText, []byte(subscribe)); writeError != nil {
-		test.Fatal(writeError)
-	}
-	// The acknowledgment, then a sample within a tick or two.
-	for _, want := range []string{`"type":"subscribed"`, `"type":"event"`} {
-		_, message, readError := connection.Read(exchangeContext)
-		if readError != nil {
-			test.Fatalf("waiting for %s: %v", want, readError)
-		}
-		if !strings.Contains(string(message), want) {
-			test.Fatalf("got %s, want a message with %s", message, want)
-		}
-	}
-}
-
-// ui-shell AC-14: without ELOHIM_DEMO, the hub serves no demo.
-func TestRunWithoutTheDemoServesNone(test *testing.T) {
-	hub := startHub(test, ownerOnlyDirectory(test), "127.0.0.1:0")
-	if status, _ := get(test, fmt.Sprintf("https://%s/api/v1/demo", hub.address)); status != http.StatusNotFound {
-		test.Errorf("GET /api/v1/demo answered %d, want 404", status)
-	}
-}
-
 // host-screens AC-4 (settled: live updates): the running hub publishes a machine
 // that is added on the fleet's topic, what becomes of the machine on its own,
 // and the samples its agent sends on their series'. Stopping it, while the agent

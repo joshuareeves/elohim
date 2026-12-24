@@ -1,11 +1,12 @@
-import { hubDataSources, PanelLoadError, type ScreenDataSources } from "../screens/dataSources";
+import type { Screen } from "../api/screen.gen";
+import { PanelLoadError, type ScreenDataSources } from "../screens/dataSources";
 import type { MetricsSeries } from "../screens/metrics";
 import { exampleMachine, notUp } from "./exampleMachines";
 import { exampleOverview } from "./exampleOverview";
 import { fixtureEnd, syntheticPoints } from "./metricSeries";
+import declaration from "./screens/panel-gallery.json";
 
-// Data for the panel gallery's panels (internal/hub/screens/core/panel-gallery.json),
-// by panel ID. Made up: names, addresses and versions are examples.
+// Data for the panel gallery's panels (screens/panel-gallery.json), by panel ID. Made up: names, addresses and versions are examples.
 
 // The declaration gives each panel bound to an operation its own ID as this
 // parameter: the panels of a screen that ask the same share one request, and the
@@ -315,13 +316,12 @@ function pending(signal: AbortSignal): Promise<never> {
 }
 
 /**
- * Data sources for the panel gallery page: its declaration comes from the
- * hub; each panel's data is made up, by panel ID, so every panel type shows
- * with fixture data. Three panels show the other states: one never loads,
+ * Data sources for the panel gallery page: its declaration is a fixture too, and
+ * each panel's data is made up, by panel ID, so every panel type shows. Three panels show the other states: one never loads,
  * one fails, one is empty.
  */
 export const panelGallerySources: ScreenDataSources = {
-  fetchScreen: (id, signal) => hubDataSources.fetchScreen(id, signal),
+  fetchScreen: () => Promise.resolve(declaration as Screen),
   fetchOperation(request, signal) {
     const panelId = request.parameters[PanelParameter] ?? "";
     if (panelId === "loading-example") return pending(signal);

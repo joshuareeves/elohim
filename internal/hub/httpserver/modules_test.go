@@ -272,7 +272,7 @@ func TestTheHostScreenIsForAMachine(test *testing.T) {
 	checkCore("an unknown machine", "?machine=cccccccccccccccccccccccccc")
 	checkCore("no ID of a machine", "?machine=..%2Fhosts")
 
-	for _, query := range []string{"host?machines=x", "host?machine=a&machine=b", "fixture?machine=" + api.machineID, "fixture?other=1"} {
+	for _, query := range []string{"host?machines=x", "host?machine=a&machine=b", "hosts?machine=" + api.machineID, "hosts?other=1"} {
 		checkProblem(test, api.send(http.MethodGet, "/api/v1/screens/"+query, ""), http.StatusBadRequest)
 	}
 	for _, path := range []string{"docker", "docker?machine=" + api.machineID} {

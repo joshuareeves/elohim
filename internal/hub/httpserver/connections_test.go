@@ -148,7 +148,7 @@ func TestEveryOperationNeedsOneConnectionAtATime(test *testing.T) {
 		"/api/v1/machines", nasPath, api.path("modules"), api.path("events"), "/api/v1/screens/host?machine=" + api.machineID,
 		"/api/v1/modules/docker", "/api/v1/overview", "/api/v1/metrics/latest?name=core.load_average",
 		metricAPI{machineAPI: api.machineAPI, machineID: api.machineID}.historyPath(""),
-		zonesPath, zonePath(zoneID), "/api/v1/settings", "/api/v1/release", "/api/v1/version", "/api/v1/demo", "/api/v1/metrics/thresholds",
+		zonesPath, zonePath(zoneID), "/api/v1/settings", "/api/v1/release", "/api/v1/version", "/api/v1/metrics/thresholds",
 	} {
 		send(http.MethodGet, path, "", http.StatusOK)
 	}

@@ -25,6 +25,8 @@ tasks:
       - task: proto-breaking
       - task: proto-breaking-test
       - task: web-build
+      - task: fixture-pages-check
+      - task: fixture-pages-check-test
       - task: go-format
       - task: go-lint
       - task: go-lint-windows
@@ -556,6 +558,56 @@ tasks:
     cmds:
       - npm run -s build
 
+  web-build-with-fixtures:
+    desc: Build the UI with its fixture pages, for their browser tests, into web/dist-with-fixtures.
+    deps: [web-install]
+    run: once
+    dir: web
+    cmds:
+      - npm run -s build:fixtures
+
+  fixture-pages-check:
+    desc: Fail if the UI that the hub embeds has a fixture page (docs/specs/m2/hub-image.md, AC 2).
+    deps: [web-build]
+    cmds:
+      - task: fixture-pages-search
+        vars: { BUILD: web/dist }
+
+  fixture-pages-search:
+    # fixture-pages-check on the folder BUILD, as it is. It builds nothing, so
+    # that fixture-pages-check-test can run it without another build of web/dist.
+    # That test calls it in a process of its own, so it can't be internal.
+    # The fixture pages' addresses all begin with /fixtures/, and a build has them
+    # as they are written.
+    requires:
+      vars: [BUILD]
+    cmds:
+      - |
+        set -eu
+        # Nothing to find would also be so in an empty folder, or if a build wrote
+        # addresses in another way: it has to have the one of a real page.
+        grep --recursive --quiet --fixed-strings "/settings/zones/new" "{{.BUILD}}" || {
+          echo "{{.BUILD}} is no build of the UI: it doesn't have the address of the page New zone."
+          exit 1
+        }
+        if grep --recursive --files-with-matches --fixed-strings "/fixtures/" "{{.BUILD}}"; then
+          echo "{{.BUILD}} has fixture pages, in the files above. They are for development and tests only (web/src/router.ts)."
+          exit 1
+        fi
+
+  fixture-pages-check-test:
+    desc: Verify that fixture-pages-check fails on the build of the UI with its fixture pages.
+    deps: [web-build-with-fixtures]
+    cmds:
+      - |
+        result=0
+        output=$(task --silent fixture-pages-search BUILD=web/dist-with-fixtures 2>&1) || result=1
+        if [ "$result" -ne 1 ] || ! echo "$output" | grep --quiet --fixed-strings "web/dist-with-fixtures has fixture pages"; then
+          echo "fixture-pages-search didn't refuse a build with fixture pages (exit $result). It said:"
+          echo "$output"
+          exit 1
+        fi
+
   go-lint:
     deps: [web-build]
     cmds:
@@ -739,7 +791,7 @@ tasks:
     internal: true
     # Needs the browsers' OS libraries once per machine (root, not run here):
     #   cd web && npx playwright install-deps chromium firefox
-    deps: [web-build, web-install]
+    deps: [web-build, web-build-with-fixtures, web-install]
     preconditions:
       - sh: unshare --map-root-user --net --pid --fork --kill-child ip link set lo up
         msg: "the browser tests need iproute2 and unprivileged user namespaces; Ubuntu 24.04 allows those with: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0"
@@ -749,9 +801,10 @@ tasks:
       # run clean, also after one that was killed.
       - rm -rf web/.e2e && mkdir -p web/.e2e/tmp
       - go build -o web/.e2e/elohim-hub ./cmd/elohim-hub
-      # The live flows' hub with a release signed by a test key, and their agent
-      # with made-up metrics: test binaries, so the shipped programs have
-      # nothing for tests (TestHubForBrowserTests, TestAgentForBrowserTests).
+      # The live flows' hub with a release signed by a test key, which also serves
+      # the fixture pages, and their agent with made-up metrics: test binaries, so
+      # the shipped programs have nothing for tests (TestHubForBrowserTests,
+      # TestAgentForBrowserTests).
       - go test -c -o web/.e2e/hub-with-release ./internal/hub
       - go test -c -o web/.e2e/agent-with-made-up-metrics ./internal/agent
       # Downloads the pinned browser builds into ~/.cache/ms-playwright; no root needed. Cached after the first run.

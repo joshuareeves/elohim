@@ -111,7 +111,7 @@ func (recording *hubRecording) newBarePassword() string {
 // start starts the hub, which has to begin serving, at the level debug.
 func (recording *hubRecording) start() *hubProcess {
 	process := startHubProcess(recording.test, "ELOHIM_DATA_DIR="+recording.dataDirectory, "ELOHIM_LISTEN="+recording.address,
-		"ELOHIM_LOG_LEVEL=debug", "ELOHIM_DEMO=1")
+		"ELOHIM_LOG_LEVEL=debug")
 	waitUntilServing(recording.test, process, recording.address)
 	return process
 }
@@ -603,7 +603,7 @@ func (recording *hubRecording) useEveryOperation(admin, viewer caller, machineID
 		"/", "/hosts", sessionPath, "/api/v1/version", "/api/v1/screens/host?machine=" + machineID, machinePath,
 		fmt.Sprintf("%s/metrics?name=core.uptime_seconds&from=%d&to=%d&points=10", machinePath, now-60_000, now),
 		machinePath + "/events", "/api/v1/modules/" + diagnostics.ModuleID, "/api/v1/metrics/latest?name=core.uptime_seconds",
-		"/api/v1/metrics/thresholds", "/api/v1/overview", zonesPath, zonePath, settingsPath, "/api/v1/release", "/api/v1/demo",
+		"/api/v1/metrics/thresholds", "/api/v1/overview", zonesPath, zonePath, settingsPath, "/api/v1/release",
 	} {
 		recording.call(admin, http.MethodGet, path, "", http.StatusOK)
 	}
@@ -654,8 +654,10 @@ func recordHub(test *testing.T) *hubRecording {
 	otherPage := recording.openLivePage(otherAdmin, `{"kind":"fleet"}`)
 	machineID := recording.runDiagnostics(admin)
 	page := recording.openLivePage(admin, `{"kind":"fleet"}`, fmt.Sprintf(`{"kind":"machineState","machineId":%q}`, machineID),
-		`{"kind":"metricSamples","machineId":"demo","series":"core.cpu_usage_ratio"}`,
+		fmt.Sprintf(`{"kind":"metricSamples","machineId":%q,"series":"%s.%s"}`, machineID, diagnostics.ModuleID, diagnostics.HeartbeatSeries),
 		fmt.Sprintf(`{"kind":"moduleEvents","machineId":%q}`, machineID))
+	// While the module still runs: its samples are the only ones, and come every 15 seconds.
+	recording.waitForEvents(page, "metricSamples")
 	refusedPages := []livePage{recording.openLivePage(admin), recording.openLivePage(admin)}
 	recording.send(refusedPages[0], jsonBody(map[string]any{"type": password, "topic": map[string]any{}}))
 	recording.send(refusedPages[1], recording.newBarePassword())
@@ -673,7 +675,7 @@ func recordHub(test *testing.T) *hubRecording {
 	_, viewer := recording.call(recording.callerFrom(viewerAddress), http.MethodPost, sessionPath, signInBody("viewer", accountstest.Password), http.StatusCreated)
 	recording.useEveryOperation(admin, viewer, machineID)
 	recording.useSecondFactor(viewer, viewerAddress)
-	recording.waitForEvents(page, "fleet", "machineState", "metricSamples", "moduleEvents")
+	recording.waitForEvents(page, "fleet", "machineState", "moduleEvents")
 	recording.call(viewer, http.MethodDelete, sessionPath, "", http.StatusNoContent)
 	recording.call(viewer, http.MethodGet, sessionPath, "", http.StatusUnauthorized)
 

@@ -4,3 +4,4 @@
 :include .gitignore
 web/node_modules/
 web/dist/
+web/dist-with-fixtures/

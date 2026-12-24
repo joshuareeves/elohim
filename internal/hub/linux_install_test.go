@@ -27,6 +27,7 @@ import (
 	"elohim/internal/shared/containertest"
 	"elohim/internal/shared/release"
 	"elohim/internal/shared/release/releasetest"
+	"elohim/web"
 )
 
 // Integration tests for spec m1/install-bundles, AC-8 and AC-9; AC numbers
@@ -130,7 +131,7 @@ func (environment *installEnvironment) startHub(test *testing.T, releaseVersion 
 		httpClient: environment.releaseServer.client,
 	}
 	environment.hub = startHubRunning(test, environment.dataDirectory, func(ctx context.Context, logger *slog.Logger) error {
-		return run(ctx, testConfig(environment.dataDirectory, "127.0.0.1:0"), logger, source, dailyCertificateSchedule())
+		return run(ctx, testConfig(environment.dataDirectory, "127.0.0.1:0"), logger, source, dailyCertificateSchedule(), web.BuiltUI())
 	})
 	change := fmt.Sprintf(`{"releaseFilesUrl": "%s/releases"}`, environment.releaseServer.url)
 	if status, body := patchSettings(test, environment.hub.address, change); status != http.StatusOK {

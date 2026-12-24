@@ -6,7 +6,6 @@ import (
 	"net/http"
 
 	"elohim/internal/hub/accounts"
-	"elohim/internal/hub/demo"
 	"elohim/internal/hub/history"
 	"elohim/internal/hub/hubrelease"
 	"elohim/internal/hub/machines"
@@ -32,9 +31,6 @@ type releaseReporter interface {
 type operations struct {
 	// accounts is the store behind setup, sessions and passwords.
 	accounts *accounts.Store
-	// demo is the demo's fake live source, or nil unless the hub was started
-	// with ELOHIM_DEMO.
-	demo *demo.Source
 	// machines is the registry behind the machine operations.
 	machines *machines.Registry
 	// modules is the registry behind the module operations, and what turning
@@ -82,16 +78,4 @@ func (operations operations) GetScreen(ctx context.Context, request GetScreenReq
 	// Served as stored: the embedded declarations pass the schema in task check,
 	// and modules' panels when their agent declares them.
 	return GetScreen200JSONResponse{Body: json.RawMessage(declaration)}, nil
-}
-
-// GetDemo serves the demo's fake live source as it is now, when the hub runs
-// one (ELOHIM_DEMO); it's development-only, like the fixture pages.
-func (operations operations) GetDemo(context.Context, GetDemoRequestObject) (GetDemoResponseObject, error) {
-	if operations.demo == nil {
-		return GetDemo404ApplicationProblemPlusJSONResponse{
-			ProblemApplicationProblemPlusJSONResponse(newProblem(http.StatusNotFound,
-				"The demo is off: start the hub with ELOHIM_DEMO=1 to serve it.")),
-		}, nil
-	}
-	return GetDemo200JSONResponse(operations.demo.State()), nil
 }

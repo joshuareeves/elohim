@@ -14,6 +14,16 @@ import type { components } from "../src/api/openapi.gen";
 /** Where the session of the shared hub's user is kept for the run. */
 export const SharedSessionPath = ".e2e/shared-session.json";
 
+/**
+ * The hub that serves the build of the UI with its fixture pages, and where its
+ * session is kept. A file of tests of those pages gives this to `test.use`. All other
+ * tests use the build that ships, which has none.
+ */
+export const FixturePagesHub = {
+  baseURL: "https://127.0.0.1:18476",
+  storageState: ".e2e/fixture-pages-session.json",
+};
+
 /** The first user of every hub of the tests. */
 export const Maple = { username: "maple", password: "correct horse battery" };
 
@@ -601,6 +611,70 @@ export async function withAgent(
   } finally {
     await rm(statePath, { recursive: true, force: true });
   }
+}
+
+/** How long an agent that has just enrolled may take until the hub has its modules. */
+const ModulesReportedWithinMilliseconds = 90_000;
+/** How long an enabled module may take to run. */
+const ModuleRunsWithinMilliseconds = 20_000;
+
+/** A host with an agent, whose diagnostics module runs. */
+export interface DiagnosticsHost {
+  hubOrigin: string;
+  /** The module's section on the host's page. */
+  sectionUrl: string;
+  /** The host's address in the hub's API. */
+  machinePath: string;
+  /** Asks the hub's API, beside the page, and fails unless it does what it's asked. */
+  ask: (method: string, path: string, data?: object) => Promise<Record<string, unknown>>;
+}
+
+/**
+ * Runs a hub and an agent of the test's own, with the agent's diagnostics module
+ * enabled and running, and `page` signed in as Maple. No page is open yet.
+ */
+export function withDiagnosticsHost(
+  page: Page,
+  use: (host: DiagnosticsHost) => Promise<void>,
+): Promise<void> {
+  return withOwnHub(page, async (hubOrigin) => {
+    const ask: DiagnosticsHost["ask"] = async (method, path, data) => {
+      const response = await page.request.fetch(`${hubOrigin}/api/v1${path}`, { method, data });
+      expect(response.ok(), `${method} ${path}`).toBe(true);
+      return (await response.json()) as Record<string, unknown>;
+    };
+    const port = await freePort();
+    const registered = await ask("POST", "/machines", {
+      address: "127.0.0.1",
+      port,
+      displayName: "cedar",
+      platform: "docker",
+    });
+    const machineId = String(registered.machineId);
+    const machinePath = `/machines/${machineId}`;
+    await ask("PATCH", "/settings", { developerMode: true });
+    const enrollment = { hubPin: String(registered.pin), token: String(registered.token), port };
+    await withAgent(enrollment, async () => {
+      /** The states of the host's modules, once the hub has them from its agent. */
+      const moduleStates = async () => {
+        const { modules } = (await ask("GET", `${machinePath}/modules`)) as {
+          modules: { id: string; state: string; stale: boolean }[];
+        };
+        const states: string[] = [];
+        for (const { id, state, stale } of modules) if (!stale) states.push(`${id} ${state}`);
+        return states;
+      };
+      await expect
+        .poll(moduleStates, { timeout: ModulesReportedWithinMilliseconds })
+        .toEqual(["diagnostics disabled"]);
+      await ask("PUT", `${machinePath}/modules/diagnostics`, { enabled: true });
+      await expect
+        .poll(moduleStates, { timeout: ModuleRunsWithinMilliseconds })
+        .toEqual(["diagnostics running"]);
+      const sectionUrl = `${hubOrigin}/hosts/${machineId}?section=diagnostics--section`;
+      await use({ hubOrigin, sectionUrl, machinePath, ask });
+    });
+  });
 }
 
 /** Whether a chart's card has lines, and each joins up two points or more. */

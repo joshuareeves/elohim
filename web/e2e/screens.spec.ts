@@ -3,14 +3,17 @@ import { expect, type Page, test } from "@playwright/test";
 import {
   expectNoAccessibilityViolations,
   expectPageStayedWithinTheHub,
+  FixturePagesHub,
   watchPage,
 } from "./support";
+
+test.use(FixturePagesHub);
 
 // AC-8: a screen declaration rendered against the real hub.
 test.describe("screen renderer", () => {
   test("renders a declared screen with data from the hub's API", async ({ page, baseURL }) => {
     const watch = await watchPage(page);
-    await page.goto("/fixtures/screen/fixture");
+    await page.goto("/fixtures/screen");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Declaration fixture");
     // The hub-version stat reads /api/v1/version through its binding and pointer.
     const version = await (await page.request.get("/api/v1/version")).json();
@@ -24,7 +27,7 @@ test.describe("screen renderer", () => {
     baseURL,
   }) => {
     const watch = await watchPage(page);
-    await page.goto("/fixtures/screen/fixture?section=machine");
+    await page.goto("/fixtures/screen?section=machine");
     // The hub has no machine with the screen's ID: the panels with its metrics
     // fail on their own.
     const failing = page.getByRole("alert").and(page.locator('[data-panel="cpu"]'));

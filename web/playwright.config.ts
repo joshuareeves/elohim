@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 
 import { defineConfig, devices } from "@playwright/test";
 
-import { SharedSessionPath } from "./e2e/support";
+import { FixturePagesHub, SharedSessionPath } from "./e2e/support";
 
 // task e2e runs the tests in a network of their own, where the port is always
 // free. Playwright run by hand shares the machine's.
@@ -10,8 +10,9 @@ const hubAddress = "127.0.0.1:18475";
 const hubOrigin = `https://${hubAddress}`;
 
 // End-to-end tests run against the real hub binary (built by task e2e into
-// .e2e/), which serves the built UI under its production CSP. WebKit joins
-// with the phone pass (docs/specs/m1/ui-shell.md).
+// .e2e/), which serves the built UI under its production CSP. Only the fixture
+// pages, which that build of the UI doesn't have, come from a hub of their own.
+// WebKit joins with the phone pass (docs/specs/m1/ui-shell.md).
 export default defineConfig({
   testDir: "e2e",
   fullyParallel: true,
@@ -29,7 +30,8 @@ export default defineConfig({
     locale: "en-US",
   },
   // Every test begins signed in to the shared hub, with the one session that the
-  // project "sharedHub" gets by setting that hub up.
+  // project "sharedHub" gets by setting that hub up, or likewise to the one with
+  // the fixture pages.
   projects: [
     { name: "sharedHub", testMatch: "sharedHub.setup.ts" },
     {
@@ -50,21 +52,36 @@ export default defineConfig({
       dependencies: ["sharedHub"],
     },
   ],
-  webServer: {
-    command: ".e2e/elohim-hub",
-    // The data directory sits under .e2e/, which task e2e clears before each run.
-    // ELOHIM_DEMO runs the demo's fake live source, which the live tests use.
-    env: {
-      ELOHIM_DATA_DIR: resolve(".e2e/data"),
-      ELOHIM_LISTEN: hubAddress,
-      ELOHIM_DEMO: "1",
+  webServer: [
+    {
+      command: ".e2e/elohim-hub",
+      // The data directory sits under .e2e/, which task e2e clears before each run.
+      env: {
+        ELOHIM_DATA_DIR: resolve(".e2e/data"),
+        ELOHIM_LISTEN: hubAddress,
+      },
+      url: `${hubOrigin}/api/v1/setup`,
+      // Only the log has the setup token. Playwright keeps the group as the
+      // environment variable of its name in capitals, for sharedHub.setup.ts.
+      wait: { stdout: /"setup_token":"(?<elohim_shared_setup_token>[0-9a-f]+)"/ },
+      ignoreHTTPSErrors: true,
+      reuseExistingServer: false,
+      timeout: 30_000,
     },
-    url: `${hubOrigin}/api/v1/setup`,
-    // Only the log has the setup token. Playwright keeps the group as the
-    // environment variable of its name in capitals, for sharedHub.setup.ts.
-    wait: { stdout: /"setup_token":"(?<elohim_shared_setup_token>[0-9a-f]+)"/ },
-    ignoreHTTPSErrors: true,
-    reuseExistingServer: false,
-    timeout: 30_000,
-  },
+    {
+      // The hub's test program, with the UI's build in dist-with-fixtures/
+      // (internal/hub/browsertest_test.go).
+      command: ".e2e/hub-with-release -test.run=^TestHubForBrowserTests$",
+      env: {
+        ELOHIM_BROWSER_TEST_HUB: "withFixturePages",
+        ELOHIM_DATA_DIR: resolve(".e2e/fixture-pages-data"),
+        ELOHIM_LISTEN: new URL(FixturePagesHub.baseURL).host,
+      },
+      url: `${FixturePagesHub.baseURL}/api/v1/setup`,
+      wait: { stdout: /"setup_token":"(?<elohim_fixture_pages_setup_token>[0-9a-f]+)"/ },
+      ignoreHTTPSErrors: true,
+      reuseExistingServer: false,
+      timeout: 30_000,
+    },
+  ],
 });

@@ -3,8 +3,11 @@ import { expect, test } from "@playwright/test";
 import {
   expectNoAccessibilityViolations,
   expectPageStayedWithinTheHub,
+  FixturePagesHub,
   watchPage,
 } from "./support";
+
+test.use(FixturePagesHub);
 
 // AC-4: the list pattern, end to end.
 test.describe("list pattern", () => {
@@ -186,9 +189,14 @@ test.describe("object page pattern", () => {
     expectPageStayedWithinTheHub(watch, new URL(baseURL ?? "").origin);
   });
 
-  test("has no axe violations with a dirty, invalid page", async ({ page, baseURL }) => {
+  test("has no axe violations as it opens, and with a dirty, invalid page", async ({
+    page,
+    baseURL,
+  }) => {
     const watch = await watchPage(page);
     await page.goto("/fixtures/object/example-05");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expectNoAccessibilityViolations(page);
     await page.getByLabel("Name").fill("");
     await expect(page.getByText("Enter a name.")).toBeVisible();
     await expectNoAccessibilityViolations(page);
