@@ -29,7 +29,7 @@ The hub process everything else in M1 builds on: configuration, logging, the dat
 
 ### Logging
 
-4. Log output is JSON lines on stdout at the configured level. Startup logs the hub version and the listen address. Each HTTP request logs one line with method, path, status and duration as structured fields (never formatted into the message).
+4. Log output is JSON lines on stdout at the configured level. Startup logs the hub version and the listen address. Each HTTP request logs one line with method, path, status and duration as structured fields (never formatted into the message). *(Changed by [m2/hub-image](../m2/hub-image.md), ACs 3 and 4: the log has the request's route, not its path.)*
 
 ### Database and migrations
 
