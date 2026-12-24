@@ -1027,3 +1027,11 @@ Review entries:
 - **Impact:** one round before the review, one fix round.
 - **Triage:** review later
 - **Action:** at the spec review: whether `task check` should refuse to start twice in one worktree. Until then the briefs say to see that the process has ended.
+
+### 2026-12-24: m2/hub-image task c merged
+- **Spec:** m2/hub-image, task c (AC 7, the log lines of AC 12, rulings on the key, snapshots and temporary files)
+- **What happened:** the ruling on SQLite's temporary files turned out to prevent a real fault: in a read-only container, an upgrade and `login reset-password` failed with a disk error. Full review: security clean, spec 1 warning and 1 question, quality 1 blocking and 1 warning (both in tests). Verification round 1: all clean.
+- **Orchestrator:** the ruling "memory doesn't count" was too wide. A key file mounted from memory is safe, and the developer flagged it.
+- **Spec reviewer:** found a volume without a name that the hub missed when Docker's volumes are on a disk of their own. The trials with real Docker only had the usual place.
+- **Impact:** one round before the review, one fix round.
+- **Triage:** none
