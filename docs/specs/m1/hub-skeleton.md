@@ -34,7 +34,7 @@ The hub process everything else in M1 builds on: configuration, logging, the dat
 ### Database and migrations
 
 5. The hub opens `<data dir>/elohim.db` with WAL mode, foreign keys on and a busy timeout, creating it if missing, and applies its embedded goose migrations at startup before serving.
-6. When migrations are pending on an existing database, the hub first writes a consistent snapshot to `<data dir>/snapshots/` (`VACUUM INTO`), named with the schema version it was taken at and a UTC timestamp. It keeps the newest 3 snapshots and deletes older ones. No snapshot is taken for a new database or when nothing is pending.
+6. When migrations are pending on an existing database, the hub first writes a consistent snapshot to `<data dir>/snapshots/` (`VACUUM INTO`), named with the schema version it was taken at and a UTC timestamp. It keeps the newest 3 snapshots and deletes older ones. No snapshot is taken for a new database or when nothing is pending. *(Changed by [m2/hub-image](../m2/hub-image.md): it keeps the newest one of each of the last three schema versions.)*
 7. If the snapshot fails, the hub applies no migrations and exits non-zero with the error.
 8. If the database's schema version is newer than the newest embedded migration, the hub exits non-zero with an error stating both versions, without changing the database.
 

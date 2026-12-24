@@ -24,7 +24,7 @@ The hub as a Docker image with a compose file, and a user page on installing it.
 - **The audit log keeps usernames beside the IDs** (decided by the owner, 2026-12-24), so that it can still be read after a user is deleted. It only names users that exist, and never holds what was typed for an unknown one. If an AI ever reads it, it gets the IDs only ([ARCHITECTURE §11.8](../../ARCHITECTURE.md#118-collected-logs-and-analysis-later)).
 - **Our compose file names an exact version with the image's digest,** and `latest` works too (decided by the owner, 2026-12-24). The file is among each release's files, and the line for the image is on the release's page, to copy for an update. But users write in their compose files what they like, so the hub has to cope with a version that changes unasked, as with `latest` or a tool like Watchtower:
   - **Forward:** it already takes a snapshot of the main database before it migrates it, and keeps the last three. Versions may be skipped.
-  - **Back:** an older hub already refuses a newer database, changes nothing, and says what to do.
+  - **Back:** an older hub already refuses a newer main database, changes nothing, and says what to do. One case isn't covered: if only the metrics' database is newer, the older hub sets it aside and begins an empty history ([m1/metrics-store](../m1/metrics-store.md)). `m2/backup-and-upgrade` looks at that again.
   - `m2/release-workflow` publishes the tag `latest`, for releases but not for pre-releases.
   - `m2/hub-update` has to deal with compose files that still name another version, or `latest`, after the hub has updated itself: the next `docker compose up` must not bring the old version back unnoticed.
 - **In its container, the hub refuses to start without its volumes** (decided by the owner, 2026-12-24). If the data folder or the master key's folder lies inside the container, everything seems to work until the next update throws it away. The message names the folder and what is missing in the compose file. The cost: a bare `docker run` without volumes doesn't work, not even to try the hub out.
@@ -36,7 +36,7 @@ The hub as a Docker image with a compose file, and a user page on installing it.
   - **Docker gives the hub 30 seconds to stop** instead of 10. The hub lets requests finish for up to 10 seconds and then closes the live connections for up to 10 more. Docker would cut it off before it has closed its databases.
   - **The container starts again by itself** after a crash and after a restart of the machine, unless the user stopped it.
   - **The user page** is `docs/installing-the-hub.md`, in the style of [updating-agents.md](../../updating-agents.md).
-- **Tasks,** in sequence: **a** the demo and the fixture pages (ACs 1, 2); **b** what the hub logs (ACs 3, 4); **c** the image, the compose file and the hub's behavior in its container (ACs 5–12); **d** the user page and the other docs (ACs 13–15).
+- **Tasks,** in sequence: **a** the demo and the fixture pages (ACs 1, 2); **b** what the hub logs (ACs 3, 4); **c** the hub's behavior in its container (AC 7, the log lines of AC 12, and the rulings on the key, the snapshots and temporary files); **d** the image and the compose file (ACs 5, 6, 8–12); **e** the user page and the other docs (ACs 13–15).
 
 - **Settled before building task a (ACs 1, 2)** *(pre-build question pass, 2026-12-24)*:
   - **The fixture screens' declarations leave the hub too** (`fixture`, `panel-gallery`, `chart-cases`). The fixture pages bring them along themselves, so they also work with the development server. The check of their form against the schema stays. The hub gets no opening for tests.
@@ -55,6 +55,21 @@ The hub as a Docker image with a compose file, and a user page on installing it.
   - **Internal errors and panics** stay in the log with their text and stack, as [m1/hub-skeleton](../m1/hub-skeleton.md) AC 11 wants. The hub's own errors must not quote what a client sent, and those that do so today are changed. The reviewers check it.
   - **The hub's log** is what the running hub writes, on both of its output streams. The commands on the host go on printing usernames, since that is their purpose.
   - **The test** is a new one that runs the real program at the level `debug`, with usernames that appear nowhere else. The search for secrets ends its exception for a password in a URL, as far as the log is concerned.
+- **Settled before building tasks c and d (ACs 5–12)** *(pre-build question pass, 2026-12-24)*:
+  - **Open, for the owner:** a master key without a database, which happens when the data's volume or folder is the wrong one.
+  - **What counts as a volume or a folder of the machine** (AC 7): for the key, the file itself may also be the mount, as a Docker secret is. Memory (`tmpfs`) doesn't count. Neither does a volume without a name, which `down` and `up` replace with an empty one, if the hub can recognize it reliably. If data and key lie on one volume, or the key inside the data folder, the hub starts with a warning. One message names both folders if both are wrong. The image declares no volumes itself.
+  - **The hub knows that it's in its container** by a variable that the image sets, as for the agent. It has no flag, and any other value is an error.
+  - **Check first, then change:** the hub checks that the master key can be read and fits, or that its folder can be written to, before it migrates a database, logs that it made a key or writes that to the audit log. Otherwise a new version could migrate and then refuse, and the old version would refuse the newer database.
+  - **Snapshots:** the hub keeps the newest one of each of the last three versions of the database, instead of the last three. A migration that fails again and again, while Docker starts the hub again and again, could otherwise push out the snapshot from before the update within seconds.
+  - **SQLite's temporary files** go into the data folder, since nothing else can be written to. A test makes SQLite really need one.
+  - **Refusing to start means a loop:** Docker tries again, at most once a minute, and `docker compose up -d` reports success. That is accepted, and the user page says to look at the log after each `up`. The commands need `docker compose run --rm` while the hub isn't running.
+  - **A missing disk** keeps Docker itself from starting the container. If the disk comes late after a restart of the machine, the hub stays down until the next `docker compose up -d`. The user page says so.
+  - **The address in the log:** in the container, the three lines that have it (the setup token, the start, a new certificate) leave the field out, and their message says to open the machine's address.
+  - **Not supported, and on the user page:** Docker before 20.10; rootless Docker, which hides the visitors' addresses; agents that can only be reached over IPv6, since the hub's network has only IPv4.
+  - **Fixed for good,** since users' files depend on them: the user and group 10443, which no system gives to a person by itself; the folders `/var/lib/elohim-hub` and `/var/lib/elohim-hub-key`; the project `elohim`, the service `elohim-hub`, and the volumes `elohim-hub-data` and `elohim-hub-key`; the label `elohim.component=hub`. The program lies in `/usr/local/bin`, so that commands work by name. Messages about owners and permissions name the user's number.
+  - **The compose file** is `deploy/compose.yaml`, with placeholders for the version and the digest, which the test fills in as the release workflow will. It names the log driver `json-file`.
+  - **The programs for the image** go into a folder of their own, `dist/hub`, since the manifest's tool refuses anything else beside the agents'. The authorities' certificates come from a Debian image pinned by digest, which release.md lists among the things that nothing reports a new version of.
+  - **The tests** need a Docker host with a network and forwarded ports, which the one that we have doesn't do. It gets no more rights than that one. If that isn't enough, the developer stops and asks.
 
 ## Acceptance criteria
 
@@ -78,7 +93,7 @@ The hub as a Docker image with a compose file, and a user page on installing it.
 
 8. `docker compose up -d` with the compose file starts a hub that answers over HTTPS on port 443 of the machine's IPv4 addresses. Over IPv6 the port is closed.
 9. The hub sees a visitor's own address and not Docker's: a failed sign-in through the forwarded port is in the audit log with the address it came from.
-10. The data and the master key have a volume each, and both survive `docker compose down` and `up`, and a new image. The file's comments show how to use a folder on another disk instead of the data's volume, with the command that creates it, and the hub refuses to start when that disk isn't there. A Docker secret as the master key works too.
+10. The data and the master key have a volume each, and both survive `docker compose down` and `up`, and a new image. The file's comments show how to use a folder on another disk instead of the data's volume, with the command that creates it, and the hub doesn't start when that disk isn't there. A Docker secret as the master key works too.
 11. The file limits the hub's log to five files of 20 MB, names the image by version and digest, and lets the container start again by itself. A hub started with the tag `latest` works the same.
 12. `docker compose stop` ends the hub cleanly, with its databases closed, also while a request is running and live connections are open. In the container, the start's log line has the certificate's fingerprint, and tells the user to open the machine's address instead of naming the container's ID.
 
