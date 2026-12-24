@@ -93,6 +93,7 @@ The hub is **internal-only**. It's never exposed to the internet. Remote access,
 
 - Go cross-compiles all of these from one machine.
 - OS-specific code lives behind build tags inside modules: services (systemd / Windows SCM / rc.d / launchd), updates (apt / Windows Update / pkg / softwareupdate). Adding an OS means adding implementations, not changing the core.
+- **The hub runs on Linux only,** with Docker Engine. Docker Desktop is **not supported** for it, on any system (decided 2026-12-24).
 - **32-bit ARM** (`linux/arm`) is **not supported**. ARM devices must run a 64-bit OS.
 
 ---
@@ -310,7 +311,6 @@ Self-managing appliances (e.g. TrueNAS) run the agent for **monitoring only**. T
 - **It isn't hidden:** first-run setup says in one line that this machine is monitored too, since the agent has far-reaching access to it.
 - **Opting out** is deleting the agent's service from the compose file. The hub then shows no dead machine.
 - **Both are updated together** when the hub updates itself (M2).
-- **Docker Desktop** (Windows, macOS): the agent would see Docker's Linux VM, not the computer. The user leaves the service out there and, where there's a native agent, installs that.
 
 It's built with `m2/hub-machine-agent`, after the first release (decided 2026-12-23), which settles the details. Until then the hub's machine is added like any other.
 
