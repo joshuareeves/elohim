@@ -1,0 +1,14 @@
+# New versions of the actions in the workflows, once a month in one pull request,
+# which docs/process/orchestration.md says how to check. Nothing else would report
+# a hole in one: GitHub sends no alerts for actions that are pinned by commit.
+# Go and npm packages have no entry here on purpose. They are updated by hand, right
+# after each release (docs/process/release.md).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: / # where Dependabot finds .github/workflows by itself
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

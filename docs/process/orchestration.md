@@ -25,6 +25,7 @@ The orchestrator plans with the user, writes and splits specs, dispatches agents
    1. **Run `task check` yourself.** Don't trust the report alone.
    2. Read the report for assumptions, disputes, dependencies and lint suppressions. Settle what you can; take product questions to the user.
    3. **Try it on a real machine** when the task's system calls can't run in our tests (they're faked, or read fixtures). One short, read-only run beside the system's own figures, **with the user's OK for each run**, saying what it touches. Repeat it before merging if a later fix changes such a call. Put the result in the spec's Decisions, without the machine's details.
+      **Windows needs this less often:** GitHub's Windows machine runs the Go tests of everything outside the hub, and installs and removes the agent. [ARCHITECTURE §15](../ARCHITECTURE.md#15-development-process) lists what still has to be tried by hand.
 5. **Review:** dispatch `security-reviewer`, `spec-reviewer` and `quality-reviewer` **in parallel**, in `full review` mode, each with the spec, the diff against `main`, and nothing else.
    - **Never pass on the developer's report** or summary.
    - **Never tell reviewers the round cap or their round number.**
@@ -41,6 +42,23 @@ The orchestrator plans with the user, writes and splits specs, dispatches agents
    6. **Cap: a full review plus 3 verification rounds (4 rounds).** Blocking findings (and unresolved warnings) still open at the cap go to the user, with the disagreement summarized. **Never waive them yourself.**
 7. **Merge:** when no blocking findings remain, every warning is fixed or accepted, no question is open, and `task check` is green on the branch rebased onto `main`, squash-merge with a message citing the spec and ACs.
 8. **When the spec is complete:** run the **spec review** with the user (see [friction-log.md](friction-log.md)).
+
+## After a push, and Dependabot
+
+- **Look at the run on GitHub after each push to `main`,** until both jobs are done. The Windows tests run only there, so a push can be red although `task check` was green here.
+  - **Fix a red run with the next push,** at its cause. Never run it again just to get it green.
+- **Once a month Dependabot opens one pull request** with the new versions of GitHub's actions, if there are any. Nothing else reports a hole in one of them. For each action in it:
+  1. **Check that the new SHA is the release in the comment.** This prints the SHA of the release's tag, on the line that ends in `^{}` if there are two:
+     ```sh
+     git ls-remote --tags https://github.com/actions/checkout 'v7.0.1*'
+     ```
+  2. **Read what changed** between the old and the new SHA, at `https://github.com/actions/checkout/compare/<old SHA>...<new SHA>`, and the release notes.
+  3. **Check that the release is at least 3 days old,** by its date on GitHub. Dependabot should wait that long, but may not for every action in a group.
+  4. **Check that nothing else is in the pull request,** and that its run is green.
+
+  Then tell the user what changed. **The user merges it.** Fetch `main` before the next local merge.
+- **Don't leave Dependabot's pull requests open.** After 90 days without an answer Dependabot stops, its security updates included.
+- **A pull request from Dependabot for a Go or npm package** is a security update. Check it the same way. If it also needs new generated code or screenshots, make the update by hand, as in [release.md](release.md#6-after-the-release-update-the-packages).
 
 ## Friction log
 

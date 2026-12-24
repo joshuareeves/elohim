@@ -1,7 +1,8 @@
 # `task check` is the single definition of green (ARCHITECTURE.md §15).
-# The pre-push hook runs it; CI runs it again. Run inside Linux (WSL on Windows),
-# as a user who may use Docker: the integration tests fail without it. The
-# browser tests need unprivileged user namespaces.
+# The pre-push hook runs it; CI runs it again, and beside it the tests on Windows
+# (tools/test-windows.sh). Run inside Linux (WSL on Windows), as a user who may
+# use Docker: the integration tests fail without it. The browser tests need
+# unprivileged user namespaces.
 version: "3"
 
 # The versions of the tools, also as variables (bufVersion).
@@ -16,7 +17,7 @@ vars:
 
 tasks:
   check:
-    desc: Run every gate. Green here means green in CI.
+    desc: Run every gate that runs on Linux. CI runs the same ones, and also tests on Windows.
     cmds:
       - task: tool-versions
       - task: claude-md-budget
@@ -710,6 +711,13 @@ tasks:
   web-check:
     dir: web
     cmds:
+      # Spec m2/ci AC 13: without the setting npm takes versions of any age, and
+      # doesn't say so.
+      - |
+        [ "$(npm config get min-release-age)" = 3 ] || {
+          echo "npm doesn't wait 3 days before it takes a new version of a package: min-release-age=3 belongs in web/.npmrc (docs/process/release.md)."
+          exit 1
+        }
       - npm run -s format:check
       - npm run -s lint
       - npm run -s typecheck
@@ -799,16 +807,18 @@ tasks:
     cmds:
       - semgrep --test --metrics=off --config .semgrep/naming.yml .semgrep/naming.go
       - semgrep --test --metrics=off --config .semgrep/workflow.yml .semgrep/workflow.test.yml
+      - semgrep --test --metrics=off --config .semgrep/workflow.yml .semgrep/dependabot.test.yml
 
   semgrep:
     cmds:
       - semgrep scan --metrics=off --error --quiet --config .semgrep --exclude .semgrep
 
   semgrep-scan-test:
-    desc: Verify that task semgrep applies each rule of workflow.yml to the workflows in .github.
-    # Spec m2/ci AC 5: semgrep-test doesn't look at a rule's paths, nor at what
-    # the scan leaves out. The rules' test cases, which break each of them, are
-    # a workflow here.
+    desc: Verify that task semgrep applies each rule of workflow.yml to the file in .github that it's for.
+    # Spec m2/ci ACs 5 and 12: semgrep-test doesn't look at a rule's paths, nor
+    # at what the scan leaves out. The rules' test cases, which break each of
+    # them, are a workflow and Dependabot's settings here. Neither has anything
+    # that a rule for the other would report.
     vars:
       SCRATCH: { sh: mktemp -d -t semgrep-scan-test.XXXXXX }
     cmds:
@@ -822,6 +832,7 @@ tasks:
         cd "{{.SCRATCH}}"
         mkdir -p .github/workflows
         cp .semgrep/workflow.test.yml .github/workflows/check.yml
+        cp .semgrep/dependabot.test.yml .github/dependabot.yml
         result=0
         output=$(task --silent semgrep 2>&1) || result=1
         failed=0
@@ -832,7 +843,7 @@ tasks:
           echo "$output" | grep --quiet "semgrep\.$rule *$" || { echo "Not reported: $rule"; failed=1; }
         done
         if [ "$failed" -ne 0 ]; then
-          echo "semgrep didn't report a workflow that breaks every rule of workflow.yml (exit $result). It said:"
+          echo "semgrep didn't report files that break every rule of workflow.yml (exit $result). It said:"
           echo "$output"
           exit 1
         fi

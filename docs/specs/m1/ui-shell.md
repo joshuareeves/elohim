@@ -26,7 +26,7 @@ The UI foundation every screen is built on: the app shell, design tokens and bun
   - **component tests** (Vitest) for each panel type and shared component, including empty, loading, error and problem states;
   - **end-to-end tests** (Playwright) against a real hub binary with in-process fake agents, in **Chromium and Firefox**; **WebKit** joins with the phone pass;
   - **accessibility checks** (axe-core in those runs) on every screen: contrast, labels, roles, keyboard focus;
-  - **screenshot baselines** per panel type and screen, per browser, with fixture data; bundled fonts and pinned browsers keep them stable. The developer attaches the screenshots to their report.
+  - **screenshot baselines** per panel type and screen, per browser, with fixture data; bundled fonts and pinned browsers keep them stable. The developer attaches the screenshots to their report. *(Amended by [m2/ci](../m2/ci.md), 2026-12-24: that wasn't enough for Debian and Ubuntu to draw the same picture, since Firefox draws letters with the system's own library. The browser tests now also have font settings of their own, in `web/e2e/fonts.conf`.)*
   - It matches how the user's team tests at work.
 - **Bindings, settled in review of task 10b** *(2026-12-17)*:
   - A panel's `binding` is a data source: an API operation, a metrics query, or a **module capability** (module, capability, machine), the fourth kind, which AC 9 needs to scope module bindings to the module's own capabilities.

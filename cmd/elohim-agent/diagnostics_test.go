@@ -28,8 +28,9 @@ import (
 )
 
 // Tests for spec m1/module-sdk, AC 14: the diagnostics module built into the
-// agent. They start the agent's own executable, this test binary, so run them
-// on Windows too: go test -run TestBuiltInDiagnostics ./cmd/elohim-agent
+// agent. They start the agent's own executable, this test binary, which works
+// differently on Windows: GitHub's Windows machine runs them there
+// (tools/test-windows.sh).
 
 // newStateDirectory returns a state folder with a short path, removed as the
 // test ends: test.TempDir's, named after the test, could make a socket's path

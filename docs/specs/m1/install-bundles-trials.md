@@ -2,6 +2,8 @@
 
 What the tests can't show, because they use containers and stand-ins. Each run on a real machine needs the user's OK first. The spec is [install-bundles](install-bundles.md).
 
+*(Amended by [m2/ci](../m2/ci.md), 2026-12-24: GitHub's Windows machine now tests a part of the Windows list with every push to `main` and every pull request: the permissions in steps 3 and 4, the service in step 5 but for its restart times, the firewall rule in step 6, the second install in step 9, the killed agent in step 11, the wrong hash in step 12, and in steps 15 and 16 the removal, run once and then a second time. The test runs the blocks from files, so pasting them into a console is still tried by hand. So is the rest of the list: that machine has no hub, no restart and no other machine beside it, Microsoft Defender is off, and it runs Windows Server 2025.)*
+
 ## Windows installer
 
 On a throwaway Windows first (Windows Sandbox). Note beforehand whether `C:\Program Files\Elohim` exists.

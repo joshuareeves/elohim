@@ -3,7 +3,8 @@
 # Linux (task powershell-scripts). Everything the installer uses of Windows
 # has a stand-in here that records how it's called, and if one is missing the
 # installer isn't run at all. What a stand-in does is what Microsoft documents,
-# so these tests can't show that the installer works on a real Windows.
+# so these tests can't show that the installer works on a real Windows. The test
+# in installation_windows_test.go does, on GitHub's Windows machine.
 
 BeforeAll {
   Set-StrictMode -Version Latest

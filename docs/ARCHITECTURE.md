@@ -954,7 +954,7 @@ Agents are defined in `.claude/agents/`.
 
 ### Branching (decided: trunk-based)
 
-- **`main` is always green and releasable.** Nothing lands without the check script and reviewer sign-off, and a rule on GitHub refuses deleting it and force pushes.
+- **`main` is kept releasable.** Nothing lands without a green check script and reviewer sign-off, and a rule on GitHub refuses deleting it and force pushes. GitHub's own check comes after the push (see below).
 - **Short-lived branches, one per spec or task,** e.g. `m1/agent-enrollment`. Each is worked in its own git worktree, so parallel developer agents don't collide.
 - **Squash-merge into `main`:** one commit per feature, with a message that references the spec.
 - **Releases are tags on `main`** (`vX.Y.Z`). CI builds, signs the release manifest and publishes on the tag. "What's released" is the latest tag.
@@ -969,19 +969,31 @@ One per feature in `docs/specs/`, with **numbered, testable acceptance criteria*
 
 ### Gates
 
-- **A single check script** (`task check`) is the one definition of green. It runs:
+- **A single check script** (`task check`) is the one definition of green on Linux. It first compares the installed tools with the versions in `tools/versions.env`, and then runs:
   - Go build for every target, unit tests **with the race detector** (`go test -race`), integration tests in containers, Pester tests of the Windows installer with stand-ins for Windows' commands, frontend type-check, tests and build;
-  - `golangci-lint` with the linter set in [standards/quality.md](standards/quality.md) (incl. `gosec`, `depguard`), ESLint (strict `typescript-eslint`), Semgrep CE, `shellcheck` on the Linux installer, PSScriptAnalyzer on the Windows installer;
+  - `golangci-lint` with the linter set in [standards/quality.md](standards/quality.md) (incl. `gosec`, `depguard`), ESLint (strict `typescript-eslint`), Semgrep CE with the project's own rules (names in Go, and what GitHub's workflows and Dependabot may do), `shellcheck` on the Linux installer and the scripts in `tools/`, PSScriptAnalyzer on the Windows installer;
   - `buf breaking` on `api/proto` against the local branch `main`, so no change breaks a protocol that released hubs and agents speak;
-  - `govulncheck`, OSV-Scanner, Trivy (fs);
-  - Gitleaks.
+  - `govulncheck`, OSV-Scanner;
+  - Gitleaks, on the whole git history.
 - **Pre-push:** a git hook runs the check script. Agents push only when it's green.
-- **CI** (GitHub Actions, on GitHub-hosted runners):
-  1. Re-runs the check, and runs the Windows tests on a Windows runner.
-  2. Builds multi-arch images and binaries.
-  3. Scans images with Trivy.
-  4. Signs the release manifest in a separate signing job and publishes to the distribution point.
-- **Integration tests** run against real Docker and sshd **in containers**, never against real machines. They have the build tag `integration`, and without Docker the check script fails. Debian is the only distribution the Linux installer is tested on.
+- **CI on every push to `main` and every pull request** (GitHub Actions, [check.yml](../.github/workflows/check.yml)). It has two jobs, each on a fresh GitHub-hosted runner. They may only read the repository, and have no secrets.
+  - **Linux** (`ubuntu-26.04`): `task check`, whole and unchanged.
+  - **Windows** (`windows-2025`): the Go tests of every package outside the hub, a comparison of the agent's figures with what Windows' own commands say, and a real installation and removal of the agent. They run without the race detector, which needs a C compiler. They aren't part of `task check`, so a push can be green here and red on GitHub.
+- **CI on a version tag** (planned, `m2/release-workflow`):
+  1. Runs the check again.
+  2. Builds multi-arch images and binaries. Whether the images are scanned with Trivy is decided in that spec.
+  3. Signs the release manifest in a separate signing job and publishes to the distribution point.
+- **Updates of what we use:** Dependabot offers new versions of GitHub's actions once a month, in one pull request. Go and npm packages are updated by hand after each release ([release.md](process/release.md#6-after-the-release-update-the-packages)).
+- **Integration tests** run against real Docker and sshd **in containers**, never against real machines. They have the build tag `integration`, and without Docker the check script fails. Debian is the only distribution the Linux installer is tested on. The one exception is the installation test on Windows: it changes the machine it runs on, so it refuses to start anywhere but on GitHub's runners, which are thrown away afterwards.
+- **Still tried by hand,** on a real machine and with the user's OK ([installing](specs/m1/install-bundles-trials.md), [updating](specs/m1/agent-update-trials.md)):
+  - Windows 11, since GitHub's runner is Windows Server;
+  - Microsoft Defender and Smart App Control;
+  - pasting a command into a Windows console;
+  - a restart of the machine;
+  - a firewall that really blocks another machine;
+  - on Windows, enrolling with a hub and being updated by one;
+  - ARM, for which the programs are only built;
+  - TrueNAS.
 
 ### Principles
 
@@ -990,7 +1002,7 @@ One per feature in `docs/specs/`, with **numbered, testable acceptance criteria*
 
 ### Infrastructure
 
-- **The development environment is Linux,** matching CI. On Windows machines that means WSL2 (Debian), with the repo inside the WSL filesystem and Docker Engine in WSL for integration tests. It's not native Windows: the race detector needs cgo, Semgrep is Linux-first, and "green locally" must equal "green in CI".
+- **The development environment is Linux,** since `task check` runs there, here and in CI. On Windows machines that means WSL2 (Debian), with the repo inside the WSL filesystem and Docker Engine in WSL for integration tests. It's not native Windows: the race detector needs cgo, Semgrep is Linux-first, and what is green locally should be green in CI's Linux job too. Only the Windows tests can't run locally.
 - **GitHub** holds the source and runs CI through GitHub Actions on **GitHub-hosted runners** (free for public repositories), including Windows. There's no self-hosted runner and no Elohim forge to host.
 - **A distribution point for signed builds** (§4) that every zone can reach: GitHub Releases and public GHCR. CI pushes signed agent images and binaries and the hub image there. It holds builds only.
 - **The release signing key** is an Actions secret in the protected `release` environment. Only the signing job can read it. That job runs only for a version tag, uses only a pinned `minisign` and actions pinned by commit SHA, and runs no project build tools or dependencies. An encrypted offline backup of the key file is kept, since GitHub secrets can't be read back and rotation (m1/release-manifest) needs the old key.
@@ -1014,8 +1026,10 @@ api/openapi.yaml          public API contract
 api/proto/                hub ↔ agent and plugin protocols
 web/                      Vue SPA (embedded into the hub at build time)
 deploy/                   Dockerfiles of the release images
+tools/                    versions of the check's tools, and the scripts CI runs
 docs/                     ARCHITECTURE.md, deployment/, specs/, standards/
 .claude/agents/           developer and reviewer agent definitions
+.github/                  CI workflows, Dependabot's settings
 go.mod, go.sum            one Go module at the repo root
 Taskfile.yml              check script and build tasks
 CLAUDE.md, README.md

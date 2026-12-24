@@ -1,0 +1,30 @@
+# Test cases for the rule for Dependabot's settings in workflow.yml. Run with:
+# task semgrep-test
+#
+# "ruleid" marks a line that the rule must report, "ok" one that it must not.
+version: 2
+updates:
+  # ok: elohim-dependabot-ecosystem
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+  # ok: elohim-dependabot-ecosystem
+  - package-ecosystem: "github-actions"
+  # ruleid: elohim-dependabot-ecosystem
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: monthly
+  # ruleid: elohim-dependabot-ecosystem
+  - package-ecosystem: "npm"
+    directory: /web
+    schedule:
+      interval: monthly
+  - directory: /internal/shared/containertest
+    # ruleid: elohim-dependabot-ecosystem
+    package-ecosystem: 'docker'
+  # ruleid: elohim-dependabot-ecosystem
+  - "package-ecosystem": npm
+  # ruleid: elohim-dependabot-ecosystem
+  - { directory: /web, package-ecosystem: npm }

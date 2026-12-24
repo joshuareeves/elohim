@@ -187,7 +187,7 @@ Updating agents to the hub's current verified release: the hub tells an agent to
 ### Native
 
 6. **Linux:** the agent renames the verified file over its binary (atomic, same filesystem) and exits with a distinct exit code. The systemd unit from `m1/install-bundles` restarts it on failure. Tested in the Debian systemd container: the agent comes back on the new version and reconnects.
-7. **Windows:** the agent renames its running executable to `.old`, moves the new one into place and exits, so the service's restart-on-failure starts the new version. The next start deletes `.old`. Tested with the file operations faked (the Windows known gap in `m1/install-bundles`).
+7. **Windows:** the agent renames its running executable to `.old`, moves the new one into place and exits, so the service's restart-on-failure starts the new version. The next start deletes `.old`. Tested with the file operations faked (the Windows known gap in `m1/install-bundles`). *(Amended by [m2/ci](../m2/ci.md), 2026-12-24: these tests now also run on GitHub's Windows machine, where Windows itself renames the files. That it holds on to a program is still faked. The restart by the real service is still tried by hand, since there is no hub there.)*
 
 ### Container
 

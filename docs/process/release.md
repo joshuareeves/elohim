@@ -2,9 +2,13 @@
 
 How a release is built, signed and published. The design and its reasons are in [ARCHITECTURE §14 and §15](../ARCHITECTURE.md#14-technology-stack) and the spec [m1/release-manifest](../specs/m1/release-manifest.md).
 
-> **Status:** the CI release workflow and the real signing key don't exist yet (pre-production infrastructure). Until the key is added to `trusted-keys.json`, builds trust no key and no release verifies. The steps below are what the workflow will run, and they work by hand against a test registry.
+> **Status:** the CI release workflow and the real signing key don't exist yet (pre-production infrastructure). Until the key is added to `trusted-keys.json`, builds trust no key and no release verifies. Steps 1 to 5 are what the workflow will run, and they work by hand against a test registry. Step 6 is always done by hand.
 
-> **For the workflow:** it runs `task check` first, which compares `api/proto` with the local branch `main` and fails without one. A checkout of a tag doesn't have it, so the workflow has to fetch it: `git fetch origin main:main`.
+> **For the workflow:** it runs `task check` first, so it has to prepare the machine as [check.yml](../../.github/workflows/check.yml) does:
+>
+> - the whole git history, since `gitleaks` refuses a shallow clone;
+> - the tools (`tools/install.sh`), the browsers' system libraries, and the setting that allows user namespaces;
+> - a local branch `main`, with which `api/proto` is compared. A checkout of a tag doesn't have it: `git fetch origin main:main`.
 
 ## What a release is
 
@@ -111,6 +115,66 @@ gh release create "v$VERSION" --verify-tag \
   dist/manifest.json \
   dist/manifest.json.minisig
 ```
+
+### 6. After the release: update the packages
+
+By hand and all together, right after each release, so that the new versions are in use for a while before the next one. Dependabot opens no pull requests for this: many updates also need new generated code or new screenshots, which it can't make. It only opens one for a Go or npm package with a known vulnerability.
+
+**Go packages,** and the tools listed in `go.mod`:
+
+```sh
+go get $(go list -m -u -f '{{if not .Indirect}}{{with .Update}}{{.Path}}@{{.Version}}{{end}}{{end}}' all)
+go get tool
+go mod tidy
+```
+
+- If the first command says `no package to get in current directory`, there is nothing new.
+- **Don't use `go get -u`.** It also raises the packages that ours depend on, to versions they weren't tested with. `modernc.org/sqlite`, for example, asks to be used with the version of `modernc.org/libc` in its own `go.mod`.
+- **A new major version** of a Go package has another path from v2 on (`goose/v3` becomes `goose/v4`), so these commands don't find it. Look for one on the package's page.
+- **Leave out versions that are younger than 3 days,** for the same reason as with npm below. Go has no setting for that. This lists every one that is in use now, and nothing if there is none:
+  ```sh
+  go list -m -f '{{with .Time}}{{.Format "2006-01-02"}} {{$.Path}} {{$.Version}}{{end}}' all | awk -v day="$(date -u -d '3 days ago' +%F)" '$1 >= day'
+  ```
+  Put each back to the version before, with `go get <package>@<version>`, unless it's a security fix, and run the command again. Do that before anything is built, since `go get` itself runs no code of a package.
+
+**npm packages:**
+
+```sh
+cd web
+npm update
+npm install --save-dev --save-exact @playwright/test@latest @axe-core/playwright@latest
+npm outdated
+```
+
+`npm update` stays within the ranges in `package.json`, and the second command updates the two packages that have a fixed version there. `npm outdated` then lists what is left: versions that those ranges don't allow. Mostly these are new major versions, but `package.json` holds some packages closer: `typescript` is `~6.0.3`, for example, which doesn't allow a 6.1 either. Take them one at a time, with `npm install <package>@latest`, after reading what changed. That puts a `^` before the version in `package.json`, so put back what was there. npm refuses one that another package says it doesn't support yet: that one has to wait. The packages under `overrides` in `package.json` aren't listed, so look those up too.
+
+- **npm takes no version that is younger than 3 days,** neither of our packages nor of those that they need. The setting is in `web/.npmrc`. A version that somebody has slipped something into is usually found within that time. npm takes the newest version that is old enough instead, and doesn't say so. The younger one waits for the next round.
+- **A security fix doesn't have to wait.** Read what changed, and then let that one package through, on the command line and not in `web/.npmrc`:
+  ```sh
+  npm install <package>@<version> --min-release-age-exclude=<package>   # one that package.json names
+  npm update <package> --min-release-age-exclude=<package>              # one that only other packages need
+  ```
+  If npm then finds no matching version of another package, the fix needs a new version of that one too. Add the option a second time, with its name. Afterwards look up the version in `web/package-lock.json`: `npm update` doesn't say so if it kept the old one, which happens when the package that needs it doesn't allow the new one.
+- **Until such a fix is 3 days old, `npm update` needs the same option.** Without it, npm goes back to the older version or stops with an error. The same goes for a security fix from a pull request of Dependabot's: it doesn't wait 3 days with those.
+
+**Then make anew what depends on them,** and check everything:
+
+```sh
+cd ..
+task generate
+task e2e-update
+git status
+task check
+```
+
+`task e2e-update` writes new screenshots where the pages look different, mostly because of new browsers. Look at each one that `git status` lists before you commit it.
+
+**Nothing reports a new version of these,** so look for them at the same time:
+
+- **The tools of `task check`,** Go and Node among them, in `tools/versions.env`. A download's SHA-256 changes together with its version. Afterwards everybody has to install the new ones: `task check` stops at any other version.
+- **Semgrep and its packages,** in `tools/semgrep.hashes`. The top of that file says how it's made.
+- **The images that the integration tests use,** in `internal/shared/containertest/*.Dockerfile`. This prints the digest that a tag has now: `docker buildx imagetools inspect debian:trixie-slim`.
+- **GitHub's runners,** which `.github/workflows/check.yml` names by version (`ubuntu-26.04`, `windows-2025`).
 
 ## Layout at the distribution point
 

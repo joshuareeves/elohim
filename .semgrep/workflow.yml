@@ -1,6 +1,7 @@
 # What GitHub's workflows may not do (docs/specs/m2/ci.md AC 5): they run the
-# code of strangers, from pull requests. Tests for these rules are in
-# workflow.test.yml (task semgrep-test).
+# code of strangers, from pull requests. The last rule is for the settings of
+# Dependabot (AC 12). Tests for these rules are in workflow.test.yml and
+# dependabot.test.yml (task semgrep-test).
 rules:
   - id: elohim-workflow-action
     languages: [yaml]
@@ -134,3 +135,18 @@ rules:
             ...
             timeout-minutes: $MINUTES
             ...
+
+  - id: elohim-dependabot-ecosystem
+    languages: [yaml]
+    severity: ERROR
+    message: >-
+      Dependabot offers new versions of GitHub's actions only. Go and npm
+      packages are updated by hand after each release (docs/process/release.md),
+      since many updates also need new generated code or screenshots.
+    # GitHub reads dependabot.yaml too.
+    paths: { include: [/.github/dependabot.y*ml] }
+    patterns:
+      - pattern: "package-ecosystem: $ECOSYSTEM"
+      - metavariable-regex:
+          metavariable: $ECOSYSTEM
+          regex: ^(?!["']?github-actions["']?$)
