@@ -63,6 +63,14 @@ GitHub runs the full check on its own machines for every push to `main` and ever
   - **Before the removal,** the test checks that all five parts are there, so that "gone" means something.
   - **A fault that the test found (2026-12-23):** on GitHub's machine, the account that ran the installer stayed the owner of `C:\Program Files\Elohim`, the program and the state file, with full access to the first two. Without administrator rights later on, it could still have replaced a program that runs as LocalSystem, or have given itself access to the agent's key. The installer now makes the Administrators group the owner and leaves only the permissions that are inherited, on every install, so that installing again repairs an older one. An agent that updates itself doesn't repair it. This also replaces permissions that an administrator set by hand on that folder, which [install-bundles.md](../m1/install-bundles.md) had left alone (agreed by the owner, 2026-12-23); the state folder is still only checked, never changed.
 
+- **Settled before building task d (ACs 12, 13)** *(pre-build question pass, 2026-12-23)*:
+  - **Dependabot's file** holds one entry, for the actions, monthly, with all of them in one group. Everything else stays at GitHub's defaults, among them that a new version is offered 3 days after its release at the earliest. Security updates for Go and npm come from the repository's settings and need no entry. A Semgrep rule refuses an entry for anything else. The file only counts on `main`, so its schedule and its pull request can only be shown after the merge.
+  - **Its pull request** gets a short section in [orchestration.md](../../process/orchestration.md): what is compared, that each new SHA belongs to the release it names, and that the owner merges. So does looking at the run after each push.
+  - **The update after a release** in `release.md` has commands like the other steps. It also names what nothing reports by itself: the tools in `versions.env` and Semgrep's packages, the test images pinned by digest, and the names of the runners.
+  - **ARCHITECTURE §15** separates what runs on every push and pull request from what is planned for a version tag, where it says that `m2/release-workflow` decides about scanning images. What has to be tried by hand is one short list for all systems.
+  - **Older specs** that describe what this one changed get a short dated note and keep their text. Code comments and other documents are corrected. The friction log stays as it is.
+  - **The temporary parts of the workflow** go after the ten runs, not in task d.
+
 ## Acceptance criteria
 
 ### The check on GitHub
