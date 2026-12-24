@@ -49,6 +49,19 @@ GitHub runs the full check on its own machines for every push to `main` and ever
   - **Tolerances:** none for the size of the memory and of the system drive. Used memory within 10 % of the total, used space within 1 GB. The time since the start lies between two readings of the agent's, one before and one after Windows' own, give or take 2 seconds; Windows' figure is its uptime counter, not the time of the last start, which moves when the clock is corrected.
   - **Two entries for one network adapter,** a known limit of the collector on virtual machines ([metrics-collection.md](../m1/metrics-collection.md)), are shown in the test's output if they occur, and not fixed here.
 
+- **Settled before building task c (ACs 10, 11)** *(pre-build question pass, 2026-12-23)*:
+  - **The test** is a Go test for Windows in `internal/hub/bundles`, which gets the scripts from the code that generates them: the hub itself doesn't run on Windows. That the hub hands out the same command is tested on Linux. It runs last, by name and by itself, since an installed agent would disturb the figures. The run is red if the test didn't run at all.
+  - **What stays by hand:** pasting the command into a console, a restart of Windows, a firewall that really blocks another machine, and Defender, which GitHub turns off on its machines. The test runs the script from a file, in Windows PowerShell without a profile.
+  - **The installer isn't changed for the test,** and gets no switch that turns a check off. The download server uses HTTPS with a certificate made for the run, which the test adds to the machine's trusted ones and removes again at the end.
+  - **Success is read from the machine,** not only from what the script says, whose exit code is always 0. After a failure, the script's output and the agent's entries in the event log are printed.
+  - **GitHub's machine** (AC 11) is recognized by both `GITHUB_ACTIONS` and `RUNNER_ENVIRONMENT=github-hosted`, since the first is also set on a runner of one's own. In addition, nothing of Elohim may be on the machine yet, which protects a real agent even if somebody sets both. Otherwise the test fails, before it changes anything, instead of being skipped. The decision has a test on Linux, and on GitHub the test starts itself once without `RUNNER_ENVIRONMENT` and must be refused.
+  - **After its process is killed,** the test waits for the service to be running with a new process before it goes on, at most 2 minutes: Windows itself waits 5 seconds first, and a second install in that gap could fail by chance.
+  - **The firewall rule** is checked by its properties. Every rule for that port or with Elohim's name counts, not only the one with the expected name, of which there can't be two.
+  - **Permissions** are read from the access lists and not through the installer's own function, by the accounts' identifiers, since their names are translated. For the program and its folder, nobody but the system, administrators and Windows' own installer may write, delete, or change permissions or owner.
+  - **The second install** is a new bundle with another build, port and hub address, so that it shows that the agent, the service and the rule are really replaced. Both builds are made as for a release, from the same commit.
+  - **The wrong hash** is tried on the clean machine and again over the working agent. The server gives out the right program each time, so only the hash can stop it.
+  - **Before the removal,** the test checks that all five parts are there, so that "gone" means something.
+
 ## Acceptance criteria
 
 ### The check on GitHub
