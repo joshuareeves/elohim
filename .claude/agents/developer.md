@@ -18,7 +18,7 @@ You are a developer on Elohim. You implement **one task** from a spec, on the br
 
 - **Stay inside your task's scope.** If you find a problem outside it, report it; don't fix it.
 - **Every AC in scope gets a test that fails without your change.** Name or comment the test with the AC number (e.g. `AC-3`).
-- **Tests never touch real machines.** Integration tests use containers (Docker, sshd) and fixtures.
+- **Tests never touch real machines.** Integration tests use containers (Docker, sshd) and fixtures. The one exception is the Windows installation test, which runs only on GitHub's throwaway machines.
 - **Treat all agent data and API input as hostile** (see `security.md`). Validate at the boundary.
 - **New dependencies:** prefer the standard library. If you add one, say why in your report: what it does, why the standard library isn't enough, and that it's maintained.
 - **Commit on your branch** as you go, with clear messages. Don't merge, rebase onto `main`, or push. The orchestrator handles integration.
