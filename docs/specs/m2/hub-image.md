@@ -26,3 +26,5 @@ The hub as a Docker image with a compose file, and a user page on installing it.
   - **Back:** an older hub already refuses a newer database, changes nothing, and says what to do.
   - `m2/release-workflow` publishes the tag `latest`, for releases but not for pre-releases.
   - `m2/hub-update` has to deal with compose files that still name another version, or `latest`, after the hub has updated itself: the next `docker compose up` must not bring the old version back unnoticed.
+- **In its container, the hub refuses to start without its volumes** (decided by the owner, 2026-12-24). If the data folder or the master key's folder lies inside the container, everything seems to work until the next update throws it away. The message names the folder and what is missing in the compose file. The cost: a bare `docker run` without volumes doesn't work, not even to try the hub out.
+  - **What the hub can't notice** is a missing log limit, and a port that is forwarded for IPv6 too. The compose file's comments and the user page cover those.
