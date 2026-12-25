@@ -1075,3 +1075,11 @@ Review entries:
 - **Impact:** one check to repeat. That load is the cause is likely and not proved.
 - **Triage:** review later
 - **Action:** the orchestrator starts no further check while two are running. If one of the two tests fails without such a load, or on GitHub, its cause is looked for.
+
+### 2026-12-25: m2/release-workflow task b merged
+- **Spec:** m2/release-workflow, task b (ACs 3, 8, 9, and commands for ACs 1 and 5)
+- **What happened:** one script makes a release's files, and the tests run the same one. Full review: security 1 warning, quality 4 warnings, spec 3 warnings and 1 question. Verification round 1: security and spec clean, quality 1 new warning on a fix line (a name), renamed.
+- **Security reviewer:** found that the check of the page's `image:` line only looked for a part of it. Users paste that line, and the signature doesn't cover it.
+- **Browser tests:** the developer mode test reloaded before the hub had saved, which failed one check. Fixed with it: 200 runs in each browser. `pageMemory.spec.ts:125` failed once more in a check beside others (load about 35).
+- **Impact:** one fix round and one rename.
+- **Triage:** none
