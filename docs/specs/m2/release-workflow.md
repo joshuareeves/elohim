@@ -34,10 +34,19 @@ A version tag on GitHub builds, signs and publishes a release: the agent's progr
   - **They are defaults of the two settings,** as the redirect servers have one: Settings shows them, another value replaces them, and clearing a field brings the default back. A hub whose admin entered nothing follows the defaults of each new version.
   - **The workflow fills them in at the build,** from the repository it runs in, so that somebody who releases a copy of Elohim gets their own. Builds from source and tests have none, and so never contact GitHub by accident.
   - **The hub contacts GitHub by itself** after its first start and after each update, to fetch its manifest. GitHub sees the public IP address, as it does when Docker fetches the image. Only another address or a firewall stops it. What the hub accepts doesn't change: a manifest signed with a trusted key.
+- **Pre-releases are numbered `v0.1.0-alpha.1`, `v0.1.0-beta.1`** (decided by the owner, 2026-12-25). Alpha means that something planned for the version is missing, beta that everything is in and is being tried. Another try gets the next number, such as `alpha.2`.
+
+  | Version | When | What it says |
+  |---|---|---|
+  | `v0.1.0-alpha.1` | end of this spec | It installs and runs, but has no backups yet. Only for trials. |
+  | `v0.1.0-beta.1` | end of `m2/backup-and-upgrade` | Everything for `v0.1.0` is in and gets tried on real machines. |
+  | `v0.1.0` | end of `m2/first-release` | The first one to keep running. |
+
+  - **The hyphen makes a version a pre-release:** GitHub marks it as one, its page says at the top that it's for trials only, and `latest` doesn't move. The workflow doesn't care about the word after it.
+  - **Everything else is the same as for a release:** the checks, the approval and the signature.
 
 ## To decide with the owner
 
-1. How pre-releases are numbered.
-2. Whether the images are scanned.
-3. What the release's page says, and whether the `elohim` CLI is on it. The CLI only prints its version so far.
-4. The rights that the workflow gets. The Semgrep rules allow none beyond reading the repository, and no secret.
+1. Whether the images are scanned.
+2. What the release's page says, and whether the `elohim` CLI is on it. The CLI only prints its version so far.
+3. The rights that the workflow gets. The Semgrep rules allow none beyond reading the repository, and no secret.
