@@ -311,7 +311,7 @@ type agentRelease struct {
 	wrongBundle string
 }
 
-// buildRelease builds the agent of releaseVersion as docs/process/release.md does,
+// buildRelease builds the agent of releaseVersion as tools/build-release.sh does,
 // has files serve it below serverURL, and generates the bundles for it. digit is
 // what the made-up token and pin are made of.
 func buildRelease(ctx context.Context, test *testing.T, files *http.ServeMux, serverURL, releaseVersion, digit string, port int, hubAddress string) agentRelease {

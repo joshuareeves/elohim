@@ -18,13 +18,13 @@ One tag `vX.Y.Z` on `main` gives one release, with every part at that version:
 |---|---|
 | Agent binaries for `linux/amd64`, `linux/arm64` and `windows/amd64` | release files |
 | `manifest.json` and `manifest.json.minisig` | release files |
-| `compose.yaml`, with which users run the hub: `deploy/compose.yaml` with the owner, the version and the digest of the hub's image filled in | release files (filled in and added by `m2/release-workflow`) |
+| `compose.yaml`, with which users run the hub: `deploy/compose.yaml` with the owner, the version and the digest of the hub's image filled in | release files |
 | Multi-arch agent image | image registry |
 | Multi-arch hub image | image registry |
 
 The **manifest** lists each agent binary's SHA-256 and each image's index digest. It is signed with [minisign](https://jedisct1.github.io/minisign/). A hub fetches the manifest for its own version, verifies it with the keys compiled into it, and from then on pins every install and update to those hashes. Agents verify the manifest again before installing an update.
 
-The `elohim` CLI isn't in the manifest yet, so it's released unsigned.
+The `elohim` CLI isn't released yet: so far it only prints its version. It will be once it can do something, which is planned with SSH in M6.
 
 ## Steps
 
@@ -34,81 +34,55 @@ The `elohim` CLI isn't in the manifest yet, so it's released unsigned.
 VERSION=0.3.0
 ```
 
+**First, write what is new** into [CHANGELOG.md](../../CHANGELOG.md), whose beginning says in which form. Then check that a release can be built from the tag:
+
+```sh
+go run ./cmd/elohim-release check --tag "v$VERSION" --change-list CHANGELOG.md
+```
+
+It stops, and says why, if the tag isn't a valid version, if the change list has no text for it, or if `trusted-keys.json` lists no key.
+
+**One script does steps 1 to 3,** [tools/build-release.sh](../../tools/build-release.sh), here and in the workflow. The integration tests of `cmd/elohim-hub` run it too, and start hubs from what it makes:
+
+```sh
+tools/build-release.sh --version "$VERSION" --repository <owner>/elohim --output dist
+```
+
+- **It publishes nothing** and reads no key. Everything is in the folder `dist`, which must not exist yet.
+- **The repository** is the one on GitHub that the release is for. The addresses of its files and images come from it.
+- **It checks the version and the addresses first,** before one of them gets into a command.
+- **The machine needs** Go, Node and Task (`tools/install.sh`), `jq`, and a Docker that keeps its images in the [containerd image store](https://docs.docker.com/engine/storage/containerd/). Any other can't write an image for several platforms into a file, and the script stops and says so.
+
 ### 1. Build the programs
 
-The agent's go into a folder that holds nothing else:
+| Folder | What is in it |
+|---|---|
+| `dist/binaries` | The agent's three programs, and nothing else. The file names are fixed: `elohim-agent-<os>-<architecture>`, plus `.exe` on Windows. |
+| `dist/hub` | The hub's programs for `linux/amd64` and `linux/arm64`, with the web UI in them, which is built first. |
 
-```sh
-mkdir -p dist/binaries
-LDFLAGS="-X elohim/internal/shared/version.number=v$VERSION"
-CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o dist/binaries/elohim-agent-linux-amd64       ./cmd/elohim-agent
-CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags "$LDFLAGS" -o dist/binaries/elohim-agent-linux-arm64       ./cmd/elohim-agent
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o dist/binaries/elohim-agent-windows-amd64.exe ./cmd/elohim-agent
-```
+All of them have the version. The hub also gets two addresses, so that it knows both without a visit to Settings. They are the defaults of its [first two settings](#layout-at-the-distribution-point):
 
-The file names are fixed: `elohim-agent-<os>-<architecture>`, plus `.exe` on Windows.
+- the release files: `https://github.com/<owner>/elohim/releases/download`;
+- the agent's image: `ghcr.io/<owner>/elohim-agent`, with the owner in lower case, since an image's name can't have capitals.
 
-The hub also gets the address of the release files and that of the agent's image, so that it knows both without a visit to Settings. They are the defaults of its [first two settings](#layout-at-the-distribution-point). `<owner>` is written in lower case in the image's address:
+### 2. Build the images
 
-```sh
-RELEASE_FILES_URL=https://github.com/<owner>/elohim/releases/download
-AGENT_IMAGE=ghcr.io/<owner>/elohim-agent
-```
+`dist/agent-image.tar` and `dist/hub-image.tar` hold one image each, for `linux/amd64` and `linux/arm64`, as an archive in OCI's format. They are uploaded only after the approval (step 5), with their digests unchanged.
 
-With only one of the two, or with one that Settings would refuse, the hub doesn't start. With neither, its settings have no default.
+Both are made from the programs of step 1, copied as they are, so the agent's holds the same files whose hashes the manifest lists.
 
-The hub embeds the web UI, so that is built first:
+### 3. Write the manifest, compose.yaml and the page
 
-```sh
-task web-build
-```
+The script does this with `elohim-release`, whose commands work by themselves too:
 
-The hub's programs have a folder of their own, since step 3 refuses anything else beside the agent's:
+| Command | What it writes |
+|---|---|
+| `elohim-release addresses` | Nothing in `dist`. It prints the addresses of the release files and of both images, one per line. It refuses a version, server, repository or registry that can't be in them. The script runs it first. |
+| `elohim-release manifest` | `dist/manifest.json`. It hashes the agent's three programs itself, and refuses a folder with one missing or any other file in it. The same inputs give the same bytes. |
+| `elohim-release compose` | `dist/compose.yaml`, from `deploy/compose.yaml` and the manifest. It refuses to leave a placeholder in it. |
+| `elohim-release page` | `dist/page.md`, the text of the release's page, from `CHANGELOG.md` and the finished `compose.yaml`. A version with a hyphen is a pre-release, and its page says so at the top. |
 
-```sh
-mkdir -p dist/hub
-LDFLAGS="-X elohim/internal/shared/version.number=v$VERSION"
-LDFLAGS="$LDFLAGS -X elohim/internal/hub/settings.builtInReleaseFilesURL=$RELEASE_FILES_URL"
-LDFLAGS="$LDFLAGS -X elohim/internal/hub/settings.builtInAgentImageRepository=$AGENT_IMAGE"
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o dist/hub/elohim-hub-linux-amd64 ./cmd/elohim-hub
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$LDFLAGS" -o dist/hub/elohim-hub-linux-arm64 ./cmd/elohim-hub
-```
-
-### 2. Build and push the images
-
-Each image is pushed for `linux/amd64` and `linux/arm64` under one tag. `--metadata-file` records the digest of the image index, which is what the manifest pins.
-
-`AGENT_IMAGE` is the one that the hub was built with in step 1.
-
-```sh
-docker buildx build --platform linux/amd64,linux/arm64 \
-  --file deploy/agent.Dockerfile --tag "$AGENT_IMAGE:v$VERSION" --push --metadata-file dist/agent-image.json dist/binaries
-AGENT_IMAGE_DIGEST=$(jq -r '."containerimage.digest"' dist/agent-image.json)
-```
-
-```sh
-HUB_IMAGE=ghcr.io/<owner>/elohim-hub
-docker buildx build --platform linux/amd64,linux/arm64 \
-  --file deploy/hub.Dockerfile --tag "$HUB_IMAGE:v$VERSION" --push --metadata-file dist/hub-image.json dist/hub
-HUB_IMAGE_DIGEST=$(jq -r '."containerimage.digest"' dist/hub-image.json)
-```
-
-The `v<version>` tag is for people. The hub never uses a tag: it pulls `<agent image repository>@<digest>` with the digest from the manifest.
-
-Both images are made from the programs of step 1, copied as they are, so the agent's holds the same files whose hashes the manifest lists. The commands for the hub are run from this page by the integration tests of `cmd/elohim-hub`.
-
-### 3. Write the manifest
-
-```sh
-go run ./cmd/elohim-release manifest \
-  --version "$VERSION" \
-  --binaries dist/binaries \
-  --agent-image-digest "$AGENT_IMAGE_DIGEST" \
-  --hub-image-digest "$HUB_IMAGE_DIGEST" \
-  --output dist/manifest.json
-```
-
-`elohim-release manifest` hashes the three binaries itself and refuses a folder with a binary missing or any other file in it. The same inputs give the same bytes. It reads no key. This is the last step of the **build job**.
+This is the last step of the **build job**.
 
 ### 4. Sign the manifest
 
@@ -132,10 +106,20 @@ minisign -V -P "<public key line>" -m dist/manifest.json
 
 ### 5. Publish to the distribution point
 
-The images are already in the registry (step 2). The release files go under the tag:
+First the images, exactly as they are in the archives:
 
 ```sh
-gh release create "v$VERSION" --verify-tag \
+skopeo copy --all --preserve-digests oci-archive:dist/agent-image.tar "docker://ghcr.io/<owner>/elohim-agent:v$VERSION"
+skopeo copy --all --preserve-digests oci-archive:dist/hub-image.tar "docker://ghcr.io/<owner>/elohim-hub:v$VERSION"
+```
+
+The `v<version>` tag is for people. The hub never uses a tag: it pulls `<agent image repository>@<digest>` with the digest from the manifest.
+
+Then the release files, under the tag:
+
+```sh
+gh release create "v$VERSION" --verify-tag --notes-file dist/page.md \
+  dist/compose.yaml \
   dist/binaries/elohim-agent-linux-amd64 \
   dist/binaries/elohim-agent-linux-arm64 \
   dist/binaries/elohim-agent-windows-amd64.exe \

@@ -1039,7 +1039,7 @@ Placement for the first deployment is in `homelab.md` in the private companion r
 cmd/elohim-hub/           hub entrypoint
 cmd/elohim-agent/         agent entrypoint
 cmd/elohim/               CLI
-cmd/elohim-release/       CI tool that writes the release manifest
+cmd/elohim-release/       CI tool that writes a release's manifest, compose file and page
 internal/hub/             hub internals, with the install bundles' templates in bundles/
 internal/agent/           agent internals
 internal/shared/          shared by hub and agent (mTLS, protocol, logging)
@@ -1050,12 +1050,13 @@ api/openapi.yaml          public API contract
 api/proto/                hub ↔ agent and plugin protocols
 web/                      Vue SPA (embedded into the hub at build time)
 deploy/                   Dockerfiles of the release images, and the hub's compose file
-tools/                    versions of the check's tools, and the scripts CI runs
+tools/                    versions of the check's tools, and the scripts that CI and a release run
 docs/                     ARCHITECTURE.md, the pages for users, design/, process/, research/, specs/, standards/
 .claude/agents/           developer and reviewer agent definitions
 .github/                  CI workflows, Dependabot's settings
 go.mod, go.sum            one Go module at the repo root
 Taskfile.yml              check script and build tasks
+CHANGELOG.md              what is new in each version, for the releases' pages
 CLAUDE.md, README.md
 ```
 

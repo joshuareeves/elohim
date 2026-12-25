@@ -1,8 +1,10 @@
-// Command elohim-release writes a release's manifest: the list of its
-// artifacts and their hashes that hubs and agents verify before installing
-// anything. CI's build job runs it once per version tag; the manifest is then
-// signed with the minisign tool in a separate job. It reads no key and signs
-// nothing. See docs/process/release.md.
+// Command elohim-release makes and checks what belongs to a release besides its
+// programs and images: the manifest, which lists the artifacts and their hashes
+// that hubs and agents verify before installing anything, the compose file and
+// the text of the release's page. tools/build-release.sh runs most of its
+// commands. The manifest is signed with the minisign tool in a separate job:
+// this program reads no secret key and signs nothing. See
+// docs/process/release.md.
 package main
 
 import (
@@ -44,7 +46,7 @@ func (platform platform) agentFileName() string {
 }
 
 func main() {
-	if runError := run(os.Args[1:], os.Stderr); runError != nil {
+	if runError := run(os.Args[1:], os.Stdout, os.Stderr); runError != nil {
 		fmt.Fprintln(os.Stderr, "elohim-release:", runError)
 		os.Exit(1)
 	}
@@ -64,8 +66,7 @@ type options struct {
 // the returned options.
 func manifestFlags(usageOutput io.Writer) (*flag.FlagSet, *options) {
 	var parsed options
-	flags := flag.NewFlagSet("elohim-release manifest", flag.ContinueOnError)
-	flags.SetOutput(usageOutput)
+	flags := newFlags("manifest", usageOutput)
 	flags.StringVar(&parsed.releaseVersion, "version", "", "release version without the tag's v, e.g. 0.3.0")
 	flags.StringVar(&parsed.binariesFolder, "binaries", "", "folder holding exactly the three agent binaries")
 	flags.StringVar(&parsed.agentImageDigest, "agent-image-digest", "", "OCI image index digest of the multi-arch agent image (sha256:...)")
@@ -74,14 +75,40 @@ func manifestFlags(usageOutput io.Writer) (*flag.FlagSet, *options) {
 	return flags, &parsed
 }
 
-// run executes the command line after the program name. It writes the
-// manifest file only if every input is valid.
-func run(arguments []string, usageOutput io.Writer) error {
-	if len(arguments) == 0 || arguments[0] != "manifest" {
-		return errors.New("usage: elohim-release manifest --version <version> --binaries <folder> --agent-image-digest <digest> --hub-image-digest <digest> --output <file>")
+// run executes the command line after the program name. A command writes its
+// file only if every input is valid.
+func run(arguments []string, standardOutput, usageOutput io.Writer) error {
+	if len(arguments) > 0 {
+		commandArguments := arguments[1:]
+		switch arguments[0] {
+		case "check":
+			return runCheck(commandArguments, usageOutput)
+		case "addresses":
+			return runAddresses(commandArguments, standardOutput, usageOutput)
+		case "manifest":
+			return runManifest(commandArguments, usageOutput)
+		case "compose":
+			return runCompose(commandArguments, usageOutput)
+		case "page":
+			return runPage(commandArguments, usageOutput)
+		case "verify":
+			return runVerify(commandArguments, usageOutput)
+		}
 	}
-	flags, parsed := manifestFlags(usageOutput)
-	if parseError := flags.Parse(arguments[1:]); parseError != nil {
+	return errors.New("usage: elohim-release check|addresses|manifest|compose|page|verify; a command with --help lists its options")
+}
+
+// newFlags returns the flags of a command, still without any.
+func newFlags(command string, usageOutput io.Writer) *flag.FlagSet {
+	flags := flag.NewFlagSet(fmt.Sprintf("elohim-release %s", command), flag.ContinueOnError)
+	flags.SetOutput(usageOutput)
+	return flags
+}
+
+// parseFlags reads a command's arguments into its flags, every one of which is
+// required.
+func parseFlags(flags *flag.FlagSet, arguments []string) error {
+	if parseError := flags.Parse(arguments); parseError != nil {
 		return fmt.Errorf("reading the arguments: %w", parseError)
 	}
 	if flags.NArg() != 0 {
@@ -93,8 +120,27 @@ func run(arguments []string, usageOutput io.Writer) error {
 			missingFlagError = fmt.Errorf("--%s is required", declared.Name)
 		}
 	})
-	if missingFlagError != nil {
-		return missingFlagError
+	return missingFlagError
+}
+
+// writeText writes a finished file of the release to path, in place of one that
+// is there.
+func writeText(path, text string) error {
+	// os.WriteFile reports a failed close, so a short write isn't missed.
+	//nolint:gosec // G703: whoever runs this program chooses the path, with no more rights than their own.
+	if writeError := os.WriteFile(path, []byte(text), 0o600); writeError != nil {
+		return fmt.Errorf("writing the release's file: %w", writeError)
+	}
+	return nil
+}
+
+// runManifest writes the release's manifest. It takes the images' digests as
+// given and hashes the agent's three programs itself. It writes nothing unless
+// the verifier's own parser accepts the result.
+func runManifest(arguments []string, usageOutput io.Writer) error {
+	flags, parsed := manifestFlags(usageOutput)
+	if parseError := parseFlags(flags, arguments); parseError != nil {
+		return parseError
 	}
 
 	manifest, buildError := buildManifest(*parsed)

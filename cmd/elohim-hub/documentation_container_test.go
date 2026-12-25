@@ -4,33 +4,21 @@ package main
 
 import (
 	"fmt"
-	"io/fs"
 	"net/http"
 	"net/netip"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
-	"elohim/internal/hub/accounts/accountstest"
 	"elohim/internal/shared/containertest"
 )
 
-// Integration tests for spec m2/hub-image, AC-13 to AC-15: the commands and the parts of the
-// compose file in docs/installing-the-hub.md, and the commands for the hub's image in
-// docs/process/release.md, are read from there and used as they are written.
+// Integration tests for spec m2/hub-image, AC-13 and AC-14: the commands and the parts of the
+// compose file in docs/installing-the-hub.md are read from there and used as they are written.
 
-const (
-	guidePath        = "../../docs/installing-the-hub.md"
-	releaseGuidePath = "../../docs/process/release.md"
-	// documentedProgramFolder is where the commands in docs/process/release.md put the
-	// hub's programs, in the repository.
-	documentedProgramFolder = "dist/hub"
-)
+const guidePath = "../../docs/installing-the-hub.md"
 
 // codeBlock is a block of code in a document.
 type codeBlock struct {
@@ -46,7 +34,6 @@ var (
 	headingPattern = regexp.MustCompile(`^#+ (.+)$`)
 	// commandMentionPattern finds the Docker commands in a document's running text.
 	commandMentionPattern = regexp.MustCompile("`(docker [^`\n]+)`")
-	imageDigestPattern    = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	// imageLinePattern and portLinePattern find the lines of a compose file that name the
 	// image, and the machine's port that leads to the hub.
 	imageLinePattern = regexp.MustCompile(`(?m)^ +image: .*\n`)
@@ -183,114 +170,6 @@ func TestInstallationGuideHasNoOtherCommands(test *testing.T) {
 		if _, isKnown := knownCommands[mention[1]]; !isKnown {
 			test.Errorf("%s has the command %q outside of its blocks, where no test runs it", guidePath, mention[1])
 		}
-	}
-}
-
-// imageCommands are the commands in docs/process/release.md that make the hub's image.
-type imageCommands struct {
-	buildPrograms, buildImage string
-}
-
-func readImageCommands(test *testing.T) imageCommands {
-	test.Helper()
-	content, readError := os.ReadFile(releaseGuidePath)
-	if readError != nil {
-		test.Fatal(readError)
-	}
-	var hubBlocks []string
-	isUIBuiltFirst := false
-	for _, block := range codeBlocks(test, string(content)) {
-		if strings.Contains(block.text, "elohim-hub") {
-			hubBlocks = append(hubBlocks, block.text)
-		}
-		// Not run here: task check does it before the tests, which read what it writes.
-		if len(hubBlocks) == 0 && block.text == "task web-build\n" {
-			isUIBuiltFirst = true
-		}
-	}
-	if len(hubBlocks) != 2 || !isUIBuiltFirst {
-		test.Fatalf("%s builds the web UI before the hub: %t; it has %d blocks for the hub's image, want one for the programs and one for the image:\n%s",
-			releaseGuidePath, isUIBuiltFirst, len(hubBlocks), strings.Join(hubBlocks, "\n"))
-	}
-	return imageCommands{buildPrograms: hubBlocks[0], buildImage: hubBlocks[1]}
-}
-
-// buildInto runs the commands that build the hub's programs, on this machine and with
-// folder in place of theirs, as a release of the version from a repository with these
-// addresses, which may be empty.
-func (imageCommands imageCommands) buildInto(test *testing.T, folder, version, releaseFilesURL, agentImage string) {
-	test.Helper()
-	build := exec.CommandContext(test.Context(), "sh", "-e")
-	build.Dir = "../.."
-	build.Env = append(os.Environ(), "VERSION="+version, "RELEASE_FILES_URL="+releaseFilesURL, "AGENT_IMAGE="+agentImage)
-	build.Stdin = strings.NewReader(strings.ReplaceAll(imageCommands.buildPrograms, documentedProgramFolder, folder))
-	if output, buildError := build.CombinedOutput(); buildError != nil {
-		test.Fatalf("building the hub's programs as in %s: %v\n%s", releaseGuidePath, buildError, output)
-	}
-}
-
-// run runs the commands for the version, and returns the digest that they find for the
-// image. The programs are built on this machine, and the image on builder, where it's pushed
-// to the registry.
-func (imageCommands imageCommands) run(test *testing.T, builder containertest.Container, registryAddress, version string) (digest string) {
-	test.Helper()
-	// Not in the repository, where a real one can be.
-	localFolder := test.TempDir()
-	// Without addresses, so that these hubs fetch no manifest.
-	imageCommands.buildInto(test, localFolder, version, "", "")
-	builder.MustRun(test, "mkdir", "-p", releaseFolder+"/"+documentedProgramFolder)
-	programFiles := os.DirFS(localFolder)
-	programs, listError := fs.ReadDir(programFiles, ".")
-	if listError != nil {
-		test.Fatal(listError)
-	}
-	for _, program := range programs {
-		content, readError := fs.ReadFile(programFiles, program.Name())
-		if readError != nil {
-			test.Fatal(readError)
-		}
-		builder.WriteFile(test, fmt.Sprintf("%s/%s/%s", releaseFolder, documentedProgramFolder, program.Name()), string(content))
-	}
-
-	script := replaceOnce(test, imageCommands.buildImage, "ghcr.io/<owner>/", registryAddress+"/")
-	// The builder can't reach the registry that the Dockerfile's image comes from.
-	script = replaceOnce(test, script, "docker buildx build ", "docker buildx build --build-context certificates="+certificatesFolder+" ")
-	result := builder.Run(test, containertest.Command{
-		Arguments:   []string{"sh", "-e", "-c", `cd "$1"; eval "$2"; echo "$HUB_IMAGE_DIGEST"`, "sh", releaseFolder, script},
-		Environment: []string{"VERSION=" + version},
-	})
-	outputLines := strings.Split(strings.TrimSpace(result.Output), "\n")
-	digest = outputLines[len(outputLines)-1]
-	if result.ExitCode != 0 || !imageDigestPattern.MatchString(digest) {
-		test.Fatalf("building the hub's image as in %s ended with exit code %d, and the last line isn't its digest:\n%s", releaseGuidePath, result.ExitCode, result.Output)
-	}
-	return digest
-}
-
-// Spec m2/release-workflow, AC-11: a hub that is built as in docs/process/release.md has
-// the version and both addresses from there, with nothing entered. Go doesn't report a
-// misspelled name in a flag, so only the running program shows it.
-func TestReleaseBuildHasTheAddressesOfTheCommand(test *testing.T) {
-	test.Parallel()
-	// Nothing answers there. The hub tries to fetch its manifest from it.
-	const releaseFilesURL, agentImage = "https://127.0.0.1:1/releases", "localhost:5000/elohim-agent"
-	programFolder := test.TempDir()
-	readImageCommands(test).buildInto(test, programFolder, olderVersion, releaseFilesURL, agentImage)
-	recording := newHubRecording(test)
-	process := startProgram(test, filepath.Join(programFolder, "elohim-hub-linux-"+runtime.GOARCH), nil,
-		"ELOHIM_DATA_DIR="+recording.dataDirectory, "ELOHIM_LISTEN="+recording.address)
-	waitUntilServing(test, process, recording.address)
-
-	admin := recording.callerFrom("127.0.0.1")
-	admin.sessionToken = accountstest.AddAdminSession(test, filepath.Join(recording.dataDirectory, "elohim.db"))
-	answer, _ := recording.call(admin, http.MethodGet, settingsPath, "", http.StatusOK)
-	reported := decodeAnswer[struct{ ReleaseFilesURL, AgentImageRepository string }](test, answer)
-	if reported.ReleaseFilesURL != releaseFilesURL || reported.AgentImageRepository != agentImage {
-		test.Errorf("the hub has the settings %s, want the addresses %s and %s that it was built with", answer, releaseFilesURL, agentImage)
-	}
-	process.stop(test)
-	if logs := process.standardOutput.String(); !strings.Contains(logs, fmt.Sprintf(`"version":"v%s"`, olderVersion)) {
-		test.Errorf("the hub isn't version %s:\n%s", olderVersion, logs)
 	}
 }
 

@@ -61,10 +61,11 @@ type agentMount struct {
 	Propagation string
 }
 
-// pushAgentImage builds the agent's image on host as docs/process/release.md
-// does, pushes it to repository and returns its digest there. agentBinary is
-// the agent for this machine's architecture; for the other one the image gets
-// a file that can't run.
+// pushAgentImage builds the agent's image on host from deploy/agent.Dockerfile,
+// for both platforms as a release has it, pushes it to repository and returns
+// its digest there. A release's build (tools/build-release.sh) writes the image
+// into a file instead. agentBinary is the agent for this machine's
+// architecture; for the other one the image gets a file that can't run.
 func pushAgentImage(test *testing.T, host containertest.Container, repository string, agentBinary []byte) string {
 	test.Helper()
 	return pushImage(test, host, repository, agentDockerfile(test), agentBinary)

@@ -719,7 +719,7 @@ tasks:
   release-check:
     desc: Fail if a release build of the agent, for any of its targets, contains the test-only fault-injection module.
     # Spec m1/module-sdk AC 14. As the release builds the agent
-    # (docs/process/release.md): no build tags, so the module's tag, which
+    # (tools/build-release.sh): no build tags, so the module's tag, which
     # leaves it no files, would also fail that build; -e lists it all the
     # same, for a clear message. release-check-test gives a fixture as PACKAGE.
     vars:

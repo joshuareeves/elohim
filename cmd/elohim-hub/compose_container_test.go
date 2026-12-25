@@ -33,10 +33,11 @@ import (
 	"elohim/internal/hub/database"
 	"elohim/internal/hub/database/databasetest"
 	"elohim/internal/shared/containertest"
+	"elohim/internal/shared/release"
 )
 
-// Integration tests for spec m2/hub-image: the hub's image, built and pushed as a release
-// does it, and the compose file as it is, on machines with a Docker of their own. AC numbers
+// Integration tests for spec m2/hub-image: the hub's image, built and uploaded as a release
+// does it, and that release's compose file, on machines with a Docker of their own. AC numbers
 // refer to the spec.
 
 const (
@@ -45,9 +46,9 @@ const (
 	// composeFolder is where the machines have the compose file, unless a test goes to
 	// another folder. Its name isn't the project's, which Compose would otherwise take from it.
 	composeFolder = "/srv/hub-files"
-	// releaseFolder is where the builder has what the images are made from, and
-	// certificatesFolder what stands in for the image that the hub's Dockerfile pins.
-	releaseFolder, certificatesFolder = "/release", "/release/certificates"
+	// certificatesFolder is where the builder has what stands in for the image that the hub's
+	// Dockerfile pins.
+	certificatesFolder = "/certificates"
 	// volumesFolder is where Docker keeps its volumes there.
 	volumesFolder    = "/var/lib/docker/volumes"
 	dataVolumeFolder = volumesFolder + "/elohim-hub-data/_data"
@@ -58,13 +59,15 @@ const (
 	packagedOwner = packagedUserID + ":" + packagedUserID
 )
 
-// hubReleases are the two releases of the hub's image, in a registry of the test's.
+// hubReleases are two releases, with their images in a registry of the test's.
 type hubReleases struct {
 	network         containertest.Network
 	registryAddress string
-	// builder is the machine that built them.
+	// builder is the machine that built the images.
 	builder containertest.Container
-	// digests are those of the images, by version.
+	// folders are where tools/build-release.sh put them on this machine, by version.
+	folders map[string]string
+	// digests are those of the hub's image, by version.
 	digests map[string]string
 }
 
@@ -77,38 +80,40 @@ func authorityCertificates(test *testing.T) string {
 	return container.MustRun(test, "cat", "/etc/ssl/certs/ca-certificates.crt") + "\n"
 }
 
-// releaseHub builds and pushes the hub's image for both versions, with the commands in
-// docs/process/release.md (AC-15).
+// releaseHub builds both versions with the script of the release workflow, and uploads their
+// images.
 func releaseHub(test *testing.T) hubReleases {
 	test.Helper()
-	commands := readImageCommands(test)
 	network := containertest.NewNetwork(test)
 	registryAddress := containertest.StartRegistry(test, network)
 	releases := hubReleases{
-		network: network, registryAddress: registryAddress, digests: map[string]string{},
+		network: network, registryAddress: registryAddress, folders: map[string]string{}, digests: map[string]string{},
 		builder: containertest.StartDockerHost(test, network, registryAddress, containertest.ContainerdStore),
 	}
-	releases.builder.MustRun(test, "mkdir", "-p", releaseFolder+"/deploy", certificatesFolder+"/etc/ssl/certs")
-	releases.builder.WriteFile(test, releaseFolder+"/deploy/hub.Dockerfile", hubDockerfile(test))
+	releases.builder.MustRun(test, "mkdir", "-p", certificatesFolder+"/etc/ssl/certs")
 	releases.builder.WriteFile(test, certificatesFolder+"/etc/ssl/certs/ca-certificates.crt", authorityCertificates(test))
-	for _, version := range []string{olderVersion, newerVersion} {
-		releases.digests[version] = commands.run(test, releases.builder, registryAddress, version)
+	versions := []string{olderVersion, newerVersion}
+	for _, version := range versions {
+		releases.folders[version] = buildRelease(test, releases.builder, registryAddress, version)
+	}
+	// AC-3 of m2/release-workflow: the builds have published nothing.
+	var catalog struct{ Repositories []string }
+	catalogAnswer := releases.builder.MustRun(test, "wget", "-q", "-O", "-", fmt.Sprintf("http://%s/v2/_catalog", registryAddress))
+	if decodeError := json.Unmarshal([]byte(catalogAnswer), &catalog); decodeError != nil || len(catalog.Repositories) > 0 {
+		test.Fatalf("before the upload, the registry has %s, want no images (%v)", catalogAnswer, decodeError)
+	}
+	for _, version := range versions {
+		folder := releases.folders[version]
+		releases.upload(test, folder, version)
+		releases.digests[version] = imageDigests(test, folder)[release.ComponentHub]
 	}
 	return releases
 }
 
-// composeFile returns the compose file as the release of the version has it, but with the
-// test's registry.
+// composeFile returns the compose file of the version's release.
 func (releases hubReleases) composeFile(test *testing.T, version string) string {
 	test.Helper()
-	content, readError := os.ReadFile("../../deploy/compose.yaml")
-	if readError != nil {
-		test.Fatal(readError)
-	}
-	text := string(content)
-	text = replaceOnce(test, text, "ghcr.io/<owner>/", releases.registryAddress+"/")
-	text = replaceOnce(test, text, "<version>", version)
-	return replaceOnce(test, text, "<digest>", releases.digests[version])
+	return readReleaseFile(test, releases.folders[version], "compose.yaml")
 }
 
 // replaceOnce replaces a part of text that has to be in it exactly once.
@@ -361,7 +366,9 @@ func TestReleasedHubInDocker(test *testing.T) {
 		name string
 		run  func(test *testing.T, releases hubReleases)
 	}{
-		{"the image", checkReleasedImage},
+		{"the release's folder", checkReleaseFolder},
+		{"the images", checkReleasedImages},
+		{"the programs", checkReleasedPrograms},
 		{"the compose file as it is", checkComposeFile},
 		{"data and key outlive the container", checkDataOutlivesContainer},
 		{"a folder on another disk", checkFolderOnAnotherDisk},
@@ -375,35 +382,6 @@ func TestReleasedHubInDocker(test *testing.T) {
 			test.Parallel()
 			testCase.run(test, releases)
 		})
-	}
-}
-
-// AC-5: the image that is released is for both architectures. It has the user, the label and
-// no declared volumes, as users' files rely on.
-func checkReleasedImage(test *testing.T, releases hubReleases) {
-	index := releases.builder.MustRun(test, "docker", "manifest", "inspect", "--insecure",
-		fmt.Sprintf("%s/elohim-hub@%s", releases.registryAddress, releases.digests[olderVersion]))
-	var decodedIndex struct {
-		Manifests []struct {
-			Platform struct{ OS, Architecture string }
-		}
-	}
-	if decodeError := json.Unmarshal([]byte(index), &decodedIndex); decodeError != nil {
-		test.Fatal(decodeError)
-	}
-	platforms := map[string]struct{}{}
-	for _, manifest := range decodedIndex.Manifests {
-		platforms[fmt.Sprintf("%s/%s", manifest.Platform.OS, manifest.Platform.Architecture)] = struct{}{}
-	}
-	delete(platforms, "unknown/unknown") // what the builder says about how it built them
-	if want := map[string]struct{}{"linux/amd64": {}, "linux/arm64": {}}; !maps.Equal(platforms, want) {
-		test.Errorf("the image is for %v, want %v", platforms, want)
-	}
-
-	settings := releases.builder.MustRun(test, "docker", "image", "inspect", "--format", "{{json .Config.Volumes}} {{.Config.User}} {{index .Config.Labels \"elohim.component\"}}",
-		fmt.Sprintf("%s/elohim-hub:v%s", releases.registryAddress, olderVersion))
-	if want := fmt.Sprintf("null %s hub", packagedOwner); settings != want {
-		test.Errorf("the image's volumes, user and label are %q, want %q", settings, want)
 	}
 }
 
@@ -426,7 +404,7 @@ func checkComposeFile(test *testing.T, releases hubReleases) {
 	}
 
 	container := host.inspect(test)
-	wantImage := fmt.Sprintf("%s/elohim-hub:v%s@%s", releases.registryAddress, olderVersion, releases.digests[olderVersion])
+	wantImage := fmt.Sprintf("%s:v%s@%s", releases.image(release.ComponentHub), olderVersion, releases.digests[olderVersion])
 	if settings := container.HostConfig; container.Config.Image != wantImage || settings.RestartPolicy.Name != "unless-stopped" || settings.LogConfig.Type != "json-file" ||
 		len(settings.LogConfig.Options) != 2 || settings.LogConfig.Options["max-size"] != "20m" || settings.LogConfig.Options["max-file"] != "5" {
 		test.Errorf("the container has the image %s and %+v, want %s, restart unless stopped, and five log files of 20 MB", container.Config.Image, settings, wantImage)
@@ -738,16 +716,15 @@ func checkSecretAsMasterKey(test *testing.T, releases hubReleases) {
 // AC-11, AC-14: a hub started with the tag latest, as the user page has it, works the same,
 // and goes on with its data when the tag has moved to a new version.
 func checkLatestTag(test *testing.T, releases hubReleases) {
-	latestImage := releases.registryAddress + "/elohim-hub:latest"
+	latestImage := releases.image(release.ComponentHub) + ":latest"
 	guide := readInstallationGuide(test)
 	composeFile := releases.composeFile(test, olderVersion)
 	latestImageLine := replaceOnce(test, guide.latestImageLine, "ghcr.io/joshuareeves/elohim-hub:latest", latestImage)
 	host := startHubHost(test, releases, replaceOnce(test, composeFile, imageLine(test, composeFile), latestImageLine))
 	fingerprints := map[string]struct{}{}
 	for _, version := range []string{olderVersion, newerVersion} {
-		versionImage := fmt.Sprintf("%s/elohim-hub:v%s", releases.registryAddress, version)
-		releases.builder.MustRun(test, "docker", "tag", versionImage, latestImage)
-		releases.builder.MustRun(test, "docker", "push", latestImage)
+		releases.builder.MustRun(test, "skopeo", "copy", "--all", "--preserve-digests", "--src-tls-verify=false", "--dest-tls-verify=false",
+			fmt.Sprintf("docker://%s@%s", releases.image(release.ComponentHub), releases.digests[version]), "docker://"+latestImage)
 		host.mustRun(test, guide.pullLatest)
 		fingerprints[host.waitUntilServing(test)] = struct{}{}
 		if logs := host.logs(test); !strings.Contains(logs, fmt.Sprintf(`"version":"v%s"`, version)) {

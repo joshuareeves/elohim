@@ -58,7 +58,7 @@ func manifestArguments(binariesFolder string, outputPath string) []string {
 // arguments, and writes a manifest the verifier's parser accepts.
 func TestManifestCommandWritesManifest(test *testing.T) {
 	outputPath := filepath.Join(test.TempDir(), "manifest.json")
-	if runError := run(manifestArguments(writeBinaries(test), outputPath), io.Discard); runError != nil {
+	if runError := run(manifestArguments(writeBinaries(test), outputPath), io.Discard, io.Discard); runError != nil {
 		test.Fatalf("run() = %v", runError)
 	}
 	written, readError := os.ReadFile(filepath.Clean(outputPath))
@@ -99,10 +99,10 @@ func TestManifestCommandIsDeterministic(test *testing.T) {
 	outputFolder := test.TempDir()
 	firstPath := filepath.Join(outputFolder, "first.json")
 	secondPath := filepath.Join(outputFolder, "second.json")
-	if runError := run(manifestArguments(writeBinaries(test), firstPath), io.Discard); runError != nil {
+	if runError := run(manifestArguments(writeBinaries(test), firstPath), io.Discard, io.Discard); runError != nil {
 		test.Fatalf("first run() = %v", runError)
 	}
-	if runError := run(manifestArguments(writeBinaries(test), secondPath), io.Discard); runError != nil {
+	if runError := run(manifestArguments(writeBinaries(test), secondPath), io.Discard, io.Discard); runError != nil {
 		test.Fatalf("second run() = %v", runError)
 	}
 	first, firstError := os.ReadFile(filepath.Clean(firstPath))
@@ -124,6 +124,18 @@ func TestManifestCommandTakesNoKey(test *testing.T) {
 	want := []string{"agent-image-digest", "binaries", "hub-image-digest", "output", "version"}
 	if !slices.Equal(names, want) {
 		test.Errorf("flags = %v, want exactly %v", names, want)
+	}
+}
+
+// checkRefusal fails the test unless a command ended with an error that has wantReason, and
+// has written nothing.
+func checkRefusal(test *testing.T, runError error, wantReason, outputPath string) {
+	test.Helper()
+	if runError == nil || !strings.Contains(runError.Error(), wantReason) {
+		test.Errorf("run() = %v, want an error mentioning %q", runError, wantReason)
+	}
+	if _, inspectError := os.Stat(outputPath); !errors.Is(inspectError, fs.ErrNotExist) {
+		test.Errorf("a file was written despite the error (%v)", inspectError)
 	}
 }
 
@@ -183,13 +195,8 @@ func TestManifestCommandRejects(test *testing.T) {
 			binariesFolder := writeBinaries(test)
 			outputPath := filepath.Join(test.TempDir(), "manifest.json")
 			arguments := testCase.arrange(test, binariesFolder, manifestArguments(binariesFolder, outputPath))
-			runError := run(arguments, io.Discard)
-			if runError == nil || !strings.Contains(runError.Error(), testCase.wantReason) {
-				test.Errorf("run() = %v, want an error mentioning %q", runError, testCase.wantReason)
-			}
-			if _, inspectError := os.Stat(outputPath); !errors.Is(inspectError, fs.ErrNotExist) {
-				test.Errorf("a manifest was written despite the error (%v)", inspectError)
-			}
+			runError := run(arguments, io.Discard, io.Discard)
+			checkRefusal(test, runError, testCase.wantReason, outputPath)
 		})
 	}
 }
