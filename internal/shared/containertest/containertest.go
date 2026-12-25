@@ -336,7 +336,12 @@ func waitForBoot(test *testing.T, container Container, awaited string, condition
 // that takes longer than runTimeout, fails the test.
 func (container Container) Run(test *testing.T, command Command) Result {
 	test.Helper()
-	arguments := []string{"exec", "--interactive", "--user", command.User}
+	arguments := []string{"exec", "--user", command.User}
+	// Only with an input: Docker sometimes loses the end of an empty one, and a
+	// command that reads it then waits forever.
+	if command.Input != "" {
+		arguments = append(arguments, "--interactive")
+	}
 	for _, variable := range command.Environment {
 		arguments = append(arguments, "--env", variable)
 	}
