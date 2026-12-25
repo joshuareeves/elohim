@@ -23,7 +23,7 @@ A version tag on GitHub builds, signs and publishes a release: the agent's progr
   2. The workflow checks that the tag is a valid version and that its commit is on `main`. It runs the full check on Linux and Windows and builds everything. Any failure stops it.
   3. GitHub asks the owner to approve. The run's page shows the version, the commit and that the checks passed.
   4. Only after that does the signing job get the key, and the release is published.
-  - **Nothing is public before the approval,** the images included: the build keeps them within the run. So step 2 of [release.md](../../process/release.md#2-build-and-push-the-images), which pushes them right away, changes.
+  - **Nothing is published before the approval,** the images included: the build keeps them within the run. Anyone signed in to GitHub can download a run's files there, though, also after a rejection, since the repository is public. The owner accepted that (2026-12-25) rather than approving before the build: they are unsigned, so no hub or agent takes them, and anybody can build the same from the source. So step 2 of [release.md](../../process/release.md#2-build-and-push-the-images), which pushes them right away, changes.
   - **What the click protects against** is mistakes, such as a tag on the wrong commit. It doesn't stop somebody who has taken over the owner's GitHub account ([ARCHITECTURE §17](../../ARCHITECTURE.md#17-open-questions)).
 - **Each version number is used once, and a published release is never changed or deleted** (decided by the owner, 2026-12-25). Numbers may be missing from the list, possibly even `v0.1.0`.
   - **A failure before the approval:** nothing is public. If the cause was outside our code, such as a lost connection, the same run is repeated. A real fault is fixed and gets the next number.
@@ -111,7 +111,7 @@ A version tag on GitHub builds, signs and publishes a release: the agent's progr
 
 1. Pushing a version tag starts the release workflow, and nothing else does. It stops before it builds anything, with a message that says why, if the tag isn't a valid version, its commit isn't on `main`, `CHANGELOG.md` has no text for the version, or `trusted-keys.json` lists no key.
 2. The workflow runs the whole check on Linux and on Windows for the tag's commit, as [m2/ci](ci.md) does for a push. If either is red, nothing is offered for approval.
-3. It builds the agent's programs, both images for `linux/amd64` and `linux/arm64`, the manifest and `compose.yaml`. Until the approval, nothing of this is outside the run. What is published later are these same files and images, not built again.
+3. It builds the agent's programs, both images for `linux/amd64` and `linux/arm64`, the manifest and `compose.yaml`. Until the approval, nothing of this is published: it's only among the run's files. What is published later are these same files and images, not built again.
 4. Before the owner approves, the run's page shows the version, the commit and the text of the release's page.
 
 ### Signing and publishing
