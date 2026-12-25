@@ -1083,3 +1083,18 @@ Review entries:
 - **Browser tests:** the developer mode test reloaded before the hub had saved, which failed one check. Fixed with it: 200 runs in each browser. `pageMemory.spec.ts:125` failed once more in a check beside others (load about 35).
 - **Impact:** one fix round and one rename.
 - **Triage:** none
+
+### 2026-12-25: m2/release-workflow tasks c and d merged
+- **Spec:** m2/release-workflow, tasks c (ACs 1, 2, 4 to 7, 10) and d (ACs 12, 13, without the key itself)
+- **What happened:** the workflow with its rights, and the docs. Task c's full review: security 1 warning, spec 2 warnings and 3 questions, quality 2 blocking (names and missing comments, in tests) and 1 question. First verification: security 2 warnings on the new rule against YAML aliases, a regular expression that could be got round. A Go test that parses the files took its place, and the second verification was clean. Task d's full review: security 1 blocking and 3 warnings, spec 3 warnings, quality 1 warning, and questions from each. Verification clean.
+- **Security reviewer:** the steps for the clipboard stood only where the key is made. Whoever replaced it later would have sent the new one to Windows' history and to Microsoft.
+- **Trials on GitHub:** two on the branch `m2/release-workflow`. The first was red in the check on Linux, from an unreliable test (below). The second was green, with files that match their manifest. `sign`, `verify` and `publish` haven't run on GitHub yet.
+- **Orchestrator:** tried the signing step with the pinned `minisign` and a throwaway key, since a fault there would only show after the owner's approval.
+- **Impact:** two fix rounds for c, one for d.
+- **Triage:** none
+
+### 2026-12-25: two unreliable tests, found by the first trial and by three checks
+- **Spec:** m2/release-workflow
+- **What happened:** (1) `TestHubNamesItsUserForFoldersOfOthers` hung for 5 minutes on GitHub: `docker exec --interactive` sometimes loses the end of an empty input (9 of 6000 runs here, none without the option). (2) `secrets.spec.ts:201` took longer than its 30 s in Firefox in three checks under load: about 200 rounds, one for each secret and way of logging. Now 7.
+- **Impact:** one red trial, one more check, and a small task with its own review.
+- **Triage:** review later. A red check holds up a release, so an unreliable test costs more from now on. `pageMemory.spec.ts:125` is still open: it failed in three checks beside others, and never alone or on GitHub.
