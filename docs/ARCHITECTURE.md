@@ -174,7 +174,7 @@ flowchart LR
 - **Decided: v1 is single-site only.** All managed machines are on networks the hub can route to directly. Off-site machines (a VPS, a relative's house, other sites behind NAT) are **deferred to a future version**. Because "how to connect" is an isolated component, an outbound mode or relay can be added then without changing the rest.
 - **While the hub is down, nothing is collected centrally.** Agents buffer recent metrics locally (bounded) and the hub backfills on reconnect.
 - **Agents never initiate connections to the hub or into the internal zone.** A DMZ agent never needs to reach an internal registry.
-  - **Artifacts come from a distribution point:** a registry holding signed builds that every zone may reach (GitHub: Releases for the binaries and the manifest, public GHCR for images; a lab can point the hub at its own registry instead). It's configured in the hub. Hosts fetch from it at first install, and agents when the hub tells them to update (§7). The hub pins everything fetched to the hash in the signed release manifest (§14), so a compromised distribution point can make installs and updates fail but can't substitute an artifact. Its redirects are followed only to servers on a configured list, so it can't send a host to others in its network (Docker's image pulls are the exception).
+  - **Artifacts come from a distribution point:** a registry holding signed builds that every zone may reach (GitHub: Releases for the binaries and the manifest, public GHCR for images; a lab can point the hub at its own registry instead). A release has the addresses built in as defaults, which settings in the hub replace. Hosts fetch from it at first install, and agents when the hub tells them to update (§7). The hub pins everything fetched to the hash in the signed release manifest (§14), so a compromised distribution point can make installs and updates fail but can't substitute an artifact. Its redirects are followed only to servers on a configured list, so it can't send a host to others in its network (Docker's image pulls are the exception).
 
 **Another host on the same segment can reach a listening agent.** Firewalls generally don't filter within a VLAN, so mTLS with hub pinning is what protects it.
 
@@ -911,7 +911,7 @@ A direction, not a design (2026-12-24). Nothing of it is in v1.
 | Hub ↔ agent protocol | gRPC over mTLS on one long-lived connection: the hub calls agent RPCs; the agent streams metrics and events back | Decided |
 | HTTP API | `net/http` + `oapi-codegen` from `api/openapi.yaml`; TS client via `openapi-typescript` | Decided |
 | Plugins (later) | `hashicorp/go-plugin` | Decided (later) |
-| Release signing | A **signed release manifest**: version plus SHA-256 of every artifact (agent binaries and images, hub image, dependencies such as Caddy), signed with **Ed25519 in minisign format**. Verified in Go (standard library plus `x/crypto` for BLAKE2b) by the hub (before importing or self-updating) and by agents (before installing anything the hub names). Humans can verify with `minisign`. The key is held only as a GitHub Actions secret in the protected `release` environment (§15), with its algorithm recorded for PQ migration. **Later,** for public distribution: cosign keyless signing via public CI | Decided |
+| Release signing | A **signed release manifest**: version plus SHA-256 of every artifact (agent binaries and images, hub image, dependencies such as Caddy), signed with **Ed25519 in minisign format**. Verified in Go (standard library plus `x/crypto` for BLAKE2b) by the hub (before importing or self-updating) and by agents (before installing anything the hub names). Humans can verify with `minisign`. The key is a GitHub Actions secret in the protected `release` environment (§15), with its algorithm recorded for PQ migration. **Later,** for public distribution: cosign keyless signing via public CI | Decided |
 | Frontend | Vue 3, TypeScript, Vite, Pinia, Vue Router, TanStack Query, Tailwind, Reka UI, D3, xterm.js | Decided |
 
 ---
@@ -981,9 +981,9 @@ Agents are defined in `.claude/agents/`.
 - **`main` is kept releasable.** Nothing lands without a green check script and reviewer sign-off, and a rule on GitHub refuses deleting it and force pushes. GitHub's own check comes after the push (see below).
 - **Short-lived branches, one per spec or task,** e.g. `m1/agent-enrollment`. Each is worked in its own git worktree, so parallel developer agents don't collide.
 - **Squash-merge into `main`:** one commit per feature, with a message that references the spec.
-- **Releases are tags on `main`** (`vX.Y.Z`). CI builds, signs the release manifest and publishes on the tag. "What's released" is the latest tag.
+- **Releases are tags on `main`** (`vX.Y.Z`, pre-releases `vX.Y.Z-alpha.1`). CI builds on the tag, and signs and publishes once the owner has approved ([release.md](process/release.md)).
 - **Hotfix:** fix on `main`, then tag.
-- **No `develop` branch and no standing release branches** (gitflow was considered and rejected as ceremony for a single-team project with no stabilization phase). If an old version ever needs patching after distribution, cut `release/vX.Y` from its tag **on demand**.
+- **No `develop` branch and no standing release branches** (gitflow was considered and rejected as ceremony for a single-team project with no stabilization phase). If an old version ever needs patching after distribution, cut `release/vX.Y` from its tag **on demand**. That isn't possible for now, since the release workflow takes only tags whose commit is on `main`.
 - **No pull requests for our own changes** (decided 2026-12-23, [m2/ci](specs/m2/ci.md); to be looked at again later). The orchestrator merges locally after the gates pass and pushes to `main`, and CI checks each push afterwards. So `main` can be red on GitHub for a while, but nothing broken is released, since the release workflow runs the check itself. Pull requests from Dependabot and outsiders are checked too, and merged only when green.
 - **Architecture and documentation changes** before development starts may be committed directly to `main`.
 
@@ -1003,10 +1003,11 @@ One per feature in `docs/specs/`, with **numbered, testable acceptance criteria*
 - **CI on every push to `main` and every pull request** (GitHub Actions, [check.yml](../.github/workflows/check.yml)). It has two jobs, each on a fresh GitHub-hosted runner. They may only read the repository, and have no secrets.
   - **Linux** (`ubuntu-26.04`): `task check`, whole and unchanged.
   - **Windows** (`windows-2025`): the Go tests of every package outside the hub, a comparison of the agent's figures with what Windows' own commands say, and a real installation and removal of the agent. They run without the race detector, which needs a C compiler. They aren't part of `task check`, so a push can be green here and red on GitHub.
-- **CI on a version tag** (planned, `m2/release-workflow`):
-  1. Runs the check again.
+- **CI on a version tag** ([release.yml](../.github/workflows/release.yml), [m2/release-workflow](specs/m2/release-workflow.md)). Each right is in one job only.
+  1. Checks the tag, and runs the check above again.
   2. Builds multi-arch images and binaries. The images aren't scanned: they hold no operating system, and the check covers the programs' packages.
-  3. Signs the release manifest in a separate signing job and publishes to the distribution point.
+  3. Waits for the owner's approval. Nothing is published before.
+  4. Signs the release manifest in a separate signing job, checks the signature, and publishes these same files to the distribution point.
 - **Updates of what we use:** Dependabot offers new versions of GitHub's actions once a month, in one pull request. Go and npm packages are updated by hand after each release ([release.md](process/release.md#6-after-the-release-update-the-packages)).
 - **Integration tests** run against real Docker and sshd **in containers**, never against real machines. They have the build tag `integration`, and without Docker the check script fails. Debian is the only distribution the Linux installer is tested on. The one exception is the installation test on Windows: it changes the machine it runs on, so it refuses to start anywhere but on GitHub's runners, which are thrown away afterwards.
 - **Still tried by hand,** on a real machine and with the user's OK ([installing](specs/m1/install-bundles-trials.md), [updating](specs/m1/agent-update-trials.md)):
@@ -1028,8 +1029,8 @@ One per feature in `docs/specs/`, with **numbered, testable acceptance criteria*
 
 - **The development environment is Linux,** since `task check` runs there, here and in CI. On Windows machines that means WSL2 (Debian), with the repo inside the WSL filesystem and Docker Engine in WSL for integration tests. It's not native Windows: the race detector needs cgo, Semgrep is Linux-first, and what is green locally should be green in CI's Linux job too. Only the Windows tests can't run locally.
 - **GitHub** holds the source and runs CI through GitHub Actions on **GitHub-hosted runners** (free for public repositories), including Windows. There's no self-hosted runner and no Elohim forge to host.
-- **A distribution point for signed builds** (§4) that every zone can reach: GitHub Releases and public GHCR. CI pushes signed agent images and binaries and the hub image there. It holds builds only.
-- **The release signing key** is an Actions secret in the protected `release` environment. Only the signing job can read it. That job runs only for a version tag, uses only a pinned `minisign` and actions pinned by commit SHA, and runs no project build tools or dependencies. An encrypted offline backup of the key file is kept, since GitHub secrets can't be read back and rotation (m1/release-manifest) needs the old key.
+- **A distribution point for signed builds** (§4) that every zone can reach: GitHub Releases and public GHCR. The release workflow publishes the images, the binaries, the signed manifest and the hub's compose file there. It holds builds only.
+- **The release signing key** is an Actions secret in the protected `release` environment. Only the signing job can read it. That job runs only for a version tag, uses only a pinned `minisign` and actions pinned by commit SHA, and runs no project build tools or dependencies. The owner keeps the encrypted key file and its password in a password manager too, since GitHub secrets can't be read back and replacing the key needs the old one ([release.md](process/release.md#the-signing-key)).
 
 Placement for the first deployment is in `homelab.md` in the private companion repo `elohim-homelab`.
 

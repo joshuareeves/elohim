@@ -40,10 +40,12 @@ func TestTheUpdateGuideNamesTheFieldAndNotTheAPI(test *testing.T) {
 	}
 }
 
-// m2/hub-image AC-13: docs/installing-the-hub.md has nothing about the API. It
-// names the settings that Add host needs, and where they are, as the Settings
-// screen does, and has their values as docs/process/release.md does.
-func TestTheInstallationGuideHasTheSettingsForAddHost(test *testing.T) {
+// m2/hub-image AC-13 and m2/release-workflow AC-13, which supersedes a part of
+// it: docs/installing-the-hub.md has nothing about the API. It doesn't ask for
+// the two addresses that a release knows by itself, which docs/process/release.md
+// has, but says that the hub contacts GitHub. It names the setting that Windows
+// needs, and where it is, as the Settings screen does.
+func TestTheInstallationGuideHasOnlyTheSettingForWindows(test *testing.T) {
 	guideFile, readError := os.ReadFile("../../docs/installing-the-hub.md")
 	if readError != nil {
 		test.Fatal(readError)
@@ -67,19 +69,21 @@ func TestTheInstallationGuideHasTheSettingsForAddHost(test *testing.T) {
 		if !strings.Contains(releaseSteps, fmt.Sprintf("| `%s` |", setting.value)) {
 			test.Errorf("release.md doesn't have the value %s for %s", setting.value, setting.name)
 		}
-		screenTitle, sectionTitle, fieldTitle := settingsFieldTitles(test, setting.name)
-		for _, want := range []string{
-			fmt.Sprintf("**%s → %s**", screenTitle, sectionTitle),
-			fmt.Sprintf("| **%s** | `%s` |", fieldTitle, strings.ReplaceAll(setting.value, "<owner>", "joshuareeves")),
-		} {
-			if !strings.Contains(guide, want) {
-				test.Errorf("the guide doesn't have %s", want)
+		_, _, fieldTitle := settingsFieldTitles(test, setting.name)
+		for _, unwanted := range []string{fieldTitle, strings.ReplaceAll(setting.value, "<owner>", "joshuareeves")} {
+			if strings.Contains(guide, unwanted) {
+				test.Errorf("the guide has %s, which nobody has to enter", unwanted)
 			}
 		}
 	}
-	_, _, hubAddressTitle := settingsFieldTitles(test, settings.NameHubAddress)
-	if !strings.Contains(guide, fmt.Sprintf("**%s**", hubAddressTitle)) {
-		test.Errorf("the guide doesn't name the field %s", hubAddressTitle)
+	screenTitle, sectionTitle, hubAddressTitle := settingsFieldTitles(test, settings.NameHubAddress)
+	for _, want := range []string{
+		fmt.Sprintf("**%s**, under **%s → %s**", hubAddressTitle, screenTitle, sectionTitle),
+		"**The hub contacts GitHub by itself**",
+	} {
+		if !strings.Contains(guide, want) {
+			test.Errorf("the guide doesn't have %s", want)
+		}
 	}
 }
 
