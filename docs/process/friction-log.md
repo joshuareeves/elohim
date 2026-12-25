@@ -1060,3 +1060,11 @@ Review entries:
 - **Improvement for next spec:** none. Kept open: whether `task check` should refuse to start twice in one worktree, seen only in this spec so far.
 - **CLAUDE.md:** no change to the lessons.
 - **Decided by the user:** the instructions for an agent in Docker don't mention yet that its `compose.yaml` should be readable by root only. Put off, and noted for `m2/hub-machine-agent`.
+
+### 2026-12-25: m2/release-workflow task a merged
+- **Spec:** m2/release-workflow, task a (AC 11)
+- **What happened:** the hub knows its release's addresses. Full review: security clean, spec 1 warning, quality 1 warning, both about wording. Verification round 1: all clean.
+- **Question pass:** found that saving any other setting would have pinned a hub to the default of its version, by following the pattern of the retention settings.
+- **Orchestrator:** had told the owner that nothing is public before the approval. The question pass for tasks b and c showed that a run's files can be downloaded by anyone signed in to GitHub. Corrected with the owner, who kept the order.
+- **Impact:** one fix round.
+- **Triage:** none
