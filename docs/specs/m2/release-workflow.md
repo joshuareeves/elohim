@@ -56,7 +56,57 @@ A version tag on GitHub builds, signs and publishes a release: the agent's progr
   6. the files, which GitHub lists by itself: `compose.yaml`, the three agent programs, the manifest and its signature.
   - **The text comes from `CHANGELOG.md`,** which has a section for each version. The orchestrator writes it and shows it to the owner when asking for the OK for the tag. If the section is missing, the workflow stops before it builds.
 - **The `elohim` CLI isn't released** until it can do something, which is planned with SSH in M6. So far it only prints its version. `release.md`, which calls it released but unsigned, is corrected.
+- **Each right is in one job only** (decided by the owner, 2026-12-25). The rule of [m2/ci](ci.md) AC 5, by which a workflow may only read the repository and uses no secret, gets an exception for the release workflow and stays as it is for every other.
 
-## To decide with the owner
+  | Job | May do | Runs our code |
+  |---|---|---|
+  | Check and build | only read | yes, with other people's packages |
+  | Sign, after the approval | read the signing key, nothing else | no, only `minisign` |
+  | Publish | create the release, upload the images | only a short script without outside packages |
 
-1. The rights that the workflow gets. The Semgrep rules allow none beyond reading the repository, and no secret.
+  - **The publish job could also change `main`,** since GitHub has no separate right for releases. The owner accepted that (2026-12-25): the job runs very little, and only after the approval.
+  - **The owner sets up on GitHub, once:** the `release` environment with the owner as approver, for version tags only, without a way around it for administrators, and with the two secrets; a rule that version tags can't be moved or deleted, since immutable releases only protect them once published; and that the two image packages are public, after their first upload. GitHub makes new packages private, so the first run stops there, before the release appears, and is then continued.
+- **A known limit of signing:** the signature covers whatever the build job made. A malicious Go or npm package that runs during the build could change the programs before they are hashed. What stands against that are fixed versions with hashes, the 3 days before a new version is taken, and the lists of known vulnerabilities, not the signature.
+- **Proposed by the orchestrator, to be agreed with the whole spec:**
+  - **Trying the workflow before the first tag:** while this is built, the check and build jobs also run for pushes to the branch `m2/release-workflow`, as often as needed. They sign and publish nothing. That trigger goes before the merge, and the branch is deleted at the end. Signing and publishing are first tried for real by `v0.1.0-alpha.1`. If something there needs a fix, the next number is `alpha.2`.
+  - **The first pre-release is tried in containers on the development machine,** not on real machines, which are for `m2/first-release`.
+- **Tasks,** in sequence, since they share `release.md`: **a** the hub's built-in addresses (AC 11); **b** the change list, the release's page and the files of a release, made by commands that also run here (ACs 3, 8, 9); **c** the workflow and its rights (ACs 1, 2, 4 to 7, 10); **d** the owner's key and the docs (ACs 12, 13); **e** the first pre-release, by the orchestrator and the owner (AC 14).
+
+## Acceptance criteria
+
+### Starting a release
+
+1. Pushing a version tag starts the release workflow, and nothing else does. It stops before it builds anything, with a message that says why, if the tag isn't a valid version, its commit isn't on `main`, `CHANGELOG.md` has no text for the version, or `trusted-keys.json` lists no key.
+2. The workflow runs the whole check on Linux and on Windows for the tag's commit, as [m2/ci](ci.md) does for a push. If either is red, nothing is offered for approval.
+3. It builds the agent's programs, both images for `linux/amd64` and `linux/arm64`, the manifest and `compose.yaml`. Until the approval, nothing of this is outside the run. What is published later are these same files and images, not built again.
+4. Before the owner approves, the run's page shows the version, the commit and the text of the release's page.
+
+### Signing and publishing
+
+5. The signing job gets the key only after the owner's approval. It has no other right, checks out nothing from the repository, and runs only a `minisign` of a fixed version, checked against its SHA-256. The key and its password appear in no log and no file of the run. The signature is checked against `trusted-keys.json` before anything is published.
+6. The publish job uploads the images as `v<version>`, checks that they can be fetched without an account and have the digests of the manifest, collects the files in a draft, and then publishes the release. If the images aren't public yet, it stops and says what to do. Repeating the job after any failure ends in the same release with the same files, and a version that is published already is refused.
+7. For a version without a hyphen, `latest` moves to the hub's new image once the release is published, and GitHub shows the release as the newest. A version with a hyphen is marked as a pre-release and moves neither.
+8. The release's page has, in this order: for a pre-release the warning, the step by hand if there is one, what's new from `CHANGELOG.md`, the `image:` line with version and digest, and links to the user pages as they were at that version. The files are `compose.yaml`, the three agent programs, the manifest and its signature, and nothing else of ours.
+9. The published `compose.yaml` is `deploy/compose.yaml` with the owner, the version and the digest filled in, and no placeholder left. The tests that start a hub with it use the same step to fill it in as the workflow.
+10. Each job has only the rights of the table above. `task check` fails if any other workflow, or another job of this one, gets a right to write, a secret or the `release` environment, with a test case for each. The publish job runs only our script and what GitHub's machine brings along, with no Go or npm packages.
+
+### The hub
+
+11. A release build has the address of its release files and the agent's image as defaults, from the repository that built it. Settings shows them, another value replaces them, and clearing a field brings the default back. A hub on which nobody entered anything verifies its manifest by itself, and then makes an install command for Linux and a `compose.yaml` for Docker. A build from source has no defaults and contacts nobody.
+
+### The key and the docs
+
+12. `trusted-keys.json` has the public half of the owner's key. The steps to make the key, store it, check that the stored copy works and delete the file are in [release.md](../../process/release.md), and the owner has followed them.
+13. The docs are current: release.md says how a release is cut now, what to do after a failure and with a bad release, how the key is replaced when it's lost or leaks, and which settings GitHub needs. [Installing the hub](../../installing-the-hub.md) no longer has the step that enters the two addresses. [ARCHITECTURE](../../ARCHITECTURE.md) describes the workflow as it is, no longer as planned.
+
+### The first pre-release
+
+14. `v0.1.0-alpha.1`, or the next number, is published with the owner's OK. Checked from outside, without an account: the signature is valid for the public key, the programs have the manifest's hashes, and both images can be fetched for both platforms. A hub started in a container with the published `compose.yaml` shows its release as verified without any setting, and an agent in a container is added to it.
+
+## Out of scope
+
+- Installing on real machines, and the notice "Not released yet" on the user page (`m2/first-release`).
+- Backups and the way back to an older version (`m2/backup-and-upgrade`).
+- The hub telling that a newer release exists, and updating itself (`m2/hub-update`).
+- Checking the signature of `compose.yaml` or of the hub's image when a user installs or updates the hub by hand. Immutable releases and the digest protect those.
+- A weekly run of the check (`m2/first-release`), and releasing the `elohim` CLI (M6).
