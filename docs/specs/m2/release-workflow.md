@@ -1,11 +1,12 @@
 # Spec m2/release-workflow
 
-**Status:** Drafting · **Milestone:** M2 · **Depends on:** [m2/hub-image](hub-image.md) · [M2 index](README.md)
+**Status:** In build · **Milestone:** M2 · **Depends on:** [m2/hub-image](hub-image.md) · [M2 index](README.md)
 
 A version tag on GitHub builds, signs and publishes a release: the agent's programs, both images, the signed manifest and the compose file. It ends with the first pre-release, from which a hub can be installed and can add machines.
 
 ## Decisions
 
+- **Agreed by the owner on 2026-12-25,** with everything below. A push to `main`, the version tag and the approval are each asked for separately.
 - **Settled before this spec:**
   - The signing key is a secret of GitHub Actions, in the protected `release` environment ([ARCHITECTURE §17](../../ARCHITECTURE.md#17-open-questions), 2026-12-17). Only a small signing job can read it, which runs nothing from this repo ([§15](../../ARCHITECTURE.md#infrastructure)).
   - The workflow runs the full check itself before it builds ([m2/ci](ci.md)).
@@ -66,8 +67,8 @@ A version tag on GitHub builds, signs and publishes a release: the agent's progr
 
   - **The publish job could also change `main`,** since GitHub has no separate right for releases. The owner accepted that (2026-12-25): the job runs very little, and only after the approval.
   - **The owner sets up on GitHub, once:** the `release` environment with the owner as approver, for version tags only, without a way around it for administrators, and with the two secrets; a rule that version tags can't be moved or deleted, since immutable releases only protect them once published; and that the two image packages are public, after their first upload. GitHub makes new packages private, so the first run stops there, before the release appears, and is then continued.
-- **A known limit of signing:** the signature covers whatever the build job made. A malicious Go or npm package that runs during the build could change the programs before they are hashed. What stands against that are fixed versions with hashes, the 3 days before a new version is taken, and the lists of known vulnerabilities, not the signature.
-- **Proposed by the orchestrator, to be agreed with the whole spec:**
+- **A known limit of signing:** the signature covers whatever the build job made. A malicious Go or npm package that runs during the build could change the programs before they are hashed. What stands against that are fixed versions with hashes, the 3 days before a new version is taken, and the lists of known vulnerabilities, not the signature. The owner accepted this risk (2026-12-25).
+- **Proposed by the orchestrator and agreed with the whole spec:**
   - **Trying the workflow before the first tag:** while this is built, the check and build jobs also run for pushes to the branch `m2/release-workflow`, as often as needed. They sign and publish nothing. That trigger goes before the merge, and the branch is deleted at the end. Signing and publishing are first tried for real by `v0.1.0-alpha.1`. If something there needs a fix, the next number is `alpha.2`.
   - **The first pre-release is tried in containers on the development machine,** not on real machines, which are for `m2/first-release`.
 - **Tasks,** in sequence, since they share `release.md`: **a** the hub's built-in addresses (AC 11); **b** the change list, the release's page and the files of a release, made by commands that also run here (ACs 3, 8, 9); **c** the workflow and its rights (ACs 1, 2, 4 to 7, 10); **d** the owner's key and the docs (ACs 12, 13); **e** the first pre-release, by the orchestrator and the owner (AC 14).
