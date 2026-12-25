@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -87,7 +86,7 @@ type standInGitHub struct {
 	packages map[string]bool
 	// areNewPackagesPublic says what a package is at first.
 	areNewPackagesPublic bool
-	// images and drafts that were changed, in order, such as "PUT agent v0.3.0".
+	// changes are what the jobs have changed, in order, such as "PUT agent v0.3.0".
 	changes []string
 	// changesUntilStop is after how many changes the job loses its connection, for good. The
 	// last one is made, but the job doesn't learn of it. Negative is never.
@@ -528,5 +527,5 @@ func (gitHub *standInGitHub) imageTag(component, tag string) string {
 
 // digestOf returns a file's digest as GitHub and registries write it.
 func digestOf(content []byte) string {
-	return fmt.Sprintf("sha256:%x", sha256.Sum256(bytes.Clone(content)))
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(content))
 }

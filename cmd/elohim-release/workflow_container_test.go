@@ -198,7 +198,8 @@ func checkSignStep(test *testing.T, machine *releaseMachine) {
 		test.Error(verifyError)
 	}
 	for _, secret := range []string{keyLine, password} {
-		found := machine.MustRun(test, "sh", "-c", `grep -rlF -e "$1" /jobs /tmp /dev/shm || true`, "sh", secret)
+		// Other jobs' files can go at the same time, which grep would report without the s.
+		found := machine.MustRun(test, "sh", "-c", `grep -srlF -e "$1" /jobs /tmp /dev/shm || true`, "sh", secret)
 		if found != "" {
 			test.Errorf("a secret is in the files %q", found)
 		}

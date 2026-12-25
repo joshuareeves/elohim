@@ -151,7 +151,6 @@ func (job *publishJob) addFiles(test *testing.T, version string) {
 	for name, content := range binaryContents {
 		files["binaries/"+name] = content
 	}
-	job.assets = nil
 	for path, content := range files {
 		machine.WriteFile(test, job.folder+"/dist/"+path, content)
 		job.assets = append(job.assets, gitHubAsset{Name: filepath.Base(path), Digest: digestOf([]byte(content))})
@@ -234,7 +233,7 @@ func (job *publishJob) published(test *testing.T) published {
 }
 
 // finished is what has to be published once the job has ended well, on a GitHub that had
-// nothing before. latest is whether the tag of that name moves.
+// nothing before. Only if isNewest is true, the tag latest and GitHub's mark are on it.
 func (job *publishJob) finished(isNewest bool) published {
 	digest := func(component string) string { return job.machine.digests[archivePath("released", component)] }
 	tag := "v" + job.version
@@ -530,9 +529,9 @@ func checkRefusedUploads(test *testing.T, machine *releaseMachine) {
 // job is repeated after a higher one was published. A version with a hyphen is a pre-release.
 func checkNewestRelease(test *testing.T, machine *releaseMachine) {
 	for _, testCase := range []struct {
-		version   string
-		others    []string
-		wasNewest bool
+		version  string
+		others   []string
+		isNewest bool
 	}{
 		{"0.3.0-beta.1", nil, false},
 		{"0.3.0-beta.1", []string{"v0.2.0"}, false},
@@ -553,7 +552,7 @@ func checkNewestRelease(test *testing.T, machine *releaseMachine) {
 			job.publishByHand("v9.0.0", true, nil)
 			otherReleases = append(otherReleases, gitHubRelease{TagName: "v9.0.0", IsDraft: true})
 			job.mustPublish(test)
-			want := job.finished(testCase.wasNewest)
+			want := job.finished(testCase.isNewest)
 			want.releases = append(otherReleases, want.releases...)
 			job.checkPublished(test, want)
 		})
@@ -570,8 +569,8 @@ func checkNewestRelease(test *testing.T, machine *releaseMachine) {
 	job.checkPublished(test, before)
 }
 
-// Added in the security review of task a: the signature covers the manifest only, so before the
-// first upload, the files are compared with it.
+// AC-6: what is published is what the manifest lists. The signature covers only the manifest, so
+// the job compares the files with it before the first upload.
 func checkFilesOfManifest(test *testing.T, machine *releaseMachine) {
 	const otherPrograms = "The programs aren't exactly those of the manifest"
 	for _, testCase := range []struct {
