@@ -1053,3 +1053,10 @@ Review entries:
 - **Impact:** one fix round.
 - **Triage:** review later
 - **Action:** the user decides on the open point at the spec review.
+
+### 2026-12-24: Review: m2/hub-image
+- **Went well:** the question passes, which found problems before anything was built (a command that deletes the hub's data in the wrong folder, a test host in which the hub would refuse to start). Tests in real containers, which showed that an update would have failed with a disk error. One fix round for each task.
+- **Didn't:** two rulings of the orchestrator were too broad (the release server's name in the log, a key file from memory). A stopped `task check` went on beside the next one, twice.
+- **Improvement for next spec:** none. Kept open: whether `task check` should refuse to start twice in one worktree, seen only in this spec so far.
+- **CLAUDE.md:** no change to the lessons.
+- **Decided by the user:** the instructions for an agent in Docker don't mention yet that its `compose.yaml` should be readable by root only. Put off, and noted for `m2/hub-machine-agent`.
