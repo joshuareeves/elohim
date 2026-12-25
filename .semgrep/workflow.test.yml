@@ -350,3 +350,75 @@ jobs:
   third:
     name: third
     runs-on: [self-hosted, linux]
+---
+name: a part of another workflow
+on:
+  push:
+  # ok: elohim-workflow-trigger
+  # ruleid: elohim-workflow-call
+  workflow_call:
+permissions:
+  contents: read
+jobs: {}
+---
+name: only a part of another workflow
+# ok: elohim-workflow-trigger
+# ruleid: elohim-workflow-call
+on: workflow_call
+permissions:
+  contents: read
+jobs: {}
+---
+name: a part of another workflow, in a list
+# ruleid: elohim-workflow-call
+"on": [push, "workflow_call"]
+permissions:
+  contents: read
+jobs:
+  # A workflow of this repository, which only the one for releases may call.
+  check:
+    # ruleid: elohim-workflow-action
+    uses: ./.github/workflows/check.yml
+  # ok: elohim-workflow-call
+  linux: # it isn't started by workflow_call
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+---
+name: environments
+on: push
+permissions:
+  contents: read
+jobs:
+  sign:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    # ruleid: elohim-workflow-environment
+    environment: release
+  other:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    # ruleid: elohim-workflow-environment
+    environment:
+      name: release
+---
+name: commands
+on: push
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      # ruleid: elohim-workflow-expression
+      - run: echo ${{ github.ref_name }}
+      - name: on several lines
+        run: |
+          task check
+          # ruleid: elohim-workflow-expression
+          echo "${{ github.ref_name }}"
+      # ok: elohim-workflow-expression
+      - run: echo "$branch" "${HOME}"
+        env:
+          # ok: elohim-workflow-expression
+          branch: ${{ github.ref_name }}

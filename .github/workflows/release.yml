@@ -1,0 +1,232 @@
+# Builds, signs and publishes a release, for every version tag that is pushed
+# (docs/specs/m2/release-workflow.md). docs/process/release.md says what each step
+# does. Nothing is published before the owner has approved the job "sign".
+#
+# Each right is in one job only: "sign" alone can read the signing key, and "publish"
+# alone can write. .semgrep/release.yml holds this file to that.
+#
+# The tag's name reaches the commands only as a variable, and after "start" has
+# checked it.
+name: release
+
+on:
+  push:
+    tags:
+      - v*
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # with every branch, for GitHub's main
+          persist-credentials: false
+      # The machine's own Go fetches the one of versions.env, which Go's checksum
+      # database checks. All tools of the check would take minutes.
+      - name: Check the tag
+        id: check
+        run: |
+          . tools/versions.env
+          GOENV=off GOTOOLCHAIN="go$goVersion" go run ./cmd/elohim-release check --tag "$GITHUB_REF_NAME" --change-list CHANGELOG.md
+          git merge-base --is-ancestor HEAD origin/main || {
+            echo "The commit of the tag $GITHUB_REF_NAME isn't on main, so nothing is released from it."
+            exit 1
+          }
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: start
+    uses: ./.github/workflows/check.yml
+
+  build:
+    needs: start
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      releaseVersion: ${{ needs.start.outputs.version }}
+    # A job that is repeated finds the files by these, whichever attempt made them.
+    outputs:
+      files: ${{ steps.files.outputs.artifact-id }}
+      manifest: ${{ steps.manifest.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the tools
+        run: |
+          tools/install.sh "$HOME/elohim-tools"
+          echo "$HOME/elohim-tools/bin" >> "$GITHUB_PATH"
+
+      - name: Build the release
+        run: tools/build-release.sh --version "$releaseVersion" --repository "$GITHUB_REPOSITORY" --output dist
+
+      # A published release can't be corrected, and Go doesn't report a mistake in
+      # the flags that these values come from. It doesn't report either if no test
+      # has the name.
+      - name: Start the built hub, and read its version and its addresses
+        env:
+          ELOHIM_BUILT_RELEASE: ${{ github.workspace }}/dist
+        run: |
+          go test -count=1 -v -tags integration -run '^TestBuiltRelease$' ./cmd/elohim-hub | tee "$RUNNER_TEMP/start.log"
+          grep --quiet '^--- PASS: TestBuiltRelease ' "$RUNNER_TEMP/start.log"
+
+      - name: Show what the owner approves
+        run: |
+          commit=$(git rev-parse HEAD)
+          {
+            echo "# Release $releaseVersion"
+            echo
+            echo "- **Version:** $releaseVersion"
+            echo "- **Commit:** [$commit]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$commit)"
+            echo "- **Checks:** GitHub asks for the approval only once all of them have passed."
+            echo
+            echo "The release's page will have this text:"
+            echo
+            echo "---"
+            echo
+            cat dist/page.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The names differ in each attempt, since GitHub refuses one that is there
+      # already. 35 days are more than the 30 that an approval can take.
+      - name: Keep the files that are published
+        id: files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-${{ github.run_attempt }}
+          path: |
+            dist/agent-image.tar
+            dist/binaries
+            dist/compose.yaml
+            dist/hub-image.tar
+            dist/page.md
+          if-no-files-found: error
+          retention-days: 35
+      - name: Keep the manifest
+        id: manifest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manifest-${{ github.run_attempt }}
+          path: dist/manifest.json
+          if-no-files-found: error
+          retention-days: 35
+
+  # It waits for the owner's approval, which the environment asks for, and gets the
+  # key only then. Nothing of the repository runs here, only minisign.
+  sign:
+    needs: [start, check, build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    environment: release
+    permissions: {}
+    outputs:
+      signature: ${{ steps.signature.outputs.artifact-id }}
+    steps:
+      # Before minisign, and in a folder of its own: the build runs other people's
+      # packages, and what it hands over must not replace the program.
+      - name: Fetch the manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.manifest }}
+          path: signed
+      # From 2.0 on, a new key is of another kind unless asked for otherwise, and
+      # Elohim accepts only Ed25519.
+      - name: Fetch minisign
+        env:
+          minisignVersion: "0.12"
+          minisignSha256: 9a599b48ba6eb7b1e80f12f36b94ceca7c00b7a5173c95c3efc88d9822957e73
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --output minisign.tar.gz \
+            "https://github.com/jedisct1/minisign/releases/download/$minisignVersion/minisign-$minisignVersion-linux.tar.gz"
+          echo "$minisignSha256  minisign.tar.gz" | sha256sum --check
+          tar -xzf minisign.tar.gz --strip-components 2 minisign-linux/x86_64/minisign
+      # The key comes through a pipe, so it's never in a file.
+      - name: Sign the manifest
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          printf '%s\n' "$MINISIGN_PASSWORD" |
+            "$RUNNER_TEMP/minisign" -S -s /dev/fd/3 -m signed/manifest.json 3< <(printf '%s\n' "$MINISIGN_SECRET_KEY")
+      - name: Keep the signature
+        id: signature
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signature-${{ github.run_attempt }}
+          path: signed/manifest.json.minisig
+          if-no-files-found: error
+          retention-days: 35
+
+  verify:
+    needs: [start, build, sign]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.manifest }}
+          path: signed
+      - name: Fetch the signature
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign.outputs.signature }}
+          path: signed
+      - name: Check the signature
+        env:
+          releaseVersion: ${{ needs.start.outputs.version }}
+        run: |
+          . tools/versions.env
+          GOENV=off GOTOOLCHAIN="go$goVersion" go run ./cmd/elohim-release verify --version "$releaseVersion" \
+            --manifest signed/manifest.json --signature signed/manifest.json.minisig
+
+  publish:
+    needs: [start, build, sign, verify]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: write
+    # One at a time. Without the queue, GitHub would cancel a run that waits as soon
+    # as a third one comes.
+    concurrency:
+      group: publish-release
+      queue: max
+    steps:
+      - name: Fetch the script, and nothing else of the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/publish-release.sh
+          sparse-checkout-cone-mode: false
+      - name: Fetch the files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.files }}
+          path: dist
+      - name: Fetch the manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.manifest }}
+          path: dist
+      - name: Fetch the signature
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign.outputs.signature }}
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          releaseVersion: ${{ needs.start.outputs.version }}
+        run: tools/publish-release.sh --version "$releaseVersion" --repository "$GITHUB_REPOSITORY" --folder dist

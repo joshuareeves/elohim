@@ -3,7 +3,7 @@
 # of the agent: for every push to main, and for every pull request, which may come
 # from a stranger. So the workflow may only read the repository and has no secrets
 # (docs/specs/m2/ci.md). The rules in .semgrep/workflow.yml hold every workflow to
-# that.
+# that. A release starts with the same check (release.yml).
 name: check
 
 on:
@@ -11,6 +11,7 @@ on:
     branches:
       - main
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -32,6 +33,11 @@ jobs:
       - name: Name main for the comparison of api/proto
         if: github.event_name == 'pull_request'
         run: git branch --force main HEAD^1
+      # A release's tag is compared with its own commit, as a push to main is. The
+      # checkout makes no branch for it.
+      - name: Name main for a release's tag
+        if: github.event_name == 'push' && github.ref != 'refs/heads/main'
+        run: git branch --force main HEAD
 
       - name: Install the tools
         run: |

@@ -2,13 +2,20 @@
 
 How a release is built, signed and published. The design and its reasons are in [ARCHITECTURE §14 and §15](../ARCHITECTURE.md#14-technology-stack) and the spec [m1/release-manifest](../specs/m1/release-manifest.md).
 
-> **Status:** the CI release workflow and the real signing key don't exist yet (pre-production infrastructure). Until the key is added to `trusted-keys.json`, builds trust no key and no release verifies. Steps 1 to 5 are what the workflow will run, and they work by hand against a test registry. Step 6 is always done by hand.
+> **Status:** the workflow [release.yml](../../.github/workflows/release.yml) does steps 1 to 5 once a version tag is pushed. The real signing key doesn't exist yet (pre-production infrastructure). Until it's added to `trusted-keys.json`, builds trust no key, no release verifies, and the workflow stops at its first job. Step 6 is always done by hand.
 
-> **For the workflow:** it runs `task check` first, so it has to prepare the machine as [check.yml](../../.github/workflows/check.yml) does:
+> **What the workflow does,** job by job:
 >
-> - the whole git history, since `gitleaks` refuses a shallow clone;
-> - the tools (`tools/install.sh`), the browsers' system libraries, and the setting that allows user namespaces;
-> - a local branch `main`, with which `api/proto` is compared. A checkout of a tag doesn't have it: `git fetch origin main:main`.
+> | Job | What it does |
+> |---|---|
+> | `start` | Checks the tag as below, and that its commit is on GitHub's `main`. Nothing else starts before that. |
+> | `check` | Runs `task check` and the tests on Windows, with [check.yml](../../.github/workflows/check.yml), as for a push. |
+> | `build` | Steps 1 to 3. Then it starts the built hub once and compares its version and its two addresses. The run's page shows the version, the commit and the text of the release's page. |
+> | `sign` | Waits for the owner's approval, once all of the above is green. Then step 4. |
+> | `verify` | Checks the signature, the end of step 4. |
+> | `publish` | Step 5. |
+>
+> The run keeps its files for 35 days.
 
 ## What a release is
 
@@ -86,46 +93,48 @@ This is the last step of the **build job**.
 
 ### 4. Sign the manifest
 
-In the **signing job**, which has the key and runs nothing from this repo: only a pinned `minisign` (ARCHITECTURE §15).
+In the job `sign`, which has the key and runs nothing from this repo: only a pinned `minisign` (ARCHITECTURE §15), whose version and SHA-256 are in `release.yml`. It gets nothing but the manifest from the build, and hands on nothing but the signature.
 
 ```sh
-minisign -S -s "$MINISIGN_SECRET_KEY_FILE" -m dist/manifest.json
+printf '%s\n' "$MINISIGN_PASSWORD" |
+  minisign -S -s /dev/fd/3 -m signed/manifest.json 3< <(printf '%s\n' "$MINISIGN_SECRET_KEY")
 ```
 
-This writes `dist/manifest.json.minisig`. Rules:
+The key comes through a pipe, so it's never in a file. This needs `bash`.
+
+This writes `signed/manifest.json.minisig`. Rules:
 
 - **Never pass `-l`.** Hubs and agents accept only minisign's default prehashed signature and reject the legacy kind.
 - **Sign the file as written.** Any change to `manifest.json` after signing, even a line ending, makes it fail.
 - The trusted comment is verified but not read by Elohim; minisign's default is fine.
 
-Check it before publishing, with the public key of a key listed in `trusted-keys.json`:
+The job `verify` checks it before anything is published, with the hub's own code, the keys in `trusted-keys.json` and the version:
 
 ```sh
-minisign -V -P "<public key line>" -m dist/manifest.json
+go run ./cmd/elohim-release verify --version "$VERSION" --manifest signed/manifest.json --signature signed/manifest.json.minisig
 ```
 
 ### 5. Publish to the distribution point
 
-First the images, exactly as they are in the archives:
+One script does this too, [tools/publish-release.sh](../../tools/publish-release.sh), in the job `publish` and only there. Two runs never publish at the same time.
 
 ```sh
-skopeo copy --all --preserve-digests oci-archive:dist/agent-image.tar "docker://ghcr.io/<owner>/elohim-agent:v$VERSION"
-skopeo copy --all --preserve-digests oci-archive:dist/hub-image.tar "docker://ghcr.io/<owner>/elohim-hub:v$VERSION"
+tools/publish-release.sh --version "$VERSION" --repository <owner>/elohim --folder dist
 ```
+
+`dist` is the folder from step 3, with the signature in it. The script goes in this order:
+
+1. **It compares the files with the manifest,** which is all that the signature covers: the three programs' SHA-256 and the digests of both images.
+2. **It looks at what is published already.** An image that is there under this version with another digest stops it, and so does any unclear answer from the registry.
+3. **It uploads both images** exactly as they are in the archives, with `skopeo copy --all --preserve-digests`, as `ghcr.io/<owner>/elohim-agent:v<version>` and `elohim-hub:v<version>`.
+4. **It fetches both without an account,** for all platforms. If that fails because the packages aren't public, it stops and says what to do on GitHub.
+5. **It collects the files in a draft,** `gh release create --draft`: `compose.yaml`, the three programs, `manifest.json` and `manifest.json.minisig`, with `page.md` as the text. A draft left over from an earlier try is deleted first.
+6. **It publishes the draft.** A version with a hyphen is marked as a pre-release.
+7. **It moves the tag `latest`** of the hub's image, and GitHub marks the release as the newest. Both happen only for a version without a hyphen that is higher than every release so far.
+
+**After any failure the job can be repeated,** with "Re-run failed jobs": it goes on from what is there. If the version is published already with the same files, only `latest` is left to do. With other files, it refuses.
 
 The `v<version>` tag is for people. The hub never uses a tag: it pulls `<agent image repository>@<digest>` with the digest from the manifest.
-
-Then the release files, under the tag:
-
-```sh
-gh release create "v$VERSION" --verify-tag --notes-file dist/page.md \
-  dist/compose.yaml \
-  dist/binaries/elohim-agent-linux-amd64 \
-  dist/binaries/elohim-agent-linux-arm64 \
-  dist/binaries/elohim-agent-windows-amd64.exe \
-  dist/manifest.json \
-  dist/manifest.json.minisig
-```
 
 ### 6. After the release: update the packages
 
@@ -186,7 +195,8 @@ task check
 - **Semgrep and its packages,** in `tools/semgrep.hashes`. The top of that file says how it's made.
 - **The image that the public authorities' certificates in the hub's image come from,** `buildpack-deps:trixie-curl` in `deploy/hub.Dockerfile`. The hub checks with them the server that it fetches releases from. With an old image, it goes on trusting authorities that have been dropped since. This prints the digest that a tag has now: `docker buildx imagetools inspect buildpack-deps:trixie-curl`.
 - **The images that the integration tests use,** in `internal/shared/containertest/*.Dockerfile`, with the same command.
-- **GitHub's runners,** which `.github/workflows/check.yml` names by version (`ubuntu-26.04`, `windows-2025`).
+- **GitHub's runners,** which `.github/workflows/check.yml` and `release.yml` name by version (`ubuntu-26.04`, `windows-2025`).
+- **`minisign`,** in `.github/workflows/release.yml`, with the SHA-256 of its download. From 2.0 on, a new key is of another kind unless asked for otherwise, and Elohim accepts only Ed25519.
 
 ## Layout at the distribution point
 
@@ -212,7 +222,7 @@ The hub, native agents and the install commands for Linux and Windows follow a r
 
 The first two values are also the defaults of a release build, for the repository that it was built in (step 1), so nobody has to enter them. A build from source has no defaults for these two, and contacts nobody by itself.
 
-`gh release create` in step 5 produces exactly this layout. Any HTTPS server and OCI registry that serve the same paths work, such as a lab's own.
+Step 5 produces exactly this layout. Any HTTPS server and OCI registry that serve the same paths work, such as a lab's own.
 
 ## The signing key
 

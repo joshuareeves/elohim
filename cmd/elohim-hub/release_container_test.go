@@ -243,11 +243,32 @@ func checkReleasedImages(test *testing.T, releases hubReleases) {
 	}
 }
 
-// AC-11: the released hub has the version and both addresses, with nothing entered. Go doesn't
-// report a misspelled name in a flag, so only the running program shows it. The agent has the
-// version too.
+// AC-11: the released programs have the version and both addresses.
 func checkReleasedPrograms(test *testing.T, releases hubReleases) {
-	folder := releases.folders[olderVersion]
+	checkBuiltPrograms(test, releases.folders[olderVersion], olderVersion, releaseFilesURL, releases.image(release.ComponentAgent))
+}
+
+// TestBuiltRelease is how the release workflow starts the programs that it has built, before
+// the owner approves them. builtReleaseVariable is the folder with the release; the version
+// and the repository are in the workflow's own variables. Everywhere else it's skipped, and
+// checkReleasedPrograms checks a release of the tests' own.
+func TestBuiltRelease(test *testing.T) {
+	const builtReleaseVariable = "ELOHIM_BUILT_RELEASE"
+	folder := os.Getenv(builtReleaseVariable)
+	if folder == "" {
+		test.Skipf("%s is not set: the release workflow sets it.", builtReleaseVariable)
+	}
+	repository := os.Getenv("GITHUB_REPOSITORY")
+	owner, _, _ := strings.Cut(repository, "/")
+	checkBuiltPrograms(test, folder, os.Getenv("releaseVersion"),
+		fmt.Sprintf("https://github.com/%s/releases/download", repository), fmt.Sprintf("ghcr.io/%s/elohim-agent", strings.ToLower(owner)))
+}
+
+// checkBuiltPrograms starts the hub of the release in folder with nothing entered, and fails
+// the test unless it has the version and both addresses. Go doesn't report a misspelled name
+// in a flag, so only the running program shows it. The agent has to have the version too.
+func checkBuiltPrograms(test *testing.T, folder, version, wantFilesURL, wantAgentImage string) {
+	test.Helper()
 	recording := newHubRecording(test)
 	process := startProgram(test, filepath.Join(folder, "hub", "elohim-hub-linux-"+runtime.GOARCH), nil,
 		"ELOHIM_DATA_DIR="+recording.dataDirectory, "ELOHIM_LISTEN="+recording.address)
@@ -257,13 +278,13 @@ func checkReleasedPrograms(test *testing.T, releases hubReleases) {
 	admin.sessionToken = accountstest.AddAdminSession(test, filepath.Join(recording.dataDirectory, "elohim.db"))
 	answer, _ := recording.call(admin, http.MethodGet, settingsPath, "", http.StatusOK)
 	reported := decodeAnswer[struct{ ReleaseFilesURL, AgentImageRepository string }](test, answer)
-	if wantImage := releases.image(release.ComponentAgent); reported.ReleaseFilesURL != releaseFilesURL || reported.AgentImageRepository != wantImage {
-		test.Errorf("the hub has the settings %s, want the addresses %s and %s that it was built with", answer, releaseFilesURL, wantImage)
+	if reported.ReleaseFilesURL != wantFilesURL || reported.AgentImageRepository != wantAgentImage {
+		test.Errorf("the hub has the settings %s, want the addresses %s and %s that it was built with", answer, wantFilesURL, wantAgentImage)
 	}
 	process.stop(test)
-	wantVersion := fmt.Sprintf(`"version":"v%s"`, olderVersion)
+	wantVersion := fmt.Sprintf(`"version":"v%s"`, version)
 	if logs := process.standardOutput.String(); !strings.Contains(logs, wantVersion) {
-		test.Errorf("the hub isn't version %s:\n%s", olderVersion, logs)
+		test.Errorf("the hub isn't version %s:\n%s", version, logs)
 	}
 
 	// It says its version once it waits for a hub, for which it needs a pin and a token. No hub
