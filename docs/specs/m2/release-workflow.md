@@ -30,11 +30,14 @@ A version tag on GitHub builds, signs and publishes a release: the agent's progr
   - **A published release that turns out to be bad:** the next version fixes it, and a warning goes to the top of its page. It isn't deleted, since a hub on that version needs its files to add and update machines. `latest` doesn't move back, since an older hub may refuse the newer database.
   - **The exception** is a release that does harm by being available, for example because it contains a secret. It is deleted, and hubs on it have to be updated before they can add machines again.
   - **GitHub's setting "immutable releases"** enforces this for the files and the tag; the page's text can still be edited. The owner turns it on before the first pre-release. It mainly protects `compose.yaml`, which the signed manifest doesn't cover. GitHub's documentation doesn't say whether free accounts have it. If they don't, the owner decides again.
+- **A release knows the address of its files and the agent's image by itself** (decided by the owner, 2026-12-25). "Add host" then works for Linux and Docker without a visit to Settings. Windows still needs the hub's own address, which the hub can't tell from inside its container.
+  - **They are defaults of the two settings,** as the redirect servers have one: Settings shows them, another value replaces them, and clearing a field brings the default back. A hub whose admin entered nothing follows the defaults of each new version.
+  - **The workflow fills them in at the build,** from the repository it runs in, so that somebody who releases a copy of Elohim gets their own. Builds from source and tests have none, and so never contact GitHub by accident.
+  - **The hub contacts GitHub by itself** after its first start and after each update, to fetch its manifest. GitHub sees the public IP address, as it does when Docker fetches the image. Only another address or a firewall stops it. What the hub accepts doesn't change: a manifest signed with a trusted key.
 
 ## To decide with the owner
 
-1. Whether a release's hub knows the address of its files and the agent's image by itself.
-2. How pre-releases are numbered.
-3. Whether the images are scanned.
-4. What the release's page says, and whether the `elohim` CLI is on it. The CLI only prints its version so far.
-5. The rights that the workflow gets. The Semgrep rules allow none beyond reading the repository, and no secret.
+1. How pre-releases are numbered.
+2. Whether the images are scanned.
+3. What the release's page says, and whether the `elohim` CLI is on it. The CLI only prints its version so far.
+4. The rights that the workflow gets. The Semgrep rules allow none beyond reading the repository, and no secret.
