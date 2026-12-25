@@ -29,7 +29,7 @@ func (hub *testHub) openMetricsStore(test *testing.T, now func() time.Time) (sto
 	test.Helper()
 	path = filepath.Join(test.TempDir(), "metrics.db")
 	store, openError := history.Open(context.Background(), history.Config{
-		Path: path, IsFirstStart: true, Settings: settings.NewStore(hub.mainDatabase, hub.auditLog, make(chan struct{}, 1)),
+		Path: path, IsFirstStart: true, Settings: settings.NewStore(hub.mainDatabase, hub.auditLog, settings.Addresses{}, make(chan struct{}, 1)),
 		Now: now, Logger: hub.dialer.logger,
 	})
 	if openError != nil {

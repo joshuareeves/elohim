@@ -64,7 +64,7 @@ func newSettingsAPI(test *testing.T) settingsAPI {
 	auditLog := audit.New(auditDatabase)
 	return settingsAPI{
 		operations: operations{
-			settings: settings.NewStore(mainDatabase, auditLog, make(chan struct{}, 1)),
+			settings: settings.NewStore(mainDatabase, auditLog, settings.Addresses{}, make(chan struct{}, 1)),
 			modules:  modules.NewRegistry(mainDatabase, auditLog, &moduleDialer{}, slog.New(slog.DiscardHandler)),
 		},
 		auditLog: auditLog,

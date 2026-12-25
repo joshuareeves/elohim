@@ -1307,8 +1307,12 @@ paths:
       operationId: getSettings
       summary: The hub's settings.
       description: >-
-        A setting that has no value is absent. The retention settings and
-        developerMode always have one.
+        Each setting has the value in effect: what was entered, or else its
+        default. A setting that has neither is absent. The redirect servers,
+        the retention settings and developerMode always have a default. A
+        release build of the hub can also have one for releaseFilesUrl and
+        agentImageRepository, for its own release; a build from source has
+        none. The answer doesn't say whether a value is the default.
       responses:
         "200":
           description: The settings.
@@ -1325,10 +1329,12 @@ paths:
       summary: Change some of the hub's settings.
       description: >-
         A field that's absent is left as it is, and null clears a setting, or
-        sets its default again if it has one. If any field is invalid nothing
-        changes, and the 400 problem points at each wrong field. A body with
-        an unknown field or a repeated name is refused. Each setting whose
-        value changes is audited.
+        sets its default again if it has one. releaseFilesUrl,
+        releaseRedirectServers and agentImageRepository, once cleared or set
+        to their default, follow the default of a later version of the hub.
+        If any field is invalid nothing changes, and the 400 problem points
+        at each wrong field. A body with an unknown field or a repeated name
+        is refused. Each setting whose value in effect changes is audited.
       requestBody:
         required: true
         content:
@@ -2898,7 +2904,9 @@ components:
           description: >-
             Where release files are fetched from: each release's files are
             under v<version>/ beneath it. An HTTPS URL with no user info,
-            query or fragment, and no trailing slash.
+            query or fragment, and no trailing slash. The default, if the build
+            has one, is where its own release's files are. It also applies in
+            place of a stored URL that the rules no longer allow.
           type: string
         releaseRedirectServers:
           description: >-
@@ -2923,7 +2931,8 @@ components:
           description: >-
             The agent image's repository, with its registry host and no tag
             or digest (the digest comes from the release manifest), e.g.
-            ghcr.io/owner/elohim-agent.
+            ghcr.io/owner/elohim-agent. The default, if the build has one, is
+            that of its own release.
           type: string
         metricsRawRetentionHours:
           description: How long raw metric samples are kept, in hours.
@@ -2965,7 +2974,8 @@ components:
             digits, dots, hyphens and underscores, or an IPv6 address in
             brackets), optionally a port, and a path of only letters, digits
             and . _ ~ - /. Trailing slashes are removed. Any host is allowed,
-            private and loopback ones included.
+            private and loopback ones included. null sets the default again,
+            which only a release build has.
           type: string
           nullable: true
           maxLength: 2048
@@ -2994,7 +3004,8 @@ components:
           description: >-
             A registry host (a name with a dot, localhost, or either with a
             port) followed by lower-case repository path components, with no
-            tag or digest.
+            tag or digest. null sets the default again, which only a release
+            build has.
           type: string
           nullable: true
           maxLength: 255
@@ -3058,11 +3069,12 @@ components:
       description: >-
         Why there's no verified manifest. With status none: developmentBuild
         (a build without a release version, which never fetches) or
-        notConfigured (no release files URL); absent while the first fetch is
-        under way, also the first after releaseFilesUrl or
-        releaseRedirectServers changed. With failed: notFound (the distribution point has no such
-        file), unreachable (a network error or an unexpected HTTP status),
-        redirectRefused (a redirect to a server that isn't in the setting
+        notConfigured (no release files URL, neither entered nor as a
+        default); absent while the first fetch is under way, also the first
+        after releaseFilesUrl or releaseRedirectServers changed. With failed:
+        notFound (the distribution point has no such file), unreachable (a
+        network error or an unexpected HTTP status), redirectRefused (a
+        redirect to a server that isn't in the setting
         releaseRedirectServers, or not over HTTPS),
         tooLarge (a file over its size limit), signature (the signature
         doesn't verify against the keys built into the hub), versionMismatch

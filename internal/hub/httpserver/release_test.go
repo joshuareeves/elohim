@@ -46,7 +46,7 @@ func loadedFetcher(
 		}
 	}
 	fetcher := hubrelease.New(hubrelease.Config{
-		MainDatabase: mainDatabase, AuditLog: auditLog, Settings: settings.NewStore(mainDatabase, auditLog, nil),
+		MainDatabase: mainDatabase, AuditLog: auditLog, Settings: settings.NewStore(mainDatabase, auditLog, settings.Addresses{}, nil),
 		BuildVersion: buildVersion, TrustedKeys: []release.TrustedKey{signer.TrustedKey(test)},
 		HTTPClient: &http.Client{}, Now: time.Now, Logger: slog.New(slog.DiscardHandler),
 	})

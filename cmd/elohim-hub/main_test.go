@@ -87,9 +87,16 @@ func startProcess(test *testing.T, arguments []string, environment ...string) *h
 	if executableError != nil {
 		test.Fatal(executableError)
 	}
-	//nolint:gosec // G204: the "variable" is this test binary, re-run as the hub (see TestMain), and the arguments are the tests' own.
-	command := exec.CommandContext(context.Background(), executable, arguments...)
-	command.Env = append([]string{runMainVariable + "=1"}, environment...)
+	return startProgram(test, executable, arguments, append([]string{runMainVariable + "=1"}, environment...)...)
+}
+
+// startProgram is startProcess for a program that is built already, with exactly the
+// given environment variables.
+func startProgram(test *testing.T, path string, arguments []string, environment ...string) *hubProcess {
+	test.Helper()
+	//nolint:gosec // G204: the program is this test binary, re-run as the hub (see TestMain), or a hub that the test has built, and the arguments are the tests' own.
+	command := exec.CommandContext(context.Background(), path, arguments...)
+	command.Env = environment
 	standardOutput, standardError := &processOutput{}, &processOutput{}
 	command.Stdout = standardOutput
 	command.Stderr = standardError

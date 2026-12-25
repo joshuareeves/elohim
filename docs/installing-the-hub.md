@@ -43,7 +43,7 @@ Open a root shell on the machine (`su -`, or `sudo -i`). All commands on this pa
    docker compose logs
    ```
 
-   Its last two lines have what you need next: `"setup_token"`, with which you create the first user, and `"certificate_fingerprint"`, which you compare in the browser. If they aren't there yet, wait a few seconds and look again. If they don't come, see [If the hub doesn't start](#if-the-hub-doesnt-start).
+   Look for two lines in it, which don't have to be the last ones: the one with `"setup_token"`, with which you create the first user, and the one with `"certificate_fingerprint"`, which you compare in the browser. If they aren't there yet, wait a few seconds and look again. If they don't come, see [If the hub doesn't start](#if-the-hub-doesnt-start).
 
 The token is valid for an hour. For a new one, restart the hub and look at the log again:
 

@@ -178,7 +178,7 @@ func newHarness(test *testing.T, buildVersion string) *harness {
 func (harness *harness) newFetcher(test *testing.T, buildVersion string, trustedKeys []release.TrustedKey) *Fetcher {
 	test.Helper()
 	fetchSettingsChanged := make(chan struct{}, 1)
-	harness.settings = settings.NewStore(harness.mainDatabase, harness.auditLog, fetchSettingsChanged)
+	harness.settings = settings.NewStore(harness.mainDatabase, harness.auditLog, settings.Addresses{}, fetchSettingsChanged)
 	fetcher := New(Config{
 		MainDatabase: harness.mainDatabase, AuditLog: harness.auditLog, Settings: harness.settings,
 		FetchSettingsChanged: fetchSettingsChanged, BuildVersion: buildVersion, TrustedKeys: trustedKeys,
@@ -227,7 +227,7 @@ func (harness *harness) setReleaseFilesURL(test *testing.T, releaseFilesURL stri
 // signal the fetcher, so only its next attempt sees the change.
 func (harness *harness) setReleaseFilesURLQuietly(test *testing.T, releaseFilesURL string) {
 	test.Helper()
-	quietSettings := settings.NewStore(harness.mainDatabase, harness.auditLog, nil)
+	quietSettings := settings.NewStore(harness.mainDatabase, harness.auditLog, settings.Addresses{}, nil)
 	_, updateError := quietSettings.Update(context.Background(), settings.Update{
 		ReleaseFilesURL: &settings.Change{Value: releaseFilesURL},
 	}, nil, testCaller)

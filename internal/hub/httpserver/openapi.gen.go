@@ -923,7 +923,7 @@ type BundleProblem struct {
 	// MissingSettings Every missing setting, by its name in Settings; only with settingMissing.
 	MissingSettings *[]string `json:"missingSettings,omitempty"`
 
-	// ReleaseReason Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way, also the first after releaseFilesUrl or releaseRedirectServers changed. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), redirectRefused (a redirect to a server that isn't in the setting releaseRedirectServers, or not over HTTPS), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
+	// ReleaseReason Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL, neither entered nor as a default); absent while the first fetch is under way, also the first after releaseFilesUrl or releaseRedirectServers changed. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), redirectRefused (a redirect to a server that isn't in the setting releaseRedirectServers, or not over HTTPS), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
 	ReleaseReason *ReleaseReason `json:"releaseReason,omitempty"`
 	Status        int            `json:"status"`
 	Title         string         `json:"title"`
@@ -1598,7 +1598,7 @@ type ReleaseArtifactComponent string
 // ReleaseArtifactKind defines model for ReleaseArtifact.Kind.
 type ReleaseArtifactKind string
 
-// ReleaseReason Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way, also the first after releaseFilesUrl or releaseRedirectServers changed. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), redirectRefused (a redirect to a server that isn't in the setting releaseRedirectServers, or not over HTTPS), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
+// ReleaseReason Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL, neither entered nor as a default); absent while the first fetch is under way, also the first after releaseFilesUrl or releaseRedirectServers changed. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), redirectRefused (a redirect to a server that isn't in the setting releaseRedirectServers, or not over HTTPS), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
 type ReleaseReason string
 
 // ReleaseStatus defines model for ReleaseStatus.
@@ -1609,7 +1609,7 @@ type ReleaseStatus struct {
 	// FetchedAt When the verified manifest was fetched, in Unix milliseconds; only when verified.
 	FetchedAt *int64 `json:"fetchedAt,omitempty"`
 
-	// Reason Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL); absent while the first fetch is under way, also the first after releaseFilesUrl or releaseRedirectServers changed. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), redirectRefused (a redirect to a server that isn't in the setting releaseRedirectServers, or not over HTTPS), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
+	// Reason Why there's no verified manifest. With status none: developmentBuild (a build without a release version, which never fetches) or notConfigured (no release files URL, neither entered nor as a default); absent while the first fetch is under way, also the first after releaseFilesUrl or releaseRedirectServers changed. With failed: notFound (the distribution point has no such file), unreachable (a network error or an unexpected HTTP status), redirectRefused (a redirect to a server that isn't in the setting releaseRedirectServers, or not over HTTPS), tooLarge (a file over its size limit), signature (the signature doesn't verify against the keys built into the hub), versionMismatch (a genuine manifest of another version) or parse (a manifest that isn't valid). Absent when verified.
 	Reason *ReleaseReason `json:"reason,omitempty"`
 
 	// Status none: the hub has no verified manifest and isn't failing to get one (the reason says why). verified: it has its release's manifest, verified. failed: its last attempt to get one failed (the reason says how); it keeps retrying. A failure with an earlier releaseFilesUrl or earlier releaseRedirectServers doesn't count: that's none again, until the first attempt with the new ones ends.
@@ -1639,7 +1639,7 @@ type SecondFactor struct {
 
 // Settings defines model for Settings.
 type Settings struct {
-	// AgentImageRepository The agent image's repository, with its registry host and no tag or digest (the digest comes from the release manifest), e.g. ghcr.io/owner/elohim-agent.
+	// AgentImageRepository The agent image's repository, with its registry host and no tag or digest (the digest comes from the release manifest), e.g. ghcr.io/owner/elohim-agent. The default, if the build has one, is that of its own release.
 	AgentImageRepository *string `json:"agentImageRepository,omitempty"`
 
 	// DeveloperMode Whether the diagnostics module is offered. It's off unless it was turned on.
@@ -1657,7 +1657,7 @@ type Settings struct {
 	// MetricsTenMinuteRetentionHours How long ten-minute rollups of metrics are kept, in hours.
 	MetricsTenMinuteRetentionHours int `json:"metricsTenMinuteRetentionHours"`
 
-	// ReleaseFilesUrl Where release files are fetched from: each release's files are under v<version>/ beneath it. An HTTPS URL with no user info, query or fragment, and no trailing slash.
+	// ReleaseFilesUrl Where release files are fetched from: each release's files are under v<version>/ beneath it. An HTTPS URL with no user info, query or fragment, and no trailing slash. The default, if the build has one, is where its own release's files are. It also applies in place of a stored URL that the rules no longer allow.
 	ReleaseFilesUrl *string `json:"releaseFilesUrl,omitempty"`
 
 	// ReleaseRedirectServers The servers that the hub, native agents and the install bundles for Linux and Windows follow a redirect to when they fetch release files, besides the server of releaseFilesUrl: each a host in lower case, with a port unless it's 443. Any other redirect is refused. A bundle holds the list as it was when it was made. Docker's image pulls aren't covered.

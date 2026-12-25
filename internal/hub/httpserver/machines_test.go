@@ -110,7 +110,7 @@ func newMachineAPI(test *testing.T) *machineAPI {
 		updateOrders: map[string]machines.UpdateOrder{},
 	}
 	now := func() time.Time { return api.current }
-	settingsStore := settings.NewStore(mainDatabase, api.auditLog, make(chan struct{}, 1))
+	settingsStore := settings.NewStore(mainDatabase, api.auditLog, settings.Addresses{}, make(chan struct{}, 1))
 	metricsStore, openError := history.Open(testContext, history.Config{
 		Path: filepath.Join(directory, "metrics.db"), IsFirstStart: true, Settings: settingsStore, Now: now, Logger: logger,
 	})

@@ -62,7 +62,8 @@ const (
 	// ReasonDevelopmentBuild is a build without a release version, which
 	// never fetches (StateNone).
 	ReasonDevelopmentBuild Reason = "developmentBuild"
-	// ReasonNotConfigured is no release files URL setting (StateNone).
+	// ReasonNotConfigured is a release files URL setting without a value or a
+	// default (StateNone).
 	ReasonNotConfigured Reason = "notConfigured"
 	// ReasonNotFound is a 404 for the manifest or its signature.
 	ReasonNotFound Reason = "notFound"

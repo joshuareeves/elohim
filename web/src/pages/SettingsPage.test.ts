@@ -242,6 +242,33 @@ describe("the form of Agent distribution (AC-3)", () => {
     expect(saveBar().exists()).toBe(false);
   });
 
+  // m2/release-workflow AC-11: a release build can have a default for these two,
+  // which the page doesn't know.
+  it("says what an empty field means, and shows the default that the hub then answers with", async () => {
+    const defaults = {
+      releaseFilesUrl: "https://default.example.com/releases",
+      agentImageRepository: "default.example.com/elohim-agent",
+    };
+    const saveOperation = await open("agent-distribution", () => {
+      hub.settings = { ...hub.settings, ...defaults };
+      return Promise.resolve({ ...hub.settings });
+    });
+    for (const label of ["Release files URL", "Agent image repository"]) {
+      expect(describedBy(label)).toContain(
+        "An empty field means the address that this version comes with, if it has one.",
+      );
+      await textField(label).setValue("");
+    }
+    await press("Save");
+    expect(saveOperation.mock.calls[0]?.[1]).toEqual({
+      releaseFilesUrl: null,
+      agentImageRepository: null,
+    });
+    expect(valueOf("Release files URL")).toBe(defaults.releaseFilesUrl);
+    expect(valueOf("Agent image repository")).toBe(defaults.agentImageRepository);
+    expect(saveBar().exists()).toBe(false);
+  });
+
   it("shows the hub's error at its field, where the focus goes", async () => {
     const details = new Map([["/hubAddress", "Must be an IP address."]]);
     await open("agent-distribution", () =>

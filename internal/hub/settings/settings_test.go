@@ -48,7 +48,7 @@ func newTestStore(test *testing.T) testStore {
 	auditLog := audit.New(auditDatabase)
 	fetchSettingsChanged := make(chan struct{}, 1)
 	return testStore{
-		Store: NewStore(mainDatabase, auditLog, fetchSettingsChanged), auditLog: auditLog, fetchSettingsChanged: fetchSettingsChanged,
+		Store: NewStore(mainDatabase, auditLog, Addresses{}, fetchSettingsChanged), auditLog: auditLog, fetchSettingsChanged: fetchSettingsChanged,
 	}
 }
 
@@ -129,26 +129,57 @@ func TestDeveloperModeIsNotTurnedOffWithoutItsModules(test *testing.T) {
 
 func set(value string) *Change { return &Change{Value: value} }
 
-// Spec m1/install-bundles, AC-4: a stored release files URL that today's
-// rules refuse counts as no value, for readers and in an update's result, and
-// clearing it is still audited with what was stored.
+// Spec m1/install-bundles, AC-4, and m2/release-workflow, AC-11: a stored release
+// files URL that today's rules refuse counts as nothing entered, for readers and in
+// an update's result. It stays stored until it's cleared or replaced, which is
+// audited with what was stored, also if the value in effect stays the same. Only a
+// change of that one signals the fetcher.
 func TestAStoredReleaseFilesURLOutsideTheRulesIsMissing(test *testing.T) {
 	const refusedURL = "https://example.com/$(reboot)"
-	store := newTestStore(test)
-	if _, storeError := store.mainDatabase.ExecContext(context.Background(), "UPDATE settings SET release_files_url = ?", refusedURL); storeError != nil {
-		test.Fatal(storeError)
-	}
-	if values := store.mustGet(test); !reflect.DeepEqual(values, DefaultValues()) {
-		test.Errorf("Get returned %+v, want no release files URL", values)
-	}
-	if updated := store.mustUpdate(test, Update{HubAddress: set("192.0.2.10")}); updated.ReleaseFilesURL != "" {
-		test.Errorf("Update returned the release files URL %q, want none", updated.ReleaseFilesURL)
-	}
+	const newURL = "https://example.com/releases"
+	for name, testCase := range map[string]struct {
+		defaults   Addresses
+		change     *Change
+		wantURL    string
+		wantStored string
+		wantSignal bool
+	}{
+		"cleared without a default":          {Addresses{}, &Change{ClearsValue: true}, "", "", false},
+		"cleared with a default":             {olderAddresses, &Change{ClearsValue: true}, olderAddresses.ReleaseFilesURL, "", false},
+		"replaced by the default":            {olderAddresses, set(olderAddresses.ReleaseFilesURL), olderAddresses.ReleaseFilesURL, "", false},
+		"replaced by another, no default":    {Addresses{}, set(newURL), newURL, newURL, true},
+		"replaced by another than a default": {olderAddresses, set(newURL), newURL, newURL, true},
+	} {
+		test.Run(name, func(test *testing.T) {
+			store := newTestStore(test).withDefaults(testCase.defaults)
+			if _, storeError := store.mainDatabase.ExecContext(context.Background(), "UPDATE settings SET release_files_url = ?", refusedURL); storeError != nil {
+				test.Fatal(storeError)
+			}
+			if inEffect := store.mustGet(test).ReleaseFilesURL; inEffect != testCase.defaults.ReleaseFilesURL {
+				test.Errorf("Get returned the release files URL %q, want the default %q", inEffect, testCase.defaults.ReleaseFilesURL)
+			}
+			if updated := store.mustUpdate(test, Update{HubAddress: set("192.0.2.10")}); updated.ReleaseFilesURL != testCase.defaults.ReleaseFilesURL {
+				test.Errorf("Update returned the release files URL %q, want the default %q", updated.ReleaseFilesURL, testCase.defaults.ReleaseFilesURL)
+			}
+			if stored := store.storedAddresses(test).ReleaseFilesURL; stored != refusedURL {
+				test.Errorf("after a change of the hub address %q is stored, want it left as it was", stored)
+			}
 
-	store.mustUpdate(test, Update{ReleaseFilesURL: &Change{ClearsValue: true}})
-	records := store.auditRecords(test)
-	if len(records) != 2 || records[1].TargetID != "releaseFilesUrl" || records[1].Details["old"] != refusedURL || records[1].Details["new"] != nil {
-		test.Errorf("audited %+v, want the hub address and then the cleared release files URL", records)
+			if updated := store.mustUpdate(test, Update{ReleaseFilesURL: testCase.change}); updated.ReleaseFilesURL != testCase.wantURL {
+				test.Errorf("Update returned the release files URL %q, want %q", updated.ReleaseFilesURL, testCase.wantURL)
+			}
+			if stored := store.storedAddresses(test).ReleaseFilesURL; stored != testCase.wantStored {
+				test.Errorf("%q is stored, want %q", stored, testCase.wantStored)
+			}
+			if hasSignalled := store.signalled(); hasSignalled != testCase.wantSignal {
+				test.Errorf("signalled %t, want %t", hasSignalled, testCase.wantSignal)
+			}
+			records := store.auditRecords(test)
+			if len(records) != 2 || records[1].TargetID != "releaseFilesUrl" || records[1].Details["old"] != refusedURL ||
+				records[1].Details["new"] != nullUnlessSet(testCase.wantURL) {
+				test.Errorf("audited %+v, want the hub address and then the release files URL, from the refused one to %q", records, testCase.wantURL)
+			}
+		})
 	}
 }
 

@@ -64,7 +64,8 @@ func snapshotDirectory(dataDirectory string) string {
 // and closes the main database, which checkpoints its
 // WAL.
 //
-// Before anything else it checks its folders and the master key file (checkStart), and
+// Before anything else it checks the addresses of releases that it was built with
+// (settings.DefaultAddresses). Then it checks its folders and the master key file (checkStart), and
 // creates the data directory if needed (owner-only; an existing one must already be).
 // In its container it refuses to start unless its data and its master key are on volumes
 // with a name or folders of the machine. It then opens and migrates elohim.db (database.MigrateMain),
@@ -96,19 +97,23 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 	if keysError != nil {
 		return fmt.Errorf("reading the trusted release keys: %w", keysError)
 	}
-	source := releaseSource{buildVersion: version.String(), trustedKeys: trustedKeys, httpClient: &http.Client{}}
+	source := releaseSource{
+		buildVersion: version.String(), builtInAddresses: settings.BuiltInAddresses(), trustedKeys: trustedKeys, httpClient: &http.Client{},
+	}
 	return run(ctx, config, logger, source, dailyCertificateSchedule(), web.BuiltUI())
 }
 
 // releaseSource is what the hub's release fetcher works from: the build's
-// version, the release keys it trusts and the HTTP client it fetches with
+// version, the addresses of releases that it was linked with, unchecked, the
+// release keys it trusts and the HTTP client it fetches with
 // (http.DefaultTransport's: the system's roots and proxy variables). Run
 // uses the build's own; tests pass theirs to run, since a test binary is a
 // development build that never fetches.
 type releaseSource struct {
-	buildVersion string
-	trustedKeys  []release.TrustedKey
-	httpClient   *http.Client
+	buildVersion     string
+	builtInAddresses settings.Addresses
+	trustedKeys      []release.TrustedKey
+	httpClient       *http.Client
 }
 
 // run is Run with the release source, the schedule of the TLS certificate's
@@ -116,6 +121,10 @@ type releaseSource struct {
 func run(
 	ctx context.Context, config Config, logger *slog.Logger, source releaseSource, certificateChecks certificateSchedule, uiFiles fs.FS,
 ) (runError error) {
+	defaultAddresses, addressesError := settings.DefaultAddresses(source.buildVersion, source.builtInAddresses)
+	if addressesError != nil {
+		return addressesError
+	}
 	hasMainDatabase, checkError := checkStart(ctx, config, logger)
 	if checkError != nil {
 		return unlessInterrupted(ctx, logger, namingHubUser(checkError))
@@ -156,7 +165,7 @@ func run(
 	}
 	// Buffered, so a settings change never waits for the fetcher.
 	fetchSettingsChanged := make(chan struct{}, 1)
-	settingsStore := settings.NewStore(mainDatabase, auditLog, fetchSettingsChanged)
+	settingsStore := settings.NewStore(mainDatabase, auditLog, defaultAddresses, fetchSettingsChanged)
 	// Before the dialer, so that the dialer is also stopped first: nothing
 	// stores samples once the store closes.
 	metricsStore, openMetricsError := history.Open(ctx, history.Config{

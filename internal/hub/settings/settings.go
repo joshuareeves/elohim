@@ -48,9 +48,11 @@ const (
 	NameDeveloperMode Name = "developerMode"
 )
 
-// Values is every setting's current value. An empty string is a setting
-// with no value; the redirect servers, the retention hours and developer mode
-// always have one.
+// Values is every setting's value in effect: what an admin entered, or else the
+// setting's default. An empty string is a setting with no value; the redirect
+// servers, the retention hours and developer mode always have one, and so do
+// ReleaseFilesURL and AgentImageRepository in a build that has default
+// addresses (Addresses).
 type Values struct {
 	// ReleaseFilesURL is an https:// URL without a trailing slash, under
 	// which each release's files are in v<version>/.
@@ -77,9 +79,9 @@ type Values struct {
 	DeveloperMode bool
 }
 
-// DefaultValues returns the settings of a hub on which none was changed. The
-// redirect servers and a retention setting go back to their value here when
-// they are cleared.
+// DefaultValues returns the settings of a hub on which none was changed, in a
+// build without addresses (Addresses). The redirect servers and a retention
+// setting go back to their value here when they are cleared.
 func DefaultValues() Values {
 	return Values{
 		// Where GitHub keeps the files of releases.
@@ -90,8 +92,8 @@ func DefaultValues() Values {
 	}
 }
 
-// Change is a new value for one setting: Value, or no value if ClearsValue
-// is set.
+// Change is a new value for one setting: Value, or, if ClearsValue is set, its
+// default, which is no value for a setting that has none.
 type Change struct {
 	ClearsValue bool
 	Value       string
@@ -165,48 +167,59 @@ func (updateError *InvalidUpdateError) Error() string {
 type Store struct {
 	mainDatabase *sql.DB
 	auditLog     *audit.Log
+	// defaultAddresses are the defaults of the two addresses, empty in a build
+	// that has none.
+	defaultAddresses Addresses
 	// fetchSettingsChanged gets a signal, without blocking, after an update
 	// changes the release files URL or the redirect servers.
 	fetchSettingsChanged chan<- struct{}
 }
 
 // NewStore returns the settings stored in mainDatabase, which must already
-// be migrated, auditing changes to auditLog. After a committed update that
+// be migrated, auditing changes to auditLog. defaultAddresses apply while
+// nothing else is entered (DefaultAddresses). After a committed update that
 // changes the release files URL or the redirect servers, it sends on
 // fetchSettingsChanged unless a signal is already waiting there, so give it a
 // channel with a buffer of one that the release fetcher reads: a setting made
 // after start is then picked up at once instead of after the fetcher's
 // backoff.
-func NewStore(mainDatabase *sql.DB, auditLog *audit.Log, fetchSettingsChanged chan<- struct{}) *Store {
-	return &Store{mainDatabase: mainDatabase, auditLog: auditLog, fetchSettingsChanged: fetchSettingsChanged}
+func NewStore(mainDatabase *sql.DB, auditLog *audit.Log, defaultAddresses Addresses, fetchSettingsChanged chan<- struct{}) *Store {
+	return &Store{
+		mainDatabase: mainDatabase, auditLog: auditLog, defaultAddresses: defaultAddresses, fetchSettingsChanged: fetchSettingsChanged,
+	}
 }
 
 // Get returns the current settings. Code that needs a setting reads it here
 // each time it's used, rather than keeping a copy, so a change applies
 // without a restart. A stored release files URL that the rules don't allow,
-// such as one stored when they allowed more, is returned as no value.
+// such as one stored when they allowed more, counts as nothing entered.
 func (store *Store) Get(ctx context.Context) (Values, error) {
-	values, scanError := scanValues(store.mainDatabase.QueryRowContext(ctx, `
+	stored, scanError := scanValues(store.mainDatabase.QueryRowContext(ctx, `
 		SELECT release_files_url, release_redirect_servers, agent_image_repository, hub_address,
 			metrics_raw_retention_hours, metrics_one_minute_retention_hours, metrics_ten_minute_retention_hours, developer_mode
 		FROM settings WHERE id = 1`))
 	if scanError != nil {
 		return Values{}, fmt.Errorf("reading the settings: %w", scanError)
 	}
-	return values.withoutRefusedURL(), nil
+	return store.inEffect(stored), nil
 }
 
-// withoutRefusedURL returns values with no release files URL if the one in
-// them breaks the rules.
-func (values Values) withoutRefusedURL() Values {
-	if _, isValid := distribution.NormalizeReleaseFilesURL(values.ReleaseFilesURL); !isValid {
-		values.ReleaseFilesURL = ""
+// inEffect returns the settings that apply when stored is what the database
+// has: with the defaults of the addresses where nothing is stored, or a release
+// files URL that breaks the rules.
+func (store *Store) inEffect(stored Values) Values {
+	if _, isValid := distribution.NormalizeReleaseFilesURL(stored.ReleaseFilesURL); !isValid {
+		stored.ReleaseFilesURL = store.defaultAddresses.ReleaseFilesURL
 	}
-	return values
+	if stored.AgentImageRepository == "" {
+		stored.AgentImageRepository = store.defaultAddresses.AgentImageRepository
+	}
+	return stored
 }
 
 // scanValues reads the settings from a row of all their columns, in the
-// order of Values' fields and exactly as stored.
+// order of Values' fields and exactly as stored: the two addresses are empty
+// where nothing is, also if they have a default.
 func scanValues(row *sql.Row) (Values, error) {
 	var values Values
 	var releaseFilesURL, releaseRedirectServers, agentImageRepository, hubAddress sql.NullString
@@ -238,41 +251,53 @@ func scanValues(row *sql.Row) (Values, error) {
 // an update that would turn developer mode off then returns an error and changes
 // and audits nothing.
 //
-// Each setting whose value changes gets a setting.changed audit entry with
-// its old and new values, appended before the update commits; a change to
-// the value a setting already has writes nothing. It returns an
-// *InvalidUpdateError naming each invalid value. The order of the retention
-// settings is judged as it would be after the update, once each value is
-// acceptable by itself.
+// Each setting whose value in effect changes gets a setting.changed audit entry
+// with its old and new values, appended before the update commits. So does a
+// release files URL that the rules don't allow, with that as the old value, when
+// it's replaced or cleared. A change to the value a setting already has isn't
+// audited.
+//
+// An address that is cleared, or set to its default, is stored as no value, so
+// that the default of a later version applies. One that update leaves out stays
+// stored as it is, also if it's the same as the default by now.
+//
+// It returns an *InvalidUpdateError naming each invalid value. The order of the
+// retention settings is judged as it would be after the update, once each value
+// is acceptable by itself.
 func (store *Store) Update(ctx context.Context, update Update, developerModules DeveloperModules, caller audit.Caller) (Values, error) {
 	normalized, invalidError := update.normalize()
 	if invalidError != nil {
 		return Values{}, invalidError
 	}
 
-	var updated Values
+	var updated Values // the settings in effect after the update
 	var hasFetchSettingsChange bool
 	var changedMachineIDs []string
 	updateError := database.InTransaction(ctx, store.mainDatabase, func(transaction *sql.Tx) error {
 		// The transaction's first statement is a write, so it holds the write
 		// lock from the start: reading first and writing after would fail
 		// (SQLITE_BUSY) whenever another connection wrote in between. This
-		// one changes nothing and returns the current values.
-		current, scanError := scanValues(transaction.QueryRowContext(ctx, `
+		// one changes nothing and returns what is stored.
+		stored, scanError := scanValues(transaction.QueryRowContext(ctx, `
 			UPDATE settings SET id = id WHERE id = 1
 			RETURNING release_files_url, release_redirect_servers, agent_image_repository, hub_address,
 				metrics_raw_retention_hours, metrics_one_minute_retention_hours, metrics_ten_minute_retention_hours, developer_mode`))
 		if scanError != nil {
 			return fmt.Errorf("reading the settings: %w", scanError)
 		}
-		updated = normalized.applyTo(current)
+		updatedStored := normalized.applyTo(stored, store.defaultAddresses)
+		current := store.inEffect(stored)
+		updated = store.inEffect(updatedStored)
 		if invalidFields := normalized.checkRetentionOrder(updated); len(invalidFields) > 0 {
 			return &InvalidUpdateError{Fields: invalidFields}
 		}
-		changes := changesBetween(current, updated)
-		if len(changes) == 0 {
-			return nil
+		replaced := current
+		if normalized.ReleaseFilesURL != nil && stored.ReleaseFilesURL != "" && stored.ReleaseFilesURL != current.ReleaseFilesURL {
+			// The stored one is refused, and gone after this. That is audited also if
+			// the value in effect stays the same.
+			replaced.ReleaseFilesURL = stored.ReleaseFilesURL
 		}
+		changes := changesBetween(replaced, updated)
 		isDeveloperModeEnding := current.DeveloperMode && !updated.DeveloperMode
 		if isDeveloperModeEnding && developerModules == nil {
 			return errors.New("developer mode can't be turned off without the modules to disable")
@@ -287,8 +312,8 @@ func (store *Store) Update(ctx context.Context, update Update, developerModules 
 				metrics_raw_retention_hours = ?, metrics_one_minute_retention_hours = ?, metrics_ten_minute_retention_hours = ?,
 				developer_mode = ?
 			WHERE id = 1`,
-			nullUnlessSet(updated.ReleaseFilesURL), storedRedirectServers,
-			nullUnlessSet(updated.AgentImageRepository), nullUnlessSet(updated.HubAddress),
+			nullUnlessSet(updatedStored.ReleaseFilesURL), storedRedirectServers,
+			nullUnlessSet(updatedStored.AgentImageRepository), nullUnlessSet(updatedStored.HubAddress),
 			updated.MetricsRawRetentionHours, updated.MetricsOneMinuteRetentionHours, updated.MetricsTenMinuteRetentionHours,
 			updated.DeveloperMode)
 		if writeError != nil {
@@ -323,21 +348,21 @@ func (store *Store) Update(ctx context.Context, update Update, developerModules 
 	for _, machineID := range changedMachineIDs {
 		developerModules.SendModules(machineID)
 	}
-	return updated.withoutRefusedURL(), nil
+	return updated, nil
 }
 
-// applyTo returns values with the update's changes made.
-func (update Update) applyTo(values Values) Values {
+// applyTo returns values, which are as stored, with the update's changes made.
+func (update Update) applyTo(values Values, defaultAddresses Addresses) Values {
 	defaults := DefaultValues()
-	applyChange(&values.ReleaseFilesURL, update.ReleaseFilesURL)
+	applyChange(&values.ReleaseFilesURL, update.ReleaseFilesURL, defaultAddresses.ReleaseFilesURL)
 	if update.ReleaseRedirectServers != nil {
 		values.ReleaseRedirectServers = update.ReleaseRedirectServers.Servers
 		if update.ReleaseRedirectServers.SetsDefault {
 			values.ReleaseRedirectServers = defaults.ReleaseRedirectServers
 		}
 	}
-	applyChange(&values.AgentImageRepository, update.AgentImageRepository)
-	applyChange(&values.HubAddress, update.HubAddress)
+	applyChange(&values.AgentImageRepository, update.AgentImageRepository, defaultAddresses.AgentImageRepository)
+	applyChange(&values.HubAddress, update.HubAddress, defaults.HubAddress)
 	applyHoursChange(&values.MetricsRawRetentionHours, update.MetricsRawRetentionHours, defaults.MetricsRawRetentionHours)
 	applyHoursChange(&values.MetricsOneMinuteRetentionHours, update.MetricsOneMinuteRetentionHours, defaults.MetricsOneMinuteRetentionHours)
 	applyHoursChange(&values.MetricsTenMinuteRetentionHours, update.MetricsTenMinuteRetentionHours, defaults.MetricsTenMinuteRetentionHours)
@@ -347,13 +372,14 @@ func (update Update) applyTo(values Values) Values {
 	return values
 }
 
-// applyChange applies change, if any, to the value at setting.
-func applyChange(setting *string, change *Change) {
+// applyChange applies change, if any, to the stored value at setting, which is
+// empty for the default.
+func applyChange(setting *string, change *Change, defaultValue string) {
 	if change == nil {
 		return
 	}
 	*setting = change.Value
-	if change.ClearsValue {
+	if change.ClearsValue || change.Value == defaultValue {
 		*setting = ""
 	}
 }

@@ -47,6 +47,8 @@ For a reason that isn't in the table, do what the page says.
 
 This is about the release files, not about the image of an agent in Docker: Docker fetches that itself and follows redirects by its own rules, so this list doesn't apply to it. If the image comes from a server of your own, whoever takes over that server could make Docker open addresses in your network, as with any other image, but can't get another image installed: the agent takes only the one that Elohim's signed release names.
 
+Enter the address of the download server for the release's files in **Release files URL**, under **Settings → Agent distribution**; to get back to the address that your version of Elohim comes with, empty the field and press **Save**.
+
 A download may be redirected only to the server of the release files address itself, or to one on the list **Redirect servers** in Elohim, under **Settings → Agent distribution**. At first that list has only `release-assets.githubusercontent.com`, where GitHub keeps its files. So there is nothing to do for GitHub, or if your server hands out the files itself.
 
 If your server redirects to another one, put that one on the list: write it on a line of its own in **Redirect servers**, with its port unless that's 443, such as `files.example.com:8443`, and press **Save**. The list can have at most 10. Add only servers that you know, since Elohim and your machines connect to them.

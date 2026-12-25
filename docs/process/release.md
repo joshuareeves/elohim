@@ -48,6 +48,15 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -
 
 The file names are fixed: `elohim-agent-<os>-<architecture>`, plus `.exe` on Windows.
 
+The hub also gets the address of the release files and that of the agent's image, so that it knows both without a visit to Settings. They are the defaults of its [first two settings](#layout-at-the-distribution-point). `<owner>` is written in lower case in the image's address:
+
+```sh
+RELEASE_FILES_URL=https://github.com/<owner>/elohim/releases/download
+AGENT_IMAGE=ghcr.io/<owner>/elohim-agent
+```
+
+With only one of the two, or with one that Settings would refuse, the hub doesn't start. With neither, its settings have no default.
+
 The hub embeds the web UI, so that is built first:
 
 ```sh
@@ -59,6 +68,8 @@ The hub's programs have a folder of their own, since step 3 refuses anything els
 ```sh
 mkdir -p dist/hub
 LDFLAGS="-X elohim/internal/shared/version.number=v$VERSION"
+LDFLAGS="$LDFLAGS -X elohim/internal/hub/settings.builtInReleaseFilesURL=$RELEASE_FILES_URL"
+LDFLAGS="$LDFLAGS -X elohim/internal/hub/settings.builtInAgentImageRepository=$AGENT_IMAGE"
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o dist/hub/elohim-hub-linux-amd64 ./cmd/elohim-hub
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$LDFLAGS" -o dist/hub/elohim-hub-linux-arm64 ./cmd/elohim-hub
 ```
@@ -67,8 +78,9 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$LDFLAGS" -o 
 
 Each image is pushed for `linux/amd64` and `linux/arm64` under one tag. `--metadata-file` records the digest of the image index, which is what the manifest pins.
 
+`AGENT_IMAGE` is the one that the hub was built with in step 1.
+
 ```sh
-AGENT_IMAGE=ghcr.io/<owner>/elohim-agent
 docker buildx build --platform linux/amd64,linux/arm64 \
   --file deploy/agent.Dockerfile --tag "$AGENT_IMAGE:v$VERSION" --push --metadata-file dist/agent-image.json dist/binaries
 AGENT_IMAGE_DIGEST=$(jq -r '."containerimage.digest"' dist/agent-image.json)
@@ -213,6 +225,8 @@ A hub has two settings for where releases live, and one for where their files ma
 | Redirect servers (at most 10, each a host with an optional port) | `release-assets.githubusercontent.com`, the default |
 
 The hub, native agents and the install commands for Linux and Windows follow a redirect of a release file only to the server of the release files URL or to a redirect server. If GitHub moves its files to another server, fetches fail with the reason `redirectRefused` until that one is on the list. An install command has the list as it was when it was made.
+
+The first two values are also the defaults of a release build, for the repository that it was built in (step 1), so nobody has to enter them. A build from source has no defaults for these two, and contacts nobody by itself.
 
 `gh release create` in step 5 produces exactly this layout. Any HTTPS server and OCI registry that serve the same paths work, such as a lab's own.
 

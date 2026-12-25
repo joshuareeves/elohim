@@ -161,7 +161,7 @@ func (registry testRegistry) changeReport(machineID string, change func(report *
 
 func (registry testRegistry) setDeveloperMode(test *testing.T, isDeveloperMode bool) {
 	test.Helper()
-	store := settings.NewStore(registry.mainDatabase, registry.auditLog, nil)
+	store := settings.NewStore(registry.mainDatabase, registry.auditLog, settings.Addresses{}, nil)
 	if _, updateError := store.Update(context.Background(), settings.Update{DeveloperMode: &isDeveloperMode}, registry.Registry, testCaller); updateError != nil {
 		test.Fatal(updateError)
 	}
@@ -961,7 +961,7 @@ func TestDeveloperModeStaysOnIfDisablingCannotBeAudited(test *testing.T) {
 	if triggerError != nil {
 		test.Fatal(triggerError)
 	}
-	store := settings.NewStore(registry.mainDatabase, registry.auditLog, nil)
+	store := settings.NewStore(registry.mainDatabase, registry.auditLog, settings.Addresses{}, nil)
 	if _, updateError := store.Update(context.Background(), settings.Update{DeveloperMode: new(false)}, registry.Registry, testCaller); updateError == nil {
 		test.Error("developer mode was turned off without an audit entry for the disabled module")
 	}

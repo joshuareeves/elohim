@@ -87,7 +87,7 @@ func newTestSettings(test testing.TB) *settings.Store {
 	if migrateAuditError := database.MigrateAudit(testContext, auditDatabase, database.AuditMigrations(), logger); migrateAuditError != nil {
 		test.Fatal(migrateAuditError)
 	}
-	return settings.NewStore(mainDatabase, audit.New(auditDatabase), make(chan struct{}, 1))
+	return settings.NewStore(mainDatabase, audit.New(auditDatabase), settings.Addresses{}, make(chan struct{}, 1))
 }
 
 func openTestDatabase(test testing.TB, path string) *sql.DB {

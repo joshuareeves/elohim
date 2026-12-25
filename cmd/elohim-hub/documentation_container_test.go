@@ -9,11 +9,14 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
+	"elohim/internal/hub/accounts/accountstest"
 	"elohim/internal/shared/containertest"
 )
 
@@ -24,6 +27,9 @@ import (
 const (
 	guidePath        = "../../docs/installing-the-hub.md"
 	releaseGuidePath = "../../docs/process/release.md"
+	// documentedProgramFolder is where the commands in docs/process/release.md put the
+	// hub's programs, in the repository.
+	documentedProgramFolder = "dist/hub"
 )
 
 // codeBlock is a block of code in a document.
@@ -209,22 +215,30 @@ func readImageCommands(test *testing.T) imageCommands {
 	return imageCommands{buildPrograms: hubBlocks[0], buildImage: hubBlocks[1]}
 }
 
+// buildInto runs the commands that build the hub's programs, on this machine and with
+// folder in place of theirs, as a release of the version from a repository with these
+// addresses, which may be empty.
+func (imageCommands imageCommands) buildInto(test *testing.T, folder, version, releaseFilesURL, agentImage string) {
+	test.Helper()
+	build := exec.CommandContext(test.Context(), "sh", "-e")
+	build.Dir = "../.."
+	build.Env = append(os.Environ(), "VERSION="+version, "RELEASE_FILES_URL="+releaseFilesURL, "AGENT_IMAGE="+agentImage)
+	build.Stdin = strings.NewReader(strings.ReplaceAll(imageCommands.buildPrograms, documentedProgramFolder, folder))
+	if output, buildError := build.CombinedOutput(); buildError != nil {
+		test.Fatalf("building the hub's programs as in %s: %v\n%s", releaseGuidePath, buildError, output)
+	}
+}
+
 // run runs the commands for the version, and returns the digest that they find for the
 // image. The programs are built on this machine, and the image on builder, where it's pushed
 // to the registry.
 func (imageCommands imageCommands) run(test *testing.T, builder containertest.Container, registryAddress, version string) (digest string) {
 	test.Helper()
-	const programFolder = "dist/hub"
 	// Not in the repository, where a real one can be.
 	localFolder := test.TempDir()
-	build := exec.CommandContext(test.Context(), "sh", "-e")
-	build.Dir = "../.."
-	build.Env = append(os.Environ(), "VERSION="+version)
-	build.Stdin = strings.NewReader(strings.ReplaceAll(imageCommands.buildPrograms, programFolder, localFolder))
-	if output, buildError := build.CombinedOutput(); buildError != nil {
-		test.Fatalf("building the hub's programs as in %s: %v\n%s", releaseGuidePath, buildError, output)
-	}
-	builder.MustRun(test, "mkdir", "-p", releaseFolder+"/"+programFolder)
+	// Without addresses, so that these hubs fetch no manifest.
+	imageCommands.buildInto(test, localFolder, version, "", "")
+	builder.MustRun(test, "mkdir", "-p", releaseFolder+"/"+documentedProgramFolder)
 	programFiles := os.DirFS(localFolder)
 	programs, listError := fs.ReadDir(programFiles, ".")
 	if listError != nil {
@@ -235,7 +249,7 @@ func (imageCommands imageCommands) run(test *testing.T, builder containertest.Co
 		if readError != nil {
 			test.Fatal(readError)
 		}
-		builder.WriteFile(test, fmt.Sprintf("%s/%s/%s", releaseFolder, programFolder, program.Name()), string(content))
+		builder.WriteFile(test, fmt.Sprintf("%s/%s/%s", releaseFolder, documentedProgramFolder, program.Name()), string(content))
 	}
 
 	script := replaceOnce(test, imageCommands.buildImage, "ghcr.io/<owner>/", registryAddress+"/")
@@ -251,6 +265,33 @@ func (imageCommands imageCommands) run(test *testing.T, builder containertest.Co
 		test.Fatalf("building the hub's image as in %s ended with exit code %d, and the last line isn't its digest:\n%s", releaseGuidePath, result.ExitCode, result.Output)
 	}
 	return digest
+}
+
+// Spec m2/release-workflow, AC-11: a hub that is built as in docs/process/release.md has
+// the version and both addresses from there, with nothing entered. Go doesn't report a
+// misspelled name in a flag, so only the running program shows it.
+func TestReleaseBuildHasTheAddressesOfTheCommand(test *testing.T) {
+	test.Parallel()
+	// Nothing answers there. The hub tries to fetch its manifest from it.
+	const releaseFilesURL, agentImage = "https://127.0.0.1:1/releases", "localhost:5000/elohim-agent"
+	programFolder := test.TempDir()
+	readImageCommands(test).buildInto(test, programFolder, olderVersion, releaseFilesURL, agentImage)
+	recording := newHubRecording(test)
+	process := startProgram(test, filepath.Join(programFolder, "elohim-hub-linux-"+runtime.GOARCH), nil,
+		"ELOHIM_DATA_DIR="+recording.dataDirectory, "ELOHIM_LISTEN="+recording.address)
+	waitUntilServing(test, process, recording.address)
+
+	admin := recording.callerFrom("127.0.0.1")
+	admin.sessionToken = accountstest.AddAdminSession(test, filepath.Join(recording.dataDirectory, "elohim.db"))
+	answer, _ := recording.call(admin, http.MethodGet, settingsPath, "", http.StatusOK)
+	reported := decodeAnswer[struct{ ReleaseFilesURL, AgentImageRepository string }](test, answer)
+	if reported.ReleaseFilesURL != releaseFilesURL || reported.AgentImageRepository != agentImage {
+		test.Errorf("the hub has the settings %s, want the addresses %s and %s that it was built with", answer, releaseFilesURL, agentImage)
+	}
+	process.stop(test)
+	if logs := process.standardOutput.String(); !strings.Contains(logs, fmt.Sprintf(`"version":"v%s"`, olderVersion)) {
+		test.Errorf("the hub isn't version %s:\n%s", olderVersion, logs)
+	}
 }
 
 // enterFolder runs commands that lead to another folder, which is the host's from then on.
@@ -288,9 +329,8 @@ func checkInstallationGuide(test *testing.T, releases hubReleases) {
 	}
 	waitForStart(1)
 	// Nobody has opened the hub yet.
-	logLines := strings.Split(logs, "\n")
-	if len(logLines) < 2 || !strings.Contains(logLines[len(logLines)-2], tokenName) || !strings.Contains(logLines[len(logLines)-1], fingerprintName) {
-		test.Errorf("the last two lines of the log don't have the token and the fingerprint:\n%s", logs)
+	if tokenCount := strings.Count(logs, tokenName); tokenCount != 1 {
+		test.Errorf("%d lines of the log have %s, want one, like the one with the fingerprint:\n%s", tokenCount, tokenName, logs)
 	}
 	host.mustRun(test, guide.restart)
 	waitForStart(2)
