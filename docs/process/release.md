@@ -1,25 +1,12 @@
 # Cutting a release
 
-How a release is built, signed and published. The design and its reasons are in [ARCHITECTURE §14 and §15](../ARCHITECTURE.md#14-technology-stack) and the spec [m1/release-manifest](../specs/m1/release-manifest.md).
+How a release is cut, and what to do when something goes wrong. The design and its reasons are in [ARCHITECTURE §14 and §15](../ARCHITECTURE.md#14-technology-stack) and the specs [m1/release-manifest](../specs/m1/release-manifest.md) and [m2/release-workflow](../specs/m2/release-workflow.md).
 
-> **Status:** the workflow [release.yml](../../.github/workflows/release.yml) does steps 1 to 5 once a version tag is pushed. The real signing key doesn't exist yet (pre-production infrastructure). Until it's added to `trusted-keys.json`, builds trust no key, no release verifies, and the workflow stops at its first job. Step 6 is always done by hand.
-
-> **What the workflow does,** job by job:
->
-> | Job | What it does |
-> |---|---|
-> | `start` | Checks the tag as below, and that its commit is on GitHub's `main`. Nothing else starts before that. |
-> | `check` | Runs `task check` and the tests on Windows, with [check.yml](../../.github/workflows/check.yml), as for a push. |
-> | `build` | Steps 1 to 3. Then it starts the built hub once and compares its version and its two addresses. The run's page shows the version, the commit and the text of the release's page. |
-> | `sign` | Waits for the owner's approval, once all of the above is green. Then step 4. |
-> | `verify` | Checks the signature, the end of step 4. |
-> | `publish` | Step 5. |
->
-> The run keeps its files for 35 days.
+> **Status:** the signing key doesn't exist yet. Until its public half is in `trusted-keys.json`, the workflow stops at its first job.
 
 ## What a release is
 
-One tag `vX.Y.Z` on `main` gives one release, with every part at that version:
+One tag on `main`, `vX.Y.Z` or for a pre-release such as `vX.Y.Z-alpha.1`, gives one release, with every part at that version:
 
 | Artifact | Where it goes |
 |---|---|
@@ -33,21 +20,116 @@ The **manifest** lists each agent binary's SHA-256 and each image's index digest
 
 The `elohim` CLI isn't released yet: so far it only prints its version. It will be once it can do something, which is planned with SSH in M6.
 
-## Steps
+## From the text to the release
 
-`VERSION` is the tag without its `v` (`0.3.0` for the tag `v0.3.0`). The manifest holds that bare version; paths and image tags add the `v` back.
+[GitHub's settings](#githubs-settings) and [the signing key](#the-signing-key) have to be there before the first tag. In the commands on this page, `VERSION` is the tag without its `v`. The manifest holds that bare version; paths and image tags add the `v` back.
 
 ```sh
 VERSION=0.3.0
 ```
 
-**First, write what is new** into [CHANGELOG.md](../../CHANGELOG.md), whose beginning says in which form. Then check that a release can be built from the tag:
+1. **The orchestrator writes what is new** into [CHANGELOG.md](../../CHANGELOG.md), whose beginning says in which form, and checks that a release can be built from the tag:
 
-```sh
-go run ./cmd/elohim-release check --tag "v$VERSION" --change-list CHANGELOG.md
-```
+   ```sh
+   go run ./cmd/elohim-release check --tag "v$VERSION" --change-list CHANGELOG.md
+   ```
 
-It stops, and says why, if the tag isn't a valid version, if the change list has no text for it, or if `trusted-keys.json` lists no key.
+   It stops, and says why, if the tag isn't a valid version, if the change list has no text for it, or if `trusted-keys.json` lists no key.
+
+2. **`main` is pushed,** with the owner's OK, and has to be green on GitHub.
+3. **The orchestrator asks the owner for the OK for this version** and shows the text from the change list.
+4. **The orchestrator pushes the tag,** by itself:
+
+   ```sh
+   git fetch origin
+   git tag "v$VERSION" origin/main
+   git push origin "v$VERSION"
+   ```
+
+   Only one at a time, never with `--tags`: GitHub [starts no workflow](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push) when more than three tags are pushed at once. A pushed tag can't be moved or deleted. If it's on the wrong commit, the owner rejects the run, and the next number is taken.
+
+5. **The workflow [release.yml](../../.github/workflows/release.yml) checks and builds.** These are all its jobs:
+
+   | Job | What it does |
+   |---|---|
+   | `start` | Checks the tag as in step 1, and that its commit is on GitHub's `main`. Nothing else starts before that. |
+   | `check` | Runs `task check` and the tests on Windows, with [check.yml](../../.github/workflows/check.yml), as for a push. |
+   | `build` | [Builds everything](#1-build-the-programs). Then it starts the built hub once and compares its version and its two addresses. |
+   | `sign` | Waits for the owner's approval, once all of the above is green. Then it [signs the manifest](#4-sign-the-manifest). |
+   | `verify` | Checks the signature. |
+   | `publish` | [Publishes](#5-publish-to-the-distribution-point): the images, then the release with its files, and last the tag `latest`. |
+
+   Nothing is published before the approval. Anyone signed in to GitHub can download the run's files, though, which are kept for 35 days. They are unsigned, so no hub or agent takes them.
+
+6. **The owner reads the run's page and approves.** It shows the version, the commit and the text of the release's page. Compare them with what the OK was for. Then press **Review deployments**, choose `release`, and press **Approve and deploy**, or **Reject**. GitHub waits for this for at most 30 days.
+7. **Afterwards, the orchestrator looks at the result:**
+   - The run is green to its end.
+   - The release's page has the right text and the mark "Immutable". A version with a hyphen is marked as a pre-release, and the highest one without as the latest release.
+   - Its files are `compose.yaml`, the three agent programs, `manifest.json` and `manifest.json.minisig`. GitHub adds the source code, twice.
+   - A hub started with that `compose.yaml` shows its release as "Verified" in Settings → Agent distribution, without anything entered there.
+8. **[The packages are updated](#6-after-the-release-update-the-packages).**
+
+## After a failure
+
+**Repeat only the jobs that failed:** on the run's page, open **Re-run jobs** and choose **Re-run failed jobs**. GitHub also repeats the jobs that depend on them, and allows this only within 30 days of the run's start.
+
+**Never choose "Re-run all jobs" once the job `build` has succeeded.** It builds again, and the new files can differ from the first ones. If an image or the release of the first build is public already, the job `publish` refuses the new ones, and the version can't be finished.
+
+| What happened | What to do |
+|---|---|
+| **Before the approval:** a cause outside our code, such as a lost connection | Repeat the failed jobs. |
+| **Before the approval:** a fault of ours | Fix it on `main` and take [the next number](#taking-the-next-number). |
+| **The approval was rejected or forgotten** | Take the next number. After a rejection by mistake, try to repeat the failed jobs first. Whether GitHub then asks again hasn't been tried yet. |
+| **The job `sign` failed:** a secret on GitHub is missing or wrong | Nothing is public yet. The owner enters [both secrets](#githubs-settings) again and repeats the failed jobs, which needs another approval. |
+| **The job `verify` failed:** `trusted-keys.json` doesn't list the key on GitHub | Nothing is public yet. Correct whichever of the two is wrong, and take the next number. Repeating would only check the same signature again. |
+| **The job `publish` failed** | An image, or even the release, may be public already. Repeat the failed jobs. They go on with the same files from what is there, without another approval. |
+| **The job `publish` says that the images can't be fetched without an account** | Make [both packages public](#githubs-settings), then repeat the failed jobs. |
+| **The script or the workflow itself is wrong** | Repeating doesn't help, since the tag has the same script. Take the next number. |
+
+### Taking the next number
+
+Each number is used once, and some may be missing from the list of releases. The heading in `CHANGELOG.md` gets the new number, and everything starts again [at the first step](#from-the-text-to-the-release). The old tag stays.
+
+If the job `publish` had begun, a draft of the old release may be left over, which only the owner sees. The owner deletes it: open **Releases** on the repository's page, press the button "Delete" beside the draft, and then **Delete this release**. Images that were uploaded stay. Nothing points to them.
+
+## A bad release
+
+**A published release is never changed or deleted.** A hub on that version needs its files to add and update machines. Instead:
+
+1. **The owner puts a warning at the top of its page:** under **Releases**, press the button "Edit" beside it, write what is wrong and what users should do, and press **Update release**. Only the text can still be changed.
+2. **The next version fixes it.** Until then, `latest` stays where it is, since an older hub may refuse the newer database.
+
+### If it does harm by being available
+
+For example because malicious code or a secret got into it. Then the owner deletes it at once, on GitHub's website:
+
+1. **Note the digests of the images,** as long as they are there. Each image has one of its own and one for each platform:
+
+   ```sh
+   docker buildx imagetools inspect "ghcr.io/<owner>/elohim-hub:v$VERSION"
+   docker buildx imagetools inspect "ghcr.io/<owner>/elohim-agent:v$VERSION"
+   ```
+
+2. **Delete the release:** open **Releases** on the repository's page, press the button "Delete" beside it, and then **Delete this release**.
+3. **Delete the hub's image:** on your profile, open **Packages** and `elohim-hub`, and press **View and manage all versions**. At the version with the tag `v<version>`, open the menu "…", choose **Delete version**, type the package's name, and press **I understand the consequences, delete this version**. Then do the same with the two versions without a tag that have the digests of its platforms. They could still be fetched by their digests otherwise.
+4. **Delete the agent's image** in the same way, in `elohim-agent`.
+5. **Delete the run's files:** under **Actions**, open the release's run, and remove everything under "Artifacts". They are the same files. Don't repeat any job of that run.
+
+GitHub [refuses to delete](https://docs.github.com/en/packages/learn-github-packages/deleting-and-restoring-a-package) a version of a public package that was downloaded more than 5,000 times. Then its [support](https://support.github.com/) has to do it.
+
+**The tag stays,** and the rule that protects it isn't in the way: a release can be deleted without its tag. The source is on `main` anyway, and GitHub [never allows the tag's name again](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases). If the tag itself has to go, set the [tag ruleset](#githubs-settings) to **Disabled**, delete the tag, and set the ruleset to **Active** again.
+
+**What happens then:**
+
+- **`latest`** leads nowhere if it was on that version, since it is a second tag of the same image. Whoever installs or updates with it, or with that version's `compose.yaml`, gets an error. That is better than getting the harmful version.
+- **New installations:** look which release [the page of the newest one](https://github.com/joshuareeves/elohim/releases/latest) leads to now.
+- **Hubs that run that version** keep running. They can't add or update machines before they have the fixed version.
+
+**The fixed version follows as soon as it's ready.** It moves `latest` again. Its text in the change list says under `### Before you update` what was wrong and what users of the harmful version should do, so that it stands at the top of its page. A secret that got out is replaced as well: deleting doesn't take it back.
+
+## Steps
+
+What the workflow's jobs do, in detail.
 
 **One script does steps 1 to 3,** [tools/build-release.sh](../../tools/build-release.sh), here and in the workflow. The integration tests of `cmd/elohim-hub` run it too, and start hubs from what it makes:
 
@@ -89,7 +171,7 @@ The script does this with `elohim-release`, whose commands work by themselves to
 | `elohim-release compose` | `dist/compose.yaml`, from `deploy/compose.yaml` and the manifest. It refuses to leave a placeholder in it. |
 | `elohim-release page` | `dist/page.md`, the text of the release's page, from `CHANGELOG.md` and the finished `compose.yaml`. A version with a hyphen is a pre-release, and its page says so at the top. |
 
-This is the last step of the **build job**.
+This is the last step of the job `build`.
 
 ### 4. Sign the manifest
 
@@ -127,12 +209,12 @@ tools/publish-release.sh --version "$VERSION" --repository <owner>/elohim --fold
 1. **It compares the files with the manifest,** which is all that the signature covers: the three programs' SHA-256 and the digests of both images.
 2. **It looks at what is published already.** An image that is there under this version with another digest stops it, and so does any unclear answer from the registry.
 3. **It uploads both images** exactly as they are in the archives, with `skopeo copy --all --preserve-digests`, as `ghcr.io/<owner>/elohim-agent:v<version>` and `elohim-hub:v<version>`.
-4. **It fetches both without an account,** for all platforms. If that fails because the packages aren't public, it stops and says what to do on GitHub.
+4. **It fetches both without an account,** for all platforms. If that fails because [the packages aren't public](#githubs-settings), it stops and says what to do on GitHub.
 5. **It collects the files in a draft,** `gh release create --draft`: `compose.yaml`, the three programs, `manifest.json` and `manifest.json.minisig`, with `page.md` as the text. A draft left over from an earlier try is deleted first.
 6. **It publishes the draft.** A version with a hyphen is marked as a pre-release.
 7. **It moves the tag `latest`** of the hub's image, and GitHub marks the release as the newest. Both happen only for a version without a hyphen that is higher than every release so far.
 
-**After any failure the job can be repeated,** with "Re-run failed jobs": it goes on from what is there. If the version is published already with the same files, only `latest` is left to do. With other files, it refuses.
+**After any failure the job can be [repeated](#after-a-failure):** it goes on from what is there. If the version is published already with the same files, only `latest` is left to do. With other files, it refuses.
 
 The `v<version>` tag is for people. The hub never uses a tag: it pulls `<agent image repository>@<digest>` with the digest from the manifest.
 
@@ -226,7 +308,139 @@ Step 5 produces exactly this layout. Any HTTPS server and OCI registry that serv
 
 ## The signing key
 
-- **Trusted keys** are compiled into the hub and the agent from [`internal/shared/release/trusted-keys.json`](../../internal/shared/release/trusted-keys.json). Each entry has the `algorithm` (`ed25519`) and `publicKey`, the base64 line of the minisign public key file. There's no runtime setting.
-- **Creating the key** (once, pre-production): `minisign -G`, with a password. The secret key file and its password become secrets of the protected `release` environment in GitHub Actions; an encrypted offline backup is kept. The public key line goes into `trusted-keys.json`.
-- **Rotating:** one release adds the new key beside the old one and is still signed with the old key. The next release is signed with the new key. Remove the old key once no hub or agent in use predates the first of those releases.
+There is one key, which the owner makes. Nobody else sees its secret half or its password, the orchestrator included.
+
+- **The secret half,** a file that is encrypted with the password, and the password are in two places: in the owner's password manager, and as two secrets of the environment `release` on GitHub, which doesn't show them again.
+- **The public half** is compiled into the hub and the agent from [`internal/shared/release/trusted-keys.json`](../../internal/shared/release/trusted-keys.json). Each entry has the `algorithm` (`ed25519`) and `publicKey`, the second line of the public key file. There's no runtime setting.
 - **Test keys never go in that file.** `task check` fails if it lists a key from any `testdata` folder.
+
+### Making the key
+
+For the owner, on their own PC, in a Linux terminal (Debian in WSL). On the PC, the key file is only in a folder that is in memory. No command has anything secret in it: the password and the key are pasted where a program asks for them. Run each block by itself.
+
+1. **Prepare Windows' clipboard,** through which the key and the password go. In Windows' settings, under **System → Clipboard**, turn off the clipboard history and its sync with other devices. Otherwise Windows keeps a list of what was copied, and the sync sends it to Microsoft.
+2. **Make an entry in the password manager,** with a new password of 40 random letters and digits, on one line. The entry also needs a field that keeps several lines, such as a note.
+3. **Open a new terminal window and prepare it.** If the first command doesn't say `minisign 0.12`, see the note below these steps.
+
+   ```sh
+   minisign -v                                         # shows the version
+   sudo swapoff -a                                     # keeps WSL from moving memory to the disk, until its next start
+   unset HISTFILE                                      # this window's commands aren't saved
+   keyFolder=$(mktemp -d /dev/shm/elohim-key.XXXXXX)   # makes a folder in memory that only you can open
+   cd "$keyFolder"
+   ```
+
+4. **Make the key.** The command asks for the password twice and shows nothing while you paste it.
+
+   ```sh
+   minisign -G -p elohim.pub -s elohim.key             # writes the public half and the secret half
+   ```
+
+5. **Store the secret half.** This copies the file to Windows' clipboard. Paste it into the entry's note, both lines, and save the entry.
+
+   ```sh
+   /mnt/c/Windows/System32/clip.exe < elohim.key
+   ```
+
+6. **Check the stored copy, not the original.** Close the entry, open it again, and copy the note from there. This command writes what you paste into a new file. Paste, press Enter, and then Ctrl+D:
+
+   ```sh
+   cat > copy.key
+   ```
+
+   Then copy the password from the entry. This command waits for it and shows nothing. Paste it and press Enter:
+
+   ```sh
+   read -rs MINISIGN_PASSWORD
+   ```
+
+   Now sign a test file with both, just as the workflow does, and check the signature with the public half:
+
+   ```sh
+   MINISIGN_SECRET_KEY=$(cat copy.key)                 # reads the copy into a variable
+   echo test > test.txt
+   printf '%s\n' "$MINISIGN_PASSWORD" |
+     minisign -S -s /dev/fd/3 -m test.txt 3< <(printf '%s\n' "$MINISIGN_SECRET_KEY")
+   minisign -V -p elohim.pub -m test.txt
+   ```
+
+   The last command has to say `Signature and comment signature verified`. If it doesn't, correct the entry and repeat this step. **Don't go on before it works.**
+
+7. **Give the orchestrator the public half,** which is no secret. This shows it, one line that begins with `RW`:
+
+   ```sh
+   tail -n 1 elohim.pub
+   ```
+
+8. **Delete the files and close the window.** Do this too if you stop halfway.
+
+   ```sh
+   cd
+   rm -r "$keyFolder"
+   exit
+   ```
+
+9. **Enter the two secrets on GitHub,** copied from the password manager, as [below](#githubs-settings).
+10. **Empty the clipboard:** in Windows' settings, under **System → Clipboard**, press **Clear** at "Clear clipboard data", and copy any other text. Then turn on again what you turned off.
+
+The orchestrator puts the public half into `trusted-keys.json`. Whether GitHub has the secrets right shows with the next release: if not, it stops before anything is public.
+
+**With minisign 2.0 or later,** step 4 is `minisign -G -E -p elohim.pub -s elohim.key`. Without `-E`, it makes [a key of another kind](https://github.com/jedisct1/minisign/releases/tag/2.0.0), which Elohim doesn't accept.
+
+### If a copy is lost
+
+Nothing breaks, whichever of the two places it was in. The same goes if only the key file or only the password is gone. The key is replaced over two releases, so that every agent knows the new key before a release is signed with it:
+
+1. If GitHub's copy is the lost one, the owner first enters the one from the password manager there again.
+2. The owner [makes a new key](#making-the-key), in an entry of its own, but leaves GitHub's secrets as they are for now. The old entry stays.
+3. **The first release** lists both keys in `trusted-keys.json` and is still signed with the old one.
+4. Once it's published, the owner replaces both secrets on GitHub with those of the new key.
+5. **The second release** is signed with the new key. Its text in the change list says under `### Before you update` that the hub and all agents have to be on the first one before. Later versions repeat that as long as older agents may be in use.
+6. Once no hub or agent in use is older than the first release, the old key is removed from `trusted-keys.json` and from the password manager.
+
+An agent that missed the first release refuses the second one. It has to be [installed again](../updating-agents.md#if-the-agent-doesnt-come-back) by hand.
+
+### If both copies are lost
+
+The owner makes a new key and enters it on GitHub. In `trusted-keys.json`, it takes the place of the old one. The hub is updated by hand as usual, but all agents refuse the release, so each has to be installed again by hand. The release says so under `### Before you update`.
+
+### If the key leaks
+
+It's replaced at once, as after a lost copy, with two differences:
+
+- The two releases come one right after the other.
+- The second one no longer lists the old key.
+
+The leaked key alone reaches no machine: agents update only when their hub tells them to, so an attacker would also need the hub or the GitHub account. If the key may have leaked from GitHub, secure the account first.
+
+## GitHub's settings
+
+The owner makes these once, on GitHub's website, under **Settings** on the repository's page.
+
+**The environment `release`** has to be there before the first tag. If it's missing, GitHub makes one by itself that asks nobody.
+
+1. Under **Environments**, press **New environment**, enter `release`, and press **Configure environment**.
+2. Select **Required reviewers** and add yourself. Leave **Prevent self-review** off: the tag is pushed with your account, and you approve it.
+3. Turn off **Allow administrators to bypass configured protection rules**, and press **Save protection rules**.
+4. For the deployment branches and tags, choose **Selected branches and tags**. Press **Add deployment branch or tag rule**, choose the type **Tag**, enter `v*`, and press **Add rule**. There must be no other rule.
+5. Under **Environment secrets**, add these two. They don't belong in the repository's own secrets, which every workflow could read.
+
+   | Name | Value |
+   |---|---|
+   | `MINISIGN_SECRET_KEY` | The whole key file, both lines |
+   | `MINISIGN_PASSWORD` | The password, one line without a line break |
+
+**Version tags can't be moved or deleted:**
+
+1. Under **Rulesets**, press **New ruleset** and **New tag ruleset**. Give it a name, and set its status to **Active**.
+2. Leave the list of those who may bypass it empty.
+3. Add a target with the pattern `v*`.
+4. Select **Restrict updates** and **Restrict deletions**. Leave **Restrict creations** off, since no tag could be pushed otherwise. Press **Create**.
+
+**Published releases can't be changed:** under **General**, in the section "Releases", **Enable release immutability** is selected. It has been on since 2026-12-25.
+
+**The two image packages are public.** They are there only after the first upload. If they start out private, the job `publish` stops before the release appears and names them:
+
+1. Open `https://github.com/<owner>?tab=packages`, and there each package that the job names.
+2. Under **Package settings**, at the bottom, choose **Change visibility** and **Public**. This can't be undone.
+3. On the run's page, choose **Re-run failed jobs**. It goes on from there, without another approval.
