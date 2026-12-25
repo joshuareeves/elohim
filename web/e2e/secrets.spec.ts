@@ -169,32 +169,34 @@ const newPassword = () => `${randomBytes(12).toString("hex")} "Maple" <&> /+e\u0
 /** The ways in which a page could log a secret, each with how it does so. */
 const LoggingWays = ["text", "object", "error", "cause", "map", "uncaught", "rejection"] as const;
 
-/** Runs in the page: logs `planted` in one of `LoggingWays`. */
-function logSecret({ way, planted }: { way: (typeof LoggingWays)[number]; planted: string }) {
-  switch (way) {
-    case "text":
-      console.info(planted);
-      break;
-    case "object":
-      console.info("sending", { attempt: { fields: ["maple", planted] } });
-      break;
-    case "error":
-      console.warn(new Error(planted));
-      break;
-    case "cause":
-      console.error("failed", new Error("sending", { cause: { body: planted } }));
-      break;
-    case "map":
-      console.debug(new Map([["password", planted]]));
-      break;
-    case "uncaught":
-      setTimeout(() => {
-        throw new Error("sending", { cause: planted });
-      });
-      break;
-    case "rejection":
-      void Promise.reject(new Error("sending", { cause: planted }));
-      break;
+/** Runs in the page: logs each of `planted` by itself, in one of `LoggingWays`. */
+function logSecrets({ way, planted }: { way: (typeof LoggingWays)[number]; planted: string[] }) {
+  for (const secret of planted) {
+    switch (way) {
+      case "text":
+        console.info(secret);
+        break;
+      case "object":
+        console.info("sending", { attempt: { fields: ["maple", secret] } });
+        break;
+      case "error":
+        console.warn(new Error(secret));
+        break;
+      case "cause":
+        console.error("failed", new Error("sending", { cause: { body: secret } }));
+        break;
+      case "map":
+        console.debug(new Map([["password", secret]]));
+        break;
+      case "uncaught":
+        setTimeout(() => {
+          throw new Error("sending", { cause: secret });
+        });
+        break;
+      case "rejection":
+        void Promise.reject(new Error("sending", { cause: secret }));
+        break;
+    }
   }
 }
 
@@ -282,20 +284,30 @@ test("a browser keeps no password and no token where a page can read it (AC-16)"
       await expectNoSecret();
     }
 
-    // The search does find each secret in each place, however it's logged.
-    for (const [name, secret] of secrets) {
-      await page.evaluate((planted) => {
-        history.replaceState(history.state, "", `#${encodeURIComponent(planted)}`);
-        sessionStorage.setItem("planted", planted);
-      }, secret);
-      const wanted = new Map([[name, secret]]);
-      for (const way of LoggingWays) {
-        traces.consoleTexts = [];
-        await page.evaluate(logSecret, { way, planted: secret });
-        await expect
-          .poll(async () => findSecrets(await readPlaces(page, traces), wanted), { message: way })
-          .toEqual([`${name} in addresses`, `${name} in console`, `${name} in storage`]);
-      }
+    // The search does find each secret in each place, however it's logged. All are
+    // planted at once, so none may be part of another, which would then be found
+    // for it where it's missing.
+    const partsOfOthers = [...secrets].flatMap(([name, secret]) => {
+      const others = new Map(secrets);
+      others.delete(name);
+      const asPlanted = { addresses: encodeURIComponent(secret), console: secret, storage: secret };
+      return findSecrets(asPlanted, others);
+    });
+    expect(partsOfOthers, "secrets that are part of another one").toEqual([]);
+    const planted = [...secrets.values()];
+    await page.evaluate((values) => {
+      history.replaceState(history.state, "", `#${values.map(encodeURIComponent).join("&")}`);
+      sessionStorage.setItem("planted", values.join("\n"));
+    }, planted);
+    const everywhere = [...secrets.keys()]
+      .flatMap((name) => [`${name} in addresses`, `${name} in console`, `${name} in storage`])
+      .sort();
+    for (const way of LoggingWays) {
+      traces.consoleTexts = [];
+      await page.evaluate(logSecrets, { way, planted });
+      await expect
+        .poll(async () => findSecrets(await readPlaces(page, traces), secrets), { message: way })
+        .toEqual(everywhere);
     }
   });
 });
