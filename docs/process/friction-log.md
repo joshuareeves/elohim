@@ -1068,3 +1068,10 @@ Review entries:
 - **Orchestrator:** had told the owner that nothing is public before the approval. The question pass for tasks b and c showed that a run's files can be downloaded by anyone signed in to GitHub. Corrected with the owner, who kept the order.
 - **Impact:** one fix round.
 - **Triage:** none
+
+### 2026-12-25: three checks at once made browser tests fail
+- **Spec:** m2/release-workflow
+- **What happened:** three worktrees ran their checks and repeated runs at the same time (load 47 on 24 processors). Two browser tests failed in one of them, `pageMemory.spec.ts:125` in Chromium and `secrets.spec.ts:201` in Firefox (its limit of 30 s). Alone, each passed 10 times in both browsers.
+- **Impact:** one check to repeat. That load is the cause is likely and not proved.
+- **Triage:** review later
+- **Action:** the orchestrator starts no further check while two are running. If one of the two tests fails without such a load, or on GitHub, its cause is looked for.
