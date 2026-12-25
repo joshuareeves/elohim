@@ -16,6 +16,22 @@ rules:
           metavariable: $ACTION
           regex: ^(?!["']?((actions|github)/[\w./-]+@[0-9a-f]{40}|\./\.github/workflows/check\.yml)["']?$)
 
+  - id: elohim-release-trigger
+    languages: [yaml]
+    severity: ERROR
+    message: Only a pushed version tag starts a release.
+    paths: *releaseWorkflow
+    pattern-either:
+      - patterns:
+          - pattern: "on: $EVENTS"
+          - pattern-not: |
+              on:
+                push:
+                  tags:
+                    - v*
+      # Another key than the one above, for Semgrep but not for GitHub.
+      - pattern: '"on": $EVENTS'
+
   - id: elohim-release-permissions
     languages: [yaml]
     severity: ERROR
