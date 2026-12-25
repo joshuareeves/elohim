@@ -53,6 +53,8 @@ docker compose restart
 
 The lines of earlier starts stay in the log, so always take the last token and the last fingerprint. `docker compose up -d` doesn't give a new token while the hub runs.
 
+**The hub contacts GitHub by itself** after its first start and after each update. It fetches the signed list of its version's files there, which it needs to add and update machines. GitHub then sees your public IP address, as it does when Docker fetches the image.
+
 ## Open it in the browser
 
 Open `https://` and the machine's address, for example `https://192.0.2.10`. The `https://` is needed.
@@ -106,23 +108,14 @@ At its first start the hub made a key that encrypts its secrets, the master key.
 
 The hub doesn't watch the machine that it runs on by itself. Like any other, that machine needs an agent.
 
-1. In the hub, open **Settings → Agent distribution**, fill in these two fields, and press **Save**. They say where agents come from, for all your machines.
-
-   | Field | Value |
-   |---|---|
-   | **Release files URL** | `https://github.com/joshuareeves/elohim/releases/download` |
-   | **Agent image repository** | `ghcr.io/joshuareeves/elohim-agent` |
-
-   The status above them changes to "Verified" once the hub has fetched what it needs.
-
-2. Open **Hosts**, press **Add host**, and fill in:
+1. In the hub, open **Hosts**, press **Add host**, and fill in:
    - **Display name:** any name you like.
    - **Address:** the machine's IPv4 address in your network, for example `192.0.2.10`. Don't use `localhost`: for the hub, that is its own container.
    - **Platform:** "Docker or TrueNAS app".
 
    Leave the rest as it is, and press **Save**.
 
-3. The page then shows another `compose.yaml`, the agent's. It needs a folder of its own, since it would replace the hub's file:
+2. The page then shows another `compose.yaml`, the agent's. It needs a folder of its own, since it would replace the hub's file:
 
    ```sh
    install -d -m 0700 /opt/elohim-agent
@@ -139,7 +132,7 @@ docker network inspect --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}' elohi
 
 If you ever run `docker compose down` for the hub, look again after its next start: the network can be another one then.
 
-Your other machines are added in the same way. Their firewalls have to let in the address of the hub's machine, on the same port. For Windows machines, first enter that address in **Hub address**, under the two fields above. The hub reaches all machines over IPv4 only.
+Your other machines are added in the same way. Their firewalls have to let in the address of the hub's machine, on the same port. For Windows machines, first enter that address in **Hub address**, under **Settings → Agent distribution**. The hub reaches all machines over IPv4 only.
 
 ## Choices before the first start
 
