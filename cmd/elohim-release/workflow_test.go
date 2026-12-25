@@ -68,11 +68,11 @@ func releaseStep(test *testing.T, jobName, stepName string) workflowStep {
 // failed or was skipped, unless it has a condition.
 func TestReleaseJobsWaitForOthers(test *testing.T) {
 	jobs := readReleaseWorkflow(test).Jobs
-	needs := map[string]any{}
+	needs, conditions := map[string]any{}, map[string]string{}
 	for name, job := range jobs {
 		needs[name] = job.Needs
 		if job.Condition != "" {
-			test.Errorf("the job %s has the condition %q, want none", name, job.Condition)
+			conditions[name] = job.Condition
 		}
 	}
 	wantNeeds := map[string]any{
@@ -86,6 +86,10 @@ func TestReleaseJobsWaitForOthers(test *testing.T) {
 	}
 	if want := "./.github/workflows/check.yml"; jobs["check"].Uses != want {
 		test.Errorf("the job check runs %q, want %s", jobs["check"].Uses, want)
+	}
+	// TRIAL: on the branch, everything ends after the build. Without it, no job has one.
+	if want := map[string]string{"sign": "github.ref_type == 'tag'"}; !reflect.DeepEqual(conditions, want) {
+		test.Errorf("the jobs have the conditions %v, want %v", conditions, want)
 	}
 }
 

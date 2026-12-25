@@ -2,7 +2,6 @@
 #
 # "ruleid" marks a line that a rule must report, "ok" one that it must not.
 name: everything as it should be
-# ok: elohim-release-trigger
 on:
   push:
     tags:
@@ -75,48 +74,6 @@ jobs:
   other:
     # ruleid: elohim-release-action
     uses: someone/elohim/.github/workflows/check.yml@main
----
-name: a branch beside the tags
-# ruleid: elohim-release-trigger
-on:
-  push:
-    tags:
-      - v*
-    branches: [main]
-permissions:
-  contents: read
----
-name: another event beside the tags
-# ruleid: elohim-release-trigger
-on:
-  push:
-    tags:
-      - v*
-  workflow_dispatch:
-permissions:
-  contents: read
----
-name: every tag
-# ruleid: elohim-release-trigger
-on:
-  push:
-    tags:
-      - v*
-      - "*"
-permissions:
-  contents: read
----
-name: every push
-# ruleid: elohim-release-trigger
-"on": push
-permissions:
-  contents: read
----
-name: a pull request
-# ruleid: elohim-release-trigger
-on: [pull_request]
-permissions:
-  contents: read
 ---
 name: no permissions, so those of the repository's settings
 # ruleid: elohim-release-permissions

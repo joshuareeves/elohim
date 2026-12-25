@@ -13,6 +13,9 @@ on:
   push:
     tags:
       - v*
+    # TRIAL: until the first release, a push to this branch tries everything up to
+    # the build. This line and all others with TRIAL go before the merge.
+    branches: [m2/release-workflow]
 
 permissions:
   contents: read
@@ -22,7 +25,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     outputs:
-      version: ${{ steps.check.outputs.version }}
+      version: ${{ steps.check.outputs.version || '0.0.1-trial.1' }} # TRIAL: the second one
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,6 +35,7 @@ jobs:
       # database checks. All tools of the check would take minutes.
       - name: Check the tag
         id: check
+        if: github.ref_type == 'tag' # TRIAL
         run: |
           . tools/versions.env
           GOENV=off GOTOOLCHAIN="go$goVersion" go run ./cmd/elohim-release check --tag "$GITHUB_REF_NAME" --change-list CHANGELOG.md
@@ -63,6 +67,9 @@ jobs:
         run: |
           tools/install.sh "$HOME/elohim-tools"
           echo "$HOME/elohim-tools/bin" >> "$GITHUB_PATH"
+      - name: Say what is new in the trial # TRIAL
+        if: github.ref_type == 'branch'
+        run: printf '\n## %s\n\nNothing, this only tries the workflow.\n' "$releaseVersion" >> CHANGELOG.md
 
       - name: Build the release
         run: tools/build-release.sh --version "$releaseVersion" --repository "$GITHUB_REPOSITORY" --output dist
@@ -122,6 +129,7 @@ jobs:
   # key only then. Nothing of the repository runs here, only minisign.
   sign:
     needs: [start, check, build]
+    if: github.ref_type == 'tag' # TRIAL
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     environment: release
