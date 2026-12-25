@@ -80,8 +80,9 @@ VERSION=0.3.0
 | **Before the approval:** a cause outside our code, such as a lost connection | Repeat the failed jobs. |
 | **Before the approval:** a fault of ours | Fix it on `main` and take [the next number](#taking-the-next-number). |
 | **The approval was rejected or forgotten** | Take the next number. After a rejection by mistake, try to repeat the failed jobs first. Whether GitHub then asks again hasn't been tried yet. |
-| **The job `sign` failed:** a secret on GitHub is missing or wrong | Nothing is public yet. The owner enters [both secrets](#githubs-settings) again and repeats the failed jobs, which needs another approval. |
-| **The job `verify` failed:** `trusted-keys.json` doesn't list the key on GitHub | Nothing is public yet. Correct whichever of the two is wrong, and take the next number. Repeating would only check the same signature again. |
+| **The job `sign` failed:** a secret on GitHub is missing or wrong | Nothing is public yet. The owner enters [both secrets](#githubs-settings) again, [copied with care](#copying-a-secret), and repeats the failed jobs, which needs another approval. |
+| **The job `verify` failed:** the secrets on GitHub are of another key than the one that is meant to sign | Nothing is public yet. The owner enters [both secrets](#githubs-settings) again, [copied with care](#copying-a-secret). Then, on the run's page under "Jobs", press the re-run icon beside `sign`. GitHub repeats the jobs that depend on it too, and needs another approval. **Re-run failed jobs** would only check the same signature again. |
+| **The job `verify` failed:** `trusted-keys.json` doesn't list the key that is meant to sign | Nothing is public yet. Correct the list on `main` and take the next number, since the tag has the old list. |
 | **The job `publish` failed** | An image, or even the release, may be public already. Repeat the failed jobs. They go on with the same files from what is there, without another approval. |
 | **The job `publish` says that the images can't be fetched without an account** | Make [both packages public](#githubs-settings), then repeat the failed jobs. |
 | **The script or the workflow itself is wrong** | Repeating doesn't help, since the tag has the same script. Take the next number. |
@@ -96,14 +97,14 @@ If the job `publish` had begun, a draft of the old release may be left over, whi
 
 **A published release is never changed or deleted.** A hub on that version needs its files to add and update machines. Instead:
 
-1. **The owner puts a warning at the top of its page:** under **Releases**, press the button "Edit" beside it, write what is wrong and what users should do, and press **Update release**. Only the text can still be changed.
+1. **The owner puts a warning at the top of its page:** under **Releases**, press the button "Edit" beside it, write what is wrong and what users should do, and press **Update release**. The files and the tag can't be changed any more, but the text can.
 2. **The next version fixes it.** Until then, `latest` stays where it is, since an older hub may refuse the newer database.
 
 ### If it does harm by being available
 
 For example because malicious code or a secret got into it. Then the owner deletes it at once, on GitHub's website:
 
-1. **Note the digests of the images,** as long as they are there. Each image has one of its own and one for each platform:
+1. **Note the digests of the images,** as long as they are there. Each image has a digest of its own, and the command lists more: one for each platform, and one for each entry shown as `unknown/unknown`, with what the builder says about how it built a platform's image:
 
    ```sh
    docker buildx imagetools inspect "ghcr.io/<owner>/elohim-hub:v$VERSION"
@@ -111,9 +112,9 @@ For example because malicious code or a secret got into it. Then the owner delet
    ```
 
 2. **Delete the release:** open **Releases** on the repository's page, press the button "Delete" beside it, and then **Delete this release**.
-3. **Delete the hub's image:** on your profile, open **Packages** and `elohim-hub`, and press **View and manage all versions**. At the version with the tag `v<version>`, open the menu "…", choose **Delete version**, type the package's name, and press **I understand the consequences, delete this version**. Then do the same with the two versions without a tag that have the digests of its platforms. They could still be fetched by their digests otherwise.
+3. **Delete the hub's image:** on your profile, open **Packages** and `elohim-hub`, and press **View and manage all versions**. At the version with the tag `v<version>`, open the menu "…", choose **Delete version**, type the package's name, and press **I understand the consequences, delete this version**. Then do the same with every version without a tag whose digest the command listed, those shown as `unknown/unknown` included. They could still be fetched by their digests otherwise.
 4. **Delete the agent's image** in the same way, in `elohim-agent`.
-5. **Delete the run's files:** under **Actions**, open the release's run, and remove everything under "Artifacts". They are the same files. Don't repeat any job of that run.
+5. **Delete the run's files:** under **Actions**, open the release's run, and remove everything under "Artifacts". They are the same files. If the run has more than one attempt, do this for each: the menu **Latest**, to the right of the run's name, shows the earlier ones. Don't repeat any job of that run.
 
 GitHub [refuses to delete](https://docs.github.com/en/packages/learn-github-packages/deleting-and-restoring-a-package) a version of a public package that was downloaded more than 5,000 times. Then its [support](https://support.github.com/) has to do it.
 
@@ -122,10 +123,10 @@ GitHub [refuses to delete](https://docs.github.com/en/packages/learn-github-pack
 **What happens then:**
 
 - **`latest`** leads nowhere if it was on that version, since it is a second tag of the same image. Whoever installs or updates with it, or with that version's `compose.yaml`, gets an error. That is better than getting the harmful version.
-- **New installations:** look which release [the page of the newest one](https://github.com/joshuareeves/elohim/releases/latest) leads to now.
+- **New installations** should get the release before it, until the fixed one is out, or none if there is none. Look where [the link to the newest release](https://github.com/joshuareeves/elohim/releases/latest) leads now.
 - **Hubs that run that version** keep running. They can't add or update machines before they have the fixed version.
 
-**The fixed version follows as soon as it's ready.** It moves `latest` again. Its text in the change list says under `### Before you update` what was wrong and what users of the harmful version should do, so that it stands at the top of its page. A secret that got out is replaced as well: deleting doesn't take it back.
+**The fixed version follows as soon as it's ready.** It moves `latest` again. Its text in the change list says under `### Before you update` what was wrong and what users of the harmful version should do, so that it stands at the top of its page. A secret that got out is replaced as well: deleting doesn't take it back. If whoever was behind it may have got into the GitHub account or at the signing key, the key is replaced too, [as after a leak](#if-the-key-leaks). Otherwise it stays. Deleting a release doesn't make its signature invalid.
 
 ## Steps
 
@@ -314,17 +315,24 @@ There is one key, which the owner makes. Nobody else sees its secret half or its
 - **The public half** is compiled into the hub and the agent from [`internal/shared/release/trusted-keys.json`](../../internal/shared/release/trusted-keys.json). Each entry has the `algorithm` (`ed25519`) and `publicKey`, the second line of the public key file. There's no runtime setting.
 - **Test keys never go in that file.** `task check` fails if it lists a key from any `testdata` folder.
 
+### Copying a secret
+
+The key and its password go through Windows' clipboard. Whenever you copy one of them:
+
+- **Before the first copy,** in Windows' settings, under **System → Clipboard**, turn off the clipboard history and its sync with other devices. Otherwise Windows keeps a list of what was copied, and the sync sends it to Microsoft.
+- **After the last paste,** there, press **Clear** at "Clear clipboard data", and copy any other text. Then turn on again what you turned off.
+
 ### Making the key
 
-For the owner, on their own PC, in a Linux terminal (Debian in WSL). On the PC, the key file is only in a folder that is in memory. No command has anything secret in it: the password and the key are pasted where a program asks for them. Run each block by itself.
+For the owner, on their own PC, in a Linux terminal (Debian in WSL). On the PC, the key file is only in a folder that is in memory. WSL's memory belongs to Windows, though, which can write it to its own disk, above all when it hibernates, so don't let the PC sleep or hibernate before you're through step 10. No command has anything secret in it: the password and the key are pasted where a program asks for them. Run each block by itself.
 
-1. **Prepare Windows' clipboard,** through which the key and the password go. In Windows' settings, under **System → Clipboard**, turn off the clipboard history and its sync with other devices. Otherwise Windows keeps a list of what was copied, and the sync sends it to Microsoft.
+1. **Prepare Windows' clipboard,** as [before the first copy](#copying-a-secret).
 2. **Make an entry in the password manager,** with a new password of 40 random letters and digits, on one line. The entry also needs a field that keeps several lines, such as a note.
-3. **Open a new terminal window and prepare it.** If the first command doesn't say `minisign 0.12`, see the note below these steps.
+3. **Open a new terminal window and prepare it.** The first command has to say `minisign 0.12`. `sudo apt install minisign` installs that version on Debian 13 (trixie). Debian 12 has 0.11, which hasn't been tried. For 2.0 or later, see the note below these steps.
 
    ```sh
    minisign -v                                         # shows the version
-   sudo swapoff -a                                     # keeps WSL from moving memory to the disk, until its next start
+   sudo swapoff -a                                     # keeps Linux from moving memory to the disk, until WSL's next start
    unset HISTFILE                                      # this window's commands aren't saved
    keyFolder=$(mktemp -d /dev/shm/elohim-key.XXXXXX)   # makes a folder in memory that only you can open
    cd "$keyFolder"
@@ -381,7 +389,7 @@ For the owner, on their own PC, in a Linux terminal (Debian in WSL). On the PC, 
    ```
 
 9. **Enter the two secrets on GitHub,** copied from the password manager, as [below](#githubs-settings).
-10. **Empty the clipboard:** in Windows' settings, under **System → Clipboard**, press **Clear** at "Clear clipboard data", and copy any other text. Then turn on again what you turned off.
+10. **Clean up the clipboard,** as [after the last paste](#copying-a-secret).
 
 The orchestrator puts the public half into `trusted-keys.json`. Whether GitHub has the secrets right shows with the next release: if not, it stops before anything is public.
 
@@ -391,10 +399,10 @@ The orchestrator puts the public half into `trusted-keys.json`. Whether GitHub h
 
 Nothing breaks, whichever of the two places it was in. The same goes if only the key file or only the password is gone. The key is replaced over two releases, so that every agent knows the new key before a release is signed with it:
 
-1. If GitHub's copy is the lost one, the owner first enters the one from the password manager there again.
-2. The owner [makes a new key](#making-the-key), in an entry of its own, but leaves GitHub's secrets as they are for now. The old entry stays.
+1. If GitHub's copy is the lost one, the owner first enters the one from the password manager [there](#githubs-settings) again, [copied with care](#copying-a-secret).
+2. The owner [makes a new key](#making-the-key), in an entry of its own, but leaves GitHub's secrets as they are for now, so without step 9. The old entry stays.
 3. **The first release** lists both keys in `trusted-keys.json` and is still signed with the old one.
-4. Once it's published, the owner replaces both secrets on GitHub with those of the new key.
+4. Once it's published, the owner replaces [both secrets on GitHub](#githubs-settings) with those of the new key, [copied with care](#copying-a-secret).
 5. **The second release** is signed with the new key. Its text in the change list says under `### Before you update` that the hub and all agents have to be on the first one before. Later versions repeat that as long as older agents may be in use.
 6. Once no hub or agent in use is older than the first release, the old key is removed from `trusted-keys.json` and from the password manager.
 
@@ -402,7 +410,7 @@ An agent that missed the first release refuses the second one. It has to be [ins
 
 ### If both copies are lost
 
-The owner makes a new key and enters it on GitHub. In `trusted-keys.json`, it takes the place of the old one. The hub is updated by hand as usual, but all agents refuse the release, so each has to be installed again by hand. The release says so under `### Before you update`.
+The owner [makes a new key](#making-the-key) and enters it on GitHub. In `trusted-keys.json`, it takes the place of the old one. The hub is updated by hand as usual, but all agents refuse the release, so each has to be installed again by hand. The release says so under `### Before you update`.
 
 ### If the key leaks
 
@@ -423,7 +431,7 @@ The owner makes these once, on GitHub's website, under **Settings** on the repos
 2. Select **Required reviewers** and add yourself. Leave **Prevent self-review** off: the tag is pushed with your account, and you approve it.
 3. Turn off **Allow administrators to bypass configured protection rules**, and press **Save protection rules**.
 4. For the deployment branches and tags, choose **Selected branches and tags**. Press **Add deployment branch or tag rule**, choose the type **Tag**, enter `v*`, and press **Add rule**. There must be no other rule.
-5. Under **Environment secrets**, add these two. They don't belong in the repository's own secrets, which every workflow could read.
+5. Under **Environment secrets**, add these two, [copied with care](#copying-a-secret). They don't belong in the repository's own secrets, which every workflow could read.
 
    | Name | Value |
    |---|---|
