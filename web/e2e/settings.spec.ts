@@ -190,6 +190,9 @@ test.describe("Developer mode", () => {
       await toggle.click();
       await dialog.getByRole("button", { name: "Turn off developer mode" }).click();
       await expect(toggle).not.toBeChecked();
+      // It shows off as soon as the hub is asked, and is disabled until the hub
+      // has answered: a reload before that would cut the change off.
+      await expect(toggle).not.toHaveAttribute("aria-disabled", "true");
       await page.reload();
       await expect(toggle).not.toBeChecked();
       expectPageStayedWithinTheHub(watch, hubOrigin);
