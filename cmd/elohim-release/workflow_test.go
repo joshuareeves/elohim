@@ -1,6 +1,10 @@
 package main
 
 import (
+	"errors"
+	"io"
+	"io/fs"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -165,5 +169,81 @@ func TestSignatureIsCheckedByReleaseTool(test *testing.T) {
 	want := strings.Fields(`go run ./cmd/elohim-release verify --version "$releaseVersion" --manifest signed/manifest.json --signature signed/manifest.json.minisig`)
 	if first := slices.Index(command, "go"); first < 0 || !slices.Equal(command[first:], want) {
 		test.Errorf("the signature is checked with %q, want %q", command, want)
+	}
+}
+
+// findAliases returns the line of each anchor and alias in any document of a YAML file.
+func findAliases(content string) ([]int, error) {
+	var lines []int
+	var find func(node *yaml.Node)
+	find = func(node *yaml.Node) {
+		if node.Kind == yaml.AliasNode || node.Anchor != "" {
+			lines = append(lines, node.Line)
+		}
+		for _, child := range node.Content {
+			find(child)
+		}
+	}
+	decoder := yaml.NewDecoder(strings.NewReader(content))
+	for {
+		var document yaml.Node
+		if decodeError := decoder.Decode(&document); errors.Is(decodeError, io.EOF) {
+			return lines, nil
+		} else if decodeError != nil {
+			return nil, decodeError
+		}
+		find(&document)
+	}
+}
+
+// AC-10: nothing below .github/ has an anchor or alias. An alias repeats a value without its
+// text, so the Semgrep rules for the key and the token don't see it.
+func TestGitHubFilesHaveNoAliases(test *testing.T) {
+	fileCount := 0
+	walkError := filepath.WalkDir("../../.github", func(path string, entry fs.DirEntry, walkError error) error {
+		if walkError != nil || entry.IsDir() {
+			return walkError
+		}
+		fileCount++
+		lines, parseError := findAliases(readFile(test, path))
+		if parseError != nil {
+			test.Errorf("%s: %v", path, parseError)
+		}
+		for _, line := range lines {
+			test.Errorf("%s:%d has a YAML anchor or alias, want the value written out", path, line)
+		}
+		return nil
+	})
+	if walkError != nil || fileCount == 0 {
+		test.Fatalf("%d files were read below .github/: %v", fileCount, walkError)
+	}
+}
+
+// AC-10
+func TestAliasesAreFound(test *testing.T) {
+	for _, testCase := range []struct {
+		name, content string
+		wantLines     []int
+	}{
+		{"the signing key repeated", "- env: &keys\n    KEY: value\n- env: *keys\n", []int{1, 3}},
+		{"the token repeated", "- GH_TOKEN: &token ${{ github.token }}\n- GH_TOKEN: *token # the same\n", []int{1, 2}},
+		{"after a quoted key", "- env: &keys {KEY: value}\n- {\"name\": Fetch minisign, \"env\":*keys}\n", []int{1, 2}},
+		{"a tagged anchor on its own line", "env:\n  !!map &keys\n  KEY: value\n", []int{2}},
+		{"a tagged anchor after a dash", "- !!map &step\n  run: task check\n", []int{1}},
+		{"after a quoted text over several lines", "name: \"start\nx: |\n\"\nfirst: &keys value\nsecond: *keys\n", []int{4, 5}},
+		{"in a later document", "name: first\n---\nfirst: &keys value\nsecond: *keys\n", []int{3, 4}},
+		{"a tag filter", "tags:\n  - v*\n  - \"*\"\n  - '**'\n", nil},
+		{"commands and conditions", "- run: ls * && echo done >&2 &\n- run: |\n    *)\n    &>log task check\n    && echo *done\n" +
+			"- if: github.ref == 'refs/heads/main' && github.event_name == 'push'\n", nil},
+	} {
+		test.Run(testCase.name, func(test *testing.T) {
+			lines, parseError := findAliases(testCase.content)
+			if parseError != nil {
+				test.Fatal(parseError)
+			}
+			if !slices.Equal(lines, testCase.wantLines) {
+				test.Errorf("anchors and aliases are found in the lines %v, want %v", lines, testCase.wantLines)
+			}
+		})
 	}
 }

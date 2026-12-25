@@ -132,28 +132,6 @@ rules:
       - pattern: "run: $COMMAND"
       - pattern-regex: \$\{\{
 
-  - id: elohim-workflow-alias
-    languages: [yaml]
-    severity: ERROR
-    message: >-
-      No YAML anchor or alias. An alias repeats a part of the file without its
-      text, so it can give a secret or the token to a step that the rules don't
-      see it in. Write the part out.
-    paths: { include: [/.github/] }
-    patterns:
-      # An alias or anchor where a value can begin: at the start of a line, after
-      # a list's dash, a key's colon, a tag or "---", and in brackets or braces.
-      - pattern-regex: >-
-          (?m)(?:^[ \t]*(?:[-?][ \t]+)*|(?::|---)[ \t]+(?:!\S*[ \t]+)?|[\[{,][ \t]*)(?:\*[^\s,\[\]{}]++(?=[ \t\r]*(?:$|[#,\]}]|:\s))|&[^\s,\[\]{}]++)
-      # Not in a text over several lines (| or >), such as a command: it's more
-      # deeply indented than its key, which can follow a list's dash.
-      - pattern-not-inside:
-          patterns:
-            - pattern-regex: (?m)^( *)[\w.-]+:[ \t]+[|>][-+0-9]*[ \t]*(?:#.*)?\r?\n(?:(?:\1 +\S.*|[ \t\r]*)\n)*
-      - pattern-not-inside:
-          patterns:
-            - pattern-regex: (?m)^( *)- [\w.-]+:[ \t]+[|>][-+0-9]*[ \t]*(?:#.*)?\r?\n(?:(?:\1 {3,}\S.*|[ \t\r]*)\n)*
-
   - id: elohim-workflow-checkout-token
     languages: [yaml]
     severity: ERROR
