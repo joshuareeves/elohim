@@ -87,15 +87,12 @@ isNewest=$(jq --arg tag "$tag" '
   | ($tag | isRelease) and all($others[]; . < ($tag | numbers))' "$temporary/releases.json")
 
 # copyImage <source> <image with its tag>: with all platforms and the same digest.
-# GitHub's registry can refuse the first images of a new package while it still sets
-# that up, so it's tried again. What is there already isn't uploaded twice.
+# What is there already isn't uploaded twice.
 copyImage() {
-  attempt=1
-  until skopeo copy --all --preserve-digests "$1" "docker://$2"; do
-    [ "$attempt" -lt 3 ] || { echo "$2 can't be uploaded. Repeat the failed job, which goes on from here."; exit 1; }
-    attempt=$((attempt + 1))
-    sleep 20
-  done
+  skopeo copy --all --preserve-digests "$1" "docker://$2" || {
+    echo "$2 can't be uploaded. Repeat the failed job, which goes on from here."
+    exit 1
+  }
 }
 
 # isPackageMissing <package>: whether the owner has no such package yet. GitHub's

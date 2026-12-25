@@ -422,3 +422,118 @@ jobs:
         env:
           # ok: elohim-workflow-expression
           branch: ${{ github.ref_name }}
+---
+name: the signing key repeated by an alias
+on: push
+permissions:
+  contents: read
+jobs:
+  sign:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Sign the manifest
+        # ruleid: elohim-workflow-alias
+        env: &keys
+          KEY: value
+        run: minisign -S
+      - name: Fetch minisign
+        # ruleid: elohim-workflow-alias
+        env: *keys
+        run: curl
+---
+name: the token repeated by an alias
+on: push
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          # ruleid: elohim-workflow-alias
+          GH_TOKEN: &token value
+        run: |
+          task check
+      - env:
+          # ruleid: elohim-workflow-alias
+          GH_TOKEN: *token # the same
+        run: task check
+---
+name: other places of anchors and aliases
+on: push
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        # ruleid: elohim-workflow-alias
+        first: [&one a, b]
+        # ruleid: elohim-workflow-alias
+        second: [b, *one]
+        # ruleid: elohim-workflow-alias
+        third: { key: *one }
+    steps:
+      # ruleid: elohim-workflow-alias
+      - &step
+        run: task check
+      # ruleid: elohim-workflow-alias
+      - *step
+      - name: on a line of its own
+        env:
+          # ruleid: elohim-workflow-alias
+          &variables
+          KEY: value
+        run: task check
+      - run: |
+          task check
+        # ruleid: elohim-workflow-alias
+        env: *variables
+      - name: after a command
+        run: >-
+          task check
+        # ruleid: elohim-workflow-alias
+        env: *variables
+---
+name: stars and ampersands that are neither
+on:
+  push:
+    tags:
+      # ok: elohim-workflow-alias
+      - v*
+      # ok: elohim-workflow-alias
+      - "*"
+      # ok: elohim-workflow-alias
+      - '**'
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      # ok: elohim-workflow-alias
+      - run: ls * && echo done >&2 &
+      # ok: elohim-workflow-alias
+      - run: |
+          case "$1" in
+          *)
+            echo "- key: *value" [ *a ]
+            ;;
+          esac
+          task check \
+          && echo done
+
+          &>log task check
+      - name: a command after other keys
+        # ok: elohim-workflow-alias
+        run: >
+          *.sh
+          &ampersand
+      # ok: elohim-workflow-alias
+      - if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: task check

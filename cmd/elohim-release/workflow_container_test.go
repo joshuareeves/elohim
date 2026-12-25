@@ -25,16 +25,16 @@ func (machine *releaseMachine) writeStandIn(test *testing.T, folder, name, conte
 // AC-1: the workflow goes on only with a tag that elohim-release accepts, whose commit is on
 // GitHub's main. The other reasons to stop are elohim-release's, whose tests have them.
 func checkTagStep(test *testing.T, machine *releaseMachine) {
-	const isNotOnMain = "The commit of the tag v0.3.0 isn't on main, so nothing is released from it."
+	const notOnMainMessage = "The commit of the tag v0.3.0 isn't on main, so nothing is released from it."
 	for _, testCase := range []struct {
 		name, commit, goExitCode, wantMessage string
 		isPassed                              bool
 	}{
 		{"the newest commit of main", "origin/main", "0", "", true},
 		{"an older commit of main", "origin/main~1", "0", "", true},
-		{"a commit of another branch", "origin/other", "0", isNotOnMain, false},
+		{"a commit of another branch", "origin/other", "0", notOnMainMessage, false},
 		// Such as after a commit that was never pushed to a branch.
-		{"a commit of no branch", "tagged", "0", isNotOnMain, false},
+		{"a commit of no branch", "tagged", "0", notOnMainMessage, false},
 		{"a refused tag", "origin/main", "1", "refused by elohim-release", false},
 	} {
 		test.Run(testCase.name, func(test *testing.T) {
@@ -162,8 +162,13 @@ func checkMinisignStep(test *testing.T, machine *releaseMachine) {
 }
 
 // AC-5: the hub accepts the signature that the step makes, and neither the key nor its password
-// gets into the log or into a file. With another password, there is no signature.
+// gets into the log or into a file. With another password, there is no signature. The test's
+// minisign has the version that the workflow fetches.
 func checkSignStep(test *testing.T, machine *releaseMachine) {
+	wantVersion := "minisign " + releaseStep(test, "sign", "Fetch minisign").Environment["minisignVersion"]
+	if version := machine.MustRun(test, "minisign", "-v"); version != wantVersion {
+		test.Fatalf("the test signs with %q, but the workflow with %q", version, wantVersion)
+	}
 	const password = `the $password's "words"`
 	keyFolder, folder := machine.makeFolder(test), machine.makeFolder(test)
 	const makeKey = `cd "$1"; printf '%s\n%s\n' "$2" "$2" | minisign -G -p public -s secret > /dev/null`

@@ -59,7 +59,7 @@ func startReleaseMachine(test *testing.T) *releaseMachine {
 		Container: containertest.StartDockerHost(test, network, registryAddress, containertest.ContainerdStore),
 		network:   network, registryAddress: registryAddress, digests: map[string]string{},
 	}
-	machine.MustRun(test, "mkdir", "/images", "/stand-ins")
+	machine.MustRun(test, "mkdir", "/images")
 	for _, component := range components {
 		for _, content := range []string{"released", "other"} {
 			path := archivePath(content, component)
@@ -77,9 +77,6 @@ func startReleaseMachine(test *testing.T) *releaseMachine {
 			machine.digests[path] = index.Manifests[0].Digest
 		}
 	}
-	// The script waits before it tries again.
-	machine.WriteFile(test, "/stand-ins/sleep", "#!/bin/sh\n")
-	machine.MustRun(test, "chmod", "+x", "/stand-ins/sleep")
 	return machine
 }
 
@@ -124,7 +121,7 @@ func (machine *releaseMachine) runStep(test *testing.T, folder string, step work
 	test.Helper()
 	machine.MustRun(test, "chown", "-R", jobUser, folder)
 	return machine.Run(test, containertest.Command{
-		Arguments:   []string{"bash", "-e", "-c", `cd "$1"; PATH=$1/stand-ins:/stand-ins:$PATH; eval "$2"`, "bash", folder, step.Command},
+		Arguments:   []string{"bash", "-e", "-c", `cd "$1"; PATH=$1/stand-ins:$PATH; eval "$2"`, "bash", folder, step.Command},
 		User:        jobUser,
 		Environment: append([]string{"HOME=" + folder}, environment...),
 	})
@@ -292,7 +289,6 @@ func TestReleaseSteps(test *testing.T) {
 		{"an image tag that is taken", checkTakenImageTag},
 		{"no clear answer about an image tag", checkUnclearImageTag},
 		{"another image than uploaded", checkOtherImageFetched},
-		{"uploads that are refused at first", checkRefusedUploads},
 		{"the newest release", checkNewestRelease},
 		{"files that the manifest doesn't list", checkFilesOfManifest},
 	} {
@@ -432,7 +428,7 @@ func checkTakenImageTag(test *testing.T, machine *releaseMachine) {
 
 // AC-6: only a clear "not found" counts as free.
 func checkUnclearImageTag(test *testing.T, machine *releaseMachine) {
-	const isUnclear = "The registry doesn't say clearly whether"
+	const unclearMessage = "The registry doesn't say clearly whether"
 	hubManifest := func(job *publishJob) string { return "GET ghcr.io/v2/" + job.gitHub.image("hub") + "/manifests/" }
 	hubPackage := func(job *publishJob) string {
 		return fmt.Sprintf("GET api.github.com/users/%s/packages/container/elohim-hub", job.gitHub.owner)
@@ -472,7 +468,7 @@ func checkUnclearImageTag(test *testing.T, machine *releaseMachine) {
 				job.checkPublished(test, job.finished(true))
 				return
 			}
-			job.checkRefused(test, isUnclear)
+			job.checkRefused(test, unclearMessage)
 		})
 	}
 
@@ -482,7 +478,7 @@ func checkUnclearImageTag(test *testing.T, machine *releaseMachine) {
 	job.uploadByHand(test, "other", "hub", "v0.2.0")
 	unknownName := refusal{status: 404, times: 1, body: `{"errors":[{"code":"NAME_UNKNOWN","message":"repository name not known to registry"}]}`}
 	job.gitHub.refuse(hubManifest(job), unknownName)
-	job.checkRefused(test, isUnclear)
+	job.checkRefused(test, unclearMessage)
 	job.gitHub.refuse(hubManifest(job), unknownName)
 	job.gitHub.refuse(hubPackage(job), refusal{status: 404, times: 1, body: "{}"})
 	job.mustPublish(test)
@@ -502,27 +498,6 @@ func checkOtherImageFetched(test *testing.T, machine *releaseMachine) {
 	want := job.finished(false)
 	want.releases = nil
 	job.checkPublished(test, want)
-}
-
-// GitHub's registry can refuse the first images of a new package. The job tries again, but not
-// for ever.
-func checkRefusedUploads(test *testing.T, machine *releaseMachine) {
-	for _, testCase := range []struct {
-		refusedTimes int
-		isPassed     bool
-	}{{2, true}, {3, false}} {
-		test.Run(fmt.Sprintf("%d times", testCase.refusedTimes), func(test *testing.T) {
-			job := machine.prepareJob(test, "0.3.0")
-			job.gitHub.refuse("PUT ghcr.io/v2/"+job.gitHub.image("agent")+"/manifests/",
-				refusal{status: 403, times: testCase.refusedTimes, body: `{"errors":[{"code":"DENIED","message":"denied"}]}`})
-			if testCase.isPassed {
-				job.mustPublish(test)
-				job.checkPublished(test, job.finished(true))
-				return
-			}
-			job.checkRefused(test, "can't be uploaded")
-		})
-	}
 }
 
 // AC-7: only the highest version without a hyphen gets latest and GitHub's mark, also when its
@@ -572,15 +547,15 @@ func checkNewestRelease(test *testing.T, machine *releaseMachine) {
 // AC-6: what is published is what the manifest lists. The signature covers only the manifest, so
 // the job compares the files with it before the first upload.
 func checkFilesOfManifest(test *testing.T, machine *releaseMachine) {
-	const otherPrograms = "The programs aren't exactly those of the manifest"
+	const otherProgramsMessage = "The programs aren't exactly those of the manifest"
 	for _, testCase := range []struct {
 		name, command, wantMessage string
 	}{
-		{"another program", "echo more >> binaries/elohim-agent-linux-arm64", otherPrograms},
-		{"a program missing", "rm binaries/elohim-agent-linux-arm64", otherPrograms},
-		{"one program more", "echo more > binaries/elohim-hub-linux-amd64", otherPrograms},
-		{"a hidden program", "echo more > binaries/.elohim-hub-linux-amd64", otherPrograms},
-		{"programs swapped", "cd binaries; mv elohim-agent-linux-arm64 other; mv elohim-agent-linux-amd64 elohim-agent-linux-arm64; mv other elohim-agent-linux-amd64", otherPrograms},
+		{"another program", "echo more >> binaries/elohim-agent-linux-arm64", otherProgramsMessage},
+		{"a program missing", "rm binaries/elohim-agent-linux-arm64", otherProgramsMessage},
+		{"one program more", "echo more > binaries/elohim-hub-linux-amd64", otherProgramsMessage},
+		{"a hidden program", "echo more > binaries/.elohim-hub-linux-amd64", otherProgramsMessage},
+		{"programs swapped", "cd binaries; mv elohim-agent-linux-arm64 other; mv elohim-agent-linux-amd64 elohim-agent-linux-arm64; mv other elohim-agent-linux-amd64", otherProgramsMessage},
 		{"a folder", "mkdir binaries/more", "Is a directory"},
 		{"another agent's image", "cp " + archivePath("other", "agent") + " agent-image.tar", "The agent's image has the digest " + machine.digests[archivePath("other", "agent")]},
 		{"another hub's image", "cp " + archivePath("other", "hub") + " hub-image.tar", "The hub's image has the digest " + machine.digests[archivePath("other", "hub")]},

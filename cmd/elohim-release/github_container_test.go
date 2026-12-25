@@ -78,7 +78,10 @@ type standInGitHub struct {
 	proxyURL  string
 	authority []byte // the certificate to trust, in PEM
 
-	mutex    sync.Mutex // guards all below
+	// mutex guards all below. ServeHTTP holds it for a whole request, so the stand-in answers
+	// one at a time, also while it asks the registry: a test then knows after which change a
+	// job lost its connection.
+	mutex    sync.Mutex
 	releases []gitHubRelease
 	// newestRelease is the tag of the release that GitHub marks as the newest.
 	newestRelease string
@@ -182,6 +185,7 @@ func (gitHub *standInGitHub) makeCertificate() tls.Certificate {
 // GitHub's names.
 func (gitHub *standInGitHub) proxyTo(serverAddress string) http.HandlerFunc {
 	return func(writer http.ResponseWriter, request *http.Request) {
+		// A host that doesn't parse is refused by the check below.
 		host, port, _ := net.SplitHostPort(request.Host)
 		if request.Method != http.MethodConnect || port != "443" || !slices.Contains(gitHubHosts, host) {
 			gitHub.test.Errorf("the job wants to connect to %s %s, want only GitHub", request.Method, request.Host)
@@ -199,7 +203,7 @@ func (gitHub *standInGitHub) proxyTo(serverAddress string) http.HandlerFunc {
 			gitHub.test.Error(hijackError)
 			return
 		}
-		defer func() { _ = client.Close() }()
+		defer func() { _ = client.Close() }() // it was closed already or isn't wanted
 		if _, writeError := io.WriteString(client, "HTTP/1.1 200 Connection established\r\n\r\n"); writeError != nil {
 			return
 		}
@@ -210,8 +214,8 @@ func (gitHub *standInGitHub) proxyTo(serverAddress string) http.HandlerFunc {
 			_, _ = io.Copy(client, server)
 			_ = client.Close()
 		}()
-		_, _ = io.Copy(server, client)
-		_ = server.Close()
+		_, _ = io.Copy(server, client) // either side may end the connection, at any time
+		_ = server.Close()             // nothing more is wanted from it
 		<-serverDone
 	}
 }
