@@ -1097,4 +1097,4 @@ Review entries:
 - **Spec:** m2/release-workflow
 - **What happened:** (1) `TestHubNamesItsUserForFoldersOfOthers` hung for 5 minutes on GitHub: `docker exec --interactive` sometimes loses the end of an empty input (9 of 6000 runs here, none without the option). (2) `secrets.spec.ts:201` took longer than its 30 s in Firefox in three checks under load: about 200 rounds, one for each secret and way of logging. Now 7.
 - **Impact:** one red trial, one more check, and a small task with its own review.
-- **Triage:** review later. A red check holds up a release, so an unreliable test costs more from now on. `pageMemory.spec.ts:125` is still open: it failed in three checks beside others, and never alone or on GitHub.
+- **Triage:** review later. A red check holds up a release, so an unreliable test costs more from now on. `pageMemory.spec.ts:125` is still open: it failed in two checks beside others, and never alone or on GitHub.
