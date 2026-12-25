@@ -221,7 +221,7 @@ The master key is in a Docker volume of its own. A tool that backs up all of Doc
 
 The log of the first start then warns once that there is a master key but no main database. That is right for a new hub.
 
-**With the data on another disk too,** mounting the disk before you create the folder matters even more. If the folder was made without the disk and the disk is missing one day, the hub starts empty, with only that warning in its log. Nothing is lost: mount the disk, and restart the hub with `docker compose restart`.
+**With the data on another disk too,** mounting the disk before you create the folder matters even more. If the folder was made without the disk and the disk is missing one day, the hub starts empty. Its log warns about that only the first time. Nothing is lost: mount the disk, and restart the hub with `docker compose restart`.
 
 ### Another port
 

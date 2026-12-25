@@ -1043,3 +1043,13 @@ Review entries:
 - **Developer:** repeating the edits on Docker 29 showed that one of them had changed nothing in that run, so its test proved less than reported. Replaced by edits that do change the address.
 - **Impact:** one fix round, one question to the owner.
 - **Triage:** none
+
+### 2026-12-24: m2/hub-image task e merged
+- **Spec:** m2/hub-image, task e (ACs 13 to 15)
+- **What happened:** the user page, whose commands the tests run as they are written. The developer tried 29 edits; two passed at first, and the tests were tightened. Full review: security 3 warnings, spec 2 warnings (one `pre-existing`, fixed with the rest), quality 2 blocking (both in tests), 3 warnings and 1 question. Verification round 1: all clean, with one remark on a sentence of the page, corrected after the merge.
+- **Quality reviewer:** found a test that passed when the command it checks did nothing: an empty search result meant "don't compare".
+- **Question pass:** found that the page on removing the agent has a command that deletes the hub's data when it's run in the hub's folder.
+- **Open:** the instructions that the hub shows for an agent in Docker don't say that its `compose.yaml`, with the enrollment token in it, can be read by every account on the machine. The page covers the hub's own machine only.
+- **Impact:** one fix round.
+- **Triage:** review later
+- **Action:** the user decides on the open point at the spec review.

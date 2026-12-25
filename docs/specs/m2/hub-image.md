@@ -1,6 +1,6 @@
 # Spec m2/hub-image
 
-**Status:** In build · **Milestone:** M2 · **Depends on:** [m2/ci](ci.md) · [M2 index](README.md)
+**Status:** Done · **Milestone:** M2 · **Depends on:** [m2/ci](ci.md) · [M2 index](README.md)
 
 The hub as a Docker image with a compose file, and a user page on installing it. It ends in a hub that starts with `docker compose up -d` on a Linux machine, and that a new user can set up with the page alone. Publishing it comes with [`m2/release-workflow`](README.md).
 
