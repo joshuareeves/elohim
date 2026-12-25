@@ -1005,7 +1005,7 @@ One per feature in `docs/specs/`, with **numbered, testable acceptance criteria*
   - **Windows** (`windows-2025`): the Go tests of every package outside the hub, a comparison of the agent's figures with what Windows' own commands say, and a real installation and removal of the agent. They run without the race detector, which needs a C compiler. They aren't part of `task check`, so a push can be green here and red on GitHub.
 - **CI on a version tag** (planned, `m2/release-workflow`):
   1. Runs the check again.
-  2. Builds multi-arch images and binaries. Whether the images are scanned with Trivy is decided in that spec.
+  2. Builds multi-arch images and binaries. The images aren't scanned: they hold no operating system, and the check covers the programs' packages.
   3. Signs the release manifest in a separate signing job and publishes to the distribution point.
 - **Updates of what we use:** Dependabot offers new versions of GitHub's actions once a month, in one pull request. Go and npm packages are updated by hand after each release ([release.md](process/release.md#6-after-the-release-update-the-packages)).
 - **Integration tests** run against real Docker and sshd **in containers**, never against real machines. They have the build tag `integration`, and without Docker the check script fails. Debian is the only distribution the Linux installer is tested on. The one exception is the installation test on Windows: it changes the machine it runs on, so it refuses to start anywhere but on GitHub's runners, which are thrown away afterwards.

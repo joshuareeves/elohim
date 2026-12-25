@@ -44,9 +44,11 @@ A version tag on GitHub builds, signs and publishes a release: the agent's progr
 
   - **The hyphen makes a version a pre-release:** GitHub marks it as one, its page says at the top that it's for trials only, and `latest` doesn't move. The workflow doesn't care about the word after it.
   - **Everything else is the same as for a release:** the checks, the approval and the signature.
+- **No image scanner** (decided by the owner, 2026-12-25). The images hold no operating system, only our program and, for the hub, the public authorities' certificates. What a scanner could find there are the programs' Go packages. `task check` compares those with the lists of known vulnerabilities already, with Go itself and the npm packages, which an image doesn't show. The workflow runs that check before it builds.
+  - **The cost would be** one more outside program among those that build a release. Trivy itself was published with malicious code in March 2026 ([advisory](https://github.com/aquasecurity/trivy/security/advisories/GHSA-69fq-xp46-6x23)).
+  - **Not covered:** a vulnerability in Go itself that becomes known after a release is only noticed at the next push. `m2/first-release` looks at a weekly run of the check for that.
 
 ## To decide with the owner
 
-1. Whether the images are scanned.
-2. What the release's page says, and whether the `elohim` CLI is on it. The CLI only prints its version so far.
-3. The rights that the workflow gets. The Semgrep rules allow none beyond reading the repository, and no secret.
+1. What the release's page says, and whether the `elohim` CLI is on it. The CLI only prints its version so far.
+2. The rights that the workflow gets. The Semgrep rules allow none beyond reading the repository, and no secret.
