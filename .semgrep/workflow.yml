@@ -2,6 +2,10 @@
 # code of strangers, from pull requests. The last rule is for the settings of
 # Dependabot (AC 12). Tests for these rules are in workflow.test.yml and
 # dependabot.test.yml (task semgrep-test).
+#
+# Some rules leave out exactly one file, the workflow that publishes releases. It
+# has rules of its own in release.yml, which also say which job may do what
+# (docs/specs/m2/release-workflow.md AC 10).
 rules:
   - id: elohim-workflow-action
     languages: [yaml]
@@ -9,7 +13,7 @@ rules:
     message: >-
       Only GitHub's own actions are used, pinned by the full SHA of a commit,
       with the version in a comment: a tag can be moved to other code.
-    paths: { include: [/.github/] }
+    paths: { include: [/.github/], exclude: [/.github/workflows/release.yml] }
     patterns:
       - pattern: "uses: $ACTION"
       - metavariable-regex:
@@ -21,9 +25,9 @@ rules:
     languages: [yaml]
     severity: ERROR
     message: >-
-      Workflows start only on push and pull_request. Others, such as
-      pull_request_target and workflow_run, give a stranger's code or text the
-      rights and secrets of this repository.
+      Workflows start only on push and pull_request, or as a part of another one
+      (workflow_call). Others, such as pull_request_target and workflow_run, give a
+      stranger's code or text the rights and secrets of this repository.
     paths: { include: [/.github/] }
     patterns:
       - pattern-either:
@@ -44,7 +48,19 @@ rules:
       - focus-metavariable: $EVENT
       - metavariable-regex:
           metavariable: $EVENT
-          regex: ^(?!["']?(push|pull_request)["']?$)["'\w-]+$
+          regex: ^(?!["']?(push|pull_request|workflow_call)["']?$)["'\w-]+$
+
+  - id: elohim-workflow-call
+    languages: [yaml]
+    severity: ERROR
+    message: "Only check.yml can be a part of another workflow: a release starts with it."
+    paths: { include: [/.github/], exclude: [/.github/workflows/check.yml] }
+    patterns:
+      - pattern-regex: \bworkflow_call\b
+      # Not in comments, nor in the text of a value.
+      - pattern-either:
+          - pattern-inside: "on: $EVENTS"
+          - pattern-inside: '"on": $EVENTS'
 
   - id: elohim-workflow-permissions
     languages: [yaml]
@@ -52,7 +68,7 @@ rules:
     message: >-
       A workflow says at its top "permissions: contents: read", and no job has
       any other right.
-    paths: { include: [/.github/] }
+    paths: { include: [/.github/], exclude: [/.github/workflows/release.yml] }
     pattern-either:
       - patterns:
           - pattern: "permissions: $RIGHTS"
@@ -77,7 +93,7 @@ rules:
       No secret, nor GitHub's token, is given to a workflow. The token is also
       in the whole github context, so a value of that is only read by its name,
       as in github.ref.
-    paths: { include: [/.github/] }
+    paths: { include: [/.github/], exclude: [/.github/workflows/release.yml] }
     pattern-either:
       - pattern: "secrets: $SECRETS"
       # An expression, and in it any word secrets, or the word github without
@@ -96,6 +112,25 @@ rules:
               # GitHub reads all of this one as an expression.
               - pattern: "if: $CONDITION"
           - pattern-regex: (?i)\bsecrets\b|\bgithub\b(?!\s*\.\s*(?!token\b)[a-z_])
+
+  - id: elohim-workflow-environment
+    languages: [yaml]
+    severity: ERROR
+    message: "No job uses an environment: the one named release has the key that signs releases."
+    paths: { include: [/.github/], exclude: [/.github/workflows/release.yml] }
+    pattern: "environment: $ENVIRONMENT"
+
+  - id: elohim-workflow-expression
+    languages: [yaml]
+    severity: ERROR
+    message: >-
+      A command has no ${{ }} in it. GitHub puts the value into the command's
+      text, so one that somebody else has chosen, such as a branch's name, could
+      run anything. Give it to the step as a variable (env).
+    paths: { include: [/.github/] }
+    patterns:
+      - pattern: "run: $COMMAND"
+      - pattern-regex: \$\{\{
 
   - id: elohim-workflow-checkout-token
     languages: [yaml]

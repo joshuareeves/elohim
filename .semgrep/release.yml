@@ -1,0 +1,184 @@
+# What the workflow that publishes releases may do, .github/workflows/release.yml
+# (docs/specs/m2/release-workflow.md AC 10): each right is in one job only. The
+# rules of workflow.yml that don't leave it out are for it as well. Tests are in
+# release.test.yml (task semgrep-test).
+rules:
+  - id: elohim-release-action
+    languages: [yaml]
+    severity: ERROR
+    message: >-
+      Only GitHub's own actions are used, pinned by the full SHA of a commit, with
+      the version in a comment, and of this repository only the workflow check.yml.
+    paths: &releaseWorkflow { include: [/.github/workflows/release.yml] }
+    patterns:
+      - pattern: "uses: $ACTION"
+      - metavariable-regex:
+          metavariable: $ACTION
+          regex: ^(?!["']?((actions|github)/[\w./-]+@[0-9a-f]{40}|\./\.github/workflows/check\.yml)["']?$)
+
+  - id: elohim-release-permissions
+    languages: [yaml]
+    severity: ERROR
+    message: >-
+      The workflow says at its top "permissions: contents: read". Only the job
+      "publish" has other rights, to write contents and packages, and "sign" has
+      none.
+    paths: *releaseWorkflow
+    pattern-either:
+      - patterns:
+          - pattern: "permissions: $RIGHTS"
+          - pattern-not: |
+              permissions:
+                contents: read
+          - pattern-not: "permissions: {}"
+          - pattern-not-inside: |
+              publish:
+                ...
+                permissions:
+                  contents: write
+                  packages: write
+                ...
+      - patterns:
+          - pattern: |
+              jobs: $JOBS
+          - pattern-not-inside: |
+              ...
+              permissions: $RIGHTS
+              ...
+              jobs: $JOBS
+              ...
+      - patterns:
+          - pattern: |
+              sign: $JOB
+          - pattern-inside: |
+              jobs: ...
+          - pattern-not: |
+              sign:
+                ...
+                permissions: {}
+                ...
+
+  - id: elohim-release-environment
+    languages: [yaml]
+    severity: ERROR
+    message: >-
+      The job "sign" uses the environment "release", which asks for the owner's
+      approval and has the signing key. No other job uses one.
+    paths: *releaseWorkflow
+    pattern-either:
+      - patterns:
+          - pattern: "environment: $ENVIRONMENT"
+          - pattern-not-inside: |
+              sign:
+                ...
+                environment: release
+                ...
+      - patterns:
+          - pattern: |
+              sign: $JOB
+          - pattern-inside: |
+              jobs: ...
+          - pattern-not: |
+              sign:
+                ...
+                environment: release
+                ...
+
+  - id: elohim-release-secret
+    languages: [yaml]
+    severity: ERROR
+    message: >-
+      Only one step of the job "sign" gets the signing key and its password, and
+      nothing else gets a secret.
+    paths: *releaseWorkflow
+    pattern-either:
+      - pattern: "secrets: $SECRETS"
+      - patterns:
+          # As in elohim-workflow-secret, which says why.
+          - pattern-either: &expressions
+              - pattern-regex: \$\{\{([^'}]|'[^']*'|\}(?!\}))*+\}\}
+              - pattern-regex: \$\{\{.*\}\}
+              - pattern: "if: $CONDITION"
+          - pattern-regex: (?i)\bsecrets\b
+          - pattern-not-inside: |
+              sign:
+                ...
+      # The exception above is for the whole job. Of that job, it's only for this
+      # step.
+      - patterns:
+          - pattern-either: *expressions
+          - pattern-regex: (?i)\bsecrets\b
+          - pattern-not-inside: |
+              name: Sign the manifest
+              env:
+                MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+                MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+              run: $COMMAND
+
+  - id: elohim-release-token
+    languages: [yaml]
+    severity: ERROR
+    message: >-
+      Only the step of the job "publish" that runs tools/publish-release.sh gets
+      GitHub's token. It's also in the whole github context.
+    paths: *releaseWorkflow
+    pattern-either:
+      - patterns:
+          - pattern-either: *expressions
+          - &token
+            pattern-regex: (?i)\bgithub\b(?!\s*\.\s*(?!token\b)[a-z_])
+          - pattern-not-inside: |
+              publish:
+                ...
+      - patterns:
+          - pattern-either: *expressions
+          - *token
+          - pattern-not-inside: |
+              name: Publish the release
+              env:
+                ...
+                GH_TOKEN: ${{ github.token }}
+                ...
+              run: $COMMAND
+
+  - id: elohim-release-sign
+    languages: [yaml]
+    severity: ERROR
+    message: >-
+      The job "sign", which can read the signing key, checks out nothing. It only
+      gets the manifest and hands on the signature.
+    paths: *releaseWorkflow
+    patterns:
+      - pattern: "uses: $ACTION"
+      - pattern-inside: |
+          sign:
+            ...
+      - metavariable-regex:
+          metavariable: $ACTION
+          regex: ^(?!["']?actions/(download|upload)-artifact@)
+
+  - id: elohim-release-publish
+    languages: [yaml]
+    severity: ERROR
+    message: >-
+      The job "publish", which can write, runs only tools/publish-release.sh. That
+      gets finished files and needs no packages.
+    paths: *releaseWorkflow
+    pattern-either:
+      - patterns:
+          - pattern: "run: $COMMAND"
+          - pattern-inside: |
+              publish:
+                ...
+          - metavariable-regex:
+              metavariable: $COMMAND
+              # One line, on which no other command follows.
+              regex: ^(?!tools/publish-release\.sh( --?[a-z]+ ("\$\w+"|dist))+$)
+      - patterns:
+          - pattern: "uses: $ACTION"
+          - pattern-inside: |
+              publish:
+                ...
+          - metavariable-regex:
+              metavariable: $ACTION
+              regex: ^(?!["']?actions/(checkout|download-artifact)@)

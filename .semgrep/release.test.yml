@@ -1,0 +1,300 @@
+# Test cases for release.yml, one workflow per document. Run with: task semgrep-test
+#
+# "ruleid" marks a line that a rule must report, "ok" one that it must not.
+name: everything as it should be
+on:
+  push:
+    tags:
+      - v*
+# ok: elohim-release-permissions
+permissions:
+  contents: read
+# ok: elohim-release-permissions
+jobs:
+  check:
+    # ok: elohim-release-action
+    uses: ./.github/workflows/check.yml
+  # ok: elohim-release-permissions
+  # ok: elohim-release-environment
+  sign:
+    # ok: elohim-release-secret
+    if: github.ref_type == 'tag' # no secrets
+    # ok: elohim-release-environment
+    environment: release
+    # ok: elohim-release-permissions
+    permissions: {}
+    steps:
+      # ok: elohim-release-action
+      # ok: elohim-release-sign
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - run: sha256sum --check
+      - name: Sign the manifest
+        env:
+          # ok: elohim-release-secret
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          # ok: elohim-release-secret
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: minisign -S
+      # ok: elohim-release-sign
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+  publish:
+    # ok: elohim-release-permissions
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      # ok: elohim-release-publish
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # ok: elohim-release-publish
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Publish the release
+        env:
+          # ok: elohim-release-token
+          GH_TOKEN: ${{ github.token }}
+          # ok: elohim-release-token
+          releaseVersion: ${{ needs.start.outputs.version }}
+        # ok: elohim-release-publish
+        run: tools/publish-release.sh --version "$releaseVersion" --folder dist
+---
+name: actions
+permissions:
+  contents: read
+jobs:
+  start:
+    steps:
+      # ruleid: elohim-release-action
+      - uses: actions/checkout@v7
+      # ruleid: elohim-release-action
+      - uses: someone/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # ruleid: elohim-release-action
+      - uses: ./.github/actions/start
+  check:
+    # ruleid: elohim-release-action
+    uses: ./.github/workflows/other.yml
+  other:
+    # ruleid: elohim-release-action
+    uses: someone/elohim/.github/workflows/check.yml@main
+---
+name: no permissions, so those of the repository's settings
+# ruleid: elohim-release-permissions
+jobs:
+  start: {}
+---
+name: a right to write for all jobs
+# ruleid: elohim-release-permissions
+permissions:
+  contents: write
+  packages: write
+jobs: {}
+---
+name: rights to write in other jobs
+permissions:
+  contents: read
+jobs:
+  start:
+    # ruleid: elohim-release-permissions
+    permissions:
+      contents: write
+  build:
+    # ruleid: elohim-release-permissions
+    permissions:
+      packages: write
+  verify:
+    # ruleid: elohim-release-permissions
+    permissions:
+      contents: write
+      packages: write
+  # ruleid: elohim-release-permissions
+  sign:
+    environment: release
+    # ruleid: elohim-release-permissions
+    permissions:
+      id-token: write
+---
+name: the signing job with a right to read
+permissions:
+  contents: read
+jobs:
+  # ruleid: elohim-release-permissions
+  sign:
+    environment: release
+    permissions:
+      contents: read
+---
+name: the signing job with the rights of all jobs
+permissions:
+  contents: read
+jobs:
+  # ruleid: elohim-release-permissions
+  sign:
+    environment: release
+---
+name: another right of the publishing job
+permissions:
+  contents: read
+jobs:
+  publish:
+    # ruleid: elohim-release-permissions
+    permissions:
+      contents: write
+      packages: write
+      actions: write
+---
+name: every right of the publishing job
+permissions:
+  contents: read
+jobs:
+  publish:
+    # ruleid: elohim-release-permissions
+    permissions: write-all
+---
+name: environments of other jobs
+permissions:
+  contents: read
+jobs:
+  build:
+    # ruleid: elohim-release-environment
+    environment: release
+  publish:
+    # ruleid: elohim-release-environment
+    environment:
+      name: release
+---
+name: the signing job without its environment, so without an approval
+permissions:
+  contents: read
+jobs:
+  # ruleid: elohim-release-environment
+  sign:
+    permissions: {}
+---
+name: the signing job with another environment
+permissions:
+  contents: read
+jobs:
+  # ruleid: elohim-release-environment
+  sign:
+    permissions: {}
+    # ruleid: elohim-release-environment
+    environment: test
+---
+name: secrets elsewhere
+permissions:
+  contents: read
+env:
+  # ruleid: elohim-release-secret
+  MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+    # ruleid: elohim-release-secret
+    secrets: inherit
+  build:
+    # ruleid: elohim-release-secret
+    if: secrets.MINISIGN_SECRET_KEY != ''
+    steps:
+      # The step of the signing job, in another one.
+      - name: Sign the manifest
+        env:
+          # ruleid: elohim-release-secret
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          # ruleid: elohim-release-secret
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: minisign -S
+  sign:
+    environment: release
+    permissions: {}
+    steps:
+      - name: Fetch minisign
+        env:
+          # ruleid: elohim-release-secret
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+        run: curl
+      - name: Sign the manifest
+        env:
+          # ok: elohim-release-secret
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          # ok: elohim-release-secret
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: minisign -S
+---
+name: more secrets for the signing step
+permissions:
+  contents: read
+jobs:
+  sign:
+    environment: release
+    permissions: {}
+    env:
+      # ruleid: elohim-release-secret
+      Everything: ${{ toJSON(secrets) }}
+    steps:
+      - name: Sign the manifest
+        env:
+          # ruleid: elohim-release-secret
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          # ruleid: elohim-release-secret
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+          # ruleid: elohim-release-secret
+          OTHER_SECRET: ${{ SECRETS['OTHER_SECRET'] }}
+        run: minisign -S
+---
+name: GitHub's token elsewhere
+permissions:
+  contents: read
+env:
+  # ruleid: elohim-release-token
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  build:
+    # ruleid: elohim-release-token
+    if: contains(toJSON(github), 'text')
+    steps:
+      - env:
+          # ruleid: elohim-release-token
+          GH_TOKEN: ${{ github.token }}
+        run: task check
+  publish:
+    env:
+      # ruleid: elohim-release-token
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # ruleid: elohim-release-token
+          token: ${{ github['token'] }}
+---
+name: more in the signing job
+permissions:
+  contents: read
+jobs:
+  sign:
+    environment: release
+    permissions: {}
+    steps:
+      # ruleid: elohim-release-sign
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # ruleid: elohim-release-sign
+      - uses: "actions/setup-go@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.0
+---
+name: more in the publishing job
+permissions:
+  contents: read
+jobs:
+  publish:
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      # ruleid: elohim-release-publish
+      - uses: actions/setup-node@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.0
+      # ruleid: elohim-release-publish
+      - run: npm ci
+      # ruleid: elohim-release-publish
+      - run: go run ./cmd/elohim-release
+      # ruleid: elohim-release-publish
+      - run: tools/publish-release.sh --version "$releaseVersion"; npm ci
+      # ruleid: elohim-release-publish
+      - run: |
+          tools/publish-release.sh --version "$releaseVersion"
+          npm ci

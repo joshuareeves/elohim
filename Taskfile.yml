@@ -479,9 +479,14 @@ tasks:
         repository="{{.SCRATCH}}/repository"
         branch="{{.SCRATCH}}/branch"
         mkdir "$repository"
-        # The command that the workflow gives a pull request, tried at the end.
-        namingCommand=$(sed -n 's/^ *run: \(git branch .*HEAD.*\)$/\1/p' .github/workflows/check.yml)
-        [ -n "$namingCommand" ] || { echo "The workflow doesn't name main for a pull request."; exit 1; }
+        # workflowCommand <step>: its command in the workflow, tried at the end.
+        workflowCommand() {
+          command=$(sed -n "/^      - name: $1\$/,/^ *run:/s/^ *run: //p" .github/workflows/check.yml)
+          [ -n "$command" ] || { echo "The workflow has no step \"$1\"." >&2; return 1; }
+          echo "$command"
+        }
+        namingCommand=$(workflowCommand "Name main for the comparison of api\/proto")
+        tagNamingCommand=$(workflowCommand "Name main for a release's tag")
         cp -r Taskfile.yml tools api "$repository"
         cd "$repository"
         git init --quiet --initial-branch main
@@ -549,6 +554,14 @@ tasks:
         mergeBranchAsGitHub
         sh -c "$namingCommand"
         expect "a pull request that removes a field" 1 'Previously present field "1" with name "agent_time_unix_milliseconds"'
+
+        # A release's tag (spec m2/release-workflow AC 2) is compared with its own
+        # commit, also when that one removed a field. It has no local main either.
+        git branch --quiet --delete --force main
+        expect "a tag, for which main isn't named" 1 "There is no local branch main"
+        sh -c "$tagNamingCommand"
+        expect "a tag" 0 ""
+        [ "$(git rev-parse main)" = "$(git rev-parse HEAD)" ] || { echo "main isn't the tag's commit."; exit 1; }
 
   web-build:
     desc: Build the UI into web/dist, which the hub embeds. Go code that imports elohim/web needs it.
@@ -861,17 +874,18 @@ tasks:
       - semgrep --test --metrics=off --config .semgrep/naming.yml .semgrep/naming.go
       - semgrep --test --metrics=off --config .semgrep/workflow.yml .semgrep/workflow.test.yml
       - semgrep --test --metrics=off --config .semgrep/workflow.yml .semgrep/dependabot.test.yml
+      - semgrep --test --metrics=off --config .semgrep/release.yml .semgrep/release.test.yml
 
   semgrep:
     cmds:
       - semgrep scan --metrics=off --error --quiet --config .semgrep --exclude .semgrep
 
   semgrep-scan-test:
-    desc: Verify that task semgrep applies each rule of workflow.yml to the file in .github that it's for.
-    # Spec m2/ci ACs 5 and 12: semgrep-test doesn't look at a rule's paths, nor
-    # at what the scan leaves out. The rules' test cases, which break each of
-    # them, are a workflow and Dependabot's settings here. Neither has anything
-    # that a rule for the other would report.
+    desc: Verify that task semgrep applies each rule of workflow.yml and release.yml to the files in .github that it's for.
+    # Spec m2/ci ACs 5 and 12, m2/release-workflow AC 10: semgrep-test doesn't
+    # look at a rule's paths, nor at what the scan leaves out. The rules' test
+    # cases, which break each of them, are workflows and Dependabot's settings
+    # here. Neither has anything that a rule for the other would report.
     vars:
       SCRATCH: { sh: mktemp -d -t semgrep-scan-test.XXXXXX }
     cmds:
@@ -885,18 +899,35 @@ tasks:
         cd "{{.SCRATCH}}"
         mkdir -p .github/workflows
         cp .semgrep/workflow.test.yml .github/workflows/check.yml
+        # Only release.yml itself may do more, not a file with almost its name.
+        cp .semgrep/workflow.test.yml .github/workflows/release.yaml
+        { cat .semgrep/release.test.yml; echo ---; cat .semgrep/workflow.test.yml; } > .github/workflows/release.yml
         cp .semgrep/dependabot.test.yml .github/dependabot.yml
         result=0
         output=$(task --silent semgrep 2>&1) || result=1
-        failed=0
-        [ "$result" -eq 1 ] || failed=1
-        rules=$(sed -n 's/^  - id: //p' .semgrep/workflow.yml)
-        [ -n "$rules" ] || failed=1
-        for rule in $rules; do
-          echo "$output" | grep --quiet "semgrep\.$rule *$" || { echo "Not reported: $rule"; failed=1; }
-        done
-        if [ "$failed" -ne 0 ]; then
-          echo "semgrep didn't report files that break every rule of workflow.yml (exit $result). It said:"
+
+        generalRules=$(sed -n 's/^  - id: //p' .semgrep/workflow.yml)
+        releaseRules=$(sed -n 's/^  - id: //p' .semgrep/release.yml)
+        [ -n "$generalRules" ] && [ -n "$releaseRules" ]
+        {
+          for rule in $generalRules; do
+            case "$rule" in
+              elohim-dependabot-ecosystem) echo ".github/dependabot.yml $rule" ;;
+              # Left out for one file each.
+              elohim-workflow-call) printf '%s\n' ".github/workflows/release.yaml $rule" ".github/workflows/release.yml $rule" ;;
+              elohim-workflow-action | elohim-workflow-permissions | elohim-workflow-secret | elohim-workflow-environment)
+                printf '%s\n' ".github/workflows/check.yml $rule" ".github/workflows/release.yaml $rule" ;;
+              *) printf '%s\n' ".github/workflows/check.yml $rule" ".github/workflows/release.yaml $rule" ".github/workflows/release.yml $rule" ;;
+            esac
+          done
+          for rule in $releaseRules; do echo ".github/workflows/release.yml $rule"; done
+        } | sort > expected.txt
+        # A file's name is above what it's reported for.
+        echo "$output" | awk '/^ *\.github\//{ file = $1 } sub(/^.*semgrep\./, "") { print file, $1 }' | sort --unique > reported.txt
+        if [ "$result" -ne 1 ] || ! cmp -s expected.txt reported.txt; then
+          echo "semgrep ended with $result, want 1. Not reported (<), or reported although the rule isn't for the file (>):"
+          diff expected.txt reported.txt || true
+          echo "It said:"
           echo "$output"
           exit 1
         fi
