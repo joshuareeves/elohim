@@ -81,7 +81,7 @@ GitHub runs the full check on its own machines for every push to `main` and ever
 2. The check compares `api/proto` with `main` and looks for secrets in the whole history, as it does here, also for a pull request.
 3. The versions of all tools that `task check` needs are written down in one place. The script that installs them on GitHub reads them there, and `task check` stops with a message that names the tool when an installed version is another one.
 4. Whatever the script downloads is checked before it's used: against a SHA-256 in the repository, by Go's checksum database, or by the signatures of the system's packages. The browsers are the one exception, since Playwright downloads them itself and checks no hash of ours. The script passes `shellcheck`.
-5. The workflow may only read the repository, uses no secret, and doesn't leave its token in the checkout. It never uses `pull_request_target`, or anything else that gives a stranger's code more rights than that.
+5. The workflow may only read the repository, uses no secret, and doesn't leave its token in the checkout. It never uses `pull_request_target`, or anything else that gives a stranger's code more rights than that. *Since [m2/release-workflow](release-workflow.md) (2026-12-25)* this holds for every workflow but `release.yml`, which starts only from a version tag and has stricter rules of its own for each job. It calls this workflow for its check.
 6. The reference screenshots are the same ones as here, with the same tolerance. When a browser test fails, its pictures and its trace can be downloaded from the run for 7 days.
 7. Ten runs of the same commit in a row are green on both systems.
 
