@@ -72,6 +72,18 @@ A version tag on GitHub builds, signs and publishes a release: the agent's progr
   - **Trying the workflow before the first tag:** while this is built, the check and build jobs also run for pushes to the branch `m2/release-workflow`, as often as needed. They sign and publish nothing. That trigger goes before the merge, and the branch is deleted at the end. Signing and publishing are first tried for real by `v0.1.0-alpha.1`. If something there needs a fix, the next number is `alpha.2`.
   - **The first pre-release is tried in containers on the development machine,** not on real machines, which are for `m2/first-release`.
 - **Tasks,** in sequence, since they share `release.md`: **a** the hub's built-in addresses (AC 11); **b** the change list, the release's page and the files of a release, made by commands that also run here (ACs 3, 8, 9); **c** the workflow and its rights (ACs 1, 2, 4 to 7, 10); **d** the owner's key and the docs (ACs 12, 13); **e** the first pre-release, by the orchestrator and the owner (AC 14).
+- **Settled before building task a (AC 11)** *(pre-build question pass, 2026-12-25)*:
+  - **Stored is only what an admin entered.** Nothing entered, or a value equal to the default, is stored as no value, as for the redirect servers, so that the hub follows the default of a later version, also after another setting was saved.
+  - **Clearing always clears what is stored,** also when the entered value has become the new version's default. The audit entry and the signal to the fetcher come only when the value in effect changes.
+  - **The API and the audit log** show the value in effect, as for the redirect servers: the default is the "old" value when it's replaced and the "new" one when it's brought back. A new version's other default isn't audited, since no admin did it. The API doesn't say whether a value is the default. Without a default, a setting without a value looks as it does today.
+  - **A stored URL that the rules refuse** counts as nothing entered, so the default applies. It stays stored until the setting is changed or cleared. That is audited with the refused text as the old value, even if the value in effect stays the same.
+  - **Two complete addresses are linked in,** into the package of the settings, not into the agent. The workflow makes them: the URL from the repository's name, the image from the owner's name in lower case.
+  - **What a build may have:** both addresses, or neither, which leaves the settings without a default as today. With only one, or one that the rules refuse, the hub doesn't start and names it. A build without a version never has defaults and contacts nobody. The workflow starts the built hub once before the approval, since a published release can't be corrected (task c).
+  - **`release.md`'s command for the hub** gets both addresses from variables, as it gets the version. The tests that run it leave them empty, or give a server of their own.
+  - **The guide's "last two lines" of the log** are no longer the last ones, since the hub now fetches its manifest at the start. The guide says which two lines to look for instead.
+  - **Settings has no button and no mark for the default.** The hints of both fields say that an empty field means the address that this version comes with, if it has one. That is true in every build.
+  - **Tests give the hub its defaults as parameters,** with a server on the machine itself. One test builds the real program with the flags from `release.md` and reads both addresses from the running hub, since Go doesn't report a misspelled name in a flag.
+  - **The guide says that the hub contacts GitHub by itself** (task d): it fetches its release's manifest there, and GitHub sees the public IP address.
 
 ## Acceptance criteria
 

@@ -68,7 +68,7 @@ Signed releases: CI signs a release manifest, and the hub imports and verifies i
 
 ### Hub
 
-7. Two hub settings, set through the API and audited: the release files URL (HTTPS, validated) and the agent image repository (a validated image reference with no tag or digest). Invalid values give 400 as problem details.
+7. Two hub settings, set through the API and audited: the release files URL (HTTPS, validated) and the agent image repository (a validated image reference with no tag or digest). *(A release build has defaults for both since [m2/release-workflow](../m2/release-workflow.md).)* Invalid values give 400 as problem details.
 8. At start, the hub fetches `<release files URL>/v<its version>/manifest.json` and `manifest.json.minisig`: HTTPS only, redirects only to known servers (m1/agent-update AC 13), with size caps (manifest 1 MiB, signature 4 KiB) and timeouts. Until it has a verified manifest it retries with backoff from 10 s to 1 h with jitter, reading the current settings on each attempt, and stops cleanly on shutdown. A hub with no release version (a development build) doesn't fetch.
 9. The hub stores the manifest and its signature only if the signature verifies (AC 4), the signed release version equals the hub's own, and the manifest parses (AC 3). On later starts it verifies the stored copy again instead of fetching; if that fails, it fetches as in AC 8.
 10. `GET /api/v1/release` reports the status (`none`, `verified` or `failed`), the hub's version, the failure reason if any, and for a verified release each artifact's component, kind, OS/architecture and SHA-256 or digest. Hub code gets the current verified release, or none, through one function that install bundles and agent updates use.
