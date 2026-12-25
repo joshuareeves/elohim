@@ -61,7 +61,7 @@ A version tag on GitHub builds, signs and publishes a release: the agent's progr
 
   | Job | May do | Runs our code |
   |---|---|---|
-  | Check and build | only read | yes, with other people's packages |
+  | Check, build, and check the signature | only read | yes, with other people's packages |
   | Sign, after the approval | read the signing key, nothing else | no, only `minisign` |
   | Publish | create the release, upload the images | only a short script without outside packages |
 
@@ -84,6 +84,26 @@ A version tag on GitHub builds, signs and publishes a release: the agent's progr
   - **Settings has no button and no mark for the default.** The hints of both fields say that an empty field means the address that this version comes with, if it has one. That is true in every build.
   - **Tests give the hub its defaults as parameters,** with a server on the machine itself. One test builds the real program with the flags from `release.md` and reads both addresses from the running hub, since Go doesn't report a misspelled name in a flag.
   - **The guide says that the hub contacts GitHub by itself** (task d): it fetches its release's manifest there, and GitHub sees the public IP address.
+- **Settled before building tasks b and c (ACs 1 to 10)** *(pre-build question pass, 2026-12-25)*:
+  - **The commands become scripts in `tools/`** for building and for publishing. release.md names them, and the tests run them with a registry of their own. `elohim-release`, in Go, gets commands for the checks of AC 1, the release's page, `compose.yaml` and checking the signature. All of it runs before the publish job, which only gets finished files.
+  - **The images stay in the run as OCI archives** and are uploaded with Skopeo, which GitHub's machine has, with their digests unchanged. A test shows that with a registry of its own, for both platforms. If the build's Docker can't write such archives, the build stops and says so.
+  - **`check.yml` is reused,** so that there is one definition of the check. The Semgrep rules allow `workflow_call` and exactly that one local path. For a tag, `api/proto` is compared with the tag's own commit, as for a push to `main`. Whether the commit is on `main` is checked with GitHub's `main`.
+  - **The build is a job of its own** beside the check, with the tools from `tools/install.sh`. It starts the built hub once and reads its two addresses.
+  - **The signature is checked by a small job between signing and publishing,** which may only read: `elohim-release` uses the hub's own code for it and also compares the version. It belongs to the first row of the table of rights.
+  - **`minisign` 0.12,** the version that the fixture was made with. From 2.0 on, a new key is of another kind unless asked for otherwise, and Elohim accepts only Ed25519. Its download and SHA-256 stand in `release.yml` itself: the signing job has no checkout and takes nothing but the manifest from the build. release.md lists it among the things that nothing reports a new version of.
+  - **The key never reaches the disk** if `minisign` can read it from a pipe, and otherwise only a folder in memory. The password comes through standard input. Only the signing step gets the two secrets, `MINISIGN_SECRET_KEY` and `MINISIGN_PASSWORD`, after `minisign` was downloaded and checked. The job hands on nothing but the signature.
+  - **Publishing goes in this order:** upload the images, fetch both without an account for all platforms, delete a leftover draft of the same tag, make a new one with all files, publish, move `latest`.
+    - **Repeated after publishing,** the job compares the release's files with the run's. The same ones: it goes on with `latest`. Others: it refuses.
+    - **An image tag that is already in the registry with another digest** stops the job. The next number is taken. So "Re-run all jobs", which builds again, can't replace an image that was public. Only a clear "not found" counts as free.
+    - **If the script itself is wrong,** repeating doesn't help, since the tag has the same script. The next number is taken, and the owner deletes the draft.
+    - **`latest` and GitHub's mark for the newest release** move only if the version is higher than the newest one so far. Two runs never publish at the same time.
+  - **A rejected or forgotten approval** counts as a failure before the approval. GitHub ends a run that waits longer than 30 days. The run's files are kept for 35 days.
+  - **The rules for rights:** the general Semgrep rules leave out exactly `release.yml`, which gets rules and test cases of its own: which job has which right, secret and environment, and a version tag as the only trigger. That last rule comes when the trial branch's trigger goes.
+  - **Text from a tag or the change list** never gets into a command: no `${{ }}` in a `run:`, the tag from an environment variable and checked first, the page's text only as a file.
+  - **`CHANGELOG.md`** has a heading `## <version>` without the `v`, and below it an optional part `### Before you update`. A section that is missing, empty or there twice is an error. The page's `image:` line is copied from the finished `compose.yaml`, with its spaces.
+  - **On the trial branch,** a temporary line uses a made-up version and change list, and leaves out the checks of AC 1, which have tests of their own.
+  - **An old version can't be patched from a branch of its own** for now, since AC 1 wants the commit on `main`. ARCHITECTURE §15 gets a note.
+  - **Whether new image packages start out private** isn't clear: GitHub's pages contradict each other. AC 6 works either way.
 
 ## Acceptance criteria
 
@@ -97,7 +117,7 @@ A version tag on GitHub builds, signs and publishes a release: the agent's progr
 ### Signing and publishing
 
 5. The signing job gets the key only after the owner's approval. It has no other right, checks out nothing from the repository, and runs only a `minisign` of a fixed version, checked against its SHA-256. The key and its password appear in no log and no file of the run. The signature is checked against `trusted-keys.json` before anything is published.
-6. The publish job uploads the images as `v<version>`, checks that they can be fetched without an account and have the digests of the manifest, collects the files in a draft, and then publishes the release. If the images aren't public yet, it stops and says what to do. Repeating the job after any failure ends in the same release with the same files, and a version that is published already is refused.
+6. The publish job uploads the images as `v<version>`, checks that they can be fetched without an account and have the digests of the manifest, collects the files in a draft, and then publishes the release. If the images aren't public yet, it stops and says what to do. Repeating the job after any failure ends in the same release with the same files, and a version that is published already with other files is refused.
 7. For a version without a hyphen, `latest` moves to the hub's new image once the release is published, and GitHub shows the release as the newest. A version with a hyphen is marked as a pre-release and moves neither.
 8. The release's page has, in this order: for a pre-release the warning, the step by hand if there is one, what's new from `CHANGELOG.md`, the `image:` line with version and digest, and links to the user pages as they were at that version. The files are `compose.yaml`, the three agent programs, the manifest and its signature, and nothing else of ours.
 9. The published `compose.yaml` is `deploy/compose.yaml` with the owner, the version and the digest filled in, and no placeholder left. The tests that start a hub with it use the same step to fill it in as the workflow.
