@@ -8,7 +8,7 @@ If you opened the agent's port in a firewall yourself, close it yourself too.
 
 ## Docker
 
-In the folder with the agent's `compose.yaml`:
+Run these in the folder with the **agent's** `compose.yaml`. The hub's folder has a `compose.yaml` too: there, the first command would delete the hub, with its data and its master key.
 
 ```sh
 docker compose down --volumes --rmi all

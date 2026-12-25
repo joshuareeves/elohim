@@ -12,8 +12,8 @@ import (
 	"elohim/internal/hub/settings"
 )
 
-// apiMentionPattern finds what docs/updating-agents.md may not say about the
-// API: its name, a command for it, its paths and its description's file.
+// apiMentionPattern finds what the pages for users may not say about the API:
+// its name, a command for it, its paths and its description's file.
 var apiMentionPattern = regexp.MustCompile(`(?i)\bAPIs?\b|\bcurl\b|openapi`)
 
 // m2/accounts-and-sessions AC-18, which supersedes a part of m2/hub-tls AC-12:
@@ -32,7 +32,7 @@ func TestTheUpdateGuideNamesTheFieldAndNotTheAPI(test *testing.T) {
 	if strings.Contains(guide, string(settings.NameReleaseRedirectServers)) {
 		test.Errorf("the guide has the API's name of the setting, %s", settings.NameReleaseRedirectServers)
 	}
-	screenTitle, sectionTitle, fieldTitle := redirectServersFieldTitles(test)
+	screenTitle, sectionTitle, fieldTitle := settingsFieldTitles(test, settings.NameReleaseRedirectServers)
 	for _, name := range []string{fmt.Sprintf("**%s**", fieldTitle), fmt.Sprintf("**%s → %s**", screenTitle, sectionTitle)} {
 		if !strings.Contains(guide, name) {
 			test.Errorf("the guide doesn't have %s, as the screen names it", name)
@@ -40,9 +40,52 @@ func TestTheUpdateGuideNamesTheFieldAndNotTheAPI(test *testing.T) {
 	}
 }
 
-// redirectServersFieldTitles returns the titles of the Settings screen, of the
-// section that has the field for the redirect servers, and of that field.
-func redirectServersFieldTitles(test *testing.T) (screenTitle, sectionTitle, fieldTitle string) {
+// m2/hub-image AC-13: docs/installing-the-hub.md has nothing about the API. It
+// names the settings that Add host needs, and where they are, as the Settings
+// screen does, and has their values as docs/process/release.md does.
+func TestTheInstallationGuideHasTheSettingsForAddHost(test *testing.T) {
+	guideFile, readError := os.ReadFile("../../docs/installing-the-hub.md")
+	if readError != nil {
+		test.Fatal(readError)
+	}
+	releaseFile, readError := os.ReadFile("../../docs/process/release.md")
+	if readError != nil {
+		test.Fatal(readError)
+	}
+	guide, releaseSteps := string(guideFile), string(releaseFile)
+
+	if mentions := apiMentionPattern.FindAllString(guide, -1); len(mentions) > 0 {
+		test.Errorf("the guide mentions the API: %q", mentions)
+	}
+	for _, setting := range []struct {
+		name  settings.Name
+		value string
+	}{
+		{settings.NameReleaseFilesURL, "https://github.com/<owner>/elohim/releases/download"},
+		{settings.NameAgentImageRepository, "ghcr.io/<owner>/elohim-agent"},
+	} {
+		if !strings.Contains(releaseSteps, fmt.Sprintf("| `%s` |", setting.value)) {
+			test.Errorf("release.md doesn't have the value %s for %s", setting.value, setting.name)
+		}
+		screenTitle, sectionTitle, fieldTitle := settingsFieldTitles(test, setting.name)
+		for _, want := range []string{
+			fmt.Sprintf("**%s → %s**", screenTitle, sectionTitle),
+			fmt.Sprintf("| **%s** | `%s` |", fieldTitle, strings.ReplaceAll(setting.value, "<owner>", "joshuareeves")),
+		} {
+			if !strings.Contains(guide, want) {
+				test.Errorf("the guide doesn't have %s", want)
+			}
+		}
+	}
+	_, _, hubAddressTitle := settingsFieldTitles(test, settings.NameHubAddress)
+	if !strings.Contains(guide, fmt.Sprintf("**%s**", hubAddressTitle)) {
+		test.Errorf("the guide doesn't name the field %s", hubAddressTitle)
+	}
+}
+
+// settingsFieldTitles returns the titles of the Settings screen, of the section
+// that has the field for the setting, and of that field.
+func settingsFieldTitles(test *testing.T, name settings.Name) (screenTitle, sectionTitle, fieldTitle string) {
 	test.Helper()
 	declaration, found := screens.CoreScreen("settings")
 	if !found {
@@ -68,11 +111,11 @@ func redirectServersFieldTitles(test *testing.T) (screenTitle, sectionTitle, fie
 	}
 	for _, section := range settingsScreen.Sections {
 		for _, panel := range section.Panels {
-			if field, isField := panel.Options.Schema.Properties[string(settings.NameReleaseRedirectServers)]; isField {
+			if field, isField := panel.Options.Schema.Properties[string(name)]; isField {
 				return settingsScreen.Title, section.Title, field.Title
 			}
 		}
 	}
-	test.Fatal("the Settings screen has no field for the redirect servers")
+	test.Fatalf("the Settings screen has no field for %s", name)
 	return "", "", ""
 }

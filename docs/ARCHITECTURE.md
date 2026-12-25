@@ -93,7 +93,7 @@ The hub is **internal-only**. It's never exposed to the internet. Remote access,
 
 - Go cross-compiles all of these from one machine.
 - OS-specific code lives behind build tags inside modules: services (systemd / Windows SCM / rc.d / launchd), updates (apt / Windows Update / pkg / softwareupdate). Adding an OS means adding implementations, not changing the core.
-- **The hub runs on Linux only,** with Docker Engine. Docker Desktop is **not supported** for it, on any system (decided 2026-12-24).
+- **The hub runs on Linux only,** with Docker Engine 20.10 or later. Docker Desktop is **not supported** for it, on any system, and neither is rootless Docker, which hides the visitors' addresses (decided 2026-12-24).
 - **32-bit ARM** (`linux/arm`) is **not supported**. ARM devices must run a 64-bit OS.
 
 ---
@@ -167,9 +167,9 @@ flowchart LR
 - **One code path, one set of docs, no "which agent mode?" choice.**
 
 **What it costs, and the mitigations:**
-- **Every managed host listens on one dedicated agent port.** It's configurable, the default is to be chosen, and it never shares 80/443 or any web traffic. It speaks only the agent protocol.
+- **Every managed host listens on one dedicated agent port.** It's configurable, the default is 7475, and it never shares 80/443 or any web traffic. It speaks only the agent protocol.
   - The agent accepts **only** mTLS connections from the pinned hub key, with pre-authentication rate limiting.
-  - The installer opens the host firewall for that port **from the hub's address only** (Windows Firewall; later pf/macOS).
+  - The installer opens the host firewall for that port **from the hub's address only** (Windows Firewall; later pf/macOS). On the hub's own machine, that's an address of Docker's, from the network of the hub's container (§9.8).
 - **The hub must be able to reach each agent.** Agents are registered by **hostname (preferred)** or IP.
 - **Decided: v1 is single-site only.** All managed machines are on networks the hub can route to directly. Off-site machines (a VPS, a relative's house, other sites behind NAT) are **deferred to a future version**. Because "how to connect" is an isolated component, an outbound mode or relay can be added then without changing the rest.
 - **While the hub is down, nothing is collected centrally.** Agents buffer recent metrics locally (bounded) and the hub backfills on reconnect.
@@ -241,7 +241,7 @@ On first start, the hub:
 2. generates the three CAs and the ACME account key;
 3. prints a **one-time setup token** to its log. Creating the first admin account requires that token, and signs nobody in: setting up its second factor does (§9.1).
 
-HTTPS bootstrap is an open question (§17).
+How the first visitor gets to the hub over HTTPS is in §9.7.
 
 ---
 
@@ -460,7 +460,7 @@ Roles are built on a permission set, so custom roles can come later, and the dat
 
 **Login protection:** growing waits per username, per address and for wrong codes; no account is ever locked. Every login and sensitive action goes to the audit log.
 - **The way past a wait** is a command run on the hub host: `elohim-hub login allow <address>`, with the address that the sign-in page shows. For 2 minutes, sign-ins from that address don't wait, until one succeeds or five fail. The password is still needed.
-- It works while the hub runs, needs the hub's setting for the data folder, and runs as the hub's user or root, in a container with `docker exec`, like `tls reset` (§9.7).
+- It works while the hub runs, needs the hub's setting for the data folder, and runs as the hub's user or root, in the hub's container, like `tls reset` (§9.7).
 
 **The way back in** (decided 2026-12-22) is two commands of the same kind, one for each part that was lost, so that the other still protects the account. Both end the user's sessions, unfinished sign-ins and open setups. A running hub refuses these at once, and closes their live connections within 30 seconds.
 - `elohim-hub login reset-second-factor <username>` removes the authenticator and the recovery codes. Until an Admin or Operator has set up new ones, the password alone is enough to do that.
@@ -470,7 +470,7 @@ Roles are built on a permission set, so custom roles can come later, and the dat
 
 Key Vault–style and fully unattended:
 - Each secret is encrypted with its own data key (AES-256-GCM).
-- Data keys are wrapped by a **master key file**, root-only. It's the equivalent of a cloud app's certificate credential.
+- Data keys are wrapped by a **master key file**, which only its owner, the hub's user, may read. It's the equivalent of a cloud app's certificate credential.
   - **The hub generates it on first start** if none exists at the configured path (an operator may instead mount their own, e.g. as a Docker secret).
   - It's a single line of text, so it can be pasted into a password or secret manager and restored by pasting it back into a file.
 - The master key file is **never in the DB and never in DB backups**.
@@ -597,7 +597,7 @@ Agent forwarding is disabled. Windows hosts get PowerShell over OpenSSH.
 **The hub answers only to its own name** (decided 2026-12-21). Once a hostname is configured, a request for any other name gets a short error and no sign-in page. `localhost` and any IP address still work; any address, because a hub in a container doesn't know its machine's.
 - This is mostly order, not a defense: whoever reaches the port can use the IP address. What it adds is that nobody signs in under a name that other apps on the machine use too, since browsers share cookies between the ports of one name.
 
-**Port:** configurable, default 443 (8443 on loopback until the hub is packaged, `m2/hub-image`).
+**Port:** 443. In the container it's fixed, and the compose file says which port of the machine leads there. The program by itself, as in development, listens on loopback on 8443 unless it's told otherwise.
 
 **Clients without a session can't use up the hub's memory** (decided 2026-12-22, [m2/accounts-and-sessions](specs/m2/accounts-and-sessions.md) AC 19).
 - **Open connections are limited:** 64 for each address (a /64 network for IPv6) and 260 in total. One above a limit is closed before the TLS handshake. What one connection can make the hub hold is limited too.
@@ -612,7 +612,7 @@ Agent forwarding is disabled. Windows hosts get PowerShell over OpenSSH.
 1. **On first start,** the hub generates a temporary self-signed certificate and logs:
    - a **one-time setup token** (expires after ~1 h; a restart issues a new one);
    - the **certificate fingerprint**;
-   - the setup URL (`https://<host-ip>:<port>`).
+   - which address to open. In the container that is only "the address of the machine", which the hub doesn't know there.
 2. **The user opens the URL** and accepts the browser warning once, checking the fingerprint. The token and DNS provider credentials never cross plain HTTP.
 3. **The user chooses the TLS mode:**
    - **ACME:** hostname plus `DNSProvider` credentials. The hub gets a certificate via DNS-01 and redirects to `https://<hostname>`.
@@ -641,7 +641,16 @@ The hub's DNS record is created manually (Elohim doesn't manage local DNS, §8).
 **No way to plain HTTP.**
 - **Lockout recovery** (e.g. an expired imported certificate, or a broken DNS record) is a command run on the hub host: `elohim-hub tls reset`. It returns the hub to the **self-signed setup-style certificate**, never to HTTP. Running it requires shell access to the hub host, which is already full control.
   - **It's also for a key that may have leaked:** it always makes a new key and certificate, and prints the new fingerprint. The hub may be running, but uses them only from its next start. The reset doesn't revoke the old certificate, so each browser's stored exception for it has to be removed.
-  - **It needs the hub's own settings** for the data folder and the master key file, as flags or variables, and the hub's user or root. In a container, run it there: `docker exec <container> elohim-hub tls reset`, which gets the variables from the container. It refuses, and changes nothing, unless it finds the data of a hub of its own version.
+  - **It needs the hub's own settings** for the data folder and the master key file, as flags or variables, and the hub's user or root. In a container, run it there, where it gets the variables: `docker compose exec elohim-hub elohim-hub tls reset` or, since that needs a running hub, `docker compose run --rm elohim-hub tls reset`. It refuses, and changes nothing, unless it finds the data of a hub of its own version.
+
+### 9.8 The hub's container and its log
+
+Decided 2026-12-24 ([m2/hub-image](specs/m2/hub-image.md)). `deploy/compose.yaml` is the hub's compose file.
+
+- **A Docker network of its own,** with port 443 forwarded to it, for IPv4 only. Over IPv4 the hub sees each visitor's own address, by which it limits sign-ins and connections. Over IPv6 all visitors would have one address of Docker's and share one limit, so the hub can't be reached that way. The network itself has no IPv6 either, so the hub can't reach an agent over it.
+- **An ordinary user** (10443) without any rights, and a read-only file system. The hub can write only to the folders of its data and its master key. The image has no shell and no other programs.
+- **At most 100 MB of log.** The compose file has Docker keep five files of 20 MB. The hub can't notice if that is missing.
+- **The log has no usernames and nothing that a client can choose.** An ID stands for the user, the route for the path, and the kind for an error of a connection. So nobody can put a text of their own into it, for whoever reads it, a person or an AI (§11.8). The cost: it shows that somebody is probing the hub, but not what they tried. The rule is in [security.md](standards/security.md#the-hubs-log). The audit log keeps usernames beside the IDs, so that it can be read after a user is deleted.
 
 ---
 
@@ -654,13 +663,14 @@ The hub's DNS record is created manually (Elohim doesn't manage local DNS, §8).
 - **JSON columns only for plugin-defined data** whose shape the core can't know.
 - **Where the hub's container keeps it** (decided):
   - The data folder has one fixed path in the container. The hub's compose file mounts a **named volume** there by default, which works on any machine without preparing a folder or its permissions.
-  - A machine whose SSD isn't where Docker keeps its volumes (say it boots from an SD card) uses **a folder on the SSD** instead, by changing that one line. The compose file's comment shows how, with `create_host_path: false` and a folder *below* the mount point: if the SSD didn't mount, the hub then refuses to start, rather than starting with an empty database on the SD card.
+  - A machine whose SSD isn't where Docker keeps its volumes (say it boots from an SD card) uses **a folder on the SSD** instead, by changing those lines. The compose file's comment shows how, with `create_host_path: false` and a folder *below* the mount point: if the SSD didn't mount, Docker then doesn't start the hub, rather than letting it start with an empty database on the SD card.
   - **The master key has a named volume of its own** (decided 2026-12-24), so that a copy of the data alone doesn't give away the secrets.
-  - **In the container, the hub refuses to start** if one of the two folders lies inside the container, where an update would delete it (decided 2026-12-24).
+  - **In the container, the hub refuses to start** if it would lose one of the two folders (decided 2026-12-24): inside the container, in memory, or on a volume without a name. A key file that is itself mounted, as a Docker secret is, may be in memory.
+  - **It also refuses** if there is a master key but no main database, since the data folder is then probably the wrong one. If the key file is itself mounted, a first start looks the same, so the hub only warns.
   - **Never a network share** (NFS, SMB): SQLite's WAL mode doesn't work over one. Backups may go there (§10.4).
 
 **Three database files** (decided):
-- **`elohim.db`, the main database.** Migrations are **forward-only** (no down migrations). Before applying new migrations, the hub writes a snapshot of the database (`VACUUM INTO`) to its data directory. It refuses to start on a schema newer than it knows.
+- **`elohim.db`, the main database.** Migrations are **forward-only** (no down migrations). Before applying new migrations, the hub writes a snapshot of the database (`VACUUM INTO`) to its data directory. It keeps the newest one of each of the last three versions of the schema. It refuses to start on a schema newer than it knows.
 - **`audit.db`: the audit log and the issued-certificate log.** Its migrations are **additive only** (add columns and indexes; never rename or drop), so any older hub can read a newer audit file.
   - Entries reference users, machines and other objects **by value** (ID plus the name at the time), not by foreign key: an entry must outlive what it mentions, and SQLite can't enforce foreign keys across files anyway.
   - A fixed core of typed columns (time, actor, action, target, result, source IP, session) plus a JSON details column for action-specific data, since plugins add their own actions.
@@ -868,10 +878,10 @@ A direction, not a design (2026-12-24). Nothing of it is in v1.
 
 | Role | Runs | Requirements |
 |---|---|---|
-| Hub host | Hub container (serves its own TLS) and agent container, from one compose file (§7). **Recommended: no proxy here** (§9.7) | Internal zone; **local SSD/NVMe** for SQLite; ~150–300 MB RAM |
+| Hub host | Hub container (serves its own TLS) and agent container, from one compose file (§7). **Recommended: no proxy here** (§9.7) | Internal zone; Docker Engine (§2.2); **local SSD/NVMe** for SQLite; ~150–300 MB RAM |
 | Internal proxy host | Agent (Proxy module enabled → internal Caddy) | Internal zone, **not the hub host** |
 | External proxy host | Agent (Proxy module enabled → external Caddy) | DMZ |
-| *Every managed host* | The same base agent, listening on its agent port; modules enabled from the UI | Reachable from the hub by hostname or IP. Host firewall allows that port from the hub only |
+| *Every managed host* | The same base agent, listening on its agent port; modules enabled from the UI | Reachable from the hub by hostname or IP. Host firewall allows that port from the hub only (§4) |
 | Docker hosts | Agent container | — |
 | Other Linux hosts | Native agent (systemd) | ~15–30 MB RAM, <1% CPU |
 | Windows hosts (amd64) | Native agent (Windows service) | OpenSSH Server for terminal access |
@@ -1039,9 +1049,9 @@ extensions/hub/<name>/    first-party hub providers (GoDaddy, UniFi…)
 api/openapi.yaml          public API contract
 api/proto/                hub ↔ agent and plugin protocols
 web/                      Vue SPA (embedded into the hub at build time)
-deploy/                   Dockerfiles of the release images
+deploy/                   Dockerfiles of the release images, and the hub's compose file
 tools/                    versions of the check's tools, and the scripts CI runs
-docs/                     ARCHITECTURE.md, deployment/, specs/, standards/
+docs/                     ARCHITECTURE.md, the pages for users, design/, process/, research/, specs/, standards/
 .claude/agents/           developer and reviewer agent definitions
 .github/                  CI workflows, Dependabot's settings
 go.mod, go.sum            one Go module at the repo root

@@ -2,6 +2,9 @@
 # daemon, with the docker command and Compose.
 FROM docker:29.10.2-dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
 
+# The commands in docs/process/release.md that the hub's tests run use jq.
+RUN apk add --no-cache jq
+
 # Docker mounts the container's own cgroups read-only, and a daemon needs to
 # write them. The image's script dind then makes / a shared mount, as systemd
 # does on a real machine, and prepares the cgroups. The daemon gets no network

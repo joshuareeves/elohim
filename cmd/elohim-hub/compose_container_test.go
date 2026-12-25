@@ -20,7 +20,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -43,13 +42,18 @@ import (
 const (
 	// olderVersion and newerVersion are the releases that the tests make.
 	olderVersion, newerVersion = "0.3.0", "0.4.0"
-	// composeFolder is where the machines have the compose file. Its name isn't the
-	// project's, which Compose would otherwise take from it.
+	// composeFolder is where the machines have the compose file, unless a test goes to
+	// another folder. Its name isn't the project's, which Compose would otherwise take from it.
 	composeFolder = "/srv/hub-files"
+	// releaseFolder is where the builder has what the images are made from, and
+	// certificatesFolder what stands in for the image that the hub's Dockerfile pins.
+	releaseFolder, certificatesFolder = "/release", "/release/certificates"
 	// volumesFolder is where Docker keeps its volumes there.
 	volumesFolder    = "/var/lib/docker/volumes"
 	dataVolumeFolder = volumesFolder + "/elohim-hub-data/_data"
 	keyVolumeFolder  = volumesFolder + "/elohim-hub-key/_data"
+	// diskFolder is where mountDisk mounts the machines' other disk, as on the user page.
+	diskFolder = "/mnt/disk"
 	// packagedOwner is the user and the group that the hub's image sets.
 	packagedOwner = packagedUserID + ":" + packagedUserID
 )
@@ -58,8 +62,7 @@ const (
 type hubReleases struct {
 	network         containertest.Network
 	registryAddress string
-	// builder is the machine that built them. Its folder /release has what they were
-	// built from.
+	// builder is the machine that built them.
 	builder containertest.Container
 	// digests are those of the images, by version.
 	digests map[string]string
@@ -74,52 +77,24 @@ func authorityCertificates(test *testing.T) string {
 	return container.MustRun(test, "cat", "/etc/ssl/certs/ca-certificates.crt") + "\n"
 }
 
-// releaseHub builds and pushes the hub's image for both versions. The program for this
-// machine's architecture is the hub; the one for the other can't run.
+// releaseHub builds and pushes the hub's image for both versions, with the commands in
+// docs/process/release.md (AC-15).
 func releaseHub(test *testing.T) hubReleases {
 	test.Helper()
+	commands := readImageCommands(test)
 	network := containertest.NewNetwork(test)
 	registryAddress := containertest.StartRegistry(test, network)
 	releases := hubReleases{
 		network: network, registryAddress: registryAddress, digests: map[string]string{},
 		builder: containertest.StartDockerHost(test, network, registryAddress, containertest.ContainerdStore),
 	}
-	releases.builder.MustRun(test, "mkdir", "-p", "/release/certificates/etc/ssl/certs")
-	releases.builder.WriteFile(test, "/release/hub.Dockerfile", hubDockerfile(test))
-	releases.builder.WriteFile(test, "/release/certificates/etc/ssl/certs/ca-certificates.crt", authorityCertificates(test))
+	releases.builder.MustRun(test, "mkdir", "-p", releaseFolder+"/deploy", certificatesFolder+"/etc/ssl/certs")
+	releases.builder.WriteFile(test, releaseFolder+"/deploy/hub.Dockerfile", hubDockerfile(test))
+	releases.builder.WriteFile(test, certificatesFolder+"/etc/ssl/certs/ca-certificates.crt", authorityCertificates(test))
 	for _, version := range []string{olderVersion, newerVersion} {
-		programFolder := "/release/hub-" + version
-		releases.builder.MustRun(test, "mkdir", programFolder)
-		for _, architecture := range []string{"amd64", "arm64"} {
-			program := "stands in for the hub: nothing in this test runs it\n"
-			if architecture == runtime.GOARCH {
-				program = buildHub(test, "-ldflags=-X elohim/internal/shared/version.number=v"+version)
-			}
-			releases.builder.WriteFile(test, fmt.Sprintf("%s/elohim-hub-linux-%s", programFolder, architecture), program)
-		}
-		releases.buildImage(test, version, "--tag", fmt.Sprintf("%s/elohim-hub:v%s", registryAddress, version), "--push", "--metadata-file", "/release/hub-image.json")
-		var metadata struct {
-			Digest string `json:"containerimage.digest"`
-		}
-		metadataFile := releases.builder.MustRun(test, "cat", "/release/hub-image.json")
-		if decodeError := json.Unmarshal([]byte(metadataFile), &metadata); decodeError != nil || metadata.Digest == "" {
-			test.Fatalf("no image digest in what the build wrote (decoding: %v):\n%s", decodeError, metadataFile)
-		}
-		releases.digests[version] = metadata.Digest
+		releases.digests[version] = commands.run(test, releases.builder, registryAddress, version)
 	}
 	return releases
-}
-
-// buildImage builds the hub's image of the version on the builder for both architectures.
-// outputArguments say what becomes of it.
-func (releases hubReleases) buildImage(test *testing.T, version string, outputArguments ...string) {
-	test.Helper()
-	arguments := append([]string{
-		"docker", "buildx", "build", "--platform", "linux/amd64,linux/arm64", "--file", "/release/hub.Dockerfile",
-		// The builder can't reach the registry that the Dockerfile's image comes from.
-		"--build-context", "certificates=/release/certificates",
-	}, outputArguments...)
-	releases.builder.MustRun(test, append(arguments, "/release/hub-"+version)...)
 }
 
 // composeFile returns the compose file as the release of the version has it, but with the
@@ -140,7 +115,7 @@ func (releases hubReleases) composeFile(test *testing.T, version string) string 
 func replaceOnce(test *testing.T, text, replaced, replacement string) string {
 	test.Helper()
 	if count := strings.Count(text, replaced); count != 1 {
-		test.Fatalf("the compose file has %q %d times, want once:\n%s", replaced, count, text)
+		test.Fatalf("%q is there %d times, want once, in:\n%s", replaced, count, text)
 	}
 	return strings.Replace(text, replaced, replacement, 1)
 }
@@ -149,24 +124,24 @@ func replaceOnce(test *testing.T, text, replaced, replacement string) string {
 // another machine.
 type hubHost struct {
 	containertest.Container
-	// client only connects to port 443 of the machine. It keeps the session of setUp.
+	// folder is the one that commands are run in, which has the compose file.
+	folder string
+	// port is the one that the hub is at, or "" for 443.
+	port string
+	// client only connects to the machine. It keeps the session of setUp.
 	client *http.Client
 }
 
 // startHubHost starts a machine with the compose file. The hub doesn't run yet.
 func startHubHost(test *testing.T, releases hubReleases, composeFile string) hubHost {
 	test.Helper()
-	host := hubHost{Container: containertest.StartNetworkedDockerHost(test, releases.network, releases.registryAddress)}
+	host := hubHost{Container: containertest.StartNetworkedDockerHost(test, releases.network, releases.registryAddress), folder: composeFolder}
 	host.MustRun(test, "mkdir", composeFolder)
 	host.writeComposeFile(test, composeFile)
-	// The commands are for a user who isn't root.
-	host.WriteFile(test, "/usr/local/bin/sudo", "#!/bin/sh\nexec \"$@\"\n")
-	host.MustRun(test, "chmod", "0755", "/usr/local/bin/sudo")
 
-	hubAddress := net.JoinHostPort(host.Address, "443")
 	transport := hubClient.Transport.(*http.Transport).Clone()
 	transport.DialContext = (&net.Dialer{Control: func(_, address string, _ syscall.RawConn) error {
-		if address != hubAddress {
+		if !strings.HasPrefix(address, host.Address+":") {
 			return fmt.Errorf("%s isn't the test's machine", address)
 		}
 		return nil
@@ -182,22 +157,23 @@ func startHubHost(test *testing.T, releases hubReleases, composeFile string) hub
 
 func (host hubHost) writeComposeFile(test *testing.T, composeFile string) {
 	test.Helper()
-	host.WriteFile(test, composeFolder+"/compose.yaml", composeFile)
+	host.WriteFile(test, host.folder+"/compose.yaml", composeFile)
 }
 
-// run runs a command line, as a user types it, in the folder with the compose file.
-func (host hubHost) run(test *testing.T, commandLine string) containertest.Result {
+// run runs command lines, as a user types them, in the folder with the compose file. The
+// first one that fails ends them.
+func (host hubHost) run(test *testing.T, commandLines string) containertest.Result {
 	test.Helper()
 	// Both are arguments of the script, not part of its text.
-	return host.Run(test, containertest.Command{Arguments: []string{"sh", "-c", `cd "$1" && eval "$2"`, "sh", composeFolder, commandLine}})
+	return host.Run(test, containertest.Command{Arguments: []string{"sh", "-e", "-c", `cd "$1"; eval "$2"`, "sh", host.folder, commandLines}})
 }
 
-// mustRun is run for a command that has to succeed, and returns its output.
-func (host hubHost) mustRun(test *testing.T, commandLine string) string {
+// mustRun is run for commands that have to succeed, and returns their output.
+func (host hubHost) mustRun(test *testing.T, commandLines string) string {
 	test.Helper()
-	result := host.run(test, commandLine)
+	result := host.run(test, commandLines)
 	if result.ExitCode != 0 {
-		test.Fatalf("%s ended with exit code %d:\n%s\nthe hub's log:\n%s", commandLine, result.ExitCode, result.Output, host.logs(test))
+		test.Fatalf("%s ended with exit code %d:\n%s\nthe hub's log:\n%s", commandLines, result.ExitCode, result.Output, host.logs(test))
 	}
 	return strings.TrimSpace(result.Output)
 }
@@ -236,7 +212,11 @@ func (host hubHost) waitUntilServing(test *testing.T) (fingerprint string) {
 
 func (host hubHost) newRequest(test *testing.T, method, path, body string) *http.Request {
 	test.Helper()
-	request, requestError := http.NewRequestWithContext(test.Context(), method, fmt.Sprintf("https://%s%s", host.Address, path), strings.NewReader(body))
+	authority := host.Address
+	if host.port != "" {
+		authority = net.JoinHostPort(host.Address, host.port)
+	}
+	request, requestError := http.NewRequestWithContext(test.Context(), method, fmt.Sprintf("https://%s%s", authority, path), strings.NewReader(body))
 	if requestError != nil {
 		test.Fatal(requestError)
 	}
@@ -259,10 +239,10 @@ func (host hubHost) send(test *testing.T, method, path, body string, wantStatus 
 	return content
 }
 
-// setUp creates the first admin with the setup token in the hub's log, and signs them in.
-func (host hubHost) setUp(test *testing.T) {
+// setUp creates the first admin with the last setup token in logs, the hub's, and signs them
+// in.
+func (host hubHost) setUp(test *testing.T, logs string) {
 	test.Helper()
-	logs := host.logs(test)
 	tokens := setupTokenPattern.FindAllStringSubmatch(logs, -1)
 	if len(tokens) == 0 {
 		test.Fatalf("the hub's log has no setup token:\n%s", logs)
@@ -350,6 +330,15 @@ func (host hubHost) writeDataFile(test *testing.T, name, content string) {
 	host.MustRun(test, "chown", packagedOwner, path)
 }
 
+// mountDisk mounts the machine's other disk at diskFolder. Its content outlives an umount.
+func (host hubHost) mountDisk(test *testing.T) {
+	test.Helper()
+	// On the disk of Docker's storage, since a hub's data can't be in memory.
+	const disk = "/var/lib/docker/other-disk"
+	host.MustRun(test, "mkdir", "-p", disk, diskFolder)
+	host.MustRun(test, "mount", "--bind", disk, diskFolder)
+}
+
 // auditRecords returns the audit log of a hub that has stopped.
 func (host hubHost) auditRecords(test *testing.T) []audit.Record {
 	test.Helper()
@@ -376,9 +365,11 @@ func TestReleasedHubInDocker(test *testing.T) {
 		{"the compose file as it is", checkComposeFile},
 		{"data and key outlive the container", checkDataOutlivesContainer},
 		{"a folder on another disk", checkFolderOnAnotherDisk},
+		{"a missing disk with a secret", checkMissingDiskWithSecret},
 		{"a secret as the master key", checkSecretAsMasterKey},
 		{"the tag latest", checkLatestTag},
 		{"stopping while it's in use", checkStopWhileInUse},
+		{"the user page", checkInstallationGuide},
 	} {
 		test.Run(testCase.name, func(test *testing.T) {
 			test.Parallel()
@@ -564,7 +555,8 @@ func databaseWithSessions(test *testing.T, migrations fs.FS) string {
 // AC-6, AC-7, AC-10: an older hub's data is migrated, with a snapshot. Data and key are in a
 // volume each, and outlive "docker compose down" and "up", and a new version of the image.
 // The commands have room for SQLite's temporary files. If the data's volume is replaced by
-// an empty one, the hub refuses to start, and creates nothing there.
+// an empty one, the hub refuses to start, and creates nothing there. The user page's commands
+// show that (AC-13, AC-14).
 func checkDataOutlivesContainer(test *testing.T, releases hubReleases) {
 	host := startHubHost(test, releases, releases.composeFile(test, olderVersion))
 	host.mustRun(test, "docker compose create")
@@ -606,9 +598,11 @@ func checkDataOutlivesContainer(test *testing.T, releases hubReleases) {
 	host.mustRun(test, "docker compose down")
 	host.mustRun(test, "docker volume rm elohim-hub-data")
 	host.mustRun(test, "docker compose up -d")
+	guide := readInstallationGuide(test)
+	state, reason := guide.quote(test, "Restarting"), guide.quote(test, "the data folder is probably the wrong one")
 	containertest.WaitUntil(test, containedStartTimeout, "the hub to refuse", func() (progress string, isMet bool) {
-		logs := host.logs(test)
-		return logs, strings.Contains(logs, "the data folder is probably the wrong one")
+		progress = host.mustRun(test, guide.lookAtHub)
+		return progress, strings.Contains(progress, state) && strings.Contains(progress, reason)
 	})
 	host.mustRun(test, "docker compose stop")
 	if files := host.MustRun(test, "ls", "-A", dataVolumeFolder); files != "" {
@@ -616,52 +610,28 @@ func checkDataOutlivesContainer(test *testing.T, releases hubReleases) {
 	}
 }
 
-// Parts of the compose file that the tests change, as its comments or the user page say.
-const (
-	dataVolumeLines = `      - type: "volume"
-        source: "elohim-hub-data"
-        target: "/var/lib/elohim-hub"
-`
-	keyVolumeLines = `      - type: "volume"
-        source: "elohim-hub-key"
-        target: "/var/lib/elohim-hub-key"
-`
-	serviceKeyLines = `    secrets:
-      - source: "elohim-hub-key"
-        target: "/var/lib/elohim-hub-key/master.key"
-`
-	topLevelKeyLines = `
-secrets:
-  elohim-hub-key:
-    file: "/srv/elohim-keys/master.key"
-`
-)
-
 var (
-	// commentedFolderPattern finds the lines in the compose file's comments that take the
-	// place of dataVolumeLines, and commentedCommandPattern the command.
+	// commentedFolderPattern finds the lines in the compose file's comments for a folder in
+	// place of the data's volume, and commentedCommandPattern the command that creates it.
 	commentedFolderPattern  = regexp.MustCompile(`(?m)^      #   - type: "bind"\n(?:^      #     .*\n)+`)
-	commentedCommandPattern = regexp.MustCompile(`(?m)^      #   (sudo .*)$`)
+	commentedCommandPattern = regexp.MustCompile(`(?m)^      #   sudo (.*\n)`)
 )
 
-// AC-10: the data can be in a folder on another disk, as the compose file's comments say,
-// with their command. If the disk isn't there, the hub doesn't start, and nothing is put in
-// the folder's place. Once it's back, the hub goes on with its data.
+// AC-10, AC-13, AC-14: the data can be in a folder on another disk, as the compose file's
+// comments and the user page say, with their command. If the disk isn't there, the hub
+// doesn't start, and nothing is put in the folder's place. Once it's back, the hub goes on
+// with its data.
 func checkFolderOnAnotherDisk(test *testing.T, releases hubReleases) {
-	const diskFolder = "/mnt/disk"
+	guide := readInstallationGuide(test)
 	composeFile := releases.composeFile(test, olderVersion)
-	folderLines, command := commentedFolderPattern.FindString(composeFile), commentedCommandPattern.FindStringSubmatch(composeFile)
-	if folderLines == "" || command == nil {
-		test.Fatalf("the compose file's comments have no lines for a folder, or no command:\n%s", composeFile)
+	commentedLines, commentedCommand := commentedFolderPattern.FindString(composeFile), commentedCommandPattern.FindStringSubmatch(composeFile)
+	if commentedCommand == nil || commentedCommand[1] != guide.makeDataFolder || strings.ReplaceAll(commentedLines, "      #   ", "      ") != guide.dataFolderLines {
+		test.Errorf("the compose file's comments differ from the user page about a folder:\n%s\nThe page has\n%s%s", composeFile, guide.makeDataFolder, guide.dataFolderLines)
 	}
-	composeFile = replaceOnce(test, composeFile, dataVolumeLines, strings.ReplaceAll(folderLines, "      #   ", "      "))
+	composeFile = replaceOnce(test, composeFile, guide.dataVolumeLines, guide.dataFolderLines)
 	host := startHubHost(test, releases, composeFile)
-	// On the disk of Docker's storage, since a hub's data can't be in memory.
-	host.MustRun(test, "mkdir", "-p", "/var/lib/docker/other-disk", diskFolder)
-	mountDisk := func() { host.MustRun(test, "mount", "--bind", "/var/lib/docker/other-disk", diskFolder) }
-
-	mountDisk()
-	host.mustRun(test, command[1])
+	host.mountDisk(test)
+	host.mustRun(test, guide.makeDataFolder)
 	fingerprint := host.up(test)
 	if files := host.MustRun(test, "ls", diskFolder+"/elohim-hub"); !strings.Contains(files, "elohim.db") {
 		test.Errorf("the folder has %q, want the hub's data", files)
@@ -682,50 +652,104 @@ func checkFolderOnAnotherDisk(test *testing.T, releases hubReleases) {
 		test.Errorf("in the place of the disk there is now %q", files)
 	}
 
-	mountDisk()
+	host.mountDisk(test)
 	if servedFingerprint := host.up(test); servedFingerprint != fingerprint {
 		test.Errorf("with the disk back, the hub's certificate is %s, want %s", servedFingerprint, fingerprint)
 	}
 }
 
-// AC-10: a Docker secret, from a file of the hub's user, works as the master key in place of
-// the key's volume, also in the next container.
+// AC-13, AC-14: with a secret as the master key too, and a folder that was first made without
+// the disk, the hub starts empty when the disk is missing, with a warning in its log. Once the
+// disk is mounted, the user page's restart brings the data back.
+func checkMissingDiskWithSecret(test *testing.T, releases hubReleases) {
+	guide := readInstallationGuide(test)
+	composeFile := replaceOnce(test, releases.composeFile(test, olderVersion), guide.dataVolumeLines, guide.dataFolderLines)
+	composeFile = replaceOnce(test, composeFile, guide.keyVolumeLines, guide.keySecretLines)
+	host := startHubHost(test, releases, composeFile+guide.secretFileLines)
+	host.mustRun(test, guide.makeMasterKey+guide.makeDataFolder)
+	host.mountDisk(test)
+	host.mustRun(test, guide.makeDataFolder)
+	fingerprint := host.up(test)
+
+	// What a start of the machine without the disk does.
+	host.mustRun(test, "docker compose stop")
+	host.MustRun(test, "umount", diskFolder)
+	host.mustRun(test, "docker compose start")
+	if emptyFingerprint := host.waitUntilServing(test); emptyFingerprint == fingerprint {
+		test.Error("the hub has its data without the disk")
+	}
+	warning := guide.quote(test, "there is a master key but no main database")
+	if logs := host.logs(test); strings.Count(logs, warning) != 2 {
+		test.Errorf("the hub doesn't warn at its first start and at the one without the disk:\n%s", logs)
+	}
+
+	host.mountDisk(test)
+	guide.quote(test, fmt.Sprintf("mount the disk, and restart the hub with `%s`", strings.TrimSpace(guide.restart)))
+	host.mustRun(test, guide.restart)
+	if servedFingerprint := host.waitUntilServing(test); servedFingerprint != fingerprint {
+		test.Errorf("with the disk back, the hub's certificate is %s, want %s", servedFingerprint, fingerprint)
+	}
+}
+
+// AC-10, AC-13, AC-14: a Docker secret, from a file of the hub's user, works as the master key
+// in place of the key's volume, also in the next container. The user page's commands make it,
+// without showing it and without letting others than root and the hub read it.
 func checkSecretAsMasterKey(test *testing.T, releases hubReleases) {
-	composeFile := replaceOnce(test, releases.composeFile(test, olderVersion), keyVolumeLines, serviceKeyLines)
-	host := startHubHost(test, releases, composeFile+topLevelKeyLines)
-	const keyFile = "/srv/elohim-keys/master.key"
-	host.MustRun(test, "mkdir", filepath.Dir(keyFile))
-	host.WriteFile(test, keyFile, newMasterKeyLine())
-	host.MustRun(test, "chown", packagedOwner, keyFile)
-	host.MustRun(test, "chmod", "0400", keyFile)
+	guide := readInstallationGuide(test)
+	composeFile := replaceOnce(test, releases.composeFile(test, olderVersion), guide.keyVolumeLines, guide.keySecretLines)
+	host := startHubHost(test, releases, composeFile+guide.secretFileLines)
+	const keyFolder = "/etc/elohim-hub"
+	for commandLine := range strings.Lines(guide.makeMasterKey) {
+		if output := host.mustRun(test, commandLine); output != "" {
+			test.Errorf("%s shows something: %s", commandLine, output)
+		}
+		if openFiles := host.MustRun(test, "find", keyFolder, "-perm", "/077"); openFiles != "" {
+			test.Errorf("after %s, others can use %s", commandLine, openFiles)
+		}
+	}
+	if rights := host.MustRun(test, "stat", "-c", "%a %u:%g", keyFolder+"/master.key"); rights != "400 "+packagedOwner {
+		test.Errorf("the master key's file has the mode and the owner %s, want 400 %s", rights, packagedOwner)
+	}
+	masterKey := host.mustRun(test, guide.showSecret)
+	if result := host.run(test, guide.makeMasterKey); result.ExitCode == 0 {
+		test.Errorf("the page's commands don't say that there is a master key already:\n%s", result.Output)
+	}
+	if keyAfterwards := host.mustRun(test, guide.showSecret); keyAfterwards != masterKey {
+		test.Error("the page's commands replace a master key that is there")
+	}
 
 	fingerprint := host.up(test)
-	if logs := host.logs(test); strings.Contains(logs, "generated a new master key") {
-		test.Errorf("the hub made a key of its own:\n%s", logs)
+	warning := guide.quote(test, "there is a master key but no main database")
+	if logs := host.logs(test); strings.Contains(logs, "generated a new master key") || !strings.Contains(logs, warning) {
+		test.Errorf("the hub made a key of its own, or doesn't warn that it's empty:\n%s", logs)
 	}
 	host.mustRun(test, "docker compose down")
 	if servedFingerprint := host.up(test); servedFingerprint != fingerprint {
 		test.Errorf("in the next container, the hub's certificate is %s, want %s", servedFingerprint, fingerprint)
+	}
+	if logs := host.logs(test); strings.Contains(logs, warning) {
+		test.Errorf("the hub warns again:\n%s", logs)
 	}
 	if volumeNames := host.volumeNames(test); volumeNames != "elohim-hub-data" {
 		test.Errorf("the machine has the volumes %q, want only the data's", volumeNames)
 	}
 }
 
-// AC-11: a hub started with the tag latest works the same, and goes on with its data when the
-// tag has moved to a new version.
+// AC-11, AC-14: a hub started with the tag latest, as the user page has it, works the same,
+// and goes on with its data when the tag has moved to a new version.
 func checkLatestTag(test *testing.T, releases hubReleases) {
 	latestImage := releases.registryAddress + "/elohim-hub:latest"
+	guide := readInstallationGuide(test)
 	composeFile := releases.composeFile(test, olderVersion)
-	exactImage := fmt.Sprintf("%s/elohim-hub:v%s@%s", releases.registryAddress, olderVersion, releases.digests[olderVersion])
-	host := startHubHost(test, releases, replaceOnce(test, composeFile, exactImage, latestImage))
+	latestImageLine := replaceOnce(test, guide.latestImageLine, "ghcr.io/joshuareeves/elohim-hub:latest", latestImage)
+	host := startHubHost(test, releases, replaceOnce(test, composeFile, imageLine(test, composeFile), latestImageLine))
 	fingerprints := map[string]struct{}{}
 	for _, version := range []string{olderVersion, newerVersion} {
 		versionImage := fmt.Sprintf("%s/elohim-hub:v%s", releases.registryAddress, version)
 		releases.builder.MustRun(test, "docker", "tag", versionImage, latestImage)
 		releases.builder.MustRun(test, "docker", "push", latestImage)
-		host.mustRun(test, "docker compose pull")
-		fingerprints[host.up(test)] = struct{}{}
+		host.mustRun(test, guide.pullLatest)
+		fingerprints[host.waitUntilServing(test)] = struct{}{}
 		if logs := host.logs(test); !strings.Contains(logs, fmt.Sprintf(`"version":"v%s"`, version)) {
 			test.Errorf("the hub isn't version %s:\n%s", version, logs)
 		}
@@ -741,7 +765,7 @@ func checkLatestTag(test *testing.T, releases hubReleases) {
 func checkStopWhileInUse(test *testing.T, releases hubReleases) {
 	host := startHubHost(test, releases, releases.composeFile(test, olderVersion))
 	host.up(test)
-	host.setUp(test)
+	host.setUp(test, host.logs(test))
 	for range 2 {
 		//nolint:bodyclose // Dial's documentation: "You never need to close resp.Body yourself."
 		connection, _, dialError := websocket.Dial(test.Context(), fmt.Sprintf("wss://%s%s", host.Address, livePath), &websocket.DialOptions{

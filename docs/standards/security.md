@@ -29,7 +29,24 @@
 | HTML | `html/template` (auto-escaping) in Go; Vue templates in the UI. |
 | File paths | `filepath.Join` plus a containment check (resolved path must stay under its root), for any path that includes input. |
 | sshd / Caddy / systemd config | Generated from typed structures with values validated or escaped for that format. No string templates of untrusted values. |
-| Logs | Untrusted values are logged as structured fields, never formatted into the message (prevents log injection). |
+| Logs | Untrusted values are logged as structured fields, never formatted into the message (prevents log injection). That is enough for what agents send. What a client of the hub sends isn't logged at all: see [The hub's log](#the-hubs-log). |
+
+## The hub's log
+
+**No username, and no text that a client can choose,** whether it has a session or not ([ARCHITECTURE.md](../ARCHITECTURE.md) §9.8). That goes for all that the running hub writes to its two output streams, at every level.
+
+- **A user** is logged by ID.
+- **A request** is logged with its route's pattern (`/api/v1/machines/{id}`), or as an unknown path. Never with its path, query, headers or body, nor with a method that isn't a standard one.
+- **An error of the HTTPS server or of the live channel** is logged by its kind, in the hub's own words. The library's text can quote the client.
+- **The hub's own errors don't quote what a client sent.** So internal errors and panics can stay in the log, with their text and stack.
+
+These may be logged, each in a field of its own:
+- the ID of a machine or a zone, for a request with a session, and only in the form that the hub's IDs have;
+- the client's address;
+- a setting, which an admin has stored;
+- the whole error of accepting a connection, which has nothing from a client.
+
+What agents send is an untrusted value as above. The commands on the hub's machine (`elohim-hub login …`) print usernames, since that is their purpose.
 
 ## Authority
 

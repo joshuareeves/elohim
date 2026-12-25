@@ -42,14 +42,12 @@ type containedHub struct {
 	container containertest.Container
 }
 
-// buildHub returns the content of the hub's program, as a release builds it. buildArguments
-// are more options of go build.
-func buildHub(test *testing.T, buildArguments ...string) string {
+// buildHub returns the content of the hub's program, as a release builds it.
+func buildHub(test *testing.T) string {
 	test.Helper()
 	path := filepath.Join(test.TempDir(), "elohim-hub")
-	arguments := append([]string{"build", "-trimpath", "-o", path}, buildArguments...)
-	//nolint:gosec // G204: the path and the options are the test's own.
-	build := exec.CommandContext(test.Context(), "go", append(arguments, "elohim/cmd/elohim-hub")...)
+	//nolint:gosec // G204: the path is the test's own.
+	build := exec.CommandContext(test.Context(), "go", "build", "-trimpath", "-o", path, "elohim/cmd/elohim-hub")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", fmt.Sprintf("GOARCH=%s", runtime.GOARCH))
 	if output, buildError := build.CombinedOutput(); buildError != nil {
 		test.Fatalf("building the hub: %v\n%s", buildError, output)

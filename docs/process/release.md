@@ -18,6 +18,7 @@ One tag `vX.Y.Z` on `main` gives one release, with every part at that version:
 |---|---|
 | Agent binaries for `linux/amd64`, `linux/arm64` and `windows/amd64` | release files |
 | `manifest.json` and `manifest.json.minisig` | release files |
+| `compose.yaml`, with which users run the hub: `deploy/compose.yaml` with the owner, the version and the digest of the hub's image filled in | release files (filled in and added by `m2/release-workflow`) |
 | Multi-arch agent image | image registry |
 | Multi-arch hub image | image registry |
 
@@ -33,9 +34,9 @@ The `elohim` CLI isn't in the manifest yet, so it's released unsigned.
 VERSION=0.3.0
 ```
 
-### 1. Build the agent binaries
+### 1. Build the programs
 
-Into a folder that holds nothing else:
+The agent's go into a folder that holds nothing else:
 
 ```sh
 mkdir -p dist/binaries
@@ -47,28 +48,42 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -
 
 The file names are fixed: `elohim-agent-<os>-<architecture>`, plus `.exe` on Windows.
 
+The hub embeds the web UI, so that is built first:
+
+```sh
+task web-build
+```
+
+The hub's programs have a folder of their own, since step 3 refuses anything else beside the agent's:
+
+```sh
+mkdir -p dist/hub
+LDFLAGS="-X elohim/internal/shared/version.number=v$VERSION"
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o dist/hub/elohim-hub-linux-amd64 ./cmd/elohim-hub
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$LDFLAGS" -o dist/hub/elohim-hub-linux-arm64 ./cmd/elohim-hub
+```
+
 ### 2. Build and push the images
 
 Each image is pushed for `linux/amd64` and `linux/arm64` under one tag. `--metadata-file` records the digest of the image index, which is what the manifest pins.
 
 ```sh
 AGENT_IMAGE=ghcr.io/<owner>/elohim-agent
-HUB_IMAGE=ghcr.io/<owner>/elohim-hub
-
 docker buildx build --platform linux/amd64,linux/arm64 \
   --file deploy/agent.Dockerfile --tag "$AGENT_IMAGE:v$VERSION" --push --metadata-file dist/agent-image.json dist/binaries
-docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION="v$VERSION" \
-  --file deploy/hub.Dockerfile --tag "$HUB_IMAGE:v$VERSION" --push --metadata-file dist/hub-image.json .
-
 AGENT_IMAGE_DIGEST=$(jq -r '."containerimage.digest"' dist/agent-image.json)
+```
+
+```sh
+HUB_IMAGE=ghcr.io/<owner>/elohim-hub
+docker buildx build --platform linux/amd64,linux/arm64 \
+  --file deploy/hub.Dockerfile --tag "$HUB_IMAGE:v$VERSION" --push --metadata-file dist/hub-image.json dist/hub
 HUB_IMAGE_DIGEST=$(jq -r '."containerimage.digest"' dist/hub-image.json)
 ```
 
 The `v<version>` tag is for people. The hub never uses a tag: it pulls `<agent image repository>@<digest>` with the digest from the manifest.
 
-The agent's image is made from the binaries of step 1, copied as they are: it holds the same files whose hashes the manifest lists.
-
-> `deploy/hub.Dockerfile` isn't in the repo yet; it arrives with the hub's container packaging. Its command above is a placeholder until then.
+Both images are made from the programs of step 1, copied as they are, so the agent's holds the same files whose hashes the manifest lists. The commands for the hub are run from this page by the integration tests of `cmd/elohim-hub`.
 
 ### 3. Write the manifest
 
@@ -173,7 +188,8 @@ task check
 
 - **The tools of `task check`,** Go and Node among them, in `tools/versions.env`. A download's SHA-256 changes together with its version. Afterwards everybody has to install the new ones: `task check` stops at any other version.
 - **Semgrep and its packages,** in `tools/semgrep.hashes`. The top of that file says how it's made.
-- **The images that the integration tests use,** in `internal/shared/containertest/*.Dockerfile`. This prints the digest that a tag has now: `docker buildx imagetools inspect debian:trixie-slim`.
+- **The image that the public authorities' certificates in the hub's image come from,** `buildpack-deps:trixie-curl` in `deploy/hub.Dockerfile`. The hub checks with them the server that it fetches releases from. With an old image, it goes on trusting authorities that have been dropped since. This prints the digest that a tag has now: `docker buildx imagetools inspect buildpack-deps:trixie-curl`.
+- **The images that the integration tests use,** in `internal/shared/containertest/*.Dockerfile`, with the same command.
 - **GitHub's runners,** which `.github/workflows/check.yml` names by version (`ubuntu-26.04`, `windows-2025`).
 
 ## Layout at the distribution point
