@@ -11,14 +11,19 @@ A version tag on GitHub builds, signs and publishes a release: the agent's progr
   - The workflow runs the full check itself before it builds ([m2/ci](ci.md)).
   - The tag `latest` of the hub's image moves with releases, not with pre-releases. `compose.yaml` is among the release's files with the version and the digest filled in, and the image's line is on the release's page ([m2/hub-image](hub-image.md)).
   - `docs/installing-the-hub.md` keeps its notice "Not released yet" until `v0.1.0` ([m2/first-release](README.md)).
+- **One signing key, made by the owner** (decided by the owner, 2026-12-25), on their own PC with `minisign` and a password. Nobody else, the orchestrator included, sees the secret half or the password.
+  - **Copies:** the key file and its password are two secrets of the `release` environment on GitHub, which the owner pastes in on the website, and both are in the owner's password manager. The file on the PC is deleted afterwards. The public half goes into `trusted-keys.json`, whose list is empty so far.
+  - **If one copy is lost,** nothing breaks: the key is replaced over two releases, as [release.md](../../process/release.md#the-signing-key) says.
+  - **If both are lost,** a new key is made. The hub is updated by hand as usual, but agents refuse a release signed with the new key, so each is installed again by hand.
+  - **If the key leaks,** it is replaced at once with two releases, one right after the other. An agent that misses the first is installed again by hand. The leaked key alone reaches no machine: agents update only when their hub tells them to, so an attacker would also need the hub or the GitHub account.
+  - **No spare key** that releases trust from the start. It would only save installing the agents again after both copies are lost, and would probably be kept in the same place as the first.
 
 ## To decide with the owner
 
-1. The signing key: who makes it and how, where its copies are, and what happens when it is lost or leaks.
-2. What starts a release, and when the owner approves it.
-3. What happens to a release that fails halfway or turns out to be bad.
-4. Whether a release's hub knows the address of its files and the agent's image by itself.
-5. How pre-releases are numbered.
-6. Whether the images are scanned.
-7. What the release's page says, and whether the `elohim` CLI is on it. The CLI only prints its version so far.
-8. The rights that the workflow gets. The Semgrep rules allow none beyond reading the repository, and no secret.
+1. What starts a release, and when the owner approves it.
+2. What happens to a release that fails halfway or turns out to be bad.
+3. Whether a release's hub knows the address of its files and the agent's image by itself.
+4. How pre-releases are numbered.
+5. Whether the images are scanned.
+6. What the release's page says, and whether the `elohim` CLI is on it. The CLI only prints its version so far.
+7. The rights that the workflow gets. The Semgrep rules allow none beyond reading the repository, and no secret.
