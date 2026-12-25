@@ -47,8 +47,16 @@ A version tag on GitHub builds, signs and publishes a release: the agent's progr
 - **No image scanner** (decided by the owner, 2026-12-25). The images hold no operating system, only our program and, for the hub, the public authorities' certificates. What a scanner could find there are the programs' Go packages. `task check` compares those with the lists of known vulnerabilities already, with Go itself and the npm packages, which an image doesn't show. The workflow runs that check before it builds.
   - **The cost would be** one more outside program among those that build a release. Trivy itself was published with malicious code in March 2026 ([advisory](https://github.com/aquasecurity/trivy/security/advisories/GHSA-69fq-xp46-6x23)).
   - **Not covered:** a vulnerability in Go itself that becomes known after a release is only noticed at the next push. `m2/first-release` looks at a weekly run of the check for that.
+- **The release's page is ours, not GitHub's automatic notes** (decided by the owner, 2026-12-25). Those are built mainly from pull requests, which we don't use. The workflow puts the page together, in this order:
+  1. for a pre-release, a warning: for trials only, and the data may not carry over to the release;
+  2. a step that an update needs by hand, only if there is one;
+  3. **What's new,** for somebody who runs a hub: strictly what is new, not what is still missing, and no list of commits;
+  4. the `image:` line for `compose.yaml`, with version and digest;
+  5. links to the pages on installing the hub and updating agents, as they were at that version;
+  6. the files, which GitHub lists by itself: `compose.yaml`, the three agent programs, the manifest and its signature.
+  - **The text comes from `CHANGELOG.md`,** which has a section for each version. The orchestrator writes it and shows it to the owner when asking for the OK for the tag. If the section is missing, the workflow stops before it builds.
+- **The `elohim` CLI isn't released** until it can do something, which is planned with SSH in M6. So far it only prints its version. `release.md`, which calls it released but unsigned, is corrected.
 
 ## To decide with the owner
 
-1. What the release's page says, and whether the `elohim` CLI is on it. The CLI only prints its version so far.
-2. The rights that the workflow gets. The Semgrep rules allow none beyond reading the repository, and no secret.
+1. The rights that the workflow gets. The Semgrep rules allow none beyond reading the repository, and no secret.
