@@ -24,12 +24,17 @@ A version tag on GitHub builds, signs and publishes a release: the agent's progr
   4. Only after that does the signing job get the key, and the release is published.
   - **Nothing is public before the approval,** the images included: the build keeps them within the run. So step 2 of [release.md](../../process/release.md#2-build-and-push-the-images), which pushes them right away, changes.
   - **What the click protects against** is mistakes, such as a tag on the wrong commit. It doesn't stop somebody who has taken over the owner's GitHub account ([ARCHITECTURE §17](../../ARCHITECTURE.md#17-open-questions)).
+- **Each version number is used once, and a published release is never changed or deleted** (decided by the owner, 2026-12-25). Numbers may be missing from the list, possibly even `v0.1.0`.
+  - **A failure before the approval:** nothing is public. If the cause was outside our code, such as a lost connection, the same run is repeated. A real fault is fixed and gets the next number.
+  - **A failure after the approval:** the files are first collected in a draft release that only the owner can see. Publishing it is the last step but one, and `latest` moves after that. The failed step is repeated with the same files. An image may be public by then, but nothing points to it yet.
+  - **A published release that turns out to be bad:** the next version fixes it, and a warning goes to the top of its page. It isn't deleted, since a hub on that version needs its files to add and update machines. `latest` doesn't move back, since an older hub may refuse the newer database.
+  - **The exception** is a release that does harm by being available, for example because it contains a secret. It is deleted, and hubs on it have to be updated before they can add machines again.
+  - **GitHub's setting "immutable releases"** enforces this for the files and the tag; the page's text can still be edited. The owner turns it on before the first pre-release. It mainly protects `compose.yaml`, which the signed manifest doesn't cover. GitHub's documentation doesn't say whether free accounts have it. If they don't, the owner decides again.
 
 ## To decide with the owner
 
-1. What happens to a release that fails halfway or turns out to be bad.
-2. Whether a release's hub knows the address of its files and the agent's image by itself.
-3. How pre-releases are numbered.
-4. Whether the images are scanned.
-5. What the release's page says, and whether the `elohim` CLI is on it. The CLI only prints its version so far.
-6. The rights that the workflow gets. The Semgrep rules allow none beyond reading the repository, and no secret.
+1. Whether a release's hub knows the address of its files and the agent's image by itself.
+2. How pre-releases are numbered.
+3. Whether the images are scanned.
+4. What the release's page says, and whether the `elohim` CLI is on it. The CLI only prints its version so far.
+5. The rights that the workflow gets. The Semgrep rules allow none beyond reading the repository, and no secret.
