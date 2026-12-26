@@ -13,7 +13,7 @@ tool (
 
 require (
 	github.com/boombuler/barcode v1.2.0
-	github.com/coder/websocket v1.8.16
+	github.com/coder/websocket v1.8.17
 	github.com/hashicorp/go-hclog v1.6.3
 	github.com/hashicorp/go-plugin v1.8.0
 	github.com/oapi-codegen/runtime v1.10.0
