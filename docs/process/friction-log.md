@@ -1098,3 +1098,10 @@ Review entries:
 - **What happened:** (1) `TestHubNamesItsUserForFoldersOfOthers` hung for 5 minutes on GitHub: `docker exec --interactive` sometimes loses the end of an empty input (9 of 6000 runs here, none without the option). (2) `secrets.spec.ts:201` took longer than its 30 s in Firefox in three checks under load: about 200 rounds, one for each secret and way of logging. Now 7.
 - **Impact:** one red trial, one more check, and a small task with its own review.
 - **Triage:** review later. A red check holds up a release, so an unreliable test costs more from now on. `pageMemory.spec.ts:125` is still open: it failed in two checks beside others, and never alone or on GitHub.
+
+### 2026-12-26: the release key merged
+- **Spec:** m2/release-workflow, AC 12
+- **What happened:** the owner made the key and GitHub's settings with the steps in release.md, and gave the public line. Full review: one warning, the same from all three (a test's comment that the key made untrue). Verification clean.
+- **Orchestrator:** looked at the settings through GitHub's public API. The rule for version tags was there but "Disabled", which is what GitHub proposes for a new one. The owner turned it on.
+- **Impact:** none
+- **Triage:** none. release.md already says to set it to "Active".
