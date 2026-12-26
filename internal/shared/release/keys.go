@@ -43,9 +43,8 @@ type TrustedKey struct {
 var trustedKeyFile []byte
 
 // EmbeddedTrustedKeys returns the release keys compiled into this build, for
-// passing to Verify. The list is empty until the real release key exists;
-// Verify then fails with ErrNoTrustedKeys. An error means the committed key
-// file is malformed, which the package's tests catch before a build ships.
+// passing to Verify. An error means the committed key file is malformed, which
+// the package's tests catch before a build ships, as they do an empty list.
 func EmbeddedTrustedKeys() ([]TrustedKey, error) {
 	return ParseTrustedKeys(trustedKeyFile)
 }

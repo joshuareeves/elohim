@@ -316,7 +316,8 @@ func TestRunChecksUpdatesInEitherPackaging(test *testing.T) {
 			DockerSocketPath: filepath.Join(stateDirectory, "no-docker.sock"),
 		}, &synchronizedBuffer{})
 		client := dialAgent(test, address, hubTLSConfig(test, hub.presented(), nil))
-		// This build trusts no key, so the request gets no further than that.
+		// This build trusts only the release key, not the test's, so the request gets no
+		// further than that.
 		if refusal := startUpdateCall(test, client, source.request(test, "update1", "0.3.0")); refusal != agentprotocol.UpdateFailure_UPDATE_FAILURE_SIGNATURE_INVALID {
 			test.Errorf("packaging %d: the answer is %v, want the signature refused", packaging, refusal)
 		}

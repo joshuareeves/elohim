@@ -1,3 +1,8 @@
 {
-  "keys": []
+  "keys": [
+    {
+      "algorithm": "ed25519",
+      "publicKey": "RWRiGO+nEN51Bf14PiNuZpNcNCINAvdsIcHaQFG0T1uooNBkcEKoplvx"
+    }
+  ]
 }

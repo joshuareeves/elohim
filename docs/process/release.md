@@ -2,8 +2,6 @@
 
 How a release is cut, and what to do when something goes wrong. The design and its reasons are in [ARCHITECTURE §14 and §15](../ARCHITECTURE.md#14-technology-stack) and the specs [m1/release-manifest](../specs/m1/release-manifest.md) and [m2/release-workflow](../specs/m2/release-workflow.md).
 
-> **Status:** the signing key doesn't exist yet. Until its public half is in `trusted-keys.json`, the workflow stops at its first job.
-
 ## What a release is
 
 One tag on `main`, `vX.Y.Z` or for a pre-release such as `vX.Y.Z-alpha.1`, gives one release, with every part at that version:

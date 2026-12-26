@@ -15,21 +15,12 @@ import (
 // where `go test` runs.
 const repositoryRoot = "../../.."
 
-// AC-6: the committed key file loads. It holds no key until the real release
-// key exists, and verifying with it then fails saying no key is embedded.
+// AC-6, and AC-12 of m2/release-workflow: the committed key file loads and has a
+// key. Without one, no hub and no agent would accept any release.
 func TestEmbeddedTrustedKeysLoad(test *testing.T) {
 	trustedKeys, loadError := EmbeddedTrustedKeys()
-	if loadError != nil {
-		test.Fatalf("EmbeddedTrustedKeys() = %v, want the committed key file to load", loadError)
-	}
-	if len(trustedKeys) != 0 {
-		return
-	}
-	signer := newTestSigner(test)
-	manifestFile := validManifestFile(test)
-	_, _, verifyError := Verify(manifestFile, signer.sign(manifestFile, testTrustedComment), trustedKeys)
-	if !errors.Is(verifyError, ErrNoTrustedKeys) {
-		test.Errorf("Verify() with the embedded keys = %v, want ErrNoTrustedKeys", verifyError)
+	if loadError != nil || len(trustedKeys) == 0 {
+		test.Fatalf("EmbeddedTrustedKeys() = %v, %v, want at least one key", trustedKeys, loadError)
 	}
 }
 
