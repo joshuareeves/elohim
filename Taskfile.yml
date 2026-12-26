@@ -40,6 +40,7 @@ tasks:
       - task: go-test
       - task: go-test-integration
       - task: go-build
+      - task: published-release-check-test
       - task: release-check
       - task: release-check-test
       - task: web-install
@@ -707,6 +708,58 @@ tasks:
     cmds:
       # Never from the test cache, which doesn't see the agent or Docker change.
       - go test -race -count=1 -tags integration -timeout 20m {{.INTEGRATION_PACKAGES}}
+
+  published-release-check:
+    desc: "Check a published release from outside, without an account: task published-release-check VERSION=0.3.0 [REPOSITORY=owner/name]"
+    # docs/process/release.md, step 7. Not part of check: it needs the internet
+    # and a release. go-lint sees that its code still compiles.
+    requires: { vars: [VERSION] }
+    deps: [web-build]
+    vars:
+      REPOSITORY: '{{.REPOSITORY | default "joshuareeves/elohim"}}'
+    set: [pipefail]
+    cmds:
+      # go test also succeeds when it finds no test to run, so awk looks for the
+      # line that says that this one has passed.
+      - |
+        go test -count=1 -v -timeout 30m -tags integration,releasecheck -run '^TestPublishedRelease$' ./cmd/elohim-hub \
+          -release-version={{shellQuote .VERSION}} -release-repository={{shellQuote .REPOSITORY}} |
+          awk '{ print } /^--- PASS: TestPublishedRelease / { hasPassed = 1 } END { if (!hasPassed) { print "The release has not passed the check."; exit 1 } }'
+
+  published-release-check-test:
+    desc: Verify that published-release-check fails without a valid version and repository, and unless its test has run and passed.
+    # Nothing here reaches the internet. With -exec, go test runs a stand-in in
+    # place of the test's program. Where a rule is missing, the test stops at
+    # Docker, which it doesn't find.
+    vars:
+      SCRATCH: { sh: mktemp -d -t published-release-check-test.XXXXXX }
+    cmds:
+      - defer: rm -rf "{{.SCRATCH}}"
+      - |
+        set -eu
+        printf '#!/bin/sh\necho "--- PASS: TestPublishedRelease (0.00s)"\nexit 1\n' > "{{.SCRATCH}}/pass-then-fail"
+        chmod +x "{{.SCRATCH}}/pass-then-fail"
+        # mustFail <what it says> <the task's variables>
+        mustFail() {
+          expected=$1
+          shift
+          result=0
+          output=$(env --unset=VERSION --unset=REPOSITORY DOCKER_HOST=unix:///dev/null task --silent published-release-check "$@" 2>&1) || result=1
+          if [ "$result" -ne 1 ] || ! echo "$output" | grep --quiet --fixed-strings -e "$expected"; then
+            echo "published-release-check $* didn't fail with \"$expected\" (exit $result). It said:"
+            echo "$output"
+            exit 1
+          fi
+        }
+        mustFail "missing required variables: VERSION"
+        mustFail "WRONG: the version: " VERSION=v0.3.0
+        mustFail "WRONG: the repository " VERSION=0.3.0 REPOSITORY=elohim
+        # go test succeeds, but the test hasn't run. The repository is the default.
+        export GOFLAGS=-exec=echo
+        mustFail " -release-repository=joshuareeves/elohim" VERSION=0.3.0
+        # The test has passed, but go test fails.
+        export GOFLAGS="-exec={{.SCRATCH}}/pass-then-fail"
+        mustFail "--- PASS: TestPublishedRelease " VERSION=0.3.0
 
   benchmark-metrics-store:
     desc: Measure a full metrics.db (size, ingest and query times). Takes over an hour and 2 GB of disk; not part of check.

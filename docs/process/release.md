@@ -62,9 +62,18 @@ VERSION=0.3.0
 6. **The owner reads the run's page and approves.** It shows the version, the commit and the text of the release's page. Compare them with what the OK was for. Then press **Review deployments**, choose `release`, and press **Approve and deploy**, or **Reject**. GitHub waits for this for at most 30 days.
 7. **Afterwards, the orchestrator looks at the result:**
    - The run is green to its end.
-   - The release's page has the right text and the mark "Immutable". A version with a hyphen is marked as a pre-release, and the highest one without as the latest release.
-   - Its files are `compose.yaml`, the three agent programs, `manifest.json` and `manifest.json.minisig`. GitHub adds the source code, twice.
-   - A hub started with that `compose.yaml` shows its release as "Verified" in Settings → Agent distribution, without anything entered there.
+   - The release's page has the right text, and the highest version without a hyphen is marked as the latest release.
+   - The published release passes the check from outside, which uses no account. Run it in the source code of that release, since it compares the release with that: with the keys in `trusted-keys.json`, with `deploy/compose.yaml` and with the instructions in [Installing the hub](../installing-the-hub.md):
+
+     ```sh
+     git switch --detach "v$VERSION"
+     task published-release-check VERSION="$VERSION"
+     git switch -
+     ```
+
+     A version older than this command is checked from `main` instead, as long as `trusted-keys.json` has its key there and `deploy/compose.yaml` hasn't changed since.
+
+     It builds the UI by itself, checks the page's files and marks, the signature, the programs and both images, and starts a hub with the published `compose.yaml` and an agent, in containers. It says what it found in a line for each, with "WRONG" for what isn't as it should be. If the hub or the agent can't even be started, it can also end with the error alone. For a copy of Elohim, add `REPOSITORY=<owner>/<name>`.
 8. **[The packages are updated](#6-after-the-release-update-the-packages).**
 
 ## After a failure

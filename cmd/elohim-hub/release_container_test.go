@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -35,6 +34,8 @@ const (
 	releaseImageOwner = "test-owner"
 	// uiBuildMark is a file that the stand-in for Task leaves beside the release's folder.
 	uiBuildMark = "ui-built"
+	// imagePlatforms are what each image has to be for.
+	imagePlatforms = "linux/amd64 linux/arm64"
 )
 
 // dockerStandIn is the docker command that the script finds. It runs the script's commands
@@ -88,14 +89,14 @@ func runBuildScript(test *testing.T, builder containertest.Container, options ..
 }
 
 // buildRelease builds the release of the version on builder, for registryAddress, and returns
-// the folder with it.
-func buildRelease(test *testing.T, builder containertest.Container, registryAddress, version string) (folder string) {
+// the folder with it. options are more options of the script.
+func buildRelease(test *testing.T, builder containertest.Container, registryAddress, version string, options ...string) (folder string) {
 	test.Helper()
 	changeListPath := filepath.Join(test.TempDir(), "CHANGELOG.md")
 	if writeError := os.WriteFile(changeListPath, fmt.Appendf(nil, "## %s\n\nNew in %s.\n", version, version), 0o600); writeError != nil {
 		test.Fatal(writeError)
 	}
-	folder, output, buildError := runBuildScript(test, builder, "--version", version, "--registry", registryAddress, "--change-list", changeListPath)
+	folder, output, buildError := runBuildScript(test, builder, append([]string{"--version", version, "--registry", registryAddress, "--change-list", changeListPath}, options...)...)
 	if buildError != nil {
 		test.Fatalf("building the release %s: %v\n%s", version, buildError, output)
 	}
@@ -191,35 +192,53 @@ func checkReleaseFolder(test *testing.T, releases hubReleases) {
 	}
 }
 
+// fetchImage fetches an image, for all its platforms, with the Skopeo of machine and without an
+// account. It returns its digest and its platforms, in the form of imagePlatforms. The digest is
+// that of the index, which names all other parts by theirs, and Skopeo compares those. options
+// are more options of skopeo copy.
+func fetchImage(test *testing.T, machine containertest.Container, image string, options ...string) (digest, platforms string, fetchError error) {
+	test.Helper()
+	folder := machine.MustRun(test, "mktemp", "-d")
+	arguments := append([]string{"skopeo", "copy", "--all", "--preserve-digests", "--src-no-creds"}, options...)
+	if result := machine.Run(test, containertest.Command{Arguments: append(arguments, "docker://"+image, "dir:"+folder)}); result.ExitCode != 0 {
+		return "", "", fmt.Errorf("%s can't be fetched without an account: %s", image, result.Output)
+	}
+	var index struct {
+		Manifests []struct {
+			Platform struct{ OS, Architecture string }
+		}
+	}
+	if decodeError := json.Unmarshal([]byte(machine.MustRun(test, "cat", folder+"/manifest.json")), &index); decodeError != nil {
+		return "", "", fmt.Errorf("reading the index of %s: %w", image, decodeError)
+	}
+	platformNames := make([]string, 0, len(index.Manifests))
+	for _, manifest := range index.Manifests {
+		platform := fmt.Sprintf("%s/%s", manifest.Platform.OS, manifest.Platform.Architecture)
+		if platform != "unknown/unknown" { // what the builder says about how it built them
+			platformNames = append(platformNames, platform)
+		}
+	}
+	slices.Sort(platformNames)
+	checksumLine := machine.MustRun(test, "sha256sum", folder+"/manifest.json")
+	return "sha256:" + strings.Fields(checksumLine)[0], strings.Join(platformNames, " "), nil
+}
+
 // AC-3: fetched from the registry, both images have the digest of the manifest and are for
-// both platforms. The digest is that of the index, which names all other parts by theirs, and
-// Skopeo compares those. AC-5 of m2/hub-image: the hub's image has the user, the label and no
+// both platforms. AC-5 of m2/hub-image: the hub's image has the user, the label and no
 // declared volumes, as users' files rely on.
 func checkReleasedImages(test *testing.T, releases hubReleases) {
 	digests := imageDigests(test, releases.folders[olderVersion])
 	for component, wantUser := range map[string]string{release.ComponentAgent: "", release.ComponentHub: packagedOwner} {
-		image := fmt.Sprintf("docker://%s:v%s", releases.image(component), olderVersion)
-		fetchedFolder := "/fetched-" + component
-		releases.builder.MustRun(test, "skopeo", "copy", "--all", "--preserve-digests", "--src-tls-verify=false", image, "dir:"+fetchedFolder)
-		if checksumLine := releases.builder.MustRun(test, "sha256sum", fetchedFolder+"/manifest.json"); "sha256:"+strings.Fields(checksumLine)[0] != digests[component] {
-			test.Errorf("the registry has the %s's image with the SHA-256 %s, want the manifest's %s", component, checksumLine, digests[component])
+		image := fmt.Sprintf("%s:v%s", releases.image(component), olderVersion)
+		digest, platforms, fetchError := fetchImage(test, releases.builder, image, "--src-tls-verify=false")
+		if fetchError != nil {
+			test.Fatal(fetchError)
 		}
-
-		var index struct {
-			Manifests []struct {
-				Platform struct{ OS, Architecture string }
-			}
+		if digest != digests[component] {
+			test.Errorf("the registry has the %s's image with the digest %s, want the manifest's %s", component, digest, digests[component])
 		}
-		if decodeError := json.Unmarshal([]byte(releases.builder.MustRun(test, "cat", fetchedFolder+"/manifest.json")), &index); decodeError != nil {
-			test.Fatal(decodeError)
-		}
-		platforms := map[string]struct{}{}
-		for _, manifest := range index.Manifests {
-			platforms[fmt.Sprintf("%s/%s", manifest.Platform.OS, manifest.Platform.Architecture)] = struct{}{}
-		}
-		delete(platforms, "unknown/unknown") // what the builder says about how it built them
-		if want := map[string]struct{}{"linux/amd64": {}, "linux/arm64": {}}; !maps.Equal(platforms, want) {
-			test.Errorf("the %s's image is for %v, want %v", component, platforms, want)
+		if platforms != imagePlatforms {
+			test.Errorf("the %s's image is for %q, want %q", component, platforms, imagePlatforms)
 		}
 
 		for _, architecture := range []string{"amd64", "arm64"} {
@@ -231,7 +250,7 @@ func checkReleasedImages(test *testing.T, releases hubReleases) {
 					Volumes map[string]struct{}
 				}
 			}
-			imageDescription := releases.builder.MustRun(test, "skopeo", "inspect", "--config", "--tls-verify=false", "--override-os", "linux", "--override-arch", architecture, image)
+			imageDescription := releases.builder.MustRun(test, "skopeo", "inspect", "--config", "--tls-verify=false", "--override-os", "linux", "--override-arch", architecture, "docker://"+image)
 			if decodeError := json.Unmarshal([]byte(imageDescription), &imageSettings); decodeError != nil {
 				test.Fatal(decodeError)
 			}

@@ -56,8 +56,9 @@ var networkedDockerHostDockerfile string
 //go:embed registry.Dockerfile
 var registryDockerfile string
 
-// Network is an internal Docker network of a test's own, from NewNetwork.
-// Containers on it reach each other and this machine, and nothing else.
+// Network is a Docker network of a test's own, from NewNetwork or
+// NewOpenNetwork. Containers on it reach each other and this machine, and on
+// one from NewNetwork nothing else.
 type Network struct {
 	ID string
 	// Gateway is this machine's address on the network. A server for the
@@ -147,7 +148,23 @@ func BuildDebianImage(test *testing.T) string {
 // needs no network is started with --network none instead.
 func NewNetwork(test *testing.T) Network {
 	test.Helper()
-	networkID := mustRunDocker(test, "", "network", "create", "--internal", "--label", label(test), fmt.Sprintf("elohim-test-%d", time.Now().UnixNano()))
+	return createNetwork(test, "--internal")
+}
+
+// NewOpenNetwork is NewNetwork for containers that also have to reach the
+// internet. No test of task check may depend on that, so use it only for one
+// that is run by hand, such as the check of a published release.
+func NewOpenNetwork(test *testing.T) Network {
+	test.Helper()
+	return createNetwork(test)
+}
+
+// createNetwork creates a network for test, with more options of docker
+// network create, and removes it when test ends.
+func createNetwork(test *testing.T, options ...string) Network {
+	test.Helper()
+	arguments := append([]string{"network", "create", "--label", label(test)}, options...)
+	networkID := mustRunDocker(test, "", append(arguments, fmt.Sprintf("elohim-test-%d", time.Now().UnixNano()))...)
 	removeAtEnd(test, "network", "rm", networkID)
 	gateway := mustRunDocker(test, "", "network", "inspect", "--format", "{{(index .IPAM.Config 0).Gateway}}", networkID)
 	return Network{ID: networkID, Gateway: gateway}
