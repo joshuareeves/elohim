@@ -1112,3 +1112,10 @@ Review entries:
 - **Checked from outside:** without an account, in 17 seconds: the page and its files, the signature with `minisign` and with `elohim-release verify`, the programs' hashes, both images for both platforms, a hub from the published `compose.yaml` that shows its release as verified, and an agent added to it. The program for this isn't in the repo.
 - **Impact:** none
 - **Triage:** review later: whether that program belongs in the repo, since each release needs the same look.
+
+### 2026-12-26: Review: m2/release-workflow
+- **Went well:** the trials on GitHub before the real tag, which found an unreliable test before it could hold up a release. The reviews found a rule against YAML aliases that could be got round, and precautions for the clipboard that were missing where the key is replaced. The first pre-release went through on the first try.
+- **Didn't:** unreliable tests cost the most time: one red trial and several repeated checks. Three full checks at once overloaded the PC.
+- **Improvement for next spec:** the check of a published release from outside becomes a command in the repo, since each release needs it. Kept open: `pageMemory.spec.ts:125` under heavy load.
+- **CLAUDE.md:** no change.
+- **Decided by the user:** the key file and its password stay together in one item of the password manager for now. A second vault for the password is possible later.
