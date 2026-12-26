@@ -8,3 +8,13 @@ The page of each release is made from this file ([release.md](docs/process/relea
 - **What is new** stands right below that heading.
 - **A step that an update needs by hand** goes at the end of the section, below the heading `### Before you update`. A version that needs none doesn't have that heading.
 - **No other line begins with exactly two `#`,** not even in a block of code. The release would stop there.
+
+## 0.1.0-alpha.1
+
+The first version of Elohim: see how the servers in your home lab are doing, in one place in your browser.
+
+- **The hub** runs in Docker on a Linux machine and is set up with one `docker compose up -d`.
+- **Your machines:** add Linux and Windows machines with a command that the hub makes for you, or an agent in Docker with a `compose.yaml`. You can group them into zones.
+- **Their state:** which machines are up, and their processor, memory, disks and network, now and over the last 30 days. Linux machines also show their temperatures.
+- **Signing in** takes a password and a code from an app on your phone.
+- **Updating agents** from the hub, one machine at a time. Agents only install programs that Elohim's release key has signed.
