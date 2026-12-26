@@ -1105,3 +1105,10 @@ Review entries:
 - **Orchestrator:** looked at the settings through GitHub's public API. The rule for version tags was there but "Disabled", which is what GitHub proposes for a new one. The owner turned it on.
 - **Impact:** none
 - **Triage:** none. release.md already says to set it to "Active".
+
+### 2026-12-26: v0.1.0-alpha.1 published
+- **Spec:** m2/release-workflow, AC 14
+- **What happened:** the first pre-release went through on the first try: about 40 minutes from the push of the tag to the owner's approval, then a few minutes to sign, check and publish. Both image packages were public from the start, and `latest` wasn't set.
+- **Checked from outside:** without an account, in 17 seconds: the page and its files, the signature with `minisign` and with `elohim-release verify`, the programs' hashes, both images for both platforms, a hub from the published `compose.yaml` that shows its release as verified, and an agent added to it. The program for this isn't in the repo.
+- **Impact:** none
+- **Triage:** review later: whether that program belongs in the repo, since each release needs the same look.
