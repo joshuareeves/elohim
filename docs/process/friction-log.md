@@ -1119,3 +1119,10 @@ Review entries:
 - **Improvement for next spec:** the check of a published release from outside becomes a command in the repo, since each release needs it. Kept open: `pageMemory.spec.ts:125` under heavy load.
 - **CLAUDE.md:** no change.
 - **Decided by the user:** the key file and its password stay together in one item of the password manager for now. A second vault for the password is possible later.
+
+### 2026-12-26: The check of a published release is in the repo
+- **Spec:** m2/release-workflow, AC 14 (the improvement from its review)
+- **What happened:** `task published-release-check` checks a release from outside in about 20 seconds. Full review: spec 2 blocking and 2 warnings, security 1 warning, quality 1 blocking, 4 warnings and 1 question. Verification clean.
+- **Spec and security reviewer:** the orchestrator had asked for the name `release-check`, which another task had already. That one was renamed, so at the tag of `v0.1.0-alpha.1` the documented command would have been the older check, and ended green without looking at the release.
+- **Impact:** one fix round.
+- **Triage:** none
