@@ -1,0 +1,91 @@
+# Spec m2/backup
+
+**Status:** Drafting · **Milestone:** M2 · **Depends on:** [m2/release-workflow](release-workflow.md) · [M2 index](README.md)
+
+Backups of the hub from a page in Settings, into a folder that the user chooses, and restoring them there or with a command. It ends in a hub that can be brought back on a new machine from a backup and the saved master key. The way back after an update comes with `m2/upgrade`.
+
+## Decisions
+
+**Agreed with the owner on 2026-12-27:**
+
+- **One way to back up:** the button **Back up now** under Settings → Backups. Schedules come to the same page later and run the same code. There is no command for it. If a use for one turns up, it starts the same backup.
+- **The backup folder is set in `compose.yaml`** and left out by default, since a volume on the hub's own disk would look like a safe backup. Without it, backing up is greyed out, and the page shows the lines to add.
+- **Any folder that the hub can write to will do:** another disk, a USB drive, a network share, a SAN. Nothing assumes a NAS.
+- **A warning, never a refusal, if it's on the same disk as the hub's data:** the same file system, or another partition of the same disk. It shows only when the hub is certain. The page never says that a folder is safe. RAID, LVM, ZFS and Btrfs get no handling of their own.
+- **A backup has** the main database, the audit log and, by default, the metric history, which a setting leaves out. **It never has the master key.**
+- **Restoring is a separate area of the page,** with a line above it, so that it's deliberate: a list to choose from, and a button. The command `elohim-hub restore` does the same with the same code, for a hub that doesn't work or a new machine.
+- **The button asks for a code from the authenticator app.** Recovery codes don't count: they are only for getting back into an account. The command asks for none, since whoever can run it controls the hub's machine.
+- **Everything goes back to the time of the backup,** the audit log included, and all sessions end. Passwords, authenticators and used recovery codes are the ones from then.
+- **The replaced data is moved aside, not deleted,** so that a mistake can be undone by restoring it in the same way. Only the last one is kept. The page shows its size and has a **Delete** button. The cost is up to twice the disk space.
+- **No exception for agents** that got a new certificate since the backup, which is every 20 days: the hub goes on refusing them. Instead it shows which hosts these are, why, and how to give them a new token. An exception for certificates of the hub's own authority was the alternative. It would have let in somebody with a stolen key that had been replaced since.
+- **Backups have a seal made with the master key.** Otherwise somebody who can write to the backup folder could put an admin of their own into a backup and wait for it to be restored.
+
+**Tried on 2026-12-27** in containers with the hub's restrictions, on Docker 29.10:
+
+| Mounted for the backups | The share is off or hangs when the hub starts | The share comes back |
+|---|---|---|
+| The share's own folder | If it hangs, the container doesn't start until it answers | Not seen after an unmount, until a restart |
+| The folder above it, with `propagation: rslave` | The container starts | Seen without a restart |
+| A Docker volume that Docker mounts itself (tried with a missing disk) | The container doesn't start | |
+
+- So `compose.yaml` mounts the folder above, `/mnt/elohim`, and the backups go into the folder `backups` in it. The share or the disk is mounted there, or it's an ordinary folder.
+- A program that waits for a share that hangs may not end when asked to. A FUSE file system stood in for the share. A real NFS share is tried in `m2/first-release`.
+- The hub's user sees which disk a partition belongs to, without any right.
+
+**Proposed by the orchestrator, to be agreed with the spec:**
+
+- **The lines for `compose.yaml`:** source `/mnt/elohim`, target `/var/lib/elohim-hub-backup`, `propagation: "rslave"`. Docker refuses `rslave` if the machine's root file system isn't mounted as shared. systemd does that by itself, and the user page names the command for machines without it.
+- **A share that hangs never holds up the hub:** not its start, not another page. Only the page for backups says that the folder doesn't answer.
+- **A backup is one file,** named after its time and version, readable by its owner only. It's written under another name first and gets its own name once it's complete. The hub makes the copies in its data folder, so it needs that much free space for a moment, and checks for it first.
+- **The hub reads a backup into its data folder and checks the seal of what it read there,** not of the file on the share, which could change in between. Nothing in it is used before that.
+- **The seal** is an HMAC-SHA-256 with a key derived from the master key by HKDF, both from Go's standard library. It also shows whether the master key is the right one.
+- **The button restores with the hub's own key only.** A backup made with another key is refused there, with a pointer to the command, which asks for that key.
+- **Restoring survives an interruption:** the next start has either the old data or the restored one, never a mixture.
+- **"Include metric history" is a switch** and takes effect at once.
+- **Old backups aren't deleted by the hub** until there are schedules. The user deletes the files.
+- **After a restore the hub shows its old certificate** if it was replaced since the backup. The browser then warns, and the user page says so. If it was replaced because its key had leaked, `tls reset` is needed again.
+- **Tasks,** in sequence: **a** making and reading a backup, with its seal (ACs 3 to 5); **b** the backup folder and what the hub sees of it (ACs 1, 2); **c** restoring and the command (ACs 7 to 11); **d** the API and the page (ACs 6, 12, 13); **e** the hosts that need a new token (AC 14); **f** the user page and the docs (ACs 15, 16).
+
+## Acceptance criteria
+
+### The backup folder
+
+1. With the lines from `compose.yaml`'s comment, the hub backs up into the folder. Without them, or while the folder is missing, can't be written to or doesn't answer, the hub starts and works as usual, and only backups aren't possible. A share that comes back is used again without a restart.
+2. The page shows the kind of file system and the free space. It warns if the folder is on the same file system as the hub's data or on another partition of the same disk, and in no other case.
+
+### Backing up
+
+3. A backup made while the hub is in use holds a consistent copy of each database, and every change in the main database has its entry in the audit log. The metric history is in it unless the setting leaves it out.
+4. The master key is in no backup, and neither is any secret in readable form. The search from [m2/second-factor](second-factor.md) AC 15 covers a backup too.
+5. A backup that fails or is interrupted leaves no file that looks like a backup. The page says why it failed. Only one backup or restore runs at a time.
+6. Only an Admin can back up, restore, delete the data that was moved aside, or change the setting. Each is in the audit log, failures included.
+
+### Restoring
+
+7. `docker compose run --rm elohim-hub restore` lists the backups, and with a name restores that one. It refuses while the hub runs. A backup of an older version is accepted, and the next start updates it.
+8. A backup that is incomplete, was changed, has a seal of another key, or comes from a newer version is refused. Nothing has changed by then.
+9. On a new machine, with an empty hub, the command asks for the master key and stores it once it fits the backup. If the key is a Docker secret, it says to put the key there instead. The key appears in no output.
+10. After a restore, the hub has the data of the backup, no session and no unfinished sign-in. The audit log has an entry with the backup, and who restored it or that it was the command.
+11. The replaced data can be restored in the same way, with its master key if that was replaced too. The next restore replaces it, and **Delete** removes it. An interruption at any step of a restore leaves the old data or the restored one.
+
+### The page
+
+12. Settings → Backups has the two areas as in the mockup. **Restore** needs a chosen backup and a code from the authenticator app. A recovery code is refused, and wrong codes count as they do on the account page.
+13. A restore from the page ends on the sign-in page of the restored hub, without anybody restarting it.
+
+### Hosts after a restore
+
+14. After a restore, the Hosts page says which backup the hub was restored from, that hosts added since then have to be added again, and which hosts need a new token. Each of these says why its agent is refused and what to do. With a new token and its command the host is up again, and is no longer in the notice.
+
+### Docs
+
+15. A user page leads through setting up the backup folder on another disk and on a share, backing up, restoring on the same and on a new machine, moving the data to another folder, and moving the master key to a Docker secret. Tests run its commands as they are written, as far as they can run in a container.
+16. [Installing the hub](../../installing-the-hub.md), `compose.yaml`'s comments, [ARCHITECTURE](../../ARCHITECTURE.md) and [security.md](../../standards/security.md) are current.
+
+## Out of scope
+
+- Schedules, deleting old backups automatically, and alerts on failed ones ([ARCHITECTURE §10.4](../../ARCHITECTURE.md#104-backups)).
+- The snapshot from before an update, the metric history on an older hub, and the page on getting back in (`m2/upgrade`).
+- Downloading a backup in the browser, or uploading one.
+- Encrypting backups. The hub's secrets in them are encrypted with the master key already. The rest, such as usernames, password hashes and the audit log, is as private as the folder.
+- Restoring after the master key was changed (`m2/master-key-rotation`).
