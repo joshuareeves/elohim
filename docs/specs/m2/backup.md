@@ -92,7 +92,7 @@ Backups of the hub from a page in Settings, into a folder that the user chooses,
   - **The panels** are two internal types in a section "Backups", in a new group "Hub".
   - **Tests:** a share that doesn't answer is stood in for by file operations that block on purpose. A missing folder, one without the right to write, and a share that comes back are tested in containers with the real line.
   - **The owner sees pictures of all states** before task d is merged, also of those that the mockup doesn't have: running, failed, no backups yet, the folder's states, and the restart.
-- **Settled before building tasks e and f (ACs 14 to 16)** *(third question pass, 2026-12-27; what the owner still decides is marked)*:
+- **Settled before building tasks e and f (ACs 14 to 16)** *(third question pass, 2026-12-27)*:
   - **A refusal comes from the restore** if the agent's certificate is from the hub's own agent CA, names this machine, isn't stored, and was issued no earlier than the newest one stored for it. The backup's time isn't used, since that goes wrong after a second restore. An old stolen key never matches. The words "because the hub was restored" need a row in `last_restore`.
   - **It has a condition code of its own in the API,** `certificateNewerThanRestore`, since the page picks its advice by the code. The connection's state stays `certificateRejected`.
   - **Hosts that hadn't enrolled at the time of the backup** are in the notice too, if their token was issued before the restore: "In the backup, this host was still waiting for its agent."
@@ -109,7 +109,12 @@ Backups of the hub from a page in Settings, into a folder that the user chooses,
   - **Commands that no test can run** are in a list in the test, each with the reason, and a command in neither place fails it. The test puts real names in the place of example values.
   - **Also changed with AC 16:** the table in `CLAUDE.md`, `CHANGELOG.md`, and the links on the release page. In ARCHITECTURE §12, "Storage and backups" becomes two sections. The owner sees the wording of what is added to security.md.
   - **Accepted risk** (by the owner, 2026-12-27): after a restore, an agent's key from the time of the backup counts again, also if it was replaced since. Somebody who stole it from the host back then, and who also controls the host's address on the network, can answer in its place until the host gets a new token. They can show false data for this host and receive the hub's commands for it, nothing more. The notice and the user page say to give out the new tokens soon, and to give one to every host that was broken into since the backup. New tokens for every host after every restore were the alternative.
-  - **Open, for the owner:** how the notice ends, what it says of hosts that haven't answered since the restore, and its look.
+  - **The notice** (approved by the owner with pictures, 2026-12-27) is a banner at the top of the Hosts page, "This hub was restored to 20 Dec 2026, 18:40", with up to three parts:
+    - "3 hosts need a new token:", each a link to the host, then why and what to do, once for all of them: "Their agents got a new certificate after that time, so the hub refuses them. For each one, issue a new token in its Settings and run the new command on the host. Do it soon: until then, the hub would still accept the agent's old key."
+    - "1 host hasn't answered since the restore:", with the link, and "If it needs a new token, it shows above as soon as it answers." These are the enrolled hosts that are down and weren't seen since the restore.
+    - "Hosts that were added after that time aren't in the list any more. Add them again." This part always shows.
+  - **Its color** is the one of a warning while it has one of the first two parts, and grey with the last one alone. The row of a refused host says "The agent's certificate is newer than the one the restored hub knows."
+  - **An Admin ends it with Dismiss,** for everybody. It goes into the audit log as `restore_notice.dismissed`, and ends the sign-in page's text about the restore too. The others see the button disabled, with the reason. The row in `last_restore` stays, with the time of the dismissal, so refused hosts keep their reason. The next restore shows the notice again.
 
 ## Acceptance criteria
 
@@ -140,7 +145,7 @@ Backups of the hub from a page in Settings, into a folder that the user chooses,
 
 ### Hosts after a restore
 
-14. After a restore, the Hosts page says which backup the hub was restored from, that hosts added since then have to be added again, and which hosts need a new token. Each of these says why its agent is refused and what to do. With a new token and its command the host is up again, and is no longer in the notice.
+14. After a restore, the Hosts page says which backup the hub was restored from, that hosts added since then have to be added again, and which hosts need a new token. Each of these says why its agent is refused and what to do. With a new token and its command the host is up again, and is no longer in the notice. Hosts that haven't answered since the restore are named apart. An Admin can dismiss the notice for everybody, which is in the audit log.
 
 ### Docs
 
