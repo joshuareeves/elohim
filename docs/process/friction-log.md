@@ -1136,3 +1136,12 @@ Review entries:
 - **Decided by the user:** a forged backup file can fill the hub's disk for a moment during a restore (accepted risk, in the spec).
 - **Impact:** two fix rounds.
 - **Triage:** none
+
+### 2026-12-27: m2/backup task b merged
+- **Spec:** m2/backup, ACs 1, 2, and 5 in part, without the page
+- **What happened:** the backup folder and the limits on a share that hangs. Full review: security 1 question, spec 2 warnings and 3 questions, quality 4 blocking and 4 warnings. Verification 1: quality 1 blocking, spec 1 question. Verification 2 clean.
+- **Spec and quality reviewer:** both found that the time limit for a stop started to count too early. Asked for the other cases of the same kind, the developer found five more.
+- **Spec gaps found:** the state "can't be read", what a slow share shows, when a partial or a failed backup stays, and that the lock on the data folder comes before the cleanup. All are in the spec now.
+- **Pre-existing:** `internal/hub/zones_test.go:62` looks names up in a slice inside a loop. Not fixed.
+- **Impact:** two fix rounds.
+- **Triage:** none
