@@ -92,6 +92,23 @@ Backups of the hub from a page in Settings, into a folder that the user chooses,
   - **The panels** are two internal types in a section "Backups", in a new group "Hub".
   - **Tests:** a share that doesn't answer is stood in for by file operations that block on purpose. A missing folder, one without the right to write, and a share that comes back are tested in containers with the real line.
   - **The owner sees pictures of all states** before task d is merged, also of those that the mockup doesn't have: running, failed, no backups yet, the folder's states, and the restart.
+- **Settled before building tasks e and f (ACs 14 to 16)** *(third question pass, 2026-12-27; what the owner still decides is marked)*:
+  - **A refusal comes from the restore** if the agent's certificate is from the hub's own agent CA, names this machine, isn't stored, and was issued no earlier than the newest one stored for it. The backup's time isn't used, since that goes wrong after a second restore. An old stolen key never matches. The words "because the hub was restored" need a row in `last_restore`.
+  - **It has a condition code of its own in the API,** `certificateNewerThanRestore`, since the page picks its advice by the code. The connection's state stays `certificateRejected`.
+  - **Hosts that hadn't enrolled at the time of the backup** are in the notice too, if their token was issued before the restore: "In the backup, this host was still waiting for its agent."
+  - **A certificate that names another machine:** if the hub doesn't know that machine, a new token is right, and the host is in the notice. If it does, the advice is that the agent of the other host answers there, and to check the address. This one isn't in the notice.
+  - **A host leaves the notice** when its agent is accepted. The hub only knows a refusal while the agent answers, so a host that doesn't answer isn't among those that need a token.
+  - **The restore for the Hosts page comes from an operation of its own** that reads only the database, for every role, since `getBackups` looks at the folder. The hosts come from the list that the page already has.
+  - **The sign-in page** says the time of the backup, not its name, which has the hub's version in it.
+  - **Replaced data** has words of its own: "restored to the data that it had until …".
+  - **If the folder `backups` is missing,** the page gives the command for an ordinary folder that belongs to user 10443, and says that another disk or a share is mounted there instead, with a link to the user page. This way nobody gives the folder under a share to the hub without being told.
+  - **Moving the data to another folder** goes by `docker compose stop` and a copy of the whole folder, the replaced data included, not by a backup and a restore. The old volume is removed last, once the hub works.
+  - **Moving the master key to a Docker secret:** the page says to delete the replaced data first, or to keep the replaced keys beside it too. The old volume isn't deleted before the hub has started with the secret.
+  - **A new machine:** the backup's version or a newer one, the restore before the first start, the old hub stopped. If the address changes, the setting **Hub address** and the firewall rule of Windows agents have to be changed as well.
+  - **The user page has one way each** for a disk, NFS and SMB, all mounted at `/mnt/elohim/backups` and with `nofail`, and says which of them were tried.
+  - **Commands that no test can run** are in a list in the test, each with the reason, and a command in neither place fails it. The test puts real names in the place of example values.
+  - **Also changed with AC 16:** the table in `CLAUDE.md`, `CHANGELOG.md`, and the links on the release page. In ARCHITECTURE §12, "Storage and backups" becomes two sections. The owner sees the wording of what is added to security.md.
+  - **Open, for the owner:** how the notice ends, what it says of hosts that haven't answered since the restore, its look, and that an agent's key from the time of the backup counts again.
 
 ## Acceptance criteria
 
