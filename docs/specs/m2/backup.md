@@ -108,7 +108,8 @@ Backups of the hub from a page in Settings, into a folder that the user chooses,
   - **The user page has one way each** for a disk, NFS and SMB, all mounted at `/mnt/elohim/backups` and with `nofail`, and says which of them were tried.
   - **Commands that no test can run** are in a list in the test, each with the reason, and a command in neither place fails it. The test puts real names in the place of example values.
   - **Also changed with AC 16:** the table in `CLAUDE.md`, `CHANGELOG.md`, and the links on the release page. In ARCHITECTURE §12, "Storage and backups" becomes two sections. The owner sees the wording of what is added to security.md.
-  - **Open, for the owner:** how the notice ends, what it says of hosts that haven't answered since the restore, its look, and that an agent's key from the time of the backup counts again.
+  - **Accepted risk** (by the owner, 2026-12-27): after a restore, an agent's key from the time of the backup counts again, also if it was replaced since. Somebody who stole it from the host back then, and who also controls the host's address on the network, can answer in its place until the host gets a new token. They can show false data for this host and receive the hub's commands for it, nothing more. The notice and the user page say to give out the new tokens soon, and to give one to every host that was broken into since the backup. New tokens for every host after every restore were the alternative.
+  - **Open, for the owner:** how the notice ends, what it says of hosts that haven't answered since the restore, and its look.
 
 ## Acceptance criteria
 
