@@ -13,7 +13,7 @@ Backups of the hub from a page in Settings, into a folder that the user chooses,
 - **Any folder that the hub can write to will do:** another disk, a USB drive, a network share, a SAN. Nothing assumes a NAS.
 - **A warning, never a refusal, if it's on the same disk as the hub's data:** the same file system, or another partition of the same disk. It shows only when the hub is certain. The page never says that a folder is safe. RAID, LVM, ZFS and Btrfs get no handling of their own.
 - **A backup has** the main database, the audit log and, by default, the metric history, which a setting leaves out. **It never has the master key.**
-- **Restoring is a separate area of the page,** with a line above it, so that it's deliberate: a list to choose from, and a button. The command `elohim-hub restore` does the same with the same code, for a hub that doesn't work or a new machine.
+- **Restoring has a card of its own on the page,** below the one for backing up, so that it's deliberate: a list to choose from, and a button. The command `elohim-hub restore` does the same with the same code, for a hub that doesn't work or a new machine.
 - **The button asks for a code from the authenticator app.** Recovery codes don't count: they are only for getting back into an account. The command asks for none, since whoever can run it controls the hub's machine.
 - **Everything goes back to the time of the backup,** the audit log included, and all sessions end. Passwords, authenticators and used recovery codes are the ones from then.
 - **The replaced data is moved aside, not deleted,** so that a mistake can be undone by restoring it in the same way. Only the last one is kept. The page shows its size and has a **Delete** button. The cost is up to twice the disk space.
@@ -70,7 +70,7 @@ Backups of the hub from a page in Settings, into a folder that the user chooses,
 
 ### The page
 
-12. Settings → Backups has the two areas as in the mockup. **Restore** needs a chosen backup and a code from the authenticator app. A recovery code is refused, and wrong codes count as they do on the account page.
+12. Settings → Backups has the two cards as in the mockup that the owner approved. **Restore** needs a chosen backup and a code from the authenticator app. A recovery code is refused, and wrong codes count as they do on the account page.
 13. A restore from the page ends on the sign-in page of the restored hub, without anybody restarting it.
 
 ### Hosts after a restore
