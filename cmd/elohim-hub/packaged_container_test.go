@@ -223,7 +223,9 @@ func TestHubNamesItsUserForFoldersOfOthers(test *testing.T) {
 			checkRefuses(test, machine.startHub(test, testCase.mountOptions...), testCase.wantPath, wantUser)
 		})
 	}
-	if files := machine.workshop.MustRun(test, "find", machineFolder+"/data", machineFolder+"/key", machineFolder+"/roots-key", "-type", "f"); files != "" {
+	// Only the empty file with the lock on the data folder: a restore that was interrupted can
+	// change the master key, so that is checked with the lock (m2/backup).
+	if files := machine.workshop.MustRun(test, "find", machineFolder+"/data", machineFolder+"/key", machineFolder+"/roots-key", "-type", "f", "-not", "-name", "hub.lock"); files != "" {
 		test.Errorf("a hub that refused to start left files behind:\n%s", files)
 	}
 }

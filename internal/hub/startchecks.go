@@ -10,45 +10,58 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"elohim/internal/hub/database"
 	"elohim/internal/hub/mounts"
+	"elohim/internal/hub/restore"
 	"elohim/internal/hub/vault"
+	"elohim/internal/shared/version"
 )
 
-// checkStart checks what a start relies on, and returns whether the hub has a main
-// database already. Run calls it before it migrates anything and before it logs or
-// audits a new master key, since a new version that migrates and then refuses to start
-// leaves a database that the old version refuses too. In the container it has also
-// created nothing yet when it refuses the volumes. The one thing that it leaves behind
-// is a missing data folder, which it creates.
-func checkStart(ctx context.Context, config Config, logger *slog.Logger) (hasMainDatabase bool, checkError error) {
-	var volumes containerVolumes
+// openHubData checks the hub's folders and returns its data, locked for this process, and what is
+// mounted for it if the hub runs in its container. The caller closes the data once nothing works
+// with it any more. In the container, nothing has been created when it refuses the folders.
+// Otherwise it leaves the data folder, if that was missing, and the file with the lock in it.
+func openHubData(ctx context.Context, config Config, logger *slog.Logger) (data *restore.HubData, volumes containerVolumes, openError error) {
 	if config.InContainer {
 		var volumesError error
 		if volumes, volumesError = findContainerVolumes(config); volumesError != nil {
-			return false, volumesError
+			return nil, containerVolumes{}, volumesError
 		}
 	}
 	directoryError := checkDataDirectory(config.DataDirectory)
 	isDirectoryMissing := errors.Is(directoryError, os.ErrNotExist)
 	if directoryError != nil && !isDirectoryMissing {
-		return false, directoryError
+		return nil, containerVolumes{}, directoryError
 	}
+	if config.InContainer {
+		if leftoverKeyError := checkNoLeftoverKey(config, volumes, logger); leftoverKeyError != nil {
+			return nil, containerVolumes{}, leftoverKeyError
+		}
+	}
+	if isDirectoryMissing {
+		if createDirectoryError := os.MkdirAll(config.DataDirectory, 0o700); createDirectoryError != nil {
+			return nil, containerVolumes{}, fmt.Errorf("creating ELOHIM_DATA_DIR %s: %w", config.DataDirectory, createDirectoryError)
+		}
+	}
+	data, openError = restore.Open(ctx, restore.Config{
+		DataDirectory: config.DataDirectory, MasterKeyFile: config.MasterKeyFile, HubVersion: version.String(), Now: time.Now,
+	})
+	if openError != nil {
+		return nil, containerVolumes{}, fmt.Errorf("opening ELOHIM_DATA_DIR %s: %w", config.DataDirectory, openError)
+	}
+	return data, volumes, nil
+}
+
+// checkStart checks what a start relies on, and returns whether the hub has a main
+// database already. Run calls it before it migrates anything and before it logs or
+// audits a new master key, since a new version that migrates and then refuses to start
+// leaves a database that the old version refuses too. volumes are those of openHubData.
+func checkStart(ctx context.Context, config Config, volumes containerVolumes, logger *slog.Logger) (hasMainDatabase bool, checkError error) {
 	hasMainDatabase, inspectError := fileExists(mainDatabasePath(config.DataDirectory))
 	if inspectError != nil {
 		return false, inspectError
-	}
-	if config.InContainer && !hasMainDatabase {
-		if leftoverKeyError := checkNoLeftoverKey(config, volumes, logger); leftoverKeyError != nil {
-			return false, leftoverKeyError
-		}
-	}
-
-	if isDirectoryMissing {
-		if createDirectoryError := os.MkdirAll(config.DataDirectory, 0o700); createDirectoryError != nil {
-			return false, fmt.Errorf("creating ELOHIM_DATA_DIR %s: %w", config.DataDirectory, createDirectoryError)
-		}
 	}
 	if databasesError := checkDatabasesWritable(config.DataDirectory); databasesError != nil {
 		return false, databasesError
@@ -130,8 +143,22 @@ func (volumes containerVolumes) keyLiesWithData() bool {
 // checkNoLeftoverKey returns an error if a hub without a main database has a master
 // key: the volume of the data is then probably another one than before, and an empty hub
 // would look as if everything were lost. If the key file is itself mounted, the first
-// start looks the same, so that only gives a warning.
+// start looks the same, so that only gives a warning. While a restore is unfinished, the main
+// database can be elsewhere in the data folder, so nothing is said then.
 func checkNoLeftoverKey(config Config, volumes containerVolumes, logger *slog.Logger) error {
+	// In this order, since another hub can be finishing the restore: the database is in its place
+	// before the restore counts as finished.
+	isUnfinished, unfinishedError := restore.IsUnfinished(config.DataDirectory)
+	if unfinishedError != nil {
+		return fmt.Errorf("looking into ELOHIM_DATA_DIR %s: %w", config.DataDirectory, unfinishedError)
+	}
+	if isUnfinished {
+		return nil
+	}
+	hasMainDatabase, databaseError := fileExists(mainDatabasePath(config.DataDirectory))
+	if databaseError != nil || hasMainDatabase {
+		return databaseError
+	}
 	hasMasterKey, inspectError := fileExists(config.MasterKeyFile)
 	if inspectError != nil || !hasMasterKey {
 		return inspectError

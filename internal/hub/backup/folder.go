@@ -288,7 +288,7 @@ func (use *folderUse) findMount(mountedFileSystems []mounts.Mount) (holder mount
 func (folder *Folder) readMountTable() ([]mounts.Mount, error) {
 	mountTable, readError := os.ReadFile(folder.config.MountTable)
 	if readError != nil {
-		return nil, fmt.Errorf("reading what is mounted on the hub's machine: %w", withoutPath(readError))
+		return nil, fmt.Errorf("reading what is mounted on the hub's machine: %w", WithoutPath(readError))
 	}
 	mountedFileSystems, parseError := mounts.Parse(string(mountTable))
 	if parseError != nil {

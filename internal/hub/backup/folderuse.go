@@ -43,12 +43,12 @@ func newFolderUse(folder string, beforeOperation func()) *folderUse {
 }
 
 // run runs one file operation, which may hang. Of an error of package os it leaves out the
-// path (withoutPath).
+// path (WithoutPath).
 func (use *folderUse) run(operation func() error) error {
 	use.beforeOperation()
 	operationError := operation()
 	use.endSilence()
-	return withoutPath(operationError)
+	return WithoutPath(operationError)
 }
 
 // endSilence has silence count from now.

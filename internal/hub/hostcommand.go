@@ -10,6 +10,7 @@ import (
 	"os"
 
 	"elohim/internal/hub/database"
+	"elohim/internal/hub/restore"
 )
 
 // workOnDatabases does a command's work on the databases of a hub that has
@@ -18,7 +19,8 @@ import (
 // folder can't look like a success. Whatever is missing, open to others or of
 // another version gives an error that says what to do, and work isn't called.
 // Only a newer audit.db is accepted, as by the hub's start, so that the commands
-// still work on a hub that went back a version. Warnings go to logger.
+// still work on a hub that went back a version. No restore moves the databases meanwhile
+// (restore.LockForCommand). Warnings go to logger.
 func workOnDatabases(ctx context.Context, dataDirectory string, logger *slog.Logger, work func(mainDatabase, auditDatabase *sql.DB) error) error {
 	workError := openAndWork(ctx, dataDirectory, logger, work)
 	switch {
@@ -38,6 +40,11 @@ func openAndWork(ctx context.Context, dataDirectory string, logger *slog.Logger,
 	if directoryError != nil {
 		return directoryError
 	}
+	unlock, lockError := restore.LockForCommand(ctx, dataDirectory)
+	if lockError != nil {
+		return lockError
+	}
+	defer unlock()
 	mainDatabase, openError := openForCommand(ctx, mainDatabasePath(dataDirectory), database.MainMigrations(), false, logger)
 	if openError != nil {
 		return openError

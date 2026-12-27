@@ -46,7 +46,7 @@ type interruptedBackup struct {
 func interruptedBackups(dataDirectory string) ([]interruptedBackup, error) {
 	entries, listError := os.ReadDir(dataDirectory)
 	if listError != nil {
-		return nil, fmt.Errorf("looking in the data folder for what interrupted backups left: %w", withoutPath(listError))
+		return nil, fmt.Errorf("looking in the data folder for what interrupted backups left: %w", WithoutPath(listError))
 	}
 	var interrupted []interruptedBackup
 	for _, entry := range entries {
@@ -57,7 +57,7 @@ func interruptedBackups(dataDirectory string) ([]interruptedBackup, error) {
 		folder := filepath.Join(dataDirectory, entry.Name())
 		_, inspectError := os.Lstat(filepath.Join(folder, partialRecordName))
 		if inspectError != nil && !errors.Is(inspectError, fs.ErrNotExist) {
-			return nil, fmt.Errorf("looking in the data folder for what an interrupted backup left: %w", withoutPath(inspectError))
+			return nil, fmt.Errorf("looking in the data folder for what an interrupted backup left: %w", WithoutPath(inspectError))
 		}
 		interrupted = append(interrupted, interruptedBackup{
 			copiesFolder: folder, partialName: nameParts[1] + fileNameEnding + partialSuffix, hasPartial: inspectError == nil,
@@ -90,7 +90,7 @@ func (folder *Folder) DeleteLeftoverCopies() error {
 func deleteDatabases(copiesFolder string) error {
 	entries, listError := os.ReadDir(copiesFolder)
 	if listError != nil && !errors.Is(listError, fs.ErrNotExist) {
-		return fmt.Errorf("deleting the copies of the databases: %w", withoutPath(listError))
+		return fmt.Errorf("deleting the copies of the databases: %w", WithoutPath(listError))
 	}
 	for _, entry := range entries {
 		if entry.Name() == partialRecordName {

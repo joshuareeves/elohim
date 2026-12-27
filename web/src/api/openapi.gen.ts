@@ -1358,7 +1358,7 @@ export interface components {
          */
         MetricDropReason: "tooOld" | "tooFarAhead" | "overSeriesLimit" | "repeated" | "tooFrequent";
         /**
-         * @description What became of the machine's newest enrollment token. usable: an agent can still enroll with it. used: an agent enrolled with it, or was refused with it on a machine that was enrolled already. expired: it ran out before an agent used it. rejected: an enrollment with it was refused on a machine that isn't enrolled, and a new token is needed. Unlike the conditions, it says this also of a machine that is up or enrolled.
+         * @description What became of the machine's newest enrollment token. usable: an agent can still enroll with it. used: an agent enrolled with it, or was refused with it on a machine that was enrolled already, or a restore of the hub ended it. expired: it ran out before an agent used it. rejected: an enrollment with it was refused on a machine that isn't enrolled, and a new token is needed. Unlike the conditions, it says this also of a machine that is up or enrolled.
          * @enum {string}
          */
         TokenState: "usable" | "used" | "expired" | "rejected";

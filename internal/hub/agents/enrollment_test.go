@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"database/sql"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 
 	"elohim/internal/agent"
 	"elohim/internal/hub/audit"
+	"elohim/internal/hub/database"
 	"elohim/internal/hub/machines"
 	"elohim/internal/shared/agentprotocol"
 )
@@ -819,19 +821,48 @@ func TestSupersededTokenDoesNotBurnTheNewOne(test *testing.T) {
 	}
 }
 
+// m2/backup, "After the swap": a token that a restore has ended stays so if the hub's clock is set
+// back afterwards, also one that had run out by the clock at the restore. An agent that still
+// presents it doesn't burn the new token of its machine.
+func TestTokensEndedByARestoreStayEndedWhenTheClockIsSetBack(test *testing.T) {
+	hub := newTestHub(test)
+	expired := hub.register(test, "expired.example.com", 7475)
+	hub.clock.advance(time.Hour)
+	unused := hub.register(test, "unused.example.com", 7475)
+	endError := database.InTransaction(context.Background(), hub.mainDatabase, func(transaction *sql.Tx) error {
+		return machines.EndRestoredTokens(context.Background(), transaction, hub.clock.now())
+	})
+	if endError != nil {
+		test.Fatal(endError)
+	}
+
+	hub.clock.advance(-2 * time.Hour)
+
+	for _, ended := range []machines.IssuedToken{expired, unused} {
+		if refusal := checkTokenOf(test, hub, ended.MachineID, tokenBytes(test, ended.Token)); refusal != refusalTokenUsed {
+			test.Errorf("the token that was valid until %v gives %q, want %q", ended.ExpiresAt, refusal, refusalTokenUsed)
+		}
+		_ = hub.issueToken(test, ended.MachineID) // only the old one is presented
+		if refusal := checkTokenOf(test, hub, ended.MachineID, tokenBytes(test, ended.Token)); refusal != refusalTokenSuperseded {
+			test.Errorf("after a new token, the one that was valid until %v gives %q, want %q", ended.ExpiresAt, refusal, refusalTokenSuperseded)
+		}
+	}
+}
+
 // checkTokenOf judges token against the machine's stored hashes, as the
 // enrollment transaction does.
 func checkTokenOf(test *testing.T, hub *testHub, machineID string, token []byte) refusalReason {
 	test.Helper()
 	var tokenHash, previousHash []byte
 	var expiresAt int64
+	var isUsed bool
 	scanError := hub.mainDatabase.QueryRowContext(context.Background(),
-		"SELECT token_hash, previous_token_hash, token_expires_at FROM machines WHERE id = ?", machineID).
-		Scan(&tokenHash, &previousHash, &expiresAt)
+		"SELECT token_hash, previous_token_hash, token_expires_at, token_used_at IS NOT NULL FROM machines WHERE id = ?", machineID).
+		Scan(&tokenHash, &previousHash, &expiresAt, &isUsed)
 	if scanError != nil {
 		test.Fatal(scanError)
 	}
-	return checkToken(token, tokenHash, previousHash, false, time.UnixMilli(expiresAt), hub.clock.now())
+	return checkToken(token, tokenHash, previousHash, isUsed, time.UnixMilli(expiresAt), hub.clock.now())
 }
 
 // AC-12 (ruled: a failed first presentation fails the attempt): if the hub

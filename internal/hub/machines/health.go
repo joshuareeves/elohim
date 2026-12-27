@@ -113,7 +113,12 @@ func healthOf(stored facts, releaseVersion string, now time.Time) (health Health
 	case StateCertificateRejected:
 		add(ConditionCertificateRejected, HealthDown, "The agent presented a certificate that the hub doesn't accept for this host.", time.Time{})
 	case StateTokenExpired:
-		add(ConditionTokenExpired, HealthDown, "The enrollment token ran out before an agent used it.", stored.tokenExpiresAt)
+		expiredAt := stored.tokenExpiresAt
+		if expiredAt.After(now) {
+			// A restore ended the token, and the clock was set back since.
+			expiredAt = time.Time{}
+		}
+		add(ConditionTokenExpired, HealthDown, "The enrollment token ran out before an agent used it.", expiredAt)
 	case StateTokenRejected:
 		add(ConditionTokenRejected, HealthDown, "The enrollment was refused, and the host needs a new token.", stored.tokenRejectedAt)
 	case StateIncompatible:

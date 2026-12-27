@@ -335,6 +335,7 @@ var allowedExportedResults = map[string]struct{}{
 	"Vault.Get":         {}, // refuses signing-key entries (tested above)
 	"SecretStore.Get":   {}, // the interface Vault.Get implements
 	"Vault.MasterKeyID": {}, // a hash, not the key
+	"MasterKeyFileID":   {}, // the same hash
 	"Signer.ID":         {},
 	"memorySigner.ID":   {}, // unexported type; reached through Signer.ID
 	"Signer.Sign":       {}, // a signature

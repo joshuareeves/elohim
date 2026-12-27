@@ -1115,7 +1115,7 @@ type Machine struct {
 	// TokenExpiresAt When the machine's newest token expires or expired, in Unix milliseconds.
 	TokenExpiresAt int64 `json:"tokenExpiresAt"`
 
-	// TokenState What became of the machine's newest enrollment token. usable: an agent can still enroll with it. used: an agent enrolled with it, or was refused with it on a machine that was enrolled already. expired: it ran out before an agent used it. rejected: an enrollment with it was refused on a machine that isn't enrolled, and a new token is needed. Unlike the conditions, it says this also of a machine that is up or enrolled.
+	// TokenState What became of the machine's newest enrollment token. usable: an agent can still enroll with it. used: an agent enrolled with it, or was refused with it on a machine that was enrolled already, or a restore of the hub ended it. expired: it ran out before an agent used it. rejected: an enrollment with it was refused on a machine that isn't enrolled, and a new token is needed. Unlike the conditions, it says this also of a machine that is up or enrolled.
 	TokenState TokenState `json:"tokenState"`
 
 	// TotalMemoryBytes The machine's memory as it last reported it, whether or not it's up. Absent if it never has, and once that sample is deleted, which by default is a day later.
@@ -1762,7 +1762,7 @@ type StepWait struct {
 // TokenRequest defines model for TokenRequest.
 type TokenRequest = json.RawMessage
 
-// TokenState What became of the machine's newest enrollment token. usable: an agent can still enroll with it. used: an agent enrolled with it, or was refused with it on a machine that was enrolled already. expired: it ran out before an agent used it. rejected: an enrollment with it was refused on a machine that isn't enrolled, and a new token is needed. Unlike the conditions, it says this also of a machine that is up or enrolled.
+// TokenState What became of the machine's newest enrollment token. usable: an agent can still enroll with it. used: an agent enrolled with it, or was refused with it on a machine that was enrolled already, or a restore of the hub ended it. expired: it ran out before an agent used it. rejected: an enrollment with it was refused on a machine that isn't enrolled, and a new token is needed. Unlike the conditions, it says this also of a machine that is up or enrolled.
 type TokenState string
 
 // UpdateFailureReason Why an update failed; present only when its state is failed.

@@ -36,6 +36,9 @@ const maxMasterKeyFileSize = 1024
 // named in an error, so no other part of the file is ever echoed.
 var versionPattern = regexp.MustCompile(`^v[0-9]{1,4}$`)
 
+// masterKeyIDPattern matches the IDs that newMasterKey makes.
+var masterKeyIDPattern = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
 // Errors from Open and CheckMasterKey about the master key file, one per way it can be
 // unusable. Compare with errors.Is; the wrapping error names the file and
 // says how to fix it.
@@ -47,8 +50,9 @@ var (
 	ErrMasterKeyMismatch    = errors.New("master key doesn't match the stored secrets")
 )
 
-// masterKey is the key that wraps every data key. It never leaves the
-// package, and nothing exported returns its bytes.
+// masterKey is the key that wraps every data key. It leaves the package only
+// in a master key file (writeMasterKeyFile, Vault.WriteMasterKeyFile), and
+// nothing exported returns its bytes.
 type masterKey struct {
 	material []byte
 	// id is a short hash of material, stored with every wrapped data key.
@@ -117,6 +121,48 @@ func readMasterKeyFile(path string) (_ masterKey, readError error) {
 	return newMasterKey(key), nil
 }
 
+// IsMasterKeyID reports whether text has the form of a master key's ID. Check with it every ID
+// that comes from a file before it becomes a part of a path or of a message.
+func IsMasterKeyID(text string) bool {
+	return masterKeyIDPattern.MatchString(text)
+}
+
+// MasterKeyFileID returns the ID of the master key in the file at path, without a vault or a
+// database: Vault.MasterKeyID says which key a hub works with, this one which key it would
+// find. The errors are those of Open, and a missing file gives ErrMasterKeyMissing.
+func MasterKeyFileID(path string) (string, error) {
+	key, readError := readMasterKeyFile(path)
+	if errors.Is(readError, os.ErrNotExist) {
+		return "", fmt.Errorf("%w: %w", ErrMasterKeyMissing, readError)
+	}
+	if readError != nil {
+		return "", readError
+	}
+	return key.id, nil
+}
+
+// WriteMasterKeyFile creates a master key file at path with the vault's master key, for its
+// owner to read only, and waits until its content is on the disk. Only a restore needs it, to
+// give the hub the key that a backup was made with. path has to be in the folder of the hub's
+// master key, since the key is in readable form there. A file that is there already gives an
+// error that wraps os.ErrExist, and stays as it is. After any other error, or an interruption,
+// there can be a file without the whole key. The caller syncs the folder.
+func (vault *Vault) WriteMasterKeyFile(path string) error {
+	file, createError := os.OpenFile(filepath.Clean(path), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o400)
+	if createError != nil {
+		return fmt.Errorf("creating a master key file: %w", createError)
+	}
+	if writeError := writeAndClose(file, []byte(masterKeyLine(vault.masterKey))); writeError != nil {
+		return fmt.Errorf("writing a master key file: %w", writeError)
+	}
+	return nil
+}
+
+// masterKeyLine returns the content of the master key file with key.
+func masterKeyLine(key masterKey) string {
+	return fmt.Sprintf("%s%s:%s\n", masterKeyPrefix, masterKeyVersion, base64.StdEncoding.EncodeToString(key.material))
+}
+
 // parseMasterKey decodes a master key file's content (at most
 // maxMasterKeyFileSize bytes): one line,
 // elohim-master-key-v1:<base64 of 32 bytes>, optionally ending in a newline.
@@ -158,15 +204,13 @@ func generateMasterKey() (masterKey, error) {
 // never holds a partial key, and syncs both, so the key is on disk before
 // any secret is encrypted with it.
 func writeMasterKeyFile(path string, key masterKey) error {
-	line := []byte(fmt.Sprintf("%s%s:%s\n", masterKeyPrefix, masterKeyVersion, base64.StdEncoding.EncodeToString(key.material)))
-
 	directory := filepath.Dir(path)
 	temporaryFile, createError := os.CreateTemp(directory, temporaryKeyPattern)
 	if createError != nil {
 		return fmt.Errorf("creating the master key file in %s: %w", directory, createError)
 	}
 	temporaryPath := temporaryFile.Name()
-	if writeError := writeAndClose(temporaryFile, line); writeError != nil {
+	if writeError := writeAndClose(temporaryFile, []byte(masterKeyLine(key))); writeError != nil {
 		removeError := os.Remove(temporaryPath)
 		return errors.Join(fmt.Errorf("writing the master key file %s: %w", temporaryPath, writeError), removeError)
 	}

@@ -48,10 +48,13 @@ const fileNameEnding = ".tar"
 // versionCharacters is the pattern of a hub's version, as in v0.1.0-rc.1 or dev.
 const versionCharacters = `[0-9A-Za-z][0-9A-Za-z.-]{0,64}`
 
-var (
-	versionPattern     = regexp.MustCompile(`^` + versionCharacters + `$`)
-	masterKeyIDPattern = regexp.MustCompile(`^[0-9a-f]{16}$`)
-)
+var versionPattern = regexp.MustCompile(`^` + versionCharacters + `$`)
+
+// IsHubVersion reports whether text has the form of a hub's version. Check with it every version
+// that comes from a file before it's shown, stored or logged. Nothing needs to be true about it.
+func IsHubVersion(text string) bool {
+	return versionPattern.MatchString(text)
+}
 
 // Manifest says what is in a backup. Until Read has returned it, it's what somebody
 // claims: its texts then have only harmless characters, but nothing in it needs to be
@@ -120,7 +123,7 @@ func parseManifest(document []byte) (Manifest, error) {
 	if json.Unmarshal(document, &start) != nil {
 		return Manifest{}, errors.New("its manifest can't be read")
 	}
-	if start.FormatVersion < 1 || !versionPattern.MatchString(start.HubVersion) {
+	if start.FormatVersion < 1 || !IsHubVersion(start.HubVersion) {
 		return Manifest{}, errors.New("its manifest has no valid format or version")
 	}
 	if start.FormatVersion > formatVersion {
@@ -132,7 +135,7 @@ func parseManifest(document []byte) (Manifest, error) {
 		return Manifest{}, errors.New("its manifest can't be read")
 	}
 	manifest.CreatedAt = manifest.CreatedAt.UTC()
-	if !masterKeyIDPattern.MatchString(manifest.MasterKeyID) {
+	if !vault.IsMasterKeyID(manifest.MasterKeyID) {
 		return Manifest{}, errors.New("its manifest has no valid ID of a master key")
 	}
 	if !areDatabasesValid(manifest.Databases) {

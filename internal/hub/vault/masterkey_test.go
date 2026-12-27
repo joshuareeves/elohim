@@ -2,6 +2,7 @@ package vault
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -223,5 +224,57 @@ func TestReadMasterKeyFileGivesEachRefusalItsOwnMessage(test *testing.T) {
 	}
 	if !strings.Contains(messages["directory"], "not a regular file") || !strings.Contains(messages["over 1 KiB"], "larger than 1024 bytes") {
 		test.Errorf("messages %q, want each to say what's wrong", messages)
+	}
+}
+
+// m2/backup, ACs 9 and 11: a restore writes the key that a backup was made with, in the form of a
+// master key file, and tells by a key's ID which one is in a file.
+// The file is for its owner only from the start, and never replaces another one.
+func TestWriteMasterKeyFileOfAVaultWritesTheSameKey(test *testing.T) {
+	folder := test.TempDir()
+	path, newPath := filepath.Join(folder, "master.key"), filepath.Join(folder, "new.key")
+	key := createKeyFile(test, path)
+	keyVault, openError := OpenExisting(context.Background(), nil, path)
+	if openError != nil {
+		test.Fatal(openError)
+	}
+	if writeError := keyVault.WriteMasterKeyFile(newPath); writeError != nil {
+		test.Fatal(writeError)
+	}
+
+	writtenKey, readError := readMasterKeyFile(newPath)
+	if readError != nil || !bytes.Equal(writtenKey.material, key.material) {
+		test.Errorf("the file has another key, or none (%v)", readError)
+	}
+	if keyID, identifyError := MasterKeyFileID(newPath); identifyError != nil || keyID != keyVault.MasterKeyID() {
+		test.Errorf("the file's key has the ID %s (%v), want %s", keyID, identifyError, keyVault.MasterKeyID())
+	}
+	fileDetails, inspectError := os.Stat(newPath)
+	if inspectError != nil {
+		test.Fatal(inspectError)
+	}
+	if permissions := fileDetails.Mode().Perm(); permissions != 0o400 {
+		test.Errorf("the file has the mode %04o, want 0400", permissions)
+	}
+
+	otherPath, otherContent := filepath.Join(folder, "other.key"), randomKeyLine(test)
+	writeKeyFile(test, otherPath, otherContent, 0o600)
+	if writeError := keyVault.WriteMasterKeyFile(otherPath); !errors.Is(writeError, os.ErrExist) {
+		test.Errorf("writing to a file that is there gives %v, want os.ErrExist", writeError)
+	}
+	if content, contentError := os.ReadFile(filepath.Clean(otherPath)); contentError != nil || string(content) != otherContent {
+		test.Errorf("the file that was there has changed (%v)", contentError)
+	}
+}
+
+// m2/backup, AC-9: a missing file is told apart from one that has no usable key.
+func TestMasterKeyFileIDOfAnUnusableFile(test *testing.T) {
+	path := filepath.Join(test.TempDir(), "master.key")
+	if _, missingError := MasterKeyFileID(path); !errors.Is(missingError, ErrMasterKeyMissing) {
+		test.Errorf("for a missing file the error is %v, want ErrMasterKeyMissing", missingError)
+	}
+	writeKeyFile(test, path, "damaged", 0o400)
+	if keyID, damageError := MasterKeyFileID(path); damageError == nil || errors.Is(damageError, ErrMasterKeyMissing) || keyID != "" {
+		test.Errorf("for a damaged file it returns %q and %v", keyID, damageError)
 	}
 }

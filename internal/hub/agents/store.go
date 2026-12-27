@@ -51,7 +51,7 @@ type machineFacts struct {
 	certificates   []storedCertificate
 	tokenExpiresAt time.Time
 	// tokenSpent says the token was used, or ended by a refused enrollment
-	// on an enrolled machine.
+	// on an enrolled machine or by a restore of the hub.
 	tokenSpent bool
 	// tokenRejected says an enrollment with the token was refused. Only a
 	// machine that isn't enrolled has it stored.

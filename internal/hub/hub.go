@@ -66,13 +66,17 @@ func snapshotDirectory(dataDirectory string) string {
 // WAL.
 //
 // Before anything else it checks the addresses of releases that it was built with
-// (settings.DefaultAddresses). Then it checks its folders and the master key file (checkStart), and
+// (settings.DefaultAddresses). Then it checks its folders (openHubData), and
 // creates the data directory if needed (owner-only; an existing one must already be).
 // In its container it refuses to start unless its data and its master key are on volumes
-// with a name or folders of the machine. It then deletes what interrupted backups left
+// with a name or folders of the machine. It locks its data until it returns, and refuses to
+// start if another hub has it. It then finishes a restore that was interrupted, or deletes what
+// is left of it (restore.HubData), and only then looks at its databases and the master key file
+// (checkStart). It deletes what interrupted backups left
 // (backup.Folder), and opens and migrates elohim.db (database.MigrateMain),
 // so nothing is served on a schema the hub doesn't know. It then opens audit.db
-// (database.MigrateAudit) before anything is audited, opens the vault with
+// (database.MigrateAudit) before anything is audited, completes a restore if this is the first
+// start after one (completeRestore), opens the vault with
 // the master key file, and loads the agent CA, the hub identity and the TLS
 // certificate, creating whichever doesn't exist yet (first start) and
 // replacing a TLS certificate that can't be used or runs out soon. It verifies the stored manifest
@@ -83,7 +87,8 @@ func snapshotDirectory(dataDirectory string) string {
 // returns. What the live channel's clients follow is published from the
 // background as well: new samples as they are stored (agents), and every few
 // seconds which machines changed (machines.Registry.PublishChanges). Both end
-// before the live channel closes. While it serves, which it does over HTTPS
+// before the live channel closes. Once it listens, it deletes what a restore before the last one
+// replaced (restore.HubData.Confirm). While it serves, which it does over HTTPS
 // only, it checks once a day whether its TLS certificate is due for replacement
 // (servedCertificate). While there are no users it logs a new setup token at each
 // start (accounts), once it listens. It opens metrics.db before dialing and deletes
@@ -137,7 +142,16 @@ func run(
 	if addressesError != nil {
 		return addressesError
 	}
-	hasMainDatabase, checkError := checkStart(ctx, config, logger)
+	hubData, volumes, openDataError := openHubData(ctx, config, logger)
+	if openDataError != nil {
+		return unlessInterrupted(ctx, logger, namingHubUser(openDataError))
+	}
+	// Deferred first, so that it runs after everything that works with the data has ended.
+	defer func() { runError = errors.Join(runError, hubData.Close()) }()
+	if finishError := finishRestore(ctx, hubData, logger); finishError != nil {
+		return unlessInterrupted(ctx, logger, namingHubUser(finishError))
+	}
+	hasMainDatabase, checkError := checkStart(ctx, config, volumes, logger)
 	if checkError != nil {
 		return unlessInterrupted(ctx, logger, namingHubUser(checkError))
 	}
@@ -177,6 +191,10 @@ func run(
 		return unlessInterrupted(ctx, logger, migrateAuditError)
 	}
 	auditLog := audit.New(auditDatabase)
+	wasRestored, restoreError := completeRestore(ctx, hubData, mainDatabase, auditLog, logger)
+	if restoreError != nil {
+		return unlessInterrupted(ctx, logger, restoreError)
+	}
 	keys, keysError := loadKeys(ctx, config.MasterKeyFile, mainDatabase, auditLog, logger, certificateChecks.now)
 	if keysError != nil {
 		return unlessInterrupted(ctx, logger, keysError)
@@ -187,7 +205,8 @@ func run(
 	// Before the dialer, so that the dialer is also stopped first: nothing
 	// stores samples once the store closes.
 	metricsStore, openMetricsError := history.Open(ctx, history.Config{
-		Path: metricsDatabasePath(config.DataDirectory), IsFirstStart: !hasMainDatabase, Settings: settingsStore, Now: time.Now, Logger: logger,
+		// After a restore, a missing history is among the replaced data.
+		Path: metricsDatabasePath(config.DataDirectory), IsFirstStart: !hasMainDatabase || wasRestored, Settings: settingsStore, Now: time.Now, Logger: logger,
 	})
 	if openMetricsError != nil {
 		return unlessInterrupted(ctx, logger, openMetricsError)
@@ -263,6 +282,10 @@ func run(
 	listener, listenError := listenConfig.Listen(ctx, "tcp", config.ListenAddress)
 	if listenError != nil {
 		return unlessInterrupted(ctx, logger, fmt.Errorf("listening on ELOHIM_LISTEN %s: %w", config.ListenAddress, listenError))
+	}
+	// Nothing of the start can fail any more, so the restored data works.
+	if confirmError := hubData.Confirm(); confirmError != nil {
+		logger.Warn("couldn't delete the data that an earlier restore had replaced", "error", confirmError)
 	}
 	boundAddress := listener.Addr().(*net.TCPAddr) // what a "tcp" listener has
 	hubURL := addressToOpen(boundAddress, config.InContainer, os.Hostname)

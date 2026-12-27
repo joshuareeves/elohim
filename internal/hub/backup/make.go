@@ -71,7 +71,7 @@ func makeCopies(ctx context.Context, config Config, includesHistory bool) (_ *da
 
 	folder := filepath.Join(config.DataDirectory, manifest.baseName()+".copies")
 	if createError := os.Mkdir(folder, 0o700); createError != nil {
-		return nil, fmt.Errorf("creating the folder for the copies of the databases: %w", withoutPath(createError))
+		return nil, fmt.Errorf("creating the folder for the copies of the databases: %w", WithoutPath(createError))
 	}
 	defer func() {
 		if copyError != nil {
@@ -148,7 +148,7 @@ func (source copySource) copyInto(ctx context.Context, dataDirectory, folder str
 	}
 	copyDetails, inspectError := os.Stat(copyPath)
 	if inspectError != nil {
-		return Database{}, fmt.Errorf("reading the size of the copy: %w", withoutPath(inspectError))
+		return Database{}, fmt.Errorf("reading the size of the copy: %w", WithoutPath(inspectError))
 	}
 	return Database{Name: source.name, Size: copyDetails.Size(), SchemaVersion: schemaVersion}, nil
 }
@@ -374,7 +374,7 @@ func (copies *databaseCopies) remove(use *folderUse) error {
 
 func removeCopies(folder string) error {
 	if removeError := os.RemoveAll(folder); removeError != nil {
-		return fmt.Errorf("deleting the copies of the databases: %w", withoutPath(removeError))
+		return fmt.Errorf("deleting the copies of the databases: %w", WithoutPath(removeError))
 	}
 	return nil
 }

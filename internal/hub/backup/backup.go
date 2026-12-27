@@ -50,6 +50,12 @@ const baseNamePattern = `elohim-backup-[0-9]{8}T[0-9]{6}Z-` + versionCharacters
 // fileNamePattern matches the names of backups (Manifest.fileName).
 var fileNamePattern = regexp.MustCompile(`^` + baseNamePattern + regexp.QuoteMeta(fileNameEnding) + `$`)
 
+// IsFileName reports whether text has the form of a backup's name. Check with it every name that
+// comes from outside before it's used, stored or logged. There needs to be no such backup.
+func IsFileName(text string) bool {
+	return fileNamePattern.MatchString(text)
+}
+
 // File is a backup in a folder.
 type File struct {
 	Name     string
@@ -87,11 +93,11 @@ func copyExactly(ctx context.Context, destination io.Writer, source io.Reader, s
 	return nil
 }
 
-// withoutPath returns why an operation of package os failed, without the path that the
+// WithoutPath returns why an operation of package os failed, without the path that the
 // error names. The path can have what somebody typed as the name of a backup, and what the
 // hub logs repeats nothing of that. Use it on every such error of a file that a backup is
-// read from or written to, unless folderUse.run does it already.
-func withoutPath(fileError error) error {
+// read from or written to, unless folderUse.run does it already, and on those of a restore.
+func WithoutPath(fileError error) error {
 	var pathError *fs.PathError
 	if errors.As(fileError, &pathError) {
 		return pathError.Err

@@ -428,6 +428,10 @@ func TestRunChecksTheMasterKeysFolderBeforeItMakesAKey(test *testing.T) {
 	if logs != "" {
 		test.Errorf("the hub logged %s, want nothing", logs)
 	}
+	// All that it has made is the file with its lock (m2/backup).
+	if removeError := os.Remove(filepath.Join(dataDirectory, "hub.lock")); removeError != nil {
+		test.Fatal(removeError)
+	}
 	checkEmpty(test, dataDirectory)
 }
 

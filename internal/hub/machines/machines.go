@@ -58,10 +58,10 @@ type State string
 
 const (
 	// StateAwaitingEnrollment is a machine with no certificate and a token
-	// that hasn't expired.
+	// that hasn't expired or been ended.
 	StateAwaitingEnrollment State = "awaitingEnrollment"
 	// StateTokenExpired is a machine with no certificate whose token ran out
-	// before an agent enrolled with it.
+	// before an agent enrolled with it, or was ended by a restore of the hub.
 	StateTokenExpired State = "tokenExpired"
 	// StateTokenRejected is a machine with no certificate whose enrollment
 	// was refused. The hub doesn't dial it until it gets a new token.
@@ -95,7 +95,8 @@ const (
 	// TokenUsable is a token that an agent can still enroll with.
 	TokenUsable TokenState = "usable"
 	// TokenUsed is a token that an agent enrolled with, or that was refused on
-	// a machine that was enrolled already.
+	// a machine that was enrolled already, or that a restore of the hub ended
+	// (EndRestoredTokens).
 	TokenUsed TokenState = "used"
 	// TokenExpired is a token that ran out before an agent used it.
 	TokenExpired TokenState = "expired"
@@ -721,8 +722,9 @@ type facts struct {
 	certificateExpiresAt time.Time
 	tokenExpiresAt       time.Time
 	// tokenUsed says an agent enrolled with the machine's token, or was
-	// refused on a machine that was enrolled already. It doesn't count for
-	// the state.
+	// refused on a machine that was enrolled already, or a restore of the hub
+	// ended the token (EndRestoredTokens). Only then is it used on a machine
+	// with no certificate: an enrollment stores both together.
 	tokenUsed bool
 	// tokenRejected says an enrollment with the machine's token was refused
 	// and no new token was issued since. It is only ever stored for a
@@ -779,8 +781,9 @@ func stateOf(stored facts, now time.Time) State {
 		return StateTokenRejected
 	}
 	// A certificate was issued and not seen since: the hub is still dialing
-	// to find out whether it arrived, whatever the token's expiry.
-	if !stored.hasCertificate && !now.Before(stored.tokenExpiresAt) {
+	// to find out whether it arrived, whatever the token's expiry. Without
+	// one, a used token was ended by a restore, whatever the clock says now.
+	if !stored.hasCertificate && (stored.tokenUsed || !now.Before(stored.tokenExpiresAt)) {
 		return StateTokenExpired
 	}
 	// Only a machine being dialed can have a certificate refused or an
