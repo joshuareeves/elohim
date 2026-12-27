@@ -75,7 +75,7 @@ func TestHubForBrowserTests(test *testing.T) {
 		uiFiles = os.DirFS(fixturePagesBuild)
 	}
 	hub := startHubSignedOut(test, func(ctx context.Context, logger *slog.Logger) error {
-		return run(ctx, config, logger, source, dailyCertificateSchedule(), uiFiles)
+		return run(ctx, config, logger, source, dailyCertificateSchedule(), uiFiles, newBackupFolder(config))
 	})
 	if startMode == browserTestHubWithRelease {
 		// As an admin that is gone again before the browser sets the hub up.

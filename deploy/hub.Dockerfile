@@ -27,6 +27,9 @@ ENV ELOHIM_PACKAGING=container
 ENV ELOHIM_DATA_DIR=/var/lib/elohim-hub
 ENV ELOHIM_MASTER_KEY_FILE=/var/lib/elohim-hub-key/master.key
 ENV ELOHIM_LISTEN=:443
+# Where the hub looks for its backups, if the compose file mounts something at the
+# folder above. The image has neither of the two.
+ENV ELOHIM_BACKUP_DIR=/var/lib/elohim-hub-backup/backups
 # Every release has the same label, two folders and user, which users' compose
 # files and folders depend on: never change them.
 LABEL elohim.component=hub

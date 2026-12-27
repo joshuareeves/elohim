@@ -453,7 +453,7 @@ func TestRunInItsContainerLogsNoAddressToOpen(test *testing.T) {
 	clock := &checkClock{currentTime: time.Now()}
 	hub := startHubSignedOut(test, func(ctx context.Context, logger *slog.Logger) error {
 		return run(ctx, config, logger, releaseSource{buildVersion: "dev", httpClient: &http.Client{}},
-			certificateSchedule{interval: testCertificateCheckInterval, now: clock.now}, web.BuiltUI())
+			certificateSchedule{interval: testCertificateCheckInterval, now: clock.now}, web.BuiltUI(), newBackupFolder(config))
 	})
 	clock.set(time.Now().AddDate(10, 0, 0))
 	waitUntil(test, "the certificate was replaced", func() bool { return strings.Contains(hub.logs.String(), replacedMessage) })

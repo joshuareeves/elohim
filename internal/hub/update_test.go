@@ -76,7 +76,7 @@ func TestRunUpdatesAnAgentOnRequest(test *testing.T) {
 	dataDirectory := ownerOnlyDirectory(test)
 	source := releaseSource{buildVersion: "v0.3.0", trustedKeys: trustedKeys, httpClient: distributionPoint.Client()}
 	hub := startHubRunning(test, dataDirectory, func(ctx context.Context, logger *slog.Logger) error {
-		return run(ctx, testConfig(dataDirectory, "127.0.0.1:0"), logger, source, dailyCertificateSchedule(), web.BuiltUI())
+		return run(ctx, testConfig(dataDirectory, "127.0.0.1:0"), logger, source, dailyCertificateSchedule(), web.BuiltUI(), testBackupFolder(dataDirectory))
 	})
 	releaseFilesURL := fmt.Sprintf("%s/releases", distributionPoint.URL)
 	if status, body := patchSettings(test, hub.address, fmt.Sprintf(`{"releaseFilesUrl": "%s"}`, releaseFilesURL)); status != http.StatusOK {

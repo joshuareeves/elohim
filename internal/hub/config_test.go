@@ -5,6 +5,7 @@ import (
 	"flag"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,20 +15,22 @@ func environment(variables map[string]string) func(string) string {
 	return func(name string) string { return variables[name] }
 }
 
-// AC-1: each setting comes from its ELOHIM_* variable.
+// AC-1: each setting comes from its ELOHIM_* variable. The one for backups is of spec
+// m2/backup.
 func TestLoadConfigReadsEnvironmentVariables(test *testing.T) {
 	dataDirectory := test.TempDir()
 	config, loadError := LoadConfig(nil, environment(map[string]string{
-		"ELOHIM_DATA_DIR":  dataDirectory,
-		"ELOHIM_LISTEN":    "127.0.0.1:9000",
-		"ELOHIM_LOG_LEVEL": "debug",
+		"ELOHIM_DATA_DIR":   dataDirectory,
+		"ELOHIM_LISTEN":     "127.0.0.1:9000",
+		"ELOHIM_LOG_LEVEL":  "debug",
+		"ELOHIM_BACKUP_DIR": "/srv/backups",
 	}), io.Discard)
 	if loadError != nil {
 		test.Fatal(loadError)
 	}
 	want := Config{
 		DataDirectory: dataDirectory, MasterKeyFile: filepath.Join(dataDirectory, "master.key"), ListenAddress: "127.0.0.1:9000", LogLevel: slog.LevelDebug,
-		MountTable: "/proc/self/mountinfo",
+		BackupDirectory: "/srv/backups", MountTable: "/proc/self/mountinfo", BlockDevices: "/sys/dev/block",
 	}
 	if config != want {
 		test.Errorf("config %+v, want %+v", config, want)
@@ -38,18 +41,19 @@ func TestLoadConfigReadsEnvironmentVariables(test *testing.T) {
 func TestLoadConfigFlagsOverrideEnvironmentVariables(test *testing.T) {
 	flagDataDirectory := test.TempDir()
 	config, loadError := LoadConfig(
-		[]string{"--data-dir", flagDataDirectory, "--listen", "127.0.0.1:9001", "--log-level", "error"},
+		[]string{"--data-dir", flagDataDirectory, "--listen", "127.0.0.1:9001", "--log-level", "error", "--backup-dir", "/srv/other"},
 		environment(map[string]string{
-			"ELOHIM_DATA_DIR":  test.TempDir(),
-			"ELOHIM_LISTEN":    "127.0.0.1:9000",
-			"ELOHIM_LOG_LEVEL": "debug",
+			"ELOHIM_DATA_DIR":   test.TempDir(),
+			"ELOHIM_LISTEN":     "127.0.0.1:9000",
+			"ELOHIM_LOG_LEVEL":  "debug",
+			"ELOHIM_BACKUP_DIR": "/srv/backups",
 		}), io.Discard)
 	if loadError != nil {
 		test.Fatal(loadError)
 	}
 	want := Config{
 		DataDirectory: flagDataDirectory, MasterKeyFile: filepath.Join(flagDataDirectory, "master.key"), ListenAddress: "127.0.0.1:9001", LogLevel: slog.LevelError,
-		MountTable: "/proc/self/mountinfo",
+		BackupDirectory: "/srv/other", MountTable: "/proc/self/mountinfo", BlockDevices: "/sys/dev/block",
 	}
 	if config != want {
 		test.Errorf("config %+v, want %+v", config, want)
@@ -113,6 +117,24 @@ func TestLoadConfigAcceptsNetworkListenAddresses(test *testing.T) {
 	}
 }
 
+// Spec m2/backup AC-1: there is no folder for backups unless one is set, and a relative path
+// is made absolute.
+func TestLoadConfigBackupDirectory(test *testing.T) {
+	workingDirectory, workingDirectoryError := os.Getwd()
+	if workingDirectoryError != nil {
+		test.Fatal(workingDirectoryError)
+	}
+	for _, testCase := range []struct{ value, want string }{{"", ""}, {"/srv/backups/", "/srv/backups"}, {"backups", filepath.Join(workingDirectory, "backups")}} {
+		config, loadError := LoadConfig([]string{"--data-dir", "/srv/elohim"}, environment(map[string]string{"ELOHIM_BACKUP_DIR": testCase.value}), io.Discard)
+		if loadError != nil {
+			test.Fatal(loadError)
+		}
+		if config.BackupDirectory != testCase.want {
+			test.Errorf("ELOHIM_BACKUP_DIR=%q gives %q, want %q", testCase.value, config.BackupDirectory, testCase.want)
+		}
+	}
+}
+
 func TestLoadConfigReportsHelpRequests(test *testing.T) {
 	var usage strings.Builder
 	_, loadError := LoadConfig([]string{"-help"}, environment(nil), &usage)
@@ -120,7 +142,7 @@ func TestLoadConfigReportsHelpRequests(test *testing.T) {
 		test.Errorf("error %v, want flag.ErrHelp", loadError)
 	}
 	// The help is where the hub's settings are documented.
-	for _, want := range []string{"-data-dir", "ELOHIM_DATA_DIR", "-listen", "ELOHIM_LISTEN", "-log-level", "ELOHIM_LOG_LEVEL", "-master-key-file", "ELOHIM_MASTER_KEY_FILE"} {
+	for _, want := range []string{"-data-dir", "ELOHIM_DATA_DIR", "-listen", "ELOHIM_LISTEN", "-log-level", "ELOHIM_LOG_LEVEL", "-master-key-file", "ELOHIM_MASTER_KEY_FILE", "-backup-dir", "ELOHIM_BACKUP_DIR"} {
 		if !strings.Contains(usage.String(), want) {
 			test.Errorf("help doesn't mention %q:\n%s", want, usage.String())
 		}

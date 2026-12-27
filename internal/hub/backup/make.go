@@ -16,7 +16,7 @@ import (
 	"elohim/internal/hub/vault"
 )
 
-// Config is what MakeCopies needs of the hub.
+// Config is what makeCopies needs of the hub.
 type Config struct {
 	// DataDirectory is the hub's data folder, which also gets the copies.
 	DataDirectory string
@@ -28,10 +28,11 @@ type Config struct {
 	Now func() time.Time
 }
 
-// Copies are the databases of a backup that isn't written yet, in a folder of their own
-// in the hub's data folder. Whoever has them calls Write, which also deletes them.
-type Copies struct {
-	// folder has the name of the backup, with .copies at the end instead of .tar.
+// databaseCopies are the databases of a backup that isn't written yet, in a folder of their own
+// in the hub's data folder. Whoever has them calls write, which also deletes them.
+type databaseCopies struct {
+	// folder has the name of the backup, with .copies at the end instead of .tar
+	// (copiesFolderPattern).
 	folder   string
 	manifest Manifest
 	// manifestDocument is the content of manifest.json.
@@ -42,9 +43,9 @@ type Copies struct {
 // partialSuffix is what the name of a backup has at its end as long as it's written.
 const partialSuffix = ".partial"
 
-// MakeCopies is the first half of a backup: it copies the databases of a hub into its
+// makeCopies is the first half of a backup: it copies the databases of a hub into its
 // data folder, each as it is at one moment. The hub can be in use: it goes on reading and
-// writing. Call Write on the result for the second half, which needs none of the
+// writing. Call write on the result for the second half, which needs none of the
 // databases any more. Only one backup may be under way at a time.
 //
 // The audit log is copied after the main database. Since the hub audits a change before
@@ -52,7 +53,7 @@ const partialSuffix = ".partial"
 //
 // It returns an error, before it copies anything, if the data folder's disk has too little
 // space. After any error, also one from ctx, none of the copies is left.
-func MakeCopies(ctx context.Context, config Config, includesHistory bool) (_ *Copies, copyError error) {
+func makeCopies(ctx context.Context, config Config, includesHistory bool) (_ *databaseCopies, copyError error) {
 	sources := []copySource{
 		{name: mainDatabaseName, migrations: database.MainMigrations()},
 		{name: auditDatabaseName, migrations: database.AuditMigrations()},
@@ -88,10 +89,10 @@ func MakeCopies(ctx context.Context, config Config, includesHistory bool) (_ *Co
 	if encodeError != nil {
 		return nil, encodeError
 	}
-	return &Copies{folder: folder, manifest: manifest, manifestDocument: manifestDocument, keyVault: config.KeyVault}, nil
+	return &databaseCopies{folder: folder, manifest: manifest, manifestDocument: manifestDocument, keyVault: config.KeyVault}, nil
 }
 
-// copySource is a database that MakeCopies copies.
+// copySource is a database that makeCopies copies.
 type copySource struct {
 	name string
 	// migrations are those of its schema.
@@ -163,61 +164,119 @@ func (source copySource) copiedVersion(ctx context.Context, copyPath string) (sc
 	return schemaVersion, versionError
 }
 
-// Write is the second half of a backup: it writes the backup into folder and returns it.
-// Until the backup is complete, and safely on the disk, its name ends in .partial. It
+// write is the second half of a backup: it writes the backup into use's folder and returns
+// it. Until the backup is complete, and safely on the disk, its name ends in .partial. It
 // never replaces a file.
 //
 // The copies are deleted in any case, so call it only once, and also if the backup isn't
-// wanted any more, with a ctx that has ended. After an error it leaves no partial file
-// either, unless the error says that this failed too. It returns an error, before it
-// writes anything, if folder's disk says that it has too little space.
+// wanted any more, with a ctx that has ended. After an error it leaves nothing of the backup
+// either, unless the error says that this failed too. Then the record of the partial file
+// stays, so that the next start of the hub tries again (Folder.DeletePartialFiles). It
+// returns an error, before it writes anything, if the folder's disk says that it has too
+// little space.
 //
-// If folder is on a share that hangs, so does Write, whatever happens to ctx.
-func (copies *Copies) Write(ctx context.Context, folder string) (File, error) {
+// If the folder is on a share that hangs, so does write, whatever happens to ctx. Use
+// Folder.Backup, which doesn't wait for it.
+func (copies *databaseCopies) write(ctx context.Context, use *folderUse) (File, error) {
 	name := copies.manifest.fileName()
-	path := filepath.Join(folder, name)
-	partialPath := path + partialSuffix
-	partialError := copies.writePartial(ctx, folder, partialPath)
-	removeError := removeCopies(copies.folder)
-	if partialError != nil {
-		return File{}, errors.Join(partialError, removeError)
+	writtenPath, writeError := copies.writeFile(ctx, use, filepath.Join(use.folder, name))
+	if writeError == nil {
+		writeError = copies.remove(use)
 	}
-	// Before the backup gets its name, so that no failure is left for afterwards but one
-	// of the folder itself.
-	if removeError != nil {
-		return File{}, errors.Join(removeError, removeWritten(partialPath))
+	if writeError == nil {
+		writeError = use.finish()
 	}
-	if nameError := giveName(ctx, partialPath, path); nameError != nil {
-		return File{}, errors.Join(nameError, removeWritten(partialPath))
+	if writeError == nil {
+		return File{Name: name, Manifest: copies.manifest}, nil
 	}
-	if syncError := syncFolder(folder); syncError != nil {
-		return File{}, errors.Join(syncError, removeWritten(path))
+	if writtenPath != "" {
+		if removeError := removeWritten(use, writtenPath); removeError != nil {
+			copiesError := use.run(func() error { return deleteDatabases(copies.folder) })
+			return File{}, errors.Join(writeError, removeError, copiesError)
+		}
 	}
-	return File{Name: name, Manifest: copies.manifest}, nil
+	return File{}, errors.Join(writeError, copies.remove(use))
 }
 
-// writePartial writes the whole backup to a new file at partialPath, in folder. After an
-// error there is none.
-func (copies *Copies) writePartial(ctx context.Context, folder, partialPath string) error {
-	if spaceError := checkFreeSpace(folder, copies.manifest.archiveSize(int64(len(copies.manifestDocument))), 0); spaceError != nil {
-		return fmt.Errorf("checking the space in the folder of the backup: %w", spaceError)
+// writeFile writes the backup to path. It returns where there is something of the backup,
+// also after an error, or "" if there is nothing.
+func (copies *databaseCopies) writeFile(ctx context.Context, use *folderUse, path string) (writtenPath string, writeError error) {
+	partialPath := path + partialSuffix
+	isCreated, partialError := copies.writePartial(ctx, use, partialPath)
+	if partialError != nil && !isCreated {
+		return "", partialError
+	}
+	if partialError != nil {
+		return partialPath, partialError
+	}
+	if nameError := giveName(ctx, use, partialPath, path); nameError != nil {
+		return partialPath, nameError
+	}
+	// So that a backup that was given up during the rename is deleted at once.
+	if contextError := ctx.Err(); contextError != nil {
+		return path, fmt.Errorf("finishing the backup: %w", contextError)
+	}
+	return path, syncFolder(use)
+}
+
+// writePartial writes the whole backup to a new file at partialPath. isCreated is whether
+// there is one now that this backup has created, also after an error.
+func (copies *databaseCopies) writePartial(ctx context.Context, use *folderUse, partialPath string) (isCreated bool, writeError error) {
+	spaceError := use.run(func() error {
+		return checkFreeSpace(use.folder, copies.manifest.archiveSize(int64(len(copies.manifestDocument))), 0)
+	})
+	if spaceError != nil {
+		return false, fmt.Errorf("checking the space in the folder of the backup: %w", spaceError)
+	}
+	if contextError := ctx.Err(); contextError != nil {
+		return false, fmt.Errorf("creating the file of the backup: %w", contextError)
 	}
 	// Of two hubs that write a backup of the same name, one fails here, or in giveName if
 	// the other has just finished: that one had this file until its own had the name.
-	partialFile, createError := os.OpenFile(filepath.Clean(partialPath), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	partialFile, createError := use.createFile(partialPath)
 	if createError != nil {
-		return fmt.Errorf("creating the file of the backup: %w", withoutPath(createError))
+		return false, fmt.Errorf("creating the file of the backup: %w", createError)
 	}
-	if fillError := copies.fill(ctx, &pathlessFile{file: partialFile}); fillError != nil {
+	if recordError := copies.recordPartial(use); recordError != nil {
+		return true, errors.Join(recordError, partialFile.Close())
+	}
+	if fillError := copies.fill(ctx, partialFile); fillError != nil {
 		// Not "writing": it can also be a copy that couldn't be read.
-		return errors.Join(fmt.Errorf("making the file of the backup: %w", fillError), removeWritten(partialPath))
+		return true, fmt.Errorf("making the file of the backup: %w", fillError)
 	}
-	return nil
+	return true, nil
+}
+
+// createFile creates a file at path, readable and writable by its owner only, and returns
+// an error if there is anything at path.
+func (use *folderUse) createFile(path string) (*pathlessFile, error) {
+	file := &pathlessFile{use: use}
+	createError := use.run(func() (operationError error) {
+		file.file, operationError = os.OpenFile(filepath.Clean(path), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		return operationError
+	})
+	if createError != nil {
+		return nil, createError
+	}
+	return file, nil
+}
+
+// openFile opens the file or the folder at path for reading.
+func (use *folderUse) openFile(path string) (*pathlessFile, error) {
+	file := &pathlessFile{use: use}
+	openError := use.run(func() (operationError error) {
+		file.file, operationError = os.Open(filepath.Clean(path))
+		return operationError
+	})
+	if openError != nil {
+		return nil, openError
+	}
+	return file, nil
 }
 
 // fill writes the backup to file, waits until it's on the disk, and closes file, also
 // after an error.
-func (copies *Copies) fill(ctx context.Context, file *pathlessFile) error {
+func (copies *databaseCopies) fill(ctx context.Context, file *pathlessFile) error {
 	if archiveError := copies.writeArchive(ctx, file); archiveError != nil {
 		return errors.Join(archiveError, file.Close())
 	}
@@ -225,7 +284,10 @@ func (copies *Copies) fill(ctx context.Context, file *pathlessFile) error {
 }
 
 // writeArchive writes the content of the backup to destination.
-func (copies *Copies) writeArchive(ctx context.Context, destination io.Writer) error {
+func (copies *databaseCopies) writeArchive(ctx context.Context, destination *pathlessFile) error {
+	if contextError := ctx.Err(); contextError != nil {
+		return contextError
+	}
 	seal, sealError := copies.keyVault.NewBackupSeal()
 	if sealError != nil {
 		return sealError
@@ -238,7 +300,7 @@ func (copies *Copies) writeArchive(ctx context.Context, destination io.Writer) e
 		return writeError
 	}
 	for _, copiedDatabase := range copies.manifest.Databases {
-		if databaseError := copies.addDatabase(ctx, archive, copiedDatabase); databaseError != nil {
+		if databaseError := copies.addDatabase(ctx, destination.use, archive, copiedDatabase); databaseError != nil {
 			return fmt.Errorf("adding %s: %w", copiedDatabase.Name, databaseError)
 		}
 	}
@@ -253,12 +315,11 @@ func (copies *Copies) writeArchive(ctx context.Context, destination io.Writer) e
 }
 
 // addDatabase adds the copy of a database to archive.
-func (copies *Copies) addDatabase(ctx context.Context, archive *tar.Writer, copiedDatabase Database) (addError error) {
-	openedFile, openError := os.Open(filepath.Join(copies.folder, copiedDatabase.Name))
+func (copies *databaseCopies) addDatabase(ctx context.Context, use *folderUse, archive *tar.Writer, copiedDatabase Database) (addError error) {
+	copyFile, openError := use.openFile(filepath.Join(copies.folder, copiedDatabase.Name))
 	if openError != nil {
-		return fmt.Errorf("opening the copy: %w", withoutPath(openError))
+		return fmt.Errorf("opening the copy: %w", openError)
 	}
-	copyFile := &pathlessFile{file: openedFile}
 	defer func() { addError = errors.Join(addError, copyFile.Close()) }()
 	if headerError := archive.WriteHeader(copies.manifest.entryHeader(copiedDatabase.Name, copiedDatabase.Size)); headerError != nil {
 		return headerError
@@ -268,38 +329,47 @@ func (copies *Copies) addDatabase(ctx context.Context, archive *tar.Writer, copi
 
 // giveName renames the complete backup at partialPath to path, unless there is a file
 // already or ctx has ended.
-func giveName(ctx context.Context, partialPath, path string) error {
-	if contextError := ctx.Err(); contextError != nil {
-		return fmt.Errorf("finishing the backup: %w", contextError)
-	}
+func giveName(ctx context.Context, use *folderUse, partialPath, path string) error {
 	// A rename would replace the file, and not every share or drive can do it otherwise.
-	_, inspectError := os.Lstat(path)
+	inspectError := use.run(func() error {
+		_, operationError := os.Lstat(path)
+		return operationError
+	})
 	if inspectError == nil {
 		return fmt.Errorf("finishing the backup: there is one of the same name: %w", fs.ErrExist)
 	}
 	if !errors.Is(inspectError, fs.ErrNotExist) {
-		return fmt.Errorf("looking for a backup of the same name: %w", withoutPath(inspectError))
+		return fmt.Errorf("looking for a backup of the same name: %w", inspectError)
 	}
-	if renameError := os.Rename(partialPath, path); renameError != nil {
-		return fmt.Errorf("giving the backup its name: %w", withoutPath(renameError))
+	// After Lstat, which can hang until the backup was given up.
+	if contextError := ctx.Err(); contextError != nil {
+		return fmt.Errorf("finishing the backup: %w", contextError)
+	}
+	if renameError := use.run(func() error { return os.Rename(partialPath, path) }); renameError != nil {
+		return fmt.Errorf("giving the backup its name: %w", renameError)
 	}
 	return nil
 }
 
-// syncFolder has folder's disk store which files are in folder.
-func syncFolder(folder string) error {
-	handle, openError := os.Open(filepath.Clean(folder))
+// syncFolder has the disk of use's folder store which files are in the folder.
+func syncFolder(use *folderUse) error {
+	folder, openError := use.openFile(use.folder)
 	if openError != nil {
-		return fmt.Errorf("opening the folder of the backup: %w", withoutPath(openError))
+		return fmt.Errorf("opening the folder of the backup: %w", openError)
 	}
-	syncError := withoutPath(handle.Sync())
+	syncError := folder.Sync()
 	if errors.Is(syncError, syscall.EINVAL) {
 		syncError = nil // some file systems can't do it for a folder
 	}
-	if storeError := errors.Join(syncError, withoutPath(handle.Close())); storeError != nil {
+	if storeError := errors.Join(syncError, folder.Close()); storeError != nil {
 		return fmt.Errorf("storing the name of the backup: %w", storeError)
 	}
 	return nil
+}
+
+// remove deletes the copies, and with them the record of the partial file.
+func (copies *databaseCopies) remove(use *folderUse) error {
+	return use.run(func() error { return removeCopies(copies.folder) })
 }
 
 func removeCopies(folder string) error {
@@ -309,9 +379,9 @@ func removeCopies(folder string) error {
 	return nil
 }
 
-func removeWritten(path string) error {
-	if removeError := os.Remove(path); removeError != nil {
-		return fmt.Errorf("deleting what was written of the backup: %w", withoutPath(removeError))
+func removeWritten(use *folderUse, path string) error {
+	if removeError := use.run(func() error { return os.Remove(path) }); removeError != nil {
+		return fmt.Errorf("deleting what was written of the backup: %w", removeError)
 	}
 	return nil
 }

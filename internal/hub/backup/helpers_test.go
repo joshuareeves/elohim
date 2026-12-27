@@ -86,13 +86,18 @@ func (hub testHub) change(name string, content []byte) error {
 	})
 }
 
+// newTestUse returns a use of folder in which every file operation ends.
+func newTestUse(folder string) *folderUse {
+	return newFolderUse(folder, func() {})
+}
+
 // makeBackup makes a whole backup in folder.
 func (hub testHub) makeBackup(ctx context.Context, folder string, includesHistory bool) (File, error) {
-	copies, copyError := MakeCopies(ctx, hub.config, includesHistory)
+	copies, copyError := makeCopies(ctx, hub.config, includesHistory)
 	if copyError != nil {
 		return File{}, copyError
 	}
-	return copies.Write(ctx, folder)
+	return copies.write(ctx, newTestUse(folder))
 }
 
 // queryTexts returns the one column of every row that query gives.

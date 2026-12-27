@@ -57,7 +57,7 @@ func TestListHasTheBackups(test *testing.T) {
 		test.Fatal(createError)
 	}
 
-	listing, listError := List(context.Background(), folder)
+	listing, listError := newTestUse(folder).list(context.Background())
 	if listError != nil {
 		test.Fatal(listError)
 	}
@@ -89,7 +89,7 @@ func TestListReadsOnlyTheManifest(test *testing.T) {
 		return append(content[:2*blockSize:2*blockSize], make([]byte, len(content)-2*blockSize)...)
 	}
 	folder := forged.write(test)
-	listing, listError := List(context.Background(), folder)
+	listing, listError := newTestUse(folder).list(context.Background())
 	if listError != nil || len(listing.Backups) != 1 || listing.Backups[0].IsIncomplete {
 		test.Errorf("the list has %+v (%v), want one complete backup", listing.Backups, listError)
 	}
@@ -118,7 +118,7 @@ func TestListSaysWhatIsIncomplete(test *testing.T) {
 		test.Run(testCase.name, func(test *testing.T) {
 			forged := newForgery(keyVault)
 			forged.changeWhole, forged.manifest.FormatVersion = testCase.changeWhole, testCase.formatVersion
-			listing, listError := List(context.Background(), forged.write(test))
+			listing, listError := newTestUse(forged.write(test)).list(context.Background())
 			if listError != nil || len(listing.Backups) != testCase.wantCount || len(listing.Unreadable) != 0 {
 				test.Fatalf("the list is %+v (%v), want %d backups and nothing unreadable", listing, listError, testCase.wantCount)
 			}
@@ -144,7 +144,7 @@ func TestListNamesWhatItCannotRead(test *testing.T) {
 	if modeError := os.Chmod(filepath.Join(folder, closedName), 0); modeError != nil {
 		test.Fatal(modeError)
 	}
-	listing, listError := List(context.Background(), folder)
+	listing, listError := newTestUse(folder).list(context.Background())
 	if listError != nil {
 		test.Fatal(listError)
 	}
@@ -172,7 +172,7 @@ func TestListIsLimited(test *testing.T) {
 		for ; fileCount < testCase.addUpTo; fileCount++ {
 			addForgery(test, folder, forged, testTime.Add(time.Duration(fileCount)*time.Second))
 		}
-		listing, listError := List(context.Background(), folder)
+		listing, listError := newTestUse(folder).list(context.Background())
 		if listError != nil {
 			test.Fatal(listError)
 		}
@@ -191,13 +191,13 @@ func TestListIsLimited(test *testing.T) {
 // The one for the folder doesn't repeat its path.
 func TestListFails(test *testing.T) {
 	folder := newForgery(vaulttest.Open(test, nil)).write(test)
-	_, missingError := List(context.Background(), filepath.Join(folder, "missing"))
+	_, missingError := newTestUse(filepath.Join(folder, "missing")).list(context.Background())
 	if !errors.Is(missingError, fs.ErrNotExist) {
 		test.Errorf("the list of a missing folder: %v, want an error that says so", missingError)
 	}
 	checkNoPath(test, missingError)
 	for step := int64(1); ; step++ {
-		_, listError := List(cancelledAt(test, step), folder)
+		_, listError := newTestUse(folder).list(cancelledAt(test, step))
 		if listError == nil {
 			if step < 3 {
 				test.Errorf("the list could be cancelled at %d points only", step-1)

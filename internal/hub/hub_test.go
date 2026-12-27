@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"elohim/internal/hub/backup"
 	"elohim/internal/hub/database"
 	"elohim/internal/shared/version"
 )
@@ -127,6 +128,11 @@ func testConfig(dataDirectory, listenAddress string) Config {
 	return Config{
 		DataDirectory: dataDirectory, MasterKeyFile: filepath.Join(dataDirectory, "master.key"), ListenAddress: listenAddress, LogLevel: slog.LevelDebug,
 	}
+}
+
+// testBackupFolder is what Run makes for a hub with testConfig, which has no backups.
+func testBackupFolder(dataDirectory string) *backup.Folder {
+	return newBackupFolder(testConfig(dataDirectory, ""))
 }
 
 type runningHub struct {

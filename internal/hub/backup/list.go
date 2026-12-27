@@ -6,27 +6,26 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 )
 
-// maximumListedFiles is how many files List looks into: with a backup each day, those of
+// maximumListedFiles is how many files list looks into: with a backup each day, those of
 // almost three years. Without a limit, somebody who fills the folder with small files
 // could keep it busy for hours.
 const maximumListedFiles = 1000
 
-// listChunkSize is how many names List reads from the folder at once.
+// listChunkSize is how many names list reads from the folder at once.
 const listChunkSize = 1000
 
-// Listing is what List found in a folder.
+// Listing is what a look found in a folder.
 type Listing struct {
 	// Backups are the backups, the newest first.
 	Backups []File
 	// Unreadable are the files with the name of a backup that couldn't be opened or read,
 	// such as one that belongs to another user, with the newest first.
 	Unreadable []UnreadableFile
-	// HasMore is whether there are more files with the name of a backup than List looks
+	// HasMore is whether there are more files with the name of a backup than a look goes
 	// into. The ones left out have the oldest times in their names.
 	HasMore bool
 }
@@ -38,16 +37,16 @@ type UnreadableFile struct {
 	ReadError error
 }
 
-// List returns the backups in folder. It goes by the name of each file and the manifest at
+// list returns the backups in use's folder. It goes by the name of each file and the manifest at
 // its beginning, and checks no seal, so whatever it returns is what somebody claims: only
-// Read tells whether a backup is whole and genuine. A backup of a newer hub, and one whose
+// Folder.Read tells whether a backup is whole and genuine. A backup of a newer hub, and one whose
 // size is wrong (File.IsIncomplete), are listed too, though Read refuses them. A file is
 // left out if its name isn't the one that its manifest gives it, also when somebody renamed
 // a good backup, or if it has no manifest.
 //
-// If folder is on a share that hangs, so does List, whatever happens to ctx.
-func List(ctx context.Context, folder string) (Listing, error) {
-	names, hasMore, namesError := newestNames(ctx, folder)
+// If the folder is on a share that hangs, so does list, whatever happens to ctx.
+func (use *folderUse) list(ctx context.Context) (Listing, error) {
+	names, hasMore, namesError := use.newestNames(ctx)
 	if namesError != nil {
 		return Listing{}, fmt.Errorf("listing the folder of the backups: %w", namesError)
 	}
@@ -56,7 +55,7 @@ func List(ctx context.Context, folder string) (Listing, error) {
 		if contextError := ctx.Err(); contextError != nil {
 			return Listing{}, fmt.Errorf("listing the backups: %w", contextError)
 		}
-		file, inspectError := inspectFile(folder, name)
+		file, inspectError := use.inspectFile(name)
 		switch {
 		case inspectError == nil:
 			listing.Backups = append(listing.Backups, file)
@@ -69,26 +68,30 @@ func List(ctx context.Context, folder string) (Listing, error) {
 	return listing, nil
 }
 
-// newestNames returns those names in folder that a backup can have, at most
+// newestNames returns those names in use's folder that a backup can have, at most
 // maximumListedFiles, with the latest times in them and the latest first. hasMore is
 // whether there are others.
-func newestNames(ctx context.Context, folder string) (names []string, hasMore bool, listError error) {
-	directory, openError := os.Open(filepath.Clean(folder))
+func (use *folderUse) newestNames(ctx context.Context) (names []string, hasMore bool, listError error) {
+	directory, openError := use.openFile(use.folder)
 	if openError != nil {
-		return nil, false, withoutPath(openError)
+		return nil, false, openError
 	}
-	defer func() { listError = errors.Join(listError, withoutPath(directory.Close())) }()
+	defer func() { listError = errors.Join(listError, directory.Close()) }()
 	for {
 		if contextError := ctx.Err(); contextError != nil {
 			return nil, false, contextError
 		}
-		chunk, chunkError := directory.Readdirnames(listChunkSize)
+		var chunk []string
+		chunkError := use.run(func() (operationError error) {
+			chunk, operationError = directory.file.Readdirnames(listChunkSize)
+			return operationError
+		})
 		if errors.Is(chunkError, io.EOF) {
 			slices.Reverse(names)
 			return names, hasMore, nil
 		}
 		if chunkError != nil {
-			return nil, false, withoutPath(chunkError)
+			return nil, false, chunkError
 		}
 		countBefore := len(names)
 		for _, name := range chunk {
@@ -108,10 +111,10 @@ func newestNames(ctx context.Context, folder string) (names []string, hasMore bo
 	}
 }
 
-// inspectFile returns the backup called name in folder, by its manifest and its size. Its
+// inspectFile returns the backup called name in use's folder, by its manifest and its size. Its
 // error wraps ErrDamaged if the file isn't a backup, or not one of this name.
-func inspectFile(folder, name string) (_ File, inspectError error) {
-	file, openError := openOrdinaryFile(filepath.Join(folder, name))
+func (use *folderUse) inspectFile(name string) (_ File, inspectError error) {
+	file, openError := use.openOrdinaryFile(filepath.Join(use.folder, name))
 	if openError != nil {
 		return File{}, fmt.Errorf("opening the backup: %w", openError)
 	}

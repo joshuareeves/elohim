@@ -25,6 +25,10 @@ const containerPackaging = "container"
 // linuxMountTable is where Linux lists the mounts that a process sees.
 const linuxMountTable = "/proc/self/mountinfo"
 
+// linuxBlockDevices is where Linux has a link for each disk and partition, named after its
+// device number.
+const linuxBlockDevices = "/sys/dev/block"
+
 // logLevels are the accepted log level names. slog's own parser also takes
 // forms like "INFO+2", which aren't part of the documented setting.
 var logLevels = map[string]slog.Level{
@@ -42,6 +46,10 @@ type Config struct {
 	// MasterKeyFile is the vault's master key file: generated there on first
 	// start, or mounted by the operator. Always absolute.
 	MasterKeyFile string
+	// BackupDirectory is the folder that the hub puts its backups into, and never creates.
+	// It's absolute, or empty if there is none. In the container it counts only if something
+	// is mounted for it (backup.StateNotSetUp).
+	BackupDirectory string
 	// ListenAddress is the host:port the HTTPS server binds.
 	ListenAddress string
 	// LogLevel is the minimum level logged.
@@ -49,9 +57,9 @@ type Config struct {
 	// InContainer is whether the hub runs in the container of its image, where it
 	// refuses to start unless its data and its master key outlive the container.
 	InContainer bool
-	// MountTable is the file that says what is mounted in that container.
-	// LoadConfig always sets Linux's.
-	MountTable string
+	// MountTable is the file that says what is mounted, and BlockDevices the folder that says
+	// which disk a partition belongs to. LoadConfig always sets Linux's.
+	MountTable, BlockDevices string
 }
 
 // LoadConfig reads the bootstrap configuration from environment variables
@@ -80,6 +88,8 @@ func LoadConfig(arguments []string, lookupEnvironment func(string) string, usage
 		"debug, info, warn or error (env ELOHIM_LOG_LEVEL)")
 	masterKeyFile := flags.String("master-key-file", lookupEnvironment("ELOHIM_MASTER_KEY_FILE"),
 		"the vault's master key file, generated on first start if missing (env ELOHIM_MASTER_KEY_FILE, default <data dir>/master.key)")
+	backupDirectory := flags.String("backup-dir", lookupEnvironment("ELOHIM_BACKUP_DIR"),
+		"folder for the hub's backups, on another disk or a network share, never created by the hub; without it the hub can't make any (env ELOHIM_BACKUP_DIR)")
 	if parseError := flags.Parse(arguments); parseError != nil {
 		return Config{}, parseError
 	}
@@ -90,6 +100,13 @@ func LoadConfig(arguments []string, lookupEnvironment func(string) string, usage
 	absoluteDataDirectory, absoluteMasterKeyFile, pathsError := absolutePaths(*dataDirectory, *masterKeyFile)
 	if pathsError != nil {
 		return Config{}, pathsError
+	}
+	absoluteBackupDirectory := *backupDirectory
+	if absoluteBackupDirectory != "" {
+		var backupDirectoryError error
+		if absoluteBackupDirectory, backupDirectoryError = filepath.Abs(*backupDirectory); backupDirectoryError != nil {
+			return Config{}, fmt.Errorf("ELOHIM_BACKUP_DIR (--backup-dir) %q: %w", *backupDirectory, backupDirectoryError)
+		}
 	}
 	if listenError := checkListenAddress(*listenAddress); listenError != nil {
 		return Config{}, fmt.Errorf("ELOHIM_LISTEN (--listen) %q: %w", *listenAddress, listenError)
@@ -104,8 +121,9 @@ func LoadConfig(arguments []string, lookupEnvironment func(string) string, usage
 	}
 
 	return Config{
-		DataDirectory: absoluteDataDirectory, MasterKeyFile: absoluteMasterKeyFile, ListenAddress: *listenAddress, LogLevel: level,
-		InContainer: packaging == containerPackaging, MountTable: linuxMountTable,
+		DataDirectory: absoluteDataDirectory, MasterKeyFile: absoluteMasterKeyFile, BackupDirectory: absoluteBackupDirectory,
+		ListenAddress: *listenAddress, LogLevel: level,
+		InContainer: packaging == containerPackaging, MountTable: linuxMountTable, BlockDevices: linuxBlockDevices,
 	}, nil
 }
 

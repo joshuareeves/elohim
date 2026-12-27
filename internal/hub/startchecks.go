@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"elohim/internal/hub/database"
+	"elohim/internal/hub/mounts"
 	"elohim/internal/hub/vault"
 )
 
@@ -64,7 +65,7 @@ func checkStart(ctx context.Context, config Config, logger *slog.Logger) (hasMai
 
 // containerVolumes is where the hub's data and its master key lie in the container.
 type containerVolumes struct {
-	data, masterKey mount
+	data, masterKey mounts.Mount
 	// isKeyFileMounted is whether the master key file is itself what is mounted, as a
 	// Docker secret is, and not only its folder.
 	isKeyFileMounted bool
@@ -79,31 +80,31 @@ func findContainerVolumes(config Config) (containerVolumes, error) {
 	if readError != nil {
 		return containerVolumes{}, fmt.Errorf("reading what is mounted in the container: %w", readError)
 	}
-	mounts, parseError := parseMounts(string(mountTable))
+	mountedFileSystems, parseError := mounts.Parse(string(mountTable))
 	if parseError != nil {
 		return containerVolumes{}, fmt.Errorf("reading what is mounted in the container: %w", parseError)
 	}
-	dataMount, _, dataError := mountHolding(mounts, config.DataDirectory)
+	dataMount, _, dataError := mounts.Holding(mountedFileSystems, config.DataDirectory)
 	if dataError != nil {
 		return containerVolumes{}, dataError
 	}
-	keyMount, isKeyFileMounted, keyError := mountHolding(mounts, config.MasterKeyFile)
+	keyMount, isKeyFileMounted, keyError := mounts.Holding(mountedFileSystems, config.MasterKeyFile)
 	if keyError != nil {
 		return containerVolumes{}, keyError
 	}
 
 	keyFolder := filepath.Dir(config.MasterKeyFile)
 	var losses, missingLines []string
-	if reason := dataMount.lossReason(); reason != "" {
+	if reason := dataMount.LossReason(); reason != "" {
 		losses = append(losses, fmt.Sprintf("the data folder %s %s", config.DataDirectory, reason))
 		missingLines = append(missingLines, volumeLine(config.DataDirectory))
 	}
 	// Whoever mounts the key file itself brings it along at each start, also from memory:
 	// Swarm does with its secrets, and so do tools that decrypt a key into /run. If it's
 	// missing once, the hub refuses to start.
-	isKeyBroughtAlong := isKeyFileMounted && keyMount.isInMemory()
+	isKeyBroughtAlong := isKeyFileMounted && keyMount.IsInMemory()
 	// By default the key is in the data folder, which needs only one line then.
-	if reason := keyMount.lossReason(); reason != "" && !isKeyBroughtAlong && (len(losses) == 0 || keyFolder != config.DataDirectory) {
+	if reason := keyMount.LossReason(); reason != "" && !isKeyBroughtAlong && (len(losses) == 0 || keyFolder != config.DataDirectory) {
 		losses = append(losses, fmt.Sprintf("the master key's folder %s %s", keyFolder, reason))
 		missingLines = append(missingLines, volumeLine(keyFolder))
 	}
@@ -120,21 +121,10 @@ func volumeLine(folder string) string {
 	return fmt.Sprintf("- <volume or folder>:%s", folder)
 }
 
-// mountHolding returns the mount that path, an absolute one, lies on or, if there is
-// nothing at path yet, would lie on, and whether path is itself what is mounted.
-func mountHolding(mounts []mount, path string) (holder mount, isMounted bool, holderError error) {
-	resolvedPath, resolveError := withoutSymbolicLinks(path)
-	if resolveError != nil {
-		return mount{}, false, resolveError
-	}
-	holder, holderError = mountOf(mounts, resolvedPath)
-	return holder, holder.point == resolvedPath, holderError
-}
-
 // keyLiesWithData reports whether a copy of what is mounted for the data has the
 // master key too.
 func (volumes containerVolumes) keyLiesWithData() bool {
-	return volumes.masterKey.device == volumes.data.device && isWithin(volumes.masterKey.root, volumes.data.root)
+	return volumes.masterKey.Device == volumes.data.Device && mounts.IsWithin(volumes.masterKey.Root, volumes.data.Root)
 }
 
 // checkNoLeftoverKey returns an error if a hub without a main database has a master

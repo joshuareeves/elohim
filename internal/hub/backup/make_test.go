@@ -53,7 +53,7 @@ func TestBackupOfAHubInUseIsConsistent(test *testing.T) {
 		if backupError != nil {
 			test.Fatal(backupError)
 		}
-		if _, readError := Read(context.Background(), folder, file.Name, destination, hub.config.KeyVault); readError != nil {
+		if _, readError := newTestUse(folder).read(context.Background(), file.Name, destination, hub.config.KeyVault); readError != nil {
 			test.Fatal(readError)
 		}
 		restoredDatabases := map[string]*sql.DB{}
@@ -107,7 +107,7 @@ func TestBackupTakesNoWriteLock(test *testing.T) {
 	if backupError != nil {
 		test.Fatal(backupError)
 	}
-	if _, readError := Read(context.Background(), folder, file.Name, destination, hub.config.KeyVault); readError != nil {
+	if _, readError := newTestUse(folder).read(context.Background(), file.Name, destination, hub.config.KeyVault); readError != nil {
 		test.Fatal(readError)
 	}
 	for _, databaseEntry := range file.Manifest.Databases {
@@ -145,7 +145,7 @@ func TestBackupHasTheHistoryUnlessItIsLeftOut(test *testing.T) {
 		if details.Mode().Perm() != 0o600 {
 			test.Errorf("the backup has mode %04o, want 0600", details.Mode().Perm())
 		}
-		manifest, readError := Read(context.Background(), folder, testName, destination, hub.config.KeyVault)
+		manifest, readError := newTestUse(folder).read(context.Background(), testName, destination, hub.config.KeyVault)
 		if readError != nil {
 			test.Fatal(readError)
 		}
@@ -308,7 +308,7 @@ func checkNoCopies(test *testing.T, hub testHub) {
 // blame the writing when it was a copy that couldn't be read.
 func TestBackupThatFailsWhileWritingLeavesNothing(test *testing.T) {
 	hub, folder := newTestHub(test), test.TempDir()
-	copies, copyError := MakeCopies(context.Background(), hub.config, true)
+	copies, copyError := makeCopies(context.Background(), hub.config, true)
 	if copyError != nil {
 		test.Fatal(copyError)
 	}
@@ -318,7 +318,7 @@ func TestBackupThatFailsWhileWritingLeavesNothing(test *testing.T) {
 	}
 	var namesMeanwhile []string
 	watchingContext := &steppingContext{Context: context.Background(), atStep: func(int64) { namesMeanwhile = append(namesMeanwhile, fileNames(test, folder)...) }}
-	_, writeError := copies.Write(watchingContext, folder)
+	_, writeError := copies.write(watchingContext, newTestUse(folder))
 	if text := fmt.Sprint(writeError); !errors.Is(writeError, io.ErrUnexpectedEOF) || !strings.Contains(text, "adding metrics.db: reading") || strings.Contains(text, "writing") {
 		test.Errorf("the error is %v, want one that says that a copy couldn't be read", writeError)
 	}
@@ -339,14 +339,14 @@ func TestBackupThatFailsWhileWritingLeavesNothing(test *testing.T) {
 // AC-5: a copy that is gone fails the backup, with an error that says so without its path.
 func TestBackupWithoutACopyFails(test *testing.T) {
 	hub, folder := newTestHub(test), test.TempDir()
-	copies, copyError := MakeCopies(context.Background(), hub.config, true)
+	copies, copyError := makeCopies(context.Background(), hub.config, true)
 	if copyError != nil {
 		test.Fatal(copyError)
 	}
 	if removeError := os.Remove(filepath.Join(copies.folder, auditDatabaseName)); removeError != nil {
 		test.Fatal(removeError)
 	}
-	_, writeError := copies.Write(context.Background(), folder)
+	_, writeError := copies.write(context.Background(), newTestUse(folder))
 	if !errors.Is(writeError, fs.ErrNotExist) || !strings.Contains(fmt.Sprint(writeError), "adding audit.db: opening the copy") {
 		test.Errorf("the error is %v, want one that says that a copy is missing", writeError)
 	}
@@ -361,7 +361,7 @@ func TestBackupWithoutACopyFails(test *testing.T) {
 // although nothing is left to copy.
 func TestBackupCancelledAtTheEndLeavesNothing(test *testing.T) {
 	hub, folder := newTestHub(test), test.TempDir()
-	copies, copyError := MakeCopies(context.Background(), hub.config, true)
+	copies, copyError := makeCopies(context.Background(), hub.config, true)
 	if copyError != nil {
 		test.Fatal(copyError)
 	}
@@ -374,13 +374,16 @@ func TestBackupCancelledAtTheEndLeavesNothing(test *testing.T) {
 	defer cancel()
 	cancellingContext := &steppingContext{Context: cancellableContext, atStep: func(int64) {
 		details, inspectError := os.Stat(filepath.Join(folder, testName+partialSuffix))
+		if errors.Is(inspectError, fs.ErrNotExist) {
+			return // the backup hasn't created it yet
+		}
 		if inspectError != nil {
 			test.Error(inspectError)
 		} else if details.Size() > sizeBeforeHistory {
 			cancel()
 		}
 	}}
-	_, writeError := copies.Write(cancellingContext, folder)
+	_, writeError := copies.write(cancellingContext, newTestUse(folder))
 	if names := fileNames(test, folder); !errors.Is(writeError, context.Canceled) || len(names) != 0 {
 		test.Errorf("the error is %v, and the folder of the backups has %v, want context.Canceled and nothing", writeError, names)
 	}

@@ -131,7 +131,7 @@ func (environment *installEnvironment) startHub(test *testing.T, releaseVersion 
 		httpClient: environment.releaseServer.client,
 	}
 	environment.hub = startHubRunning(test, environment.dataDirectory, func(ctx context.Context, logger *slog.Logger) error {
-		return run(ctx, testConfig(environment.dataDirectory, "127.0.0.1:0"), logger, source, dailyCertificateSchedule(), web.BuiltUI())
+		return run(ctx, testConfig(environment.dataDirectory, "127.0.0.1:0"), logger, source, dailyCertificateSchedule(), web.BuiltUI(), testBackupFolder(environment.dataDirectory))
 	})
 	change := fmt.Sprintf(`{"releaseFilesUrl": "%s/releases"}`, environment.releaseServer.url)
 	if status, body := patchSettings(test, environment.hub.address, change); status != http.StatusOK {

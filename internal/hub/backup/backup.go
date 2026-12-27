@@ -29,7 +29,7 @@ const (
 // write-ahead log while the database is copied.
 const spareSpace = 64 << 20
 
-// Why Read refuses a backup, each wrapped with the details. Any other error of Read's
+// Why Folder.Read refuses a backup, each wrapped with the details. Any other error of its
 // says nothing about the backup, such as one of a disk that is full.
 var (
 	// ErrDamaged is for a file that isn't a whole and unchanged backup under the name
@@ -43,17 +43,20 @@ var (
 	ErrNewer = errors.New("the backup comes from a newer version of the hub")
 )
 
-// fileNamePattern matches the names of backups (Manifest.fileName) and nothing with a
-// separator, so that such a name is safe in a path.
-var fileNamePattern = regexp.MustCompile(`^elohim-backup-[0-9]{8}T[0-9]{6}Z-` + versionCharacters + `\.tar$`)
+// baseNamePattern is the pattern of what Manifest.baseName returns. It matches nothing with
+// a separator, so that such a name is safe in a path.
+const baseNamePattern = `elohim-backup-[0-9]{8}T[0-9]{6}Z-` + versionCharacters
+
+// fileNamePattern matches the names of backups (Manifest.fileName).
+var fileNamePattern = regexp.MustCompile(`^` + baseNamePattern + regexp.QuoteMeta(fileNameEnding) + `$`)
 
 // File is a backup in a folder.
 type File struct {
 	Name     string
 	Manifest Manifest
-	// IsIncomplete is whether the size of the file isn't what its manifest leads to. Read
-	// refuses such a backup. It's false for a backup of a newer format, whose size this hub
-	// can't tell.
+	// IsIncomplete is whether the size of the file isn't what its manifest leads to.
+	// Folder.Read refuses such a backup. It's false for a backup of a newer format, whose
+	// size this hub can't tell.
 	IsIncomplete bool
 }
 
@@ -87,7 +90,7 @@ func copyExactly(ctx context.Context, destination io.Writer, source io.Reader, s
 // withoutPath returns why an operation of package os failed, without the path that the
 // error names. The path can have what somebody typed as the name of a backup, and what the
 // hub logs repeats nothing of that. Use it on every such error of a file that a backup is
-// read from or written to. For a file that is open already, pathlessFile does it.
+// read from or written to, unless folderUse.run does it already.
 func withoutPath(fileError error) error {
 	var pathError *fs.PathError
 	if errors.As(fileError, &pathError) {
@@ -100,35 +103,59 @@ func withoutPath(fileError error) error {
 	return fileError
 }
 
-// pathlessFile is an open file whose errors don't name its path (withoutPath).
+// syncDistance is how much is written to a file before it's stored on its disk. Otherwise
+// Linux would keep up to all of a backup in memory, and storing that on a slow disk at the
+// end could take longer than progressLimit.
+const syncDistance = 16 << 20
+
+// pathlessFile is an open file whose operations go through use, so that their errors don't
+// name its path.
 type pathlessFile struct {
 	file *os.File
+	use  *folderUse
+	// unsyncedSize is how much was written since the last Sync.
+	unsyncedSize int
 }
 
-func (pathlessFile pathlessFile) Read(content []byte) (int, error) {
-	size, readError := pathlessFile.file.Read(content)
-	return size, withoutPath(readError)
+func (pathlessFile *pathlessFile) Read(content []byte) (size int, readError error) {
+	readError = pathlessFile.use.run(func() (operationError error) {
+		size, operationError = pathlessFile.file.Read(content)
+		return operationError
+	})
+	return size, readError
 }
 
-func (pathlessFile pathlessFile) Write(content []byte) (int, error) {
-	size, writeError := pathlessFile.file.Write(content)
-	return size, withoutPath(writeError)
+// Write also stores what was written, after each syncDistance.
+func (pathlessFile *pathlessFile) Write(content []byte) (size int, writeError error) {
+	writeError = pathlessFile.use.run(func() (operationError error) {
+		size, operationError = pathlessFile.file.Write(content)
+		return operationError
+	})
+	pathlessFile.unsyncedSize += size
+	if writeError == nil && pathlessFile.unsyncedSize >= syncDistance {
+		writeError = pathlessFile.Sync()
+	}
+	return size, writeError
 }
 
 // Inspect is os.File's Stat.
-func (pathlessFile pathlessFile) Inspect() (fs.FileInfo, error) {
-	details, inspectError := pathlessFile.file.Stat()
-	return details, withoutPath(inspectError)
+func (pathlessFile *pathlessFile) Inspect() (details fs.FileInfo, inspectError error) {
+	inspectError = pathlessFile.use.run(func() (operationError error) {
+		details, operationError = pathlessFile.file.Stat()
+		return operationError
+	})
+	return details, inspectError
 }
 
-func (pathlessFile pathlessFile) Sync() error {
-	return withoutPath(pathlessFile.file.Sync())
+func (pathlessFile *pathlessFile) Sync() error {
+	pathlessFile.unsyncedSize = 0
+	return pathlessFile.use.run(pathlessFile.file.Sync)
 }
 
 // Close says in its error what failed, since that is often joined to another error.
-func (pathlessFile pathlessFile) Close() error {
-	if closeError := pathlessFile.file.Close(); closeError != nil {
-		return fmt.Errorf("closing: %w", withoutPath(closeError))
+func (pathlessFile *pathlessFile) Close() error {
+	if closeError := pathlessFile.use.run(pathlessFile.file.Close); closeError != nil {
+		return fmt.Errorf("closing: %w", closeError)
 	}
 	return nil
 }

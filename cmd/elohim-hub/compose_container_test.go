@@ -376,6 +376,7 @@ func TestReleasedHubInDocker(test *testing.T) {
 		{"a secret as the master key", checkSecretAsMasterKey},
 		{"the tag latest", checkLatestTag},
 		{"stopping while it's in use", checkStopWhileInUse},
+		{"the folder of the backups", checkBackupFolder},
 		{"the user page", checkInstallationGuide},
 	} {
 		test.Run(testCase.name, func(test *testing.T) {

@@ -37,7 +37,7 @@ func TestReleaseBuildNeedsNoSettingsToAddMachines(test *testing.T) {
 	}
 	dataDirectory := ownerOnlyDirectory(test)
 	hub := startHubRunning(test, dataDirectory, func(ctx context.Context, logger *slog.Logger) error {
-		return run(ctx, testConfig(dataDirectory, "127.0.0.1:0"), logger, source, dailyCertificateSchedule(), web.BuiltUI())
+		return run(ctx, testConfig(dataDirectory, "127.0.0.1:0"), logger, source, dailyCertificateSchedule(), web.BuiltUI(), testBackupFolder(dataDirectory))
 	})
 	waitForReleaseStatus(test, hub.address, `"status":"verified"`, 30*time.Second)
 
@@ -96,7 +96,7 @@ func TestBuildWithoutAVersionContactsNobody(test *testing.T) {
 	}
 	dataDirectory := ownerOnlyDirectory(test)
 	hub := startHubRunning(test, dataDirectory, func(ctx context.Context, logger *slog.Logger) error {
-		return run(ctx, testConfig(dataDirectory, "127.0.0.1:0"), logger, source, dailyCertificateSchedule(), web.BuiltUI())
+		return run(ctx, testConfig(dataDirectory, "127.0.0.1:0"), logger, source, dailyCertificateSchedule(), web.BuiltUI(), testBackupFolder(dataDirectory))
 	})
 	if status, body := get(test, fmt.Sprintf("https://%s/api/v1/settings", hub.address)); status != http.StatusOK ||
 		strings.Contains(body, "releaseFilesUrl") || strings.Contains(body, "agentImageRepository") {
@@ -134,7 +134,7 @@ func TestReleaseBuildWithWrongAddressesDoesNotStart(test *testing.T) {
 			dataDirectory := filepath.Join(test.TempDir(), "data")
 			source := releaseSource{buildVersion: "v0.3.0", builtInAddresses: testCase.builtIn, httpClient: &http.Client{Transport: refusingTransport{test}}}
 
-			startError := run(timeoutContext, testConfig(dataDirectory, "127.0.0.1:0"), slog.New(slog.DiscardHandler), source, dailyCertificateSchedule(), web.BuiltUI())
+			startError := run(timeoutContext, testConfig(dataDirectory, "127.0.0.1:0"), slog.New(slog.DiscardHandler), source, dailyCertificateSchedule(), web.BuiltUI(), testBackupFolder(dataDirectory))
 			if startError == nil || !strings.Contains(startError.Error(), testCase.wantPart) {
 				test.Errorf("run returned %v, want an error with %q", startError, testCase.wantPart)
 			}

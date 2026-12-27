@@ -57,7 +57,7 @@ func TestOnlyOrdinaryFilesAreRead(test *testing.T) {
 			go func() {
 				defer close(ended)
 				forged.checkRefused(test, folder, testName, ErrDamaged, "isn't an ordinary file")
-				if listing, listError := List(context.Background(), folder); listError != nil || len(listing.Backups)+len(listing.Unreadable) != 0 {
+				if listing, listError := newTestUse(folder).list(context.Background()); listError != nil || len(listing.Backups)+len(listing.Unreadable) != 0 {
 					test.Errorf("the list is %+v (%v), want it empty", listing, listError)
 				}
 			}()
@@ -114,7 +114,7 @@ func TestBackupChecksTheSpaceForTheCopies(test *testing.T) {
 // written there.
 func TestBackupChecksTheSpaceForItsFile(test *testing.T) {
 	hub, folder := newTestHub(test), test.TempDir()
-	copies, copyError := MakeCopies(context.Background(), hub.config, true)
+	copies, copyError := makeCopies(context.Background(), hub.config, true)
 	if copyError != nil {
 		test.Fatal(copyError)
 	}
@@ -124,7 +124,7 @@ func TestBackupChecksTheSpaceForItsFile(test *testing.T) {
 			test.Errorf("%v was begun", names)
 		}
 	}}
-	_, writeError := copies.Write(watchingContext, folder)
+	_, writeError := copies.write(watchingContext, newTestUse(folder))
 	checkSpaceError(test, writeError, false)
 	if names := fileNames(test, folder); len(names) != 0 {
 		test.Errorf("the folder of the backups has %v, want nothing", names)
@@ -157,7 +157,7 @@ func TestReadChecksTheSpace(test *testing.T) {
 	forged := newForgery(vaulttest.Open(test, nil))
 	folder, destination := forged.writeHuge(test), test.TempDir()
 	watchingContext := &steppingContext{Context: context.Background(), atStep: func(int64) { test.Error("reading was begun") }}
-	_, readError := Read(watchingContext, folder, testName, destination, forged.keyVault)
+	_, readError := newTestUse(folder).read(watchingContext, testName, destination, forged.keyVault)
 	checkSpaceError(test, readError, true)
 	// What has to stay free is needed too, also for a small backup.
 	if spaceError := checkFreeSpace(destination, 1, moreThanAnyDisk); !errors.Is(spaceError, unix.ENOSPC) {
@@ -172,7 +172,7 @@ func TestReadChecksTheSpace(test *testing.T) {
 // complete, which would take hours otherwise.
 func TestListOfAHugeFile(test *testing.T) {
 	folder := newForgery(vaulttest.Open(test, nil)).writeHuge(test)
-	listing, listError := List(context.Background(), folder)
+	listing, listError := newTestUse(folder).list(context.Background())
 	if listError != nil || len(listing.Backups) != 1 || listing.Backups[0].IsIncomplete {
 		test.Errorf("the list has %+v (%v), want one complete backup", listing.Backups, listError)
 	}
@@ -187,7 +187,7 @@ func TestUnpackingOntoAFullDisk(test *testing.T) {
 		test.Fatal(openError)
 	}
 	source := bytes.NewReader(entryBytes(test, forged.databases[0]))
-	unpackError := unpackDatabase(context.Background(), &pathlessFile{file: fullDisk}, source, forged.manifest.Databases[0])
+	unpackError := unpackDatabase(context.Background(), &pathlessFile{file: fullDisk, use: newTestUse("")}, source, forged.manifest.Databases[0])
 	if text := fmt.Sprint(unpackError); !errors.Is(unpackError, unix.ENOSPC) || text != "unpacking elohim.db: writing: no space left on device" {
 		test.Errorf("the error is %q, want one that says that writing failed", text)
 	}

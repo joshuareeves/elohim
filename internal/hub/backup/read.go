@@ -14,85 +14,102 @@ import (
 	"elohim/internal/hub/vault"
 )
 
-// Read reads the backup called name in folder, writes its databases into destination
-// under their own names, and returns its manifest. The databases are only to be used once
-// Read has returned them: until then they may be anybody's. destination is a folder that
-// nobody but the hub can write to, without files of these names.
+// read reads the backup called name in use's folder, writes its databases into destination
+// under their own names, and returns its manifest. Folder.Read says the rest.
 //
-// It refuses a backup with an error that wraps ErrDamaged, ErrOtherKey or ErrNewer, and
-// returns one that wraps fs.ErrNotExist if there is none of this name. No error repeats
-// the name or a path. Before it writes anything it checks that destination's disk has the
-// space. After any error, also one from ctx, nothing that it wrote is left.
-//
-// If folder is on a share that hangs, so does Read, whatever happens to ctx.
-func Read(ctx context.Context, folder, name, destination string, keyVault *vault.Vault) (_ Manifest, readError error) {
+// If the folder is on a share that hangs, so does read, whatever happens to ctx.
+func (use *folderUse) read(ctx context.Context, name, destination string, keyVault *vault.Vault) (Manifest, error) {
 	if !fileNamePattern.MatchString(name) {
 		return Manifest{}, fmt.Errorf("the name isn't one of a backup: %w", fs.ErrNotExist)
 	}
-	file, openError := openOrdinaryFile(filepath.Join(folder, name))
+	file, openError := use.openOrdinaryFile(filepath.Join(use.folder, name))
 	if openError != nil {
 		return Manifest{}, fmt.Errorf("opening the backup: %w", openError)
 	}
-	// Here and below, a failure to close loses nothing: what was read has its seal, and what
-	// was written is closed by unpackDatabase.
-	defer func() { _ = file.Close() }()
+	var destinationRoot *os.Root
+	openRootError := use.run(func() (operationError error) {
+		destinationRoot, operationError = os.OpenRoot(destination)
+		return operationError
+	})
+	if openRootError != nil {
+		return Manifest{}, errors.Join(fmt.Errorf("opening the folder for the databases of the backup: %w", openRootError), file.Close())
+	}
+	defer func() { _ = destinationRoot.Close() }()
+	manifest, writtenNames, readError := use.unpack(ctx, file, name, destinationRoot, keyVault)
+	// Here and above, a failure to close loses nothing: what was read has its seal, and what
+	// was written is closed by unpackDatabase. The backup is closed before finish, which
+	// nothing that can hang may follow.
+	_ = file.Close()
+	if readError == nil {
+		readError = use.finish()
+	}
+	if readError != nil {
+		for _, writtenName := range writtenNames {
+			if removeError := use.run(func() error { return destinationRoot.Remove(writtenName) }); removeError != nil {
+				readError = errors.Join(readError, fmt.Errorf("deleting what was read of the backup: %w", removeError))
+			}
+		}
+		return Manifest{}, readError
+	}
+	return manifest, nil
+}
+
+// unpack writes the databases of the backup called name, which it reads from file, into
+// destination, and returns its manifest. writtenNames are the files that it created there,
+// also after an error.
+func (use *folderUse) unpack(
+	ctx context.Context, file *pathlessFile, name string, destination *os.Root, keyVault *vault.Vault,
+) (_ Manifest, writtenNames []string, readError error) {
 	seal, sealError := keyVault.NewBackupSeal()
 	if sealError != nil {
-		return Manifest{}, sealError
+		return Manifest{}, nil, sealError
 	}
 	// What is read is what is sealed, whatever happens to the file meanwhile.
 	sealedContent := io.TeeReader(file, seal)
 
 	manifest, manifestSize, manifestError := readManifest(sealedContent, name)
 	if manifestError != nil {
-		return Manifest{}, manifestError
+		return Manifest{}, nil, manifestError
 	}
 	if versionError := manifest.checkVersions(); versionError != nil {
-		return Manifest{}, versionError
+		return Manifest{}, nil, versionError
 	}
 	if keyError := manifest.checkKey(keyVault); keyError != nil {
-		return Manifest{}, keyError
+		return Manifest{}, nil, keyError
 	}
 	details, inspectError := file.Inspect()
 	if inspectError != nil {
-		return Manifest{}, fmt.Errorf("reading the size of the backup: %w", inspectError)
+		return Manifest{}, nil, fmt.Errorf("reading the size of the backup: %w", inspectError)
 	}
 	// So the sizes in the manifest are no larger than what somebody really stored, but for
 	// the holes in a file.
 	if details.Size() != manifest.archiveSize(manifestSize) {
-		return Manifest{}, fmt.Errorf("%w: it has %d bytes, and its manifest says %d", ErrDamaged, details.Size(), manifest.archiveSize(manifestSize))
+		return Manifest{}, nil, fmt.Errorf("%w: it has %d bytes, and its manifest says %d", ErrDamaged, details.Size(), manifest.archiveSize(manifestSize))
 	}
-	if spaceError := checkFreeSpace(destination, details.Size(), spareSpace); spaceError != nil {
-		return Manifest{}, fmt.Errorf("checking the space on the hub's disk for the databases of the backup: %w", spaceError)
+	spaceError := use.run(func() error { return checkFreeSpace(destination.Name(), details.Size(), spareSpace) })
+	if spaceError != nil {
+		return Manifest{}, nil, fmt.Errorf("checking the space on the hub's disk for the databases of the backup: %w", spaceError)
 	}
 
-	destinationRoot, openRootError := os.OpenRoot(destination)
-	if openRootError != nil {
-		return Manifest{}, fmt.Errorf("opening the folder for the databases of the backup: %w", withoutPath(openRootError))
-	}
-	writtenNames := make([]string, 0, len(manifest.Databases))
-	defer func() {
-		if readError != nil {
-			for _, writtenName := range writtenNames {
-				readError = errors.Join(readError, destinationRoot.Remove(writtenName))
-			}
-		}
-		_ = destinationRoot.Close()
-	}()
+	writtenNames = make([]string, 0, len(manifest.Databases))
 	for _, databaseEntry := range manifest.Databases {
-		databaseFile, createError := destinationRoot.OpenFile(databaseEntry.Name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if contextError := ctx.Err(); contextError != nil {
+			return Manifest{}, writtenNames, fmt.Errorf("creating %s: %w", databaseEntry.Name, contextError)
+		}
+		databaseFile := &pathlessFile{use: use}
+		createError := use.run(func() (operationError error) {
+			databaseFile.file, operationError = destination.OpenFile(databaseEntry.Name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+			return operationError
+		})
 		if createError != nil {
-			return Manifest{}, fmt.Errorf("creating %s: %w", databaseEntry.Name, withoutPath(createError))
+			return Manifest{}, writtenNames, fmt.Errorf("creating %s: %w", databaseEntry.Name, createError)
 		}
 		writtenNames = append(writtenNames, databaseEntry.Name)
-		if unpackError := unpackDatabase(ctx, &pathlessFile{file: databaseFile}, sealedContent, databaseEntry); unpackError != nil {
-			return Manifest{}, unpackError
+		if unpackError := unpackDatabase(ctx, databaseFile, sealedContent, databaseEntry); unpackError != nil {
+			return Manifest{}, writtenNames, unpackError
 		}
 	}
-	if endError := checkEnd(file, sealedContent, seal); endError != nil {
-		return Manifest{}, endError
-	}
-	return manifest, nil
+	return manifest, writtenNames, checkEnd(file, sealedContent, seal)
 }
 
 // readManifest reads the first entry of the backup called name from source, and returns

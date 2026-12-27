@@ -17,6 +17,7 @@ import (
 	"elohim/internal/hub/accounts"
 	"elohim/internal/hub/agents"
 	"elohim/internal/hub/audit"
+	"elohim/internal/hub/backup"
 	"elohim/internal/hub/database"
 	"elohim/internal/hub/history"
 	"elohim/internal/hub/httpserver"
@@ -68,7 +69,8 @@ func snapshotDirectory(dataDirectory string) string {
 // (settings.DefaultAddresses). Then it checks its folders and the master key file (checkStart), and
 // creates the data directory if needed (owner-only; an existing one must already be).
 // In its container it refuses to start unless its data and its master key are on volumes
-// with a name or folders of the machine. It then opens and migrates elohim.db (database.MigrateMain),
+// with a name or folders of the machine. It then deletes what interrupted backups left
+// (backup.Folder), and opens and migrates elohim.db (database.MigrateMain),
 // so nothing is served on a schema the hub doesn't know. It then opens audit.db
 // (database.MigrateAudit) before anything is audited, opens the vault with
 // the master key file, and loads the agent CA, the hub identity and the TLS
@@ -100,7 +102,16 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 	source := releaseSource{
 		buildVersion: version.String(), builtInAddresses: settings.BuiltInAddresses(), trustedKeys: trustedKeys, httpClient: &http.Client{},
 	}
-	return run(ctx, config, logger, source, dailyCertificateSchedule(), web.BuiltUI())
+	return run(ctx, config, logger, source, dailyCertificateSchedule(), web.BuiltUI(), newBackupFolder(config))
+}
+
+// newBackupFolder returns the folder of the hub's backups. It has to outlive every start of
+// the hub within the process (backup.Folder), so Run makes it, and not run.
+func newBackupFolder(config Config) *backup.Folder {
+	return backup.NewFolder(backup.FolderConfig{
+		Path: config.BackupDirectory, DataDirectory: config.DataDirectory,
+		InContainer: config.InContainer, MountTable: config.MountTable, BlockDevices: config.BlockDevices,
+	})
 }
 
 // releaseSource is what the hub's release fetcher works from: the build's
@@ -117,9 +128,10 @@ type releaseSource struct {
 }
 
 // run is Run with the release source, the schedule of the TLS certificate's
-// checks and the UI's files as parameters.
+// checks, the UI's files and the folder of the backups as parameters.
 func run(
 	ctx context.Context, config Config, logger *slog.Logger, source releaseSource, certificateChecks certificateSchedule, uiFiles fs.FS,
+	backupFolder *backup.Folder,
 ) (runError error) {
 	defaultAddresses, addressesError := settings.DefaultAddresses(source.buildVersion, source.builtInAddresses)
 	if addressesError != nil {
@@ -129,6 +141,12 @@ func run(
 	if checkError != nil {
 		return unlessInterrupted(ctx, logger, namingHubUser(checkError))
 	}
+	// Before the migration, whose snapshot may need the space.
+	if copiesError := backupFolder.DeleteLeftoverCopies(); copiesError != nil {
+		logger.Warn("couldn't delete what an interrupted backup left in the data folder; the next start tries again", "error", copiesError)
+	}
+	stopDeletingPartialFiles := startDeletingPartialFiles(ctx, backupFolder, logger)
+	defer stopDeletingPartialFiles()
 	mainDatabase, openError := database.Open(ctx, mainDatabasePath(config.DataDirectory))
 	if openError != nil {
 		return unlessInterrupted(ctx, logger, openError)
@@ -266,6 +284,24 @@ func run(
 	return serveUntilDone(ctx, httpserver.New(logger, keys.tlsCertificate.forHandshake, uiFiles, boundAddress, liveChannel,
 		accountStore, machineRegistry, moduleRegistry, zoneRegistry, keys.identity.Pin, settingsStore, metricsStore, releaseFetcher),
 		limitConnections(listener, hubConnectionLimits, time.Now, logger), drainTimeout, logger)
+}
+
+// startDeletingPartialFiles deletes what interrupted backups left in the folder of the
+// backups, in the background, and returns the function that stops it and waits for it to end.
+// That doesn't take long on a share that hangs either (backup.Folder.DeletePartialFiles).
+func startDeletingPartialFiles(ctx context.Context, backupFolder *backup.Folder, logger *slog.Logger) func() {
+	deletingContext, cancelDeleting := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		if deleteError := backupFolder.DeletePartialFiles(deletingContext); deleteError != nil {
+			logger.Warn("couldn't delete the incomplete file that an interrupted backup left in the folder of the backups; the next start tries again, and it does no harm there", "error", deleteError)
+		}
+	}()
+	return func() {
+		cancelDeleting()
+		<-stopped
+	}
 }
 
 // startReleaseFetcher runs the release fetcher in the background and

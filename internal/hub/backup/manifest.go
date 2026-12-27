@@ -42,6 +42,9 @@ const (
 	archiveEndSize = 2 * blockSize
 )
 
+// fileNameEnding is what the name of a complete backup ends in.
+const fileNameEnding = ".tar"
+
 // versionCharacters is the pattern of a hub's version, as in v0.1.0-rc.1 or dev.
 const versionCharacters = `[0-9A-Za-z][0-9A-Za-z.-]{0,64}`
 
@@ -80,14 +83,14 @@ type Database struct {
 	SchemaVersion int64 `json:"schemaVersion"`
 }
 
-// baseName returns the name of the backup without the .tar at its end.
+// baseName returns the name of the backup without fileNameEnding.
 func (manifest Manifest) baseName() string {
 	return fmt.Sprintf("elohim-backup-%s-%s", manifest.CreatedAt.Format("20060102T150405Z"), manifest.HubVersion)
 }
 
 // fileName returns the name that the backup has to have.
 func (manifest Manifest) fileName() string {
-	return manifest.baseName() + ".tar"
+	return manifest.baseName() + fileNameEnding
 }
 
 // encode returns the content of manifest.json. It returns an error if a hub couldn't

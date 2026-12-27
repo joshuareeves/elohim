@@ -72,7 +72,7 @@ func startHubWithClock(test *testing.T, dataDirectory string, clock *checkClock)
 	test.Helper()
 	return startHubRunning(test, dataDirectory, func(ctx context.Context, logger *slog.Logger) error {
 		return run(ctx, testConfig(dataDirectory, "127.0.0.1:0"), logger, releaseSource{buildVersion: "dev", httpClient: &http.Client{}},
-			certificateSchedule{interval: testCertificateCheckInterval, now: clock.now}, web.BuiltUI())
+			certificateSchedule{interval: testCertificateCheckInterval, now: clock.now}, web.BuiltUI(), testBackupFolder(dataDirectory))
 	})
 }
 

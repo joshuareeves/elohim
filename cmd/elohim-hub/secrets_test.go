@@ -754,17 +754,14 @@ func makeBackup(test *testing.T, dataDirectory string) (path, restoredDirectory 
 	if openVaultError != nil {
 		test.Fatal(openVaultError)
 	}
-	copies, copyError := backup.MakeCopies(testContext, backup.Config{
+	backupFolder := backup.NewFolder(backup.FolderConfig{Path: folder, DataDirectory: dataDirectory, MountTable: "/proc/self/mountinfo", BlockDevices: "/sys/dev/block"})
+	file, backupError := backupFolder.Backup(testContext, backup.Config{
 		DataDirectory: dataDirectory, KeyVault: keyVault, HubVersion: version.String(), Now: time.Now,
 	}, true)
-	if copyError != nil {
-		test.Fatal(copyError)
+	if backupError != nil {
+		test.Fatal(backupError)
 	}
-	file, writeError := copies.Write(testContext, folder)
-	if writeError != nil {
-		test.Fatal(writeError)
-	}
-	if _, readError := backup.Read(testContext, folder, file.Name, restoredDirectory, keyVault); readError != nil {
+	if _, readError := backupFolder.Read(testContext, file.Name, restoredDirectory, keyVault); readError != nil {
 		test.Fatal(readError)
 	}
 	return filepath.Join(folder, file.Name), restoredDirectory

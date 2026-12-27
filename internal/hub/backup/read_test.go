@@ -24,7 +24,7 @@ import (
 func (forgery *forgery) checkRefused(test *testing.T, folder, name string, wantError error, wantText string) {
 	test.Helper()
 	destination := test.TempDir()
-	manifest, readError := Read(context.Background(), folder, name, destination, forgery.keyVault)
+	manifest, readError := newTestUse(folder).read(context.Background(), name, destination, forgery.keyVault)
 	if !errors.Is(readError, wantError) || !strings.Contains(fmt.Sprint(readError), wantText) {
 		test.Errorf("the error is %v, want one of %q with %q", readError, wantError, wantText)
 	}
@@ -249,7 +249,7 @@ func TestReadWritesTheDatabases(test *testing.T) {
 	forged := newForgery(vaulttest.Open(test, nil))
 	forged.manifest.Databases[1].SchemaVersion = 1000
 	folder, destination := forged.write(test), test.TempDir()
-	manifest, readError := Read(context.Background(), folder, testName, destination, forged.keyVault)
+	manifest, readError := newTestUse(folder).read(context.Background(), testName, destination, forged.keyVault)
 	if readError != nil {
 		test.Fatal(readError)
 	}
@@ -270,7 +270,7 @@ func TestReadTakesOldBackups(test *testing.T) {
 		test.Fatal(openError)
 	}
 	destination := test.TempDir()
-	if _, readError := Read(context.Background(), "testdata", testName, destination, keyVault); readError != nil {
+	if _, readError := newTestUse("testdata").read(context.Background(), testName, destination, keyVault); readError != nil {
 		test.Fatal(readError)
 	}
 	for _, wantFile := range []struct{ name, content string }{
@@ -304,7 +304,7 @@ func TestReadRefusesEveryChange(test *testing.T) {
 	path := filepath.Join(folder, testName)
 	check := func(change string, content []byte) {
 		writeTestFile(test, path, content)
-		_, readError := Read(context.Background(), folder, testName, destination, forged.keyVault)
+		_, readError := newTestUse(folder).read(context.Background(), testName, destination, forged.keyVault)
 		if !errors.Is(readError, ErrDamaged) && !errors.Is(readError, ErrOtherKey) && !errors.Is(readError, ErrNewer) {
 			test.Errorf("%s: the error is %v, want a refusal", change, readError)
 		}
@@ -319,7 +319,7 @@ func TestReadRefusesEveryChange(test *testing.T) {
 		check(fmt.Sprintf("cut off at byte %d", position), genuineContent[:position])
 	}
 	writeTestFile(test, path, genuineContent)
-	if _, readError := Read(context.Background(), folder, testName, destination, forged.keyVault); readError != nil {
+	if _, readError := newTestUse(folder).read(context.Background(), testName, destination, forged.keyVault); readError != nil {
 		test.Errorf("the genuine backup is refused, so the test shows nothing: %v", readError)
 	}
 }
@@ -339,7 +339,7 @@ func TestReadOfAFileThatChangesMeanwhile(test *testing.T) {
 				writeTestFile(test, filepath.Join(folder, testName), bytes.ReplaceAll(genuineContent, []byte("elohelohelohelo"), []byte("ELOHELOHELOHELO")))
 			}
 		}}
-		_, readError := Read(changingContext, folder, testName, destination, forged.keyVault)
+		_, readError := newTestUse(folder).read(changingContext, testName, destination, forged.keyVault)
 		switch {
 		case readError == nil:
 			forged.checkDatabases(test, destination)
@@ -366,7 +366,7 @@ func TestCancelledReadLeavesNothing(test *testing.T) {
 	folder := forged.write(test)
 	for step := int64(1); ; step++ {
 		destination := test.TempDir()
-		_, readError := Read(cancelledAt(test, step), folder, testName, destination, forged.keyVault)
+		_, readError := newTestUse(folder).read(cancelledAt(test, step), testName, destination, forged.keyVault)
 		if readError == nil {
 			if step <= int64(len(forged.databases)) {
 				test.Errorf("the reading could be cancelled at %d points only", step-1)
@@ -385,7 +385,7 @@ func TestReadNamesNoPathWhenItFails(test *testing.T) {
 	forged := newForgery(vaulttest.Open(test, nil))
 	folder, destination := forged.write(test), test.TempDir()
 	for _, wrongDestination := range []string{filepath.Join(destination, "missing"), filepath.Join(folder, testName)} {
-		_, destinationError := Read(context.Background(), folder, testName, wrongDestination, forged.keyVault)
+		_, destinationError := newTestUse(folder).read(context.Background(), testName, wrongDestination, forged.keyVault)
 		if destinationError == nil {
 			test.Errorf("a backup was read into %s, which isn't a folder", wrongDestination)
 		}
@@ -398,7 +398,7 @@ func TestReadNamesNoPathWhenItFails(test *testing.T) {
 	if modeError := os.Chmod(filepath.Join(folder, testName), 0); modeError != nil {
 		test.Fatal(modeError)
 	}
-	_, permissionError := Read(context.Background(), folder, testName, destination, forged.keyVault)
+	_, permissionError := newTestUse(folder).read(context.Background(), testName, destination, forged.keyVault)
 	if !errors.Is(permissionError, fs.ErrPermission) {
 		test.Errorf("the error is %v, want a missing permission", permissionError)
 	}
@@ -416,7 +416,7 @@ func TestErrorsOfFilesNameNoPath(test *testing.T) {
 	if closeError := openedFile.Close(); closeError != nil {
 		test.Fatal(closeError)
 	}
-	closedFile := pathlessFile{file: openedFile}
+	closedFile := pathlessFile{file: openedFile, use: newTestUse(folder)}
 	_, readError := closedFile.Read(make([]byte, 1))
 	_, writeError := closedFile.Write([]byte("content"))
 	_, inspectError := closedFile.Inspect()
@@ -435,11 +435,22 @@ func TestErrorsOfFilesNameNoPath(test *testing.T) {
 	if text := fmt.Sprint(closeError); text != "closing: file already closed" {
 		test.Errorf("the error of closing is %q, want one that says so", text)
 	}
-	renameError := giveName(context.Background(), filepath.Join(folder, "missing"), filepath.Join(folder, "other"))
+	renameError := giveName(context.Background(), newTestUse(folder), filepath.Join(folder, "missing"), filepath.Join(folder, "other"))
 	if !errors.Is(renameError, fs.ErrNotExist) {
 		test.Errorf("the error of the rename is %v, want one of a missing file", renameError)
 	}
 	checkNoPath(test, renameError)
+}
+
+// A file that can't be opened or created is nil beside its error, so that nobody uses it.
+func TestFileThatCannotBeOpenedIsNil(test *testing.T) {
+	use := newTestUse(test.TempDir())
+	if file, openError := use.openFile(filepath.Join(use.folder, "missing")); file != nil || !errors.Is(openError, fs.ErrNotExist) {
+		test.Errorf("opening a missing file gives %v and %v", file, openError)
+	}
+	if file, createError := use.createFile(use.folder); file != nil || !errors.Is(createError, fs.ErrExist) {
+		test.Errorf("creating a file that is there gives %v and %v", file, createError)
+	}
 }
 
 // AC-5: Read replaces nothing, and when it fails it deletes only what it wrote itself.
@@ -448,7 +459,7 @@ func TestReadReplacesNothing(test *testing.T) {
 	folder, destination := forged.write(test), test.TempDir()
 	existingPath := filepath.Join(destination, auditDatabaseName)
 	writeTestFile(test, existingPath, []byte("the hub's own"))
-	if _, readError := Read(context.Background(), folder, testName, destination, forged.keyVault); !errors.Is(readError, fs.ErrExist) {
+	if _, readError := newTestUse(folder).read(context.Background(), testName, destination, forged.keyVault); !errors.Is(readError, fs.ErrExist) {
 		test.Errorf("the error is %v, want one of a file that exists", readError)
 	}
 	if names := fileNames(test, destination); !slices.Equal(names, []string{auditDatabaseName}) || string(readTestFile(test, existingPath)) != "the hub's own" {
@@ -470,7 +481,7 @@ func TestReadTakesOnlyNamesOfBackups(test *testing.T) {
 		"elohim-master-key-v1:pasted", strings.Replace(testName, "v0.1.0", "v0/../..", 1),
 		testName, // it's in the folder above
 	} {
-		_, readError := Read(context.Background(), subfolder, name, test.TempDir(), forged.keyVault)
+		_, readError := newTestUse(subfolder).read(context.Background(), name, test.TempDir(), forged.keyVault)
 		if !errors.Is(readError, fs.ErrNotExist) || name != "" && name != "." && strings.Contains(fmt.Sprint(readError), name) {
 			test.Errorf("%q: the error is %v, want one that says there is no such backup, without the name", name, readError)
 		}

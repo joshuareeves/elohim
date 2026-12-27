@@ -1,4 +1,4 @@
-package hub
+package mounts
 
 import (
 	"os"
@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 )
+
+// Tests for spec m2/hub-image; AC numbers refer to it.
 
 // dockerMountTable is what Docker 26 gave a container with a read-only file system,
 // without the parts of /proc and /sys that nothing here looks at. It has two volumes
@@ -35,7 +37,7 @@ const dockerMountTable = `301 200 0:84 / / ro,relatime - overlay overlay rw,lowe
 // as Docker's mounts look in Linux's mount table.
 func TestMountsOfAContainer(test *testing.T) {
 	const inContainer, inMemory, withoutName = "inside the container", "in memory", "without a name"
-	mounts, parseError := parseMounts(dockerMountTable)
+	mounts, parseError := Parse(dockerMountTable)
 	if parseError != nil {
 		test.Fatal(parseError)
 	}
@@ -63,21 +65,21 @@ func TestMountsOfAContainer(test *testing.T) {
 		if holderError != nil {
 			test.Fatal(holderError)
 		}
-		reason := holder.lossReason()
-		if holder.point != testCase.wantPoint || (reason == "") != (testCase.wantLoss == "") || !strings.Contains(reason, testCase.wantLoss) {
+		reason := holder.LossReason()
+		if holder.Point != testCase.wantPoint || (reason == "") != (testCase.wantLoss == "") || !strings.Contains(reason, testCase.wantLoss) {
 			test.Errorf("%s is on %+v and %q, want the mount at %s and %q", testCase.path, holder, reason, testCase.wantPoint, testCase.wantLoss)
 		}
 	}
-	if folder, _ := mountOf(mounts, "/the folder"); folder.root != `/elohim/the hub\data` {
-		test.Errorf("the folder of the machine is %q, want its characters as they are", folder.root)
+	if folder, _ := mountOf(mounts, "/the folder"); folder.Root != `/elohim/the hub\data` {
+		test.Errorf("the folder of the machine is %q, want its characters as they are", folder.Root)
 	}
 }
 
 // AC-7: a mount table that the hub can't read is an error, and not a container without
 // volumes.
-func TestParseMountsRefusesAnotherForm(test *testing.T) {
+func TestParseRefusesAnotherForm(test *testing.T) {
 	for _, mountTable := range []string{"", "overlay / overlay rw 0 0", "301 200 0:84 / / ro,relatime -", "301 200 0:84 / / - overlay overlay rw"} {
-		if mounts, parseError := parseMounts(mountTable); parseError == nil {
+		if mounts, parseError := Parse(mountTable); parseError == nil {
 			test.Errorf("%q was read as %+v, want an error", mountTable, mounts)
 		}
 	}
