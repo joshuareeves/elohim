@@ -1126,3 +1126,13 @@ Review entries:
 - **Spec and security reviewer:** the orchestrator had asked for the name `release-check`, which another task had already. That one was renamed, so at the tag of `v0.1.0-alpha.1` the documented command would have been the older check, and ended green without looking at the release.
 - **Impact:** one fix round.
 - **Triage:** none
+
+### 2026-12-27: m2/backup task a merged
+- **Spec:** m2/backup, ACs 3, 4, and 5 in part
+- **What happened:** making, listing and reading a backup. Full review: security 1 warning and 1 question, spec 1 warning and 4 questions, quality 3 blocking and 2 warnings. Verification 1: quality 1 blocking and 1 warning, both on or beside the fix lines. Verification 2 clean.
+- **Quality reviewer:** one `late` case, a map for a short fixed list in a test, which the full review had passed over.
+- **Developer:** two fixes took the path out of errors and left one of them, and that of closing a file, without a word on what had failed.
+- **Spec gaps found:** who clears away what an interrupted backup leaves, how the list knows that a backup is incomplete, and the space that stays free. All are in the spec now.
+- **Decided by the user:** a forged backup file can fill the hub's disk for a moment during a restore (accepted risk, in the spec).
+- **Impact:** two fix rounds.
+- **Triage:** none
