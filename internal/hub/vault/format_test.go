@@ -24,6 +24,7 @@ func TestKeyHoldingTypesPrintOnlyTheirID(test *testing.T) {
 	if !isEd25519 {
 		test.Fatal("the created key isn't Ed25519")
 	}
+	seal := newTestSeal(test, keyVault, "a backup")
 	cases := []struct {
 		name     string
 		value    any
@@ -33,9 +34,12 @@ func TestKeyHoldingTypesPrintOnlyTheirID(test *testing.T) {
 		{"master key", keyVault.masterKey, keyVault.MasterKeyID(), keyVault.masterKey.material},
 		{"vault", keyVault, keyVault.MasterKeyID(), keyVault.masterKey.material},
 		{"signer", signer, signer.ID(), privateKey.Seed()},
+		// With words that only its own methods print: its fields have the ID too.
+		{"backup seal", seal, "backup seal with master key " + keyVault.MasterKeyID(), testSealKey(test, keyVault)},
 		// Dereferenced: fmt can't call pointer methods on these values.
 		{"dereferenced vault", *keyVault, keyVault.MasterKeyID(), keyVault.masterKey.material},
 		{"dereferenced signer", *signer.(*memorySigner), signer.ID(), privateKey.Seed()},
+		{"dereferenced backup seal", *seal, "backup seal with master key " + keyVault.MasterKeyID(), testSealKey(test, keyVault)},
 	}
 	for _, testCase := range cases {
 		test.Run(testCase.name, func(test *testing.T) {

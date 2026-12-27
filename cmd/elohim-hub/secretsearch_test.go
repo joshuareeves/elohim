@@ -202,6 +202,7 @@ const (
 	snapshotPlace        placeKind = "snapshot of elohim.db"
 	auditDatabasePlace   placeKind = "audit.db"
 	metricsDatabasePlace placeKind = "metrics.db"
+	backupPlace          placeKind = "backup"
 	otherFilePlace       placeKind = "another file"
 	uiFilePlace          placeKind = "file of the UI"
 	// The places that a secret belongs in, since they give it to its user.
@@ -224,9 +225,10 @@ var allowedSecrets = map[placeKind]map[secretKind]struct{}{
 	temporaryPasswordPlace: {temporaryPasswordSecret: {}},
 	mainDatabasePlace:      storedHashes,
 	snapshotPlace:          storedHashes,
+	backupPlace:            storedHashes,
 }
 
-// storedHashes are the kinds of secret that elohim.db has.
+// storedHashes are the kinds of secret that elohim.db has, and with it a backup.
 var storedHashes = map[secretKind]struct{}{
 	passwordHashSecret: {}, sessionTokenHashSecret: {}, recoveryCodeHashSecret: {}, signInTokenHashSecret: {},
 }
@@ -238,8 +240,8 @@ type place struct {
 	name    string
 	content []byte
 	// hasRandomDigits says that any six digits turn up in it by chance: in the raw file of
-	// a database, and in the UI's own files. A code of six digits isn't searched for there,
-	// only its longer forms and its hash.
+	// a database, in a backup, and in the UI's own files. A code of six digits isn't
+	// searched for there, only its longer forms and its hash.
 	hasRandomDigits bool
 }
 

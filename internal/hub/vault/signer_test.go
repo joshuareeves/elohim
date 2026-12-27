@@ -339,6 +339,7 @@ var allowedExportedResults = map[string]struct{}{
 	"memorySigner.ID":   {}, // unexported type; reached through Signer.ID
 	"Signer.Sign":       {}, // a signature
 	"memorySigner.Sign": {},
+	"BackupSeal.Sum":    {}, // an HMAC, which doesn't give away its key
 }
 
 // AC-12: no exported function, method or interface method of the package

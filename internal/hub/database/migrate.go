@@ -3,7 +3,6 @@ package database
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -83,50 +82,17 @@ func MigrateMain(ctx context.Context, mainDatabase *sql.DB, migrations fs.FS, sn
 	return nil
 }
 
-// writeSnapshot copies the database with VACUUM INTO, which gives a
-// consistent copy while other connections stay open, and returns its path.
-// If the copy fails, for example because ctx was cancelled by a shutdown
-// signal, the partial file is removed so pruning never counts it as a
-// snapshot.
-func writeSnapshot(ctx context.Context, source *sql.DB, snapshotDirectory string, schemaVersion int64) (_ string, snapshotError error) {
+// writeSnapshot writes a snapshot of source to snapshotDirectory, which it creates if
+// it's missing, and returns its path.
+func writeSnapshot(ctx context.Context, source *sql.DB, snapshotDirectory string, schemaVersion int64) (string, error) {
 	if createDirectoryError := os.MkdirAll(snapshotDirectory, 0o700); createDirectoryError != nil {
 		return "", fmt.Errorf("creating %s: %w", snapshotDirectory, createDirectoryError)
 	}
-	snapshotRoot, openRootError := os.OpenRoot(snapshotDirectory)
-	if openRootError != nil {
-		return "", fmt.Errorf("opening %s: %w", snapshotDirectory, openRootError)
-	}
-	defer func() {
-		if closeError := snapshotRoot.Close(); closeError != nil {
-			snapshotError = errors.Join(snapshotError, fmt.Errorf("closing %s: %w", snapshotDirectory, closeError))
-		}
-	}()
 	name := fmt.Sprintf("elohim-%s-v%d.db", time.Now().UTC().Format(snapshotTimeLayout), schemaVersion)
-	snapshotPath := filepath.Join(snapshotDirectory, name)
-
-	// Creating the file exclusively first (VACUUM INTO accepts an empty
-	// file) means a failure below only ever removes a file this call made,
-	// never an existing snapshot that happens to share the name.
-	snapshotFile, createError := snapshotRoot.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if createError != nil {
-		return "", fmt.Errorf("creating %s: %w", snapshotPath, createError)
+	if copyError := WriteCopy(ctx, source, snapshotDirectory, name); copyError != nil {
+		return "", copyError
 	}
-	if closeError := snapshotFile.Close(); closeError != nil {
-		return "", errors.Join(fmt.Errorf("creating %s: %w", snapshotPath, closeError), removePartialSnapshot(snapshotRoot, name))
-	}
-
-	if _, vacuumError := source.ExecContext(ctx, "VACUUM INTO ?", snapshotPath); vacuumError != nil {
-		return "", errors.Join(fmt.Errorf("writing %s: %w", snapshotPath, vacuumError), removePartialSnapshot(snapshotRoot, name))
-	}
-	return snapshotPath, nil
-}
-
-// removePartialSnapshot deletes a snapshot that failed part-way.
-func removePartialSnapshot(snapshotRoot *os.Root, name string) error {
-	if removeError := snapshotRoot.Remove(name); removeError != nil {
-		return fmt.Errorf("removing the partial snapshot %s: %w", name, removeError)
-	}
-	return nil
+	return filepath.Join(snapshotDirectory, name), nil
 }
 
 // pruneSnapshots deletes all but the newest snapshot of each of the last
@@ -263,6 +229,25 @@ func SchemaVersions(ctx context.Context, pool *sql.DB, migrations fs.FS) (curren
 	}
 	sources := provider.ListSources() // in ascending order, and never empty
 	return currentVersion, sources[len(sources)-1].Version, nil
+}
+
+// NewestVersion returns the version of the newest of migrations, which a hub of this
+// version brings a database up to. Use it to judge a schema version without the
+// database at hand; SchemaVersions reads both.
+func NewestVersion(migrations fs.FS) (int64, error) {
+	entries, listError := fs.ReadDir(migrations, ".")
+	if listError != nil {
+		return 0, fmt.Errorf("listing migrations: %w", listError)
+	}
+	var newestVersion int64
+	for _, entry := range entries {
+		migrationVersion, parseError := goose.NumericComponent(entry.Name())
+		if parseError != nil {
+			return 0, fmt.Errorf("reading the version of a migration: %w", parseError)
+		}
+		newestVersion = max(newestVersion, migrationVersion)
+	}
+	return newestVersion, nil
 }
 
 // readSchemaVersion reads the version in goose's version table, or 0 if there

@@ -171,7 +171,7 @@ func damageTLSCertificate(test *testing.T, dataDirectory string) {
 // vault, encrypted, and audit entries hold no key material. m2/hub-tls AC-2:
 // all of that holds for the TLS certificate's key too, and for the old and the
 // new one across a replacement and a reset, which also prints none of them, nor
-// does one that fails.
+// does one that fails. m2/backup AC-4: none of it is in a backup either.
 func TestNoKeyMaterialInAnyOutput(test *testing.T) {
 	dataDirectory := filepath.Join(test.TempDir(), "data")
 	var output bytes.Buffer
@@ -216,6 +216,13 @@ func TestNoKeyMaterialInAnyOutput(test *testing.T) {
 	if len(pins) != 1 || len(fingerprints) != 1 {
 		test.Errorf("logged pins %v and fingerprints %v, want one of each, the same on every start", pins, fingerprints)
 	}
+
+	backupPath, _ := makeBackup(test, dataDirectory)
+	backupContent, backupReadError := os.ReadFile(filepath.Clean(backupPath))
+	if backupReadError != nil {
+		test.Fatal(backupReadError)
+	}
+	checkNoKeyMaterial(test, "a backup", backupContent, material)
 
 	// A failed start whose key file holds the real key in a malformed line:
 	// the format error must not repeat it.

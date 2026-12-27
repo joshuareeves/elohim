@@ -328,6 +328,24 @@ func TestWriteSnapshotNeverReplacesAnExistingFile(test *testing.T) {
 	test.Fatal("never produced a name clash to test")
 }
 
+// m2/backup AC-5: the newest version that NewestVersion tells from the files alone is the
+// one that the hub brings a database up to. A file that isn't a migration is an error.
+func TestNewestVersionIsTheOneMigratedTo(test *testing.T) {
+	pool := openForTest(test, filepath.Join(test.TempDir(), "elohim.db"))
+	for name, migrations := range map[string]fs.FS{"main": MainMigrations(), "audit": AuditMigrations(), "metrics": MetricsMigrations()} {
+		_, want, versionsError := SchemaVersions(context.Background(), pool, migrations)
+		if versionsError != nil {
+			test.Fatal(versionsError)
+		}
+		if newestVersion, versionError := NewestVersion(migrations); versionError != nil || newestVersion != want || want == 0 {
+			test.Errorf("the newest %s version is %d (%v), want %d", name, newestVersion, versionError, want)
+		}
+	}
+	if _, versionError := NewestVersion(fstest.MapFS{"notes.txt": {}}); versionError == nil {
+		test.Error("a folder with another file gives no error")
+	}
+}
+
 // AC-17: pruning stops when a shutdown signal cancels its context.
 func TestPruneSnapshotsStopsWhenCancelled(test *testing.T) {
 	snapshotDirectory := test.TempDir()

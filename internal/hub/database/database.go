@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/url"
+	"os"
 	"path/filepath"
 
 	// Also registers the pure-Go "sqlite" driver; the hub builds with
@@ -140,6 +141,50 @@ func KeepTemporaryFilesIn(ctx context.Context, pool *sql.DB, directory string) e
 	}
 	if _, setError := pool.ExecContext(ctx, statement); setError != nil {
 		return fmt.Errorf("having SQLite keep its temporary files in %s: %w", directory, setError)
+	}
+	return nil
+}
+
+// WriteCopy writes a consistent copy of source, as it is at one moment, to a new file
+// called name in directory, readable by its owner only. What was deleted from source
+// isn't in the copy. Other connections go on reading and writing meanwhile: the copy
+// takes no write lock, but as long as it's made, SQLite can't shorten source's WAL. Use
+// it rather than copying the file, which would lack what is only in the WAL.
+//
+// It never replaces a file. If it fails, for example because ctx was cancelled, it
+// leaves none.
+func WriteCopy(ctx context.Context, source *sql.DB, directory, name string) (copyError error) {
+	root, openRootError := os.OpenRoot(directory)
+	if openRootError != nil {
+		return fmt.Errorf("opening %s: %w", directory, openRootError)
+	}
+	defer func() {
+		if closeError := root.Close(); closeError != nil {
+			copyError = errors.Join(copyError, fmt.Errorf("closing %s: %w", directory, closeError))
+		}
+	}()
+	path := filepath.Join(directory, name)
+
+	// Creating the file exclusively first (VACUUM INTO accepts an empty
+	// file) means a failure below only ever removes a file this call made,
+	// never an existing one that happens to share the name.
+	file, createError := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if createError != nil {
+		return fmt.Errorf("creating %s: %w", path, createError)
+	}
+	if closeError := file.Close(); closeError != nil {
+		return errors.Join(fmt.Errorf("creating %s: %w", path, closeError), removePartialCopy(root, name))
+	}
+	if _, vacuumError := source.ExecContext(ctx, "VACUUM INTO ?", path); vacuumError != nil {
+		return errors.Join(fmt.Errorf("writing %s: %w", path, vacuumError), removePartialCopy(root, name))
+	}
+	return nil
+}
+
+// removePartialCopy deletes a copy that failed part-way.
+func removePartialCopy(root *os.Root, name string) error {
+	if removeError := root.Remove(name); removeError != nil {
+		return fmt.Errorf("removing the partial copy %s: %w", name, removeError)
 	}
 	return nil
 }

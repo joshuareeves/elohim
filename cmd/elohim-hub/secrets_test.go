@@ -25,8 +25,11 @@ import (
 	"elohim/extensions/agent/diagnostics"
 	"elohim/internal/hub/accounts"
 	"elohim/internal/hub/accounts/accountstest"
+	"elohim/internal/hub/backup"
 	"elohim/internal/hub/database"
 	"elohim/internal/hub/httpserver"
+	"elohim/internal/hub/vault"
+	"elohim/internal/shared/version"
 	"elohim/sdk"
 )
 
@@ -44,6 +47,8 @@ type hubRecording struct {
 	// storedKeys are the keys of the authenticators that the hub has at the end: one that is
 	// in use, and one that is being set up.
 	storedKeys []string
+	// restoredDirectory has the databases of the backup that the test makes.
+	restoredDirectory string
 	// sent has the bodies of the requests, the messages to the live channel, the passwords
 	// in URLs, and one that a command was given, to show that they had the secrets.
 	sent bytes.Buffer
@@ -708,6 +713,7 @@ func recordHub(test *testing.T) *hubRecording {
 	recording.resetSecondFactors(nobody, recording.callerFrom(viewerAddress), newPassword)
 
 	recording.addDataFolder("while the hub runs")
+	recording.addBackup()
 	secondRun.stop(test)
 	recording.addHubOutput("second start", secondRun)
 	recording.addLiveMessages(page)
@@ -727,6 +733,56 @@ func recordHub(test *testing.T) *hubRecording {
 	recording.addDataFolder("at the end")
 	recording.addDatabaseValues()
 	return recording
+}
+
+// makeBackup makes a backup with everything in it of the hub at dataDirectory, which may be
+// running, and reads it. It returns the path of the backup, and a folder with the
+// databases that were in it.
+func makeBackup(test *testing.T, dataDirectory string) (path, restoredDirectory string) {
+	test.Helper()
+	testContext, folder, restoredDirectory := context.Background(), test.TempDir(), test.TempDir()
+	mainDatabase, openError := database.OpenExisting(testContext, filepath.Join(dataDirectory, "elohim.db"))
+	if openError != nil {
+		test.Fatal(openError)
+	}
+	defer func() {
+		if closeError := mainDatabase.Close(); closeError != nil {
+			test.Error(closeError)
+		}
+	}()
+	keyVault, openVaultError := vault.OpenExisting(testContext, mainDatabase, filepath.Join(dataDirectory, "master.key"))
+	if openVaultError != nil {
+		test.Fatal(openVaultError)
+	}
+	copies, copyError := backup.MakeCopies(testContext, backup.Config{
+		DataDirectory: dataDirectory, KeyVault: keyVault, HubVersion: version.String(), Now: time.Now,
+	}, true)
+	if copyError != nil {
+		test.Fatal(copyError)
+	}
+	file, writeError := copies.Write(testContext, folder)
+	if writeError != nil {
+		test.Fatal(writeError)
+	}
+	if _, readError := backup.Read(testContext, folder, file.Name, restoredDirectory, keyVault); readError != nil {
+		test.Fatal(readError)
+	}
+	return filepath.Join(folder, file.Name), restoredDirectory
+}
+
+// addBackup adds a backup of the hub: the file, and what is in each of its databases.
+func (recording *hubRecording) addBackup() {
+	recording.test.Helper()
+	path, restoredDirectory := makeBackup(recording.test, recording.dataDirectory)
+	content, readError := os.ReadFile(filepath.Clean(path))
+	if readError != nil {
+		recording.test.Fatal(readError)
+	}
+	recording.places = append(recording.places, place{kind: backupPlace, name: "the file", content: content, hasRandomDigits: true})
+	recording.restoredDirectory = restoredDirectory
+	for _, name := range []string{"elohim.db", "audit.db", "metrics.db"} {
+		recording.add(backupPlace, "values of "+name, databaseValues(recording.test, filepath.Join(restoredDirectory, name)))
+	}
 }
 
 // addViewer adds a user who can only look, beside a running hub.
@@ -768,11 +824,14 @@ func (recording *hubRecording) snapshotPaths() []string {
 // command or stores, but where it belongs: in the one place that gives it to its user
 // (the setup token's log line, a token's cookie, the answer that shows an authenticator to
 // set up or new recovery codes, the output of a reset), and the hashes that signing in
-// needs in elohim.db and its snapshots. These have an authenticator's key too, but only
-// encrypted. The test fails if it looked at nothing: at a route that wasn't called, an
+// needs in elohim.db, its snapshots and a backup. These have an authenticator's key too,
+// but only encrypted. The test fails if it looked at nothing: at a route that wasn't called, an
 // audit entry that is missing, no live message, or a secret that isn't where it belongs.
 //
 // m2/hub-image AC-4: a password in a URL isn't in the log either.
+//
+// m2/backup AC-4: all of this holds for a backup of the hub too, in which nothing is
+// compressed.
 func TestNoSecretInAnyOutput(test *testing.T) {
 	test.Parallel() // it waits for an agent and hashes many passwords
 	recording := recordHub(test)
@@ -839,22 +898,28 @@ func checkSecretsWhereTheyBelong(test *testing.T, recording *hubRecording) {
 		for _, found := range placesWith(recording.places, latestHashes[kind]) {
 			foundKinds[found.kind] = struct{}{}
 		}
-		want := []placeKind{mainDatabasePlace, snapshotPlace}
+		want := []placeKind{backupPlace, mainDatabasePlace, snapshotPlace}
 		if got := slices.Sorted(maps.Keys(foundKinds)); !slices.Equal(got, want) {
 			test.Errorf("the latest %s is in %q, want it in %q", kind, got, want)
 		}
 	}
 }
 
-// checkEncryptedKeys fails the test unless elohim.db and each snapshot have the keys of
-// the authenticators that are left, encrypted: that is where they belong, and the search
-// can't see them there.
+// checkEncryptedKeys fails the test unless elohim.db, each snapshot and the backup have
+// the keys of the authenticators that are left, encrypted: that is where they belong, and
+// the search can't see them there.
 func checkEncryptedKeys(test *testing.T, recording *hubRecording) {
 	test.Helper()
 	masterKey := readMasterKey(test, recording.dataDirectory)
 	want := slices.Sorted(slices.Values(recording.storedKeys))
-	for _, path := range append(recording.snapshotPaths(), "elohim.db") {
-		if got := storedAuthenticatorKeys(test, masterKey, filepath.Join(recording.dataDirectory, path)); !slices.Equal(got, want) {
+	snapshotPaths := recording.snapshotPaths()
+	paths := make([]string, 0, 2+len(snapshotPaths))
+	paths = append(paths, filepath.Join(recording.dataDirectory, "elohim.db"), filepath.Join(recording.restoredDirectory, "elohim.db"))
+	for _, snapshotPath := range snapshotPaths {
+		paths = append(paths, filepath.Join(recording.dataDirectory, snapshotPath))
+	}
+	for _, path := range paths {
+		if got := storedAuthenticatorKeys(test, masterKey, path); !slices.Equal(got, want) {
 			test.Errorf("%s has the encrypted keys of %d authenticators, want those of the one in use and the one being set up", path, len(got))
 		}
 	}
@@ -879,8 +944,8 @@ func checkSearchOfEachPlace(test *testing.T, recording *hubRecording) {
 			placesBySort[sort] = searched
 		}
 	}
-	if len(secretsByKind) != 18 || len(placesBySort) != 22 {
-		test.Errorf("the hub gave out %d sorts of places and the test has %d kinds of secrets, want 22 and 18", len(placesBySort), len(secretsByKind))
+	if len(secretsByKind) != 18 || len(placesBySort) != 24 {
+		test.Errorf("the hub gave out %d sorts of places and the test has %d kinds of secrets, want 24 and 18", len(placesBySort), len(secretsByKind))
 	}
 	var unfound []string
 	for _, searched := range placesBySort {
@@ -900,13 +965,13 @@ func checkSearchOfEachPlace(test *testing.T, recording *hubRecording) {
 	slices.Sort(unfound)
 	want := []string{
 		"authenticator key in answer that shows an authenticator to set up",
-		"password hash in elohim.db", "password hash in snapshot of elohim.db",
-		"recovery code hash in elohim.db", "recovery code hash in snapshot of elohim.db",
+		"password hash in backup", "password hash in elohim.db", "password hash in snapshot of elohim.db",
+		"recovery code hash in backup", "recovery code hash in elohim.db", "recovery code hash in snapshot of elohim.db",
 		"recovery code in answer that shows new recovery codes",
-		"session token hash in elohim.db", "session token hash in snapshot of elohim.db",
+		"session token hash in backup", "session token hash in elohim.db", "session token hash in snapshot of elohim.db",
 		"session token in cookie of an answer that starts a session", "setup token in announcement of the setup token",
 		"sign-in token in cookie of an answer that starts an unfinished sign-in",
-		"sign-in token's hash in elohim.db", "sign-in token's hash in snapshot of elohim.db",
+		"sign-in token's hash in backup", "sign-in token's hash in elohim.db", "sign-in token's hash in snapshot of elohim.db",
 		"temporary password in output of the reset of a password",
 	}
 	if got := slices.Compact(unfound); !slices.Equal(got, want) {
