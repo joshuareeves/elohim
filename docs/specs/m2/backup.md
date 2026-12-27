@@ -1,15 +1,15 @@
 # Spec m2/backup
 
-**Status:** Drafting · **Milestone:** M2 · **Depends on:** [m2/release-workflow](release-workflow.md) · [M2 index](README.md)
+**Status:** In build · **Milestone:** M2 · **Depends on:** [m2/release-workflow](release-workflow.md) · [M2 index](README.md)
 
 Backups of the hub from a page in Settings, into a folder that the user chooses, and restoring them there or with a command. It ends in a hub that can be brought back on a new machine from a backup and the saved master key. The way back after an update comes with `m2/upgrade`.
 
 ## Decisions
 
-**Agreed with the owner on 2026-12-27:**
+**Agreed by the owner on 2026-12-27,** with everything below:
 
 - **One way to back up:** the button **Back up now** under Settings → Backups. Schedules come to the same page later and run the same code. There is no command for it. If a use for one turns up, it starts the same backup.
-- **The backup folder is set in `compose.yaml`** and left out by default, since a volume on the hub's own disk would look like a safe backup. Without it, backing up is greyed out, and the page shows the lines to add.
+- **The backup folder is set in `compose.yaml`** and left out by default, since a volume on the hub's own disk would look like a safe backup. Without it, backing up is greyed out, and the page shows the line to add.
 - **Any folder that the hub can write to will do:** another disk, a USB drive, a network share, a SAN. Nothing assumes a NAS.
 - **A warning, never a refusal, if it's on the same disk as the hub's data:** the same file system, or another partition of the same disk. It shows only when the hub is certain. The page never says that a folder is safe. RAID, LVM, ZFS and Btrfs get no handling of their own.
 - **A backup has** the main database, the audit log and, by default, the metric history, which a setting leaves out. **It never has the master key.**
@@ -32,9 +32,9 @@ Backups of the hub from a page in Settings, into a folder that the user chooses,
 - A program that waits for a share that hangs may not end when asked to. A FUSE file system stood in for the share. A real NFS share is tried in `m2/first-release`.
 - The hub's user sees which disk a partition belongs to, without any right.
 
-**Proposed by the orchestrator, to be agreed with the spec:**
+**Proposed by the orchestrator and agreed with the whole spec:**
 
-- **The lines for `compose.yaml`:** source `/mnt/elohim`, target `/var/lib/elohim-hub-backup`, `propagation: "rslave"`. Docker refuses `rslave` if the machine's root file system isn't mounted as shared. systemd does that by itself, and the user page names the command for machines without it.
+- **The line for `compose.yaml`** is `- "/mnt/elohim:/var/lib/elohim-hub-backup:rslave"`, in the short form that most people know. The user page says in a sentence or two what `rslave` does: a share that is mounted later shows up in the container without a restart. Docker refuses `rslave` if the machine's root file system isn't mounted as shared. systemd does that by itself, and the user page names the command for machines without it.
 - **A share that hangs never holds up the hub:** not its start, not another page. Only the page for backups says that the folder doesn't answer.
 - **A backup is one file,** named after its time and version, readable by its owner only. It's written under another name first and gets its own name once it's complete. The hub makes the copies in its data folder, so it needs that much free space for a moment, and checks for it first.
 - **The hub reads a backup into its data folder and checks the seal of what it read there,** not of the file on the share, which could change in between. Nothing in it is used before that.
@@ -50,7 +50,7 @@ Backups of the hub from a page in Settings, into a folder that the user chooses,
 
 ### The backup folder
 
-1. With the lines from `compose.yaml`'s comment, the hub backs up into the folder. Without them, or while the folder is missing, can't be written to or doesn't answer, the hub starts and works as usual, and only backups aren't possible. A share that comes back is used again without a restart.
+1. With the line from `compose.yaml`'s comment, the hub backs up into the folder. Without them, or while the folder is missing, can't be written to or doesn't answer, the hub starts and works as usual, and only backups aren't possible. A share that comes back is used again without a restart.
 2. The page shows the kind of file system and the free space. It warns if the folder is on the same file system as the hub's data or on another partition of the same disk, and in no other case.
 
 ### Backing up
