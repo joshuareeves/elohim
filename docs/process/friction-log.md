@@ -1145,3 +1145,15 @@ Review entries:
 - **Pre-existing:** `internal/hub/zones_test.go:62` looks names up in a slice inside a loop. Not fixed.
 - **Impact:** two fix rounds.
 - **Triage:** none
+
+### 2026-12-27: m2/backup task c, first part merged
+- **Spec:** m2/backup, ACs 8, 10 and 11 in part: the swap of the hub's data and what the next start does
+- **What happened:** full review: security 1 blocking, 2 warnings and 1 question, spec 1 blocking, 2 warnings and 1 question, quality 2 blocking, 3 warnings and 1 question. Verification 1: security 1 warning, spec 2 questions. Verification 2: spec 1 warning, quality 1 blocking, 1 warning and 1 question. Verification 3 clean, at the cap.
+- **Went well:** the developer's tests interrupt the swap at every file operation and simulate a power loss after each. They found four missing or misplaced syncs before the review. Asked for the other cases of each finding's kind, the developer found temporary passwords that worked again, and two ways to lose the last data that worked.
+- **Security and spec reviewer:** what a restore ends was ended by the clock at first, so a clock set back brought it back. The fix for the passwords had this in mind, the one for the tokens beside it didn't.
+- **Orchestrator:** wrote a rule into the spec that was too broad ("never worked, so discarded"). Two reviewers noticed that the code did something better.
+- **Spec gaps found:** what counts as a restore that has worked, what else than sessions a restore has to end, and a damaged note beside the replaced data. All are in the spec now.
+- **Decided by the user:** an agent's old key counts again after a restore until the host gets a new token (accepted risk, in the spec).
+- **Pre-existing:** the comment of `StateAwaitingEnrollment` in `internal/hub/machines/machines.go` leaves out a certificate that no agent has presented yet, and `builtinaddresses_test.go` and `bundles_test.go` discard errors of `Close` without a reason. Not fixed.
+- **Impact:** three fix rounds.
+- **Triage:** none
