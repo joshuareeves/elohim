@@ -1167,3 +1167,12 @@ Review entries:
 - **For task f:** following the user page, the backup line and the key as a Docker secret end up in an order that Compose refuses.
 - **Impact:** one fix round.
 - **Triage:** none
+
+### 2026-12-28: m2/backup task d, first part merged
+- **Spec:** m2/backup, ACs 5, 6, 12 and 13 in part: the API for backups, and the hub's restart within its process
+- **What happened:** full review: security 1 warning, spec 2 warnings and 3 questions, quality 2 blocking and 2 warnings, both blocking ones in tests. Verification 1: quality 1 warning in a test, corrected without another review.
+- **Went well:** the developer's runs under load found two faults in the hub before the review: a status that showed neither a backup that had ended nor a failure, and an error at a stop in the middle of a start. Asked for the other cases of each finding's kind, they found an error text with the path of the master key's file, which every role would have seen.
+- **Spec gaps found:** what counts as a failure for the audit log, why the replaced data can't be restored, before a code is typed, and replaced data without its note. All are in the spec now.
+- **Process:** the page was begun during the fix round, in a worktree of its own. The full check ran in two parts at the same time.
+- **Impact:** one fix round.
+- **Triage:** none
