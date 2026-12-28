@@ -1,6 +1,6 @@
 # Spec m2/upgrade
 
-**Status:** Draft · **Milestone:** M2 · **Depends on:** [m2/backup](backup.md) · [M2 index](README.md)
+**Status:** In build · **Milestone:** M2 · **Depends on:** [m2/backup](backup.md) · [M2 index](README.md)
 
 Updating the hub, and going back to the version before if the new one is bad. It's tried with the published `v0.1.0-alpha.1`. A user page also leads back in after a forgotten password or a lost phone. It ends with the second pre-release, `v0.1.0-beta.1`.
 
@@ -14,7 +14,7 @@ Updating the hub, and going back to the version before if the new one is bad. It
 - **The metric history's database only ever gets additions,** like the audit log's, and a test holds us to it. An older hub goes on using a newer one, with a warning in its log. It's set aside only if it's damaged. A complete redesign would get a new file.
 - **Updating begins with Back up now,** in the versions that have it.
 
-**Proposed with this spec:**
+**Agreed by the owner on 2026-12-28,** with everything else in this spec:
 
 - **Going back takes these steps,** with the new version still in `compose.yaml`: stop the hub, run `restore` with the entry's name, put the old `image:` line back, start. This order works for every version, also for `v0.1.0-alpha.1`, which has no such command.
   - **Whoever puts the old line back first** isn't stuck. The old hub refuses to start and changes nothing, as today. From `v0.1.0-beta.1` on, its log names the command with the right entry, and the command also works in the old version.
