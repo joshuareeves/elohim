@@ -118,6 +118,7 @@ Backups of the hub from a page in Settings, into a folder that the user chooses,
   - **The page is approved** by the owner, with pictures of all its states. How it looks on a phone is left to the phone pass.
   - **The table shows the newest 10** and has a button for all of them, so that the card for restoring doesn't end up below a thousand lines.
   - **Files that the hub can't read** are named below the table with the reason, since they have no time, version or size, and can't be chosen for restoring.
+  - **The length of the history** in the switch's text comes from the hub's setting, which is 30 days by default.
   - **A lost answer to Restore** counts as a restore that may have begun: the dialog says so, and doesn't send another one before the state has been read again.
   - **The restart page** shows as soon as a request fails while a restore runs.
   - **Another tab** ends on the sign-in page when somebody comes back to it, at the latest after a minute.
