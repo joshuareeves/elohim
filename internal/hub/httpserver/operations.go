@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"elohim/internal/hub/accounts"
+	"elohim/internal/hub/backupruns"
 	"elohim/internal/hub/history"
 	"elohim/internal/hub/hubrelease"
 	"elohim/internal/hub/machines"
@@ -48,6 +49,8 @@ type operations struct {
 	// release is the fetcher that reports the hub's release status, and has
 	// the release that install bundles are made from.
 	release releaseReporter
+	// backups runs the backups and restores, and knows how they stand.
+	backups *backupruns.Runner
 }
 
 func (operations) GetVersion(context.Context, GetVersionRequestObject) (GetVersionResponseObject, error) {

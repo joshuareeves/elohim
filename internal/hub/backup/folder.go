@@ -347,6 +347,19 @@ func (folder *Folder) checkUsable(ctx context.Context, needsWriting bool) error 
 	return fmt.Errorf("%w: it %s", ErrUnusable, view.State)
 }
 
+// CheckWritable returns the error with which Backup would refuse at once: one that wraps ErrInUse or
+// ErrUnusable, or that of ctx. It takes as long as Look. Call it before a backup is begun in the
+// background, so that whoever has asked for it learns why there will be none.
+func (folder *Folder) CheckWritable(ctx context.Context) error {
+	folder.mutex.Lock()
+	isInUse := folder.currentUse != nil
+	folder.mutex.Unlock()
+	if isInUse {
+		return ErrInUse
+	}
+	return folder.checkUsable(ctx, true)
+}
+
 // Backup makes a backup of the hub in the folder and returns it. config is about the hub that
 // runs at the moment, and has the data folder of FolderConfig. The hub can be in use.
 //

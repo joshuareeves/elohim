@@ -477,6 +477,7 @@ func TestAHubFromM1GetsATLSCertificateAndKeepsItsKeys(test *testing.T) {
 		DROP TABLE users;
 		DROP TABLE sign_in_allowances;
 		DROP TABLE last_restore;
+		ALTER TABLE settings DROP COLUMN backup_includes_metric_history;
 		DELETE FROM goose_db_version WHERE version_id >= 14;`)
 
 	secondLogs := startAndStop(test, dataDirectory)

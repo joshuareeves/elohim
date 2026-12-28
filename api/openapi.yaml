@@ -15,8 +15,9 @@ info:
     Both come before anything of the request's body is read. A session is a
     cookie, which the last step of signing in sets. It ends 24 hours after its last use,
     14 days after sign-in at the latest, at sign-out, when its user changes
-    their password in another session, and when a command on the hub's host
-    resets their password or second factor. Only a request with the header
+    their password in another session, when a command on the hub's host
+    resets their password or second factor, and when the hub's data is
+    restored. Only a request with the header
     "Elohim-User-Present: true" counts as use: a client sends it when its user
     did something within the last minute.
 servers:
@@ -184,10 +185,12 @@ paths:
       summary: Which step the request's unfinished sign-in is at.
       description: >-
         Also answers without one, with no step in it: it has ended, or there
-        never was one. Ask after a reload.
+        never was one. Ask after a reload. If the hub's data was restored, it
+        also says to which time, since the password and the authenticator of
+        that time count.
       responses:
         "200":
-          description: The step, if a sign-in is unfinished.
+          description: The step, if a sign-in is unfinished, and the last restore, if there was one.
           content:
             application/json:
               schema:
@@ -1309,7 +1312,8 @@ paths:
       description: >-
         Each setting has the value in effect: what was entered, or else its
         default. A setting that has neither is absent. The redirect servers,
-        the retention settings and developerMode always have a default. A
+        the retention settings, developerMode and
+        backupIncludesMetricHistory always have a default. A
         release build of the hub can also have one for releaseFilesUrl and
         agentImageRepository, for its own release; a build from source has
         none. The answer doesn't say whether a value is the default.
@@ -1354,6 +1358,105 @@ paths:
           $ref: "#/components/responses/NotSignedIn"
         "403":
           $ref: "#/components/responses/NotPermitted"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/backups:
+    get:
+      operationId: getBackups
+      summary: The backups, the folder that they are in, and how the last backup or restore stands.
+      description: >-
+        Looks at the folder, which can wake up a disk: ask only while somebody
+        looks at the page. It takes at most a few seconds, on a share that
+        doesn't answer too. What is wrong with the folder is in the answer and
+        no error.
+      responses:
+        "200":
+          description: How things stand.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Backups"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      operationId: createBackup
+      summary: Back the hub up now.
+      description: >-
+        202 means that the backup has begun: getBackups says how it stands,
+        and why it failed if it did. 409, whose detail says why, if another
+        backup or a restore runs, or the folder can't be written to. Each
+        backup is audited, a failed one too.
+      responses:
+        "202":
+          description: The backup has begun.
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        "403":
+          $ref: "#/components/responses/NotPermitted"
+        "409":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/backups/restore:
+    post:
+      operationId: restoreBackup
+      summary: Put the data of a backup, or the replaced data, in the place of the hub's.
+      description: >-
+        202 means that the restore has begun. Once the backup is read and its
+        seal fits, the hub ends all connections and starts again with the
+        restored data, in which nobody is signed in. If the restore fails,
+        nothing has changed, the sessions go on, and getBackups says why.
+        Takes a code from the authenticator app, and no recovery code. Wrong
+        codes count as in replaceAuthenticator, and so does the 429. The code
+        is only looked at, and used up, if nothing else keeps the restore from
+        beginning: 404 if there is no such data, and 409, whose detail says
+        why, if a backup or a restore runs, the folder doesn't answer, or the
+        data can't be restored here. A body with an unknown field or a repeated
+        name is refused. Each restore is audited, a failed one and a wrong code
+        too.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RestoreRequest"
+      responses:
+        "202":
+          description: The restore has begun.
+        "400":
+          $ref: "#/components/responses/Problem"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        "403":
+          $ref: "#/components/responses/NotPermitted"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "429":
+          $ref: "#/components/responses/TooManyFailures"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/backups/replaced-data:
+    delete:
+      operationId: deleteReplacedData
+      summary: Delete the data that the last restore replaced, for good.
+      description: >-
+        404 if there is none. 409, whose detail says why, if a backup or a
+        restore runs, or the hub can't delete the data. It's audited.
+      responses:
+        "204":
+          description: The data is deleted.
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        "403":
+          $ref: "#/components/responses/NotPermitted"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
   /api/v1/release:
@@ -1615,6 +1718,23 @@ components:
       properties:
         current:
           $ref: "#/components/schemas/SignInStep"
+        restored:
+          $ref: "#/components/schemas/RestoredTime"
+    RestoredTime:
+      description: To which time the hub's data was restored last.
+      type: object
+      required: [dataFrom, isReplacedData]
+      properties:
+        dataFrom:
+          description: >-
+            The time of the data. What happened after it is gone.
+          type: string
+          format: date-time
+        isReplacedData:
+          description: >-
+            Whether it's the data that an earlier restore had replaced, which
+            the hub had until dataFrom, and not a backup from then.
+          type: boolean
     CodeEntry:
       description: Either of the two codes, and not both.
       type: object
@@ -2899,6 +3019,7 @@ components:
         - metricsOneMinuteRetentionHours
         - metricsTenMinuteRetentionHours
         - developerMode
+        - backupIncludesMetricHistory
       properties:
         releaseFilesUrl:
           description: >-
@@ -2953,6 +3074,12 @@ components:
           description: >-
             Whether the diagnostics module is offered. It's off unless it was
             turned on.
+          type: boolean
+        backupIncludesMetricHistory:
+          description: >-
+            Whether a backup has the metric history in it. It's on unless it
+            was turned off. A running backup keeps the value that it started
+            with.
           type: boolean
     SettingsChange:
       description: >-
@@ -3034,6 +3161,278 @@ components:
             enables nothing.
           type: boolean
           nullable: true
+        backupIncludesMetricHistory:
+          description: null is on, the default.
+          type: boolean
+          nullable: true
+    Backups:
+      type: object
+      required:
+        - isHubInContainer
+        - hubUserId
+        - folder
+        - backups
+        - unreadableFiles
+        - hasMoreBackups
+        - isListOld
+        - metricHistorySize
+      properties:
+        isHubInContainer:
+          description: >-
+            Whether the hub runs in its container, where compose.yaml sets the
+            folder up, and not ELOHIM_BACKUP_DIR.
+          type: boolean
+        hubUserId:
+          description: >-
+            The number of the user that the hub runs as, who has to be allowed
+            to use the folder.
+          type: integer
+        folder:
+          $ref: "#/components/schemas/BackupFolder"
+        backups:
+          description: >-
+            The backups in the folder, the newest first. Until one is
+            restored, all of this is only what its file claims. A file that
+            was renamed or has a damaged manifest isn't listed.
+          type: array
+          items:
+            $ref: "#/components/schemas/Backup"
+        unreadableFiles:
+          description: Files with the name of a backup that the hub can't read, the newest first.
+          type: array
+          items:
+            $ref: "#/components/schemas/UnreadableBackup"
+        hasMoreBackups:
+          description: Whether the folder has older ones than the newest 1000, which are listed.
+          type: boolean
+        isListOld:
+          description: >-
+            Whether the folder is slow, and its list is still being read. Then
+            backups and unreadableFiles are those of the look before, and
+            empty if there was none. A later request has the new ones.
+          type: boolean
+        lastBackupAt:
+          description: >-
+            The time of the newest backup in the list that is complete and
+            made with the hub's own master key.
+          type: string
+          format: date-time
+        metricHistorySize:
+          description: How many bytes the hub's metric history has now.
+          type: integer
+          format: int64
+        current:
+          $ref: "#/components/schemas/BackupRun"
+        lastFailure:
+          $ref: "#/components/schemas/BackupFailure"
+        replacedData:
+          $ref: "#/components/schemas/ReplacedData"
+        replacedDataProblem:
+          description: >-
+            Why the hub can neither restore nor delete the data that the last
+            restore replaced, and what to do about it. replacedData is absent
+            then.
+          type: string
+    BackupFolder:
+      description: What the hub sees of the folder that the backups are in.
+      type: object
+      required: [state, isPermissionMissing, isOnDataDisk, isStuck]
+      properties:
+        state:
+          description: >-
+            notSetUp: there is no setting for it or, in the container, nothing
+            of the machine is mounted for it. missing: it isn't there; the hub
+            never creates it. unanswered: it doesn't answer, as on a share that
+            is gone. unreadable: the hub can't look into it, for the reason.
+            readOnly: its backups can be restored, but the hub can't write to
+            it, for the reason. writable: the hub can also write to it, as far as
+            can be told without doing so.
+          type: string
+          enum: [notSetUp, missing, unanswered, unreadable, readOnly, writable]
+        reason:
+          description: Why it's unreadable or readOnly.
+          type: string
+        isPermissionMissing:
+          description: Whether the reason is that the hub's user isn't let in.
+          type: boolean
+        fileSystem:
+          description: >-
+            Linux's name for the kind of its file system, such as ext4 or
+            nfs4. Only if it's readOnly or writable, and the name has only
+            letters, digits and . _ -.
+          type: string
+          maxLength: 32
+        freeSize:
+          description: >-
+            How many bytes the hub can still write there. Only if it's
+            readOnly or writable, and the file system says so.
+          type: integer
+          format: int64
+        isOnDataDisk:
+          description: >-
+            Whether it's certain to be on the same disk as the hub's data.
+            false doesn't mean that it isn't.
+          type: boolean
+        isStuck:
+          description: >-
+            Whether an earlier backup or restore was given up and is still
+            waiting for the folder. Until that is over, no other can use the
+            folder. The replaced data can still be restored and deleted.
+          type: boolean
+    Backup:
+      type: object
+      required: [name, createdAt, hubVersion, size, metricHistory]
+      properties:
+        name:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        hubVersion:
+          description: The version of the hub that made it.
+          type: string
+        size:
+          description: In bytes.
+          type: integer
+          format: int64
+        metricHistory:
+          description: >-
+            Whether the metric history is in it. unknown: it has a newer format
+            than this hub knows.
+          type: string
+          enum: [included, notIncluded, unknown]
+        problem:
+          description: >-
+            Why it can't be restored here, if that shows already. newerVersion:
+            it comes from a newer version of the hub. incomplete: the file
+            doesn't have the size that it should. otherMasterKey: it was made
+            with another master key, the one with masterKeyId; the command
+            restore asks for that key.
+          type: string
+          enum: [newerVersion, incomplete, otherMasterKey]
+        masterKeyId:
+          description: The ID of the master key that it needs. Only with otherMasterKey.
+          type: string
+    UnreadableBackup:
+      type: object
+      required: [name, reason]
+      properties:
+        name:
+          type: string
+        reason:
+          type: string
+    BackupRunKind:
+      type: string
+      enum: [backup, restore]
+    BackupRun:
+      description: >-
+        What runs in the hub now. A restore is here until the hub has stopped
+        to start again with the restored data.
+      type: object
+      required: [kind, startedAt]
+      properties:
+        kind:
+          $ref: "#/components/schemas/BackupRunKind"
+        startedAt:
+          type: string
+          format: date-time
+        restoredName:
+          description: The name that a restore was asked for with.
+          type: string
+    BackupFailure:
+      description: >-
+        The last backup or restore, if it has failed. It's gone once another
+        one begins, and when the hub is restarted.
+      type: object
+      required: [kind, startedAt, failedAt, reason]
+      properties:
+        kind:
+          $ref: "#/components/schemas/BackupRunKind"
+        startedAt:
+          type: string
+          format: date-time
+        failedAt:
+          type: string
+          format: date-time
+        restoredName:
+          description: The name that a restore was asked for with.
+          type: string
+        reason:
+          description: Why, in words, to be shown after a colon. After a failed restore, the hub's data is as it was.
+          type: string
+        missingSpace:
+          $ref: "#/components/schemas/MissingSpace"
+    MissingSpace:
+      description: >-
+        For a restore that the hub's disk has too little space for: what the
+        replaced data has to do with it.
+      type: object
+      required: [replacedDataSize, isReplacedDataLastWorking]
+      properties:
+        replacedDataSize:
+          description: How many bytes deleting the replaced data frees, or 0 if there is none.
+          type: integer
+          format: int64
+        isReplacedDataLastWorking:
+          description: As in ReplacedData. Also true if the hub can't tell.
+          type: boolean
+        deletionProblem:
+          description: Why the hub can't delete the replaced data, and what to do about it. Absent if it can.
+          type: string
+    ReplacedData:
+      description: The hub's data from before the last restore. Its name for restoreBackup is replaced-data.
+      type: object
+      required: [replacedAt, hubVersion, size, isLastWorking]
+      properties:
+        replacedAt:
+          description: Until when the hub had it.
+          type: string
+          format: date-time
+        hubVersion:
+          description: The version of the hub that replaced it.
+          type: string
+        size:
+          description: In bytes.
+          type: integer
+          format: int64
+        isLastWorking:
+          description: >-
+            Whether no start of the hub has worked with the restored data yet,
+            so that this can be the only data that works.
+          type: boolean
+        problem:
+          description: >-
+            Why restoreBackup would refuse it, as in Backup. otherMasterKey: it
+            needs another master key, the one with masterKeyId, which the hub
+            doesn't have; the command restore asks for that key.
+            masterKeyFileMounted: it needs the master key with masterKeyId, but
+            the hub's key file is mounted from outside, so only the user can
+            put that key there, and then restore it with the command. other:
+            for the reason. It can be deleted all the same.
+          type: string
+          enum: [otherMasterKey, masterKeyFileMounted, other]
+        masterKeyId:
+          description: >-
+            The ID of the master key that it needs. Only with otherMasterKey
+            and masterKeyFileMounted, and only if it's known.
+          type: string
+        reason:
+          description: Why, in words. Only with other.
+          type: string
+    RestoreRequest:
+      type: object
+      additionalProperties: false
+      required: [name, code]
+      # Decoded strictly by the hub, like MachineRegistration.
+      x-go-type: json.RawMessage
+      properties:
+        name:
+          description: The name of a backup in the folder, or replaced-data for the data that the last restore replaced.
+          type: string
+        code:
+          description: The six digits that the authenticator app shows, without spaces.
+          type: string
+          pattern: "^[0-9]{6}$"
     ReleaseStatus:
       type: object
       required: [status, version, artifacts]

@@ -55,6 +55,7 @@ func settingsResponse(values settings.Values) Settings {
 		MetricsOneMinuteRetentionHours: values.MetricsOneMinuteRetentionHours,
 		MetricsTenMinuteRetentionHours: values.MetricsTenMinuteRetentionHours,
 		DeveloperMode:                  values.DeveloperMode,
+		BackupIncludesMetricHistory:    values.BackupIncludesMetricHistory,
 	}
 }
 
@@ -68,6 +69,7 @@ var knownSettings = map[settings.Name]struct{}{
 	settings.NameMetricsOneMinuteRetentionHours: {},
 	settings.NameMetricsTenMinuteRetentionHours: {},
 	settings.NameDeveloperMode:                  {},
+	settings.NameBackupIncludesMetricHistory:    {},
 }
 
 // decodeSettingsChange reads a settings change strictly: valid UTF-8, one
@@ -105,14 +107,9 @@ func decodeSettingsChange(body json.RawMessage) (settings.Update, *Problem) {
 	update.MetricsRawRetentionHours, fieldErrors = optionalHoursChange(fields, settings.NameMetricsRawRetentionHours, fieldErrors)
 	update.MetricsOneMinuteRetentionHours, fieldErrors = optionalHoursChange(fields, settings.NameMetricsOneMinuteRetentionHours, fieldErrors)
 	update.MetricsTenMinuteRetentionHours, fieldErrors = optionalHoursChange(fields, settings.NameMetricsTenMinuteRetentionHours, fieldErrors)
-	if value, isPresent := fields[string(settings.NameDeveloperMode)]; isPresent {
-		isDeveloperMode, isBoolean := value.(bool)
-		if !isBoolean && value != nil {
-			fieldErrors = append(fieldErrors, FieldError{Pointer: "/" + string(settings.NameDeveloperMode), Detail: "Must be true, false or null."})
-		}
-		// null sets the default, which is off.
-		update.DeveloperMode = &isDeveloperMode
-	}
+	defaults := settings.DefaultValues()
+	update.DeveloperMode, fieldErrors = optionalSwitch(fields, settings.NameDeveloperMode, defaults.DeveloperMode, fieldErrors)
+	update.BackupIncludesMetricHistory, fieldErrors = optionalSwitch(fields, settings.NameBackupIncludesMetricHistory, defaults.BackupIncludesMetricHistory, fieldErrors)
 
 	unknownNames := make([]string, 0, len(fields))
 	for name := range fields {
@@ -148,6 +145,23 @@ func optionalChange(fields map[string]any, name settings.Name, fieldErrors []Fie
 		return nil, append(fieldErrors, FieldError{Pointer: "/" + string(name), Detail: "Must be a string or null."})
 	}
 	return &settings.Change{Value: text}, fieldErrors
+}
+
+// optionalSwitch is optionalChange for a setting that is true or false, for which null
+// stands for defaultValue.
+func optionalSwitch(fields map[string]any, name settings.Name, defaultValue bool, fieldErrors []FieldError) (*bool, []FieldError) {
+	value, isPresent := fields[string(name)]
+	if !isPresent {
+		return nil, fieldErrors
+	}
+	if value == nil {
+		return &defaultValue, fieldErrors
+	}
+	isOn, isBoolean := value.(bool)
+	if !isBoolean {
+		return nil, append(fieldErrors, FieldError{Pointer: "/" + string(name), Detail: "Must be true, false or null."})
+	}
+	return &isOn, fieldErrors
 }
 
 // optionalServersChange is optionalChange for a setting that is a list of

@@ -76,7 +76,7 @@ export interface paths {
         };
         /**
          * Which step the request's unfinished sign-in is at.
-         * @description Also answers without one, with no step in it: it has ended, or there never was one. Ask after a reload.
+         * @description Also answers without one, with no step in it: it has ended, or there never was one. Ask after a reload. If the hub's data was restored, it also says to which time, since the password and the authenticator of that time count.
          */
         get: operations["getSignInStep"];
         put?: never;
@@ -675,7 +675,7 @@ export interface paths {
         };
         /**
          * The hub's settings.
-         * @description Each setting has the value in effect: what was entered, or else its default. A setting that has neither is absent. The redirect servers, the retention settings and developerMode always have a default. A release build of the hub can also have one for releaseFilesUrl and agentImageRepository, for its own release; a build from source has none. The answer doesn't say whether a value is the default.
+         * @description Each setting has the value in effect: what was entered, or else its default. A setting that has neither is absent. The redirect servers, the retention settings, developerMode and backupIncludesMetricHistory always have a default. A release build of the hub can also have one for releaseFilesUrl and agentImageRepository, for its own release; a build from source has none. The answer doesn't say whether a value is the default.
          */
         get: operations["getSettings"];
         put?: never;
@@ -688,6 +688,70 @@ export interface paths {
          * @description A field that's absent is left as it is, and null clears a setting, or sets its default again if it has one. releaseFilesUrl, releaseRedirectServers and agentImageRepository, once cleared or set to their default, follow the default of a later version of the hub. If any field is invalid nothing changes, and the 400 problem points at each wrong field. A body with an unknown field or a repeated name is refused. Each setting whose value in effect changes is audited.
          */
         patch: operations["updateSettings"];
+        trace?: never;
+    };
+    "/api/v1/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The backups, the folder that they are in, and how the last backup or restore stands.
+         * @description Looks at the folder, which can wake up a disk: ask only while somebody looks at the page. It takes at most a few seconds, on a share that doesn't answer too. What is wrong with the folder is in the answer and no error.
+         */
+        get: operations["getBackups"];
+        put?: never;
+        /**
+         * Back the hub up now.
+         * @description 202 means that the backup has begun: getBackups says how it stands, and why it failed if it did. 409, whose detail says why, if another backup or a restore runs, or the folder can't be written to. Each backup is audited, a failed one too.
+         */
+        post: operations["createBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backups/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Put the data of a backup, or the replaced data, in the place of the hub's.
+         * @description 202 means that the restore has begun. Once the backup is read and its seal fits, the hub ends all connections and starts again with the restored data, in which nobody is signed in. If the restore fails, nothing has changed, the sessions go on, and getBackups says why. Takes a code from the authenticator app, and no recovery code. Wrong codes count as in replaceAuthenticator, and so does the 429. The code is only looked at, and used up, if nothing else keeps the restore from beginning: 404 if there is no such data, and 409, whose detail says why, if a backup or a restore runs, the folder doesn't answer, or the data can't be restored here. A body with an unknown field or a repeated name is refused. Each restore is audited, a failed one and a wrong code too.
+         */
+        post: operations["restoreBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backups/replaced-data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete the data that the last restore replaced, for good.
+         * @description 404 if there is none. 409, whose detail says why, if a backup or a restore runs, or the hub can't delete the data. It's audited.
+         */
+        delete: operations["deleteReplacedData"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/release": {
@@ -789,6 +853,17 @@ export interface components {
         };
         CurrentSignInStep: {
             current?: components["schemas"]["SignInStep"];
+            restored?: components["schemas"]["RestoredTime"];
+        };
+        /** @description To which time the hub's data was restored last. */
+        RestoredTime: {
+            /**
+             * Format: date-time
+             * @description The time of the data. What happened after it is gone.
+             */
+            dataFrom: string;
+            /** @description Whether it's the data that an earlier restore had replaced, which the hub had until dataFrom, and not a backup from then. */
+            isReplacedData: boolean;
         };
         /** @description Either of the two codes, and not both. */
         CodeEntry: {
@@ -1463,6 +1538,8 @@ export interface components {
             metricsTenMinuteRetentionHours: number;
             /** @description Whether the diagnostics module is offered. It's off unless it was turned on. */
             developerMode: boolean;
+            /** @description Whether a backup has the metric history in it. It's on unless it was turned off. A running backup keeps the value that it started with. */
+            backupIncludesMetricHistory: boolean;
         };
         /** @description The settings to change. An absent field is left as it is; null clears the setting, or sets its default again if it has one. Raw samples can't be kept longer than one-minute rollups, nor those longer than ten-minute rollups. A shorter time deletes the older history within minutes. */
         SettingsChange: {
@@ -1482,6 +1559,156 @@ export interface components {
             metricsTenMinuteRetentionHours?: number | null;
             /** @description null is off, the default. Turning it off disables the diagnostics module on every machine and keeps its config; turning it on enables nothing. */
             developerMode?: boolean | null;
+            /** @description null is on, the default. */
+            backupIncludesMetricHistory?: boolean | null;
+        };
+        Backups: {
+            /** @description Whether the hub runs in its container, where compose.yaml sets the folder up, and not ELOHIM_BACKUP_DIR. */
+            isHubInContainer: boolean;
+            /** @description The number of the user that the hub runs as, who has to be allowed to use the folder. */
+            hubUserId: number;
+            folder: components["schemas"]["BackupFolder"];
+            /** @description The backups in the folder, the newest first. Until one is restored, all of this is only what its file claims. A file that was renamed or has a damaged manifest isn't listed. */
+            backups: components["schemas"]["Backup"][];
+            /** @description Files with the name of a backup that the hub can't read, the newest first. */
+            unreadableFiles: components["schemas"]["UnreadableBackup"][];
+            /** @description Whether the folder has older ones than the newest 1000, which are listed. */
+            hasMoreBackups: boolean;
+            /** @description Whether the folder is slow, and its list is still being read. Then backups and unreadableFiles are those of the look before, and empty if there was none. A later request has the new ones. */
+            isListOld: boolean;
+            /**
+             * Format: date-time
+             * @description The time of the newest backup in the list that is complete and made with the hub's own master key.
+             */
+            lastBackupAt?: string;
+            /**
+             * Format: int64
+             * @description How many bytes the hub's metric history has now.
+             */
+            metricHistorySize: number;
+            current?: components["schemas"]["BackupRun"];
+            lastFailure?: components["schemas"]["BackupFailure"];
+            replacedData?: components["schemas"]["ReplacedData"];
+            /** @description Why the hub can neither restore nor delete the data that the last restore replaced, and what to do about it. replacedData is absent then. */
+            replacedDataProblem?: string;
+        };
+        /** @description What the hub sees of the folder that the backups are in. */
+        BackupFolder: {
+            /**
+             * @description notSetUp: there is no setting for it or, in the container, nothing of the machine is mounted for it. missing: it isn't there; the hub never creates it. unanswered: it doesn't answer, as on a share that is gone. unreadable: the hub can't look into it, for the reason. readOnly: its backups can be restored, but the hub can't write to it, for the reason. writable: the hub can also write to it, as far as can be told without doing so.
+             * @enum {string}
+             */
+            state: "notSetUp" | "missing" | "unanswered" | "unreadable" | "readOnly" | "writable";
+            /** @description Why it's unreadable or readOnly. */
+            reason?: string;
+            /** @description Whether the reason is that the hub's user isn't let in. */
+            isPermissionMissing: boolean;
+            /** @description Linux's name for the kind of its file system, such as ext4 or nfs4. Only if it's readOnly or writable, and the name has only letters, digits and . _ -. */
+            fileSystem?: string;
+            /**
+             * Format: int64
+             * @description How many bytes the hub can still write there. Only if it's readOnly or writable, and the file system says so.
+             */
+            freeSize?: number;
+            /** @description Whether it's certain to be on the same disk as the hub's data. false doesn't mean that it isn't. */
+            isOnDataDisk: boolean;
+            /** @description Whether an earlier backup or restore was given up and is still waiting for the folder. Until that is over, no other can use the folder. The replaced data can still be restored and deleted. */
+            isStuck: boolean;
+        };
+        Backup: {
+            name: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** @description The version of the hub that made it. */
+            hubVersion: string;
+            /**
+             * Format: int64
+             * @description In bytes.
+             */
+            size: number;
+            /**
+             * @description Whether the metric history is in it. unknown: it has a newer format than this hub knows.
+             * @enum {string}
+             */
+            metricHistory: "included" | "notIncluded" | "unknown";
+            /**
+             * @description Why it can't be restored here, if that shows already. newerVersion: it comes from a newer version of the hub. incomplete: the file doesn't have the size that it should. otherMasterKey: it was made with another master key, the one with masterKeyId; the command restore asks for that key.
+             * @enum {string}
+             */
+            problem?: "newerVersion" | "incomplete" | "otherMasterKey";
+            /** @description The ID of the master key that it needs. Only with otherMasterKey. */
+            masterKeyId?: string;
+        };
+        UnreadableBackup: {
+            name: string;
+            reason: string;
+        };
+        /** @enum {string} */
+        BackupRunKind: "backup" | "restore";
+        /** @description What runs in the hub now. A restore is here until the hub has stopped to start again with the restored data. */
+        BackupRun: {
+            kind: components["schemas"]["BackupRunKind"];
+            /** Format: date-time */
+            startedAt: string;
+            /** @description The name that a restore was asked for with. */
+            restoredName?: string;
+        };
+        /** @description The last backup or restore, if it has failed. It's gone once another one begins, and when the hub is restarted. */
+        BackupFailure: {
+            kind: components["schemas"]["BackupRunKind"];
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: date-time */
+            failedAt: string;
+            /** @description The name that a restore was asked for with. */
+            restoredName?: string;
+            /** @description Why, in words, to be shown after a colon. After a failed restore, the hub's data is as it was. */
+            reason: string;
+            missingSpace?: components["schemas"]["MissingSpace"];
+        };
+        /** @description For a restore that the hub's disk has too little space for: what the replaced data has to do with it. */
+        MissingSpace: {
+            /**
+             * Format: int64
+             * @description How many bytes deleting the replaced data frees, or 0 if there is none.
+             */
+            replacedDataSize: number;
+            /** @description As in ReplacedData. Also true if the hub can't tell. */
+            isReplacedDataLastWorking: boolean;
+            /** @description Why the hub can't delete the replaced data, and what to do about it. Absent if it can. */
+            deletionProblem?: string;
+        };
+        /** @description The hub's data from before the last restore. Its name for restoreBackup is replaced-data. */
+        ReplacedData: {
+            /**
+             * Format: date-time
+             * @description Until when the hub had it.
+             */
+            replacedAt: string;
+            /** @description The version of the hub that replaced it. */
+            hubVersion: string;
+            /**
+             * Format: int64
+             * @description In bytes.
+             */
+            size: number;
+            /** @description Whether no start of the hub has worked with the restored data yet, so that this can be the only data that works. */
+            isLastWorking: boolean;
+            /**
+             * @description Why restoreBackup would refuse it, as in Backup. otherMasterKey: it needs another master key, the one with masterKeyId, which the hub doesn't have; the command restore asks for that key. masterKeyFileMounted: it needs the master key with masterKeyId, but the hub's key file is mounted from outside, so only the user can put that key there, and then restore it with the command. other: for the reason. It can be deleted all the same.
+             * @enum {string}
+             */
+            problem?: "otherMasterKey" | "masterKeyFileMounted" | "other";
+            /** @description The ID of the master key that it needs. Only with otherMasterKey and masterKeyFileMounted, and only if it's known. */
+            masterKeyId?: string;
+            /** @description Why, in words. Only with other. */
+            reason?: string;
+        };
+        RestoreRequest: {
+            /** @description The name of a backup in the folder, or replaced-data for the data that the last restore replaced. */
+            name: string;
+            /** @description The six digits that the authenticator app shows, without spaces. */
+            code: string;
         };
         ReleaseStatus: {
             /**
@@ -1795,7 +2022,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The step, if a sign-in is unfinished. */
+            /** @description The step, if a sign-in is unfinished, and the last restore, if there was one. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2826,6 +3053,102 @@ export interface operations {
             400: components["responses"]["Problem"];
             401: components["responses"]["NotSignedIn"];
             403: components["responses"]["NotPermitted"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBackups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How things stand. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Backups"];
+                };
+            };
+            401: components["responses"]["NotSignedIn"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    createBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The backup has begun. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotPermitted"];
+            409: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    restoreBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreRequest"];
+            };
+        };
+        responses: {
+            /** @description The restore has begun. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotPermitted"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            429: components["responses"]["TooManyFailures"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteReplacedData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The data is deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotPermitted"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
     };

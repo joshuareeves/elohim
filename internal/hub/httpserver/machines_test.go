@@ -40,6 +40,8 @@ type machineAPI struct {
 	mainDatabase  *sql.DB
 	auditDatabase *sql.DB
 	auditLog      *audit.Log
+	// dataDirectory is the hub's data folder, with the databases.
+	dataDirectory string
 	// metricCounts is what the dialer says it hasn't stored.
 	metricCounts map[string]machines.MetricCounts
 	// connections is what the dialer says it last saw, of each machine where
@@ -106,7 +108,7 @@ func newMachineAPI(test *testing.T) *machineAPI {
 	}
 	api := &machineAPI{
 		current: time.Date(2026, 12, 17, 9, 30, 0, 0, time.UTC), mainDatabase: mainDatabase,
-		auditDatabase: auditDatabase, auditLog: audit.New(auditDatabase),
+		auditDatabase: auditDatabase, auditLog: audit.New(auditDatabase), dataDirectory: directory,
 		updateOrders: map[string]machines.UpdateOrder{},
 	}
 	now := func() time.Time { return api.current }

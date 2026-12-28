@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"elohim/internal/hub/vault"
 )
 
 // confirmableHub returns a hub whose last restore replaced data with one key, and which still
@@ -136,7 +139,7 @@ func TestFindReplacedData(test *testing.T) {
 
 	found, findError := FindReplacedData(dataDirectory)
 
-	if want := (ReplacedData{ReplacedAt: testTime, HubVersion: "v0.2.0", Size: wantSize, IsLastWorking: true}); findError != nil || found != want {
+	if want := (ReplacedData{ReplacedAt: testTime, HubVersion: "v0.2.0", Size: wantSize, IsLastWorking: true, MasterKeyID: hubKey.vault.MasterKeyID()}); findError != nil || found != want {
 		test.Errorf("found %+v, error %v, want %+v", found, findError, want)
 	}
 	untriedRoot := joined(confirmableHub(test, hubKey, hubKey, hubKey), untriedSet(test, folderInData(ReplacedDataName), "replaced", hubKey)).write(test)
@@ -216,6 +219,41 @@ func TestReplacedSourceFindsTheKey(test *testing.T) {
 	}
 }
 
+// Decision "Replaced data that the button can't restore": if the file with its master key can't be used, the
+// error has the name of the file, but not its path, since every role gets it.
+func TestReplacedDataWithAnUnusableKeyFile(test *testing.T) {
+	hubKey, currentKey := newTestKey(test, "KEY-OF-HUB"), newTestKey(test, "KEY-OF-BACKUP")
+	for _, testCase := range []struct {
+		name, content string
+		mode          os.FileMode
+		want          error
+	}{
+		{"damaged", "damaged", 0o600, vault.ErrMasterKeyFormat},
+		{"of a newer version", strings.Replace(hubKey.line, "-v1:", "-v9:", 1), 0o600, vault.ErrMasterKeyVersion},
+		{"open to others", hubKey.line, 0o644, vault.ErrMasterKeyPermissions},
+		{"not readable", hubKey.line, 0, fs.ErrPermission},
+	} {
+		test.Run(testCase.name, func(test *testing.T) {
+			if testCase.mode == 0 && os.Geteuid() == 0 {
+				test.Skip("root can read every file")
+			}
+			root := joined(confirmableHub(test, hubKey, currentKey, hubKey), tree{replacedKeyPath(hubKey): testCase.content}).write(test)
+			keyPath := filepath.Join(root, replacedKeyPath(hubKey))
+			if modeError := os.Chmod(keyPath, testCase.mode); modeError != nil {
+				test.Fatal(modeError)
+			}
+			data := openTestData(test, root, false)
+			defer closeTestData(test, data)
+
+			restorableError := data.CheckReplacedRestorable(context.Background())
+
+			if !errors.Is(restorableError, testCase.want) || !strings.Contains(restorableError.Error(), filepath.Base(keyPath)) || strings.Contains(restorableError.Error(), root) {
+				test.Errorf("the error is %v, want %v with the name of the file and without its path", restorableError, testCase.want)
+			}
+		})
+	}
+}
+
 // AC-11: replaced data without a main database, as a hub that had lost its own leaves it, can't be
 // restored: the hub would start empty.
 func TestReplacedSourceRefusesDataWithoutAMainDatabase(test *testing.T) {
@@ -276,7 +314,9 @@ func TestADamagedNoteChangesNothing(test *testing.T) {
 		})
 	}
 
+	const noNote = "none"
 	for _, testCase := range []struct{ note, wantReason string }{
+		{noNote, "it's missing"},
 		{"", "at byte 0"},
 		{"null", "no valid version"},
 		{`{"replacedAt":"SECRET"}`, "wrong form"},
@@ -287,10 +327,15 @@ func TestADamagedNoteChangesNothing(test *testing.T) {
 		test.Run("beside data: "+testCase.note, func(test *testing.T) {
 			replacedFolder := folderInData(ReplacedDataName)
 			// SECRET is what the ID in one of the notes would lead to.
-			root := joined(confirmableHub(test, hubKey, hubKey, hubKey), tree{
+			files := joined(confirmableHub(test, hubKey, hubKey, hubKey), tree{
 				replacedFolder + replacedNoteName: testCase.note, replacedFolder + "SECRET": hubKey.line,
 				folderInData(outdatedPrefix+testRestoredID) + replacedNoteName: testCase.note,
-			}).write(test)
+			})
+			if testCase.note == noNote {
+				delete(files, replacedFolder+replacedNoteName)
+				delete(files, folderInData(outdatedPrefix+testRestoredID)+replacedNoteName)
+			}
+			root := files.write(test)
 			before := readTree(test, root)
 			data := openTestData(test, root, false)
 			defer closeTestData(test, data)

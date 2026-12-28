@@ -87,6 +87,14 @@ func TestRunSetsUpTheFirstAdmin(test *testing.T) {
 // the recovery codes.
 func setUpSecondFactor(test *testing.T, address string, signInCookie *http.Cookie) (sessionCookie *http.Cookie, recoveryCodes []string) {
 	test.Helper()
+	sessionCookie, _, recoveryCodes = setUpApp(test, address, signInCookie)
+	return sessionCookie, recoveryCodes
+}
+
+// setUpApp is setUpSecondFactor for a test that needs codes of the authenticator app: it also returns
+// the app's key.
+func setUpApp(test *testing.T, address string, signInCookie *http.Cookie) (sessionCookie *http.Cookie, appKey string, recoveryCodes []string) {
+	test.Helper()
 	const setupPath = "/api/v1/session/step/setup"
 	status, _, body := sendAccountRequest(test, address, http.MethodGet, setupPath, "", signInCookie)
 	var setup struct{ Key string }
@@ -99,7 +107,7 @@ func setUpSecondFactor(test *testing.T, address string, signInCookie *http.Cooki
 	if decodeError := json.Unmarshal([]byte(body), &signIn); decodeError != nil || status != http.StatusCreated || len(cookies) != 1 || len(signIn.RecoveryCodes) != 10 {
 		test.Fatalf("the first code answers %d %s with %d cookies (%v), want 201 with one and ten recovery codes", status, body, len(cookies), decodeError)
 	}
-	return cookies[0], signIn.RecoveryCodes
+	return cookies[0], setup.Key, signIn.RecoveryCodes
 }
 
 // AC-4 to AC-8 and AC-15 of m2/accounts-and-sessions, on a running hub: a user

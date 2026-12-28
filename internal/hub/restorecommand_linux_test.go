@@ -46,7 +46,7 @@ func (console *testConsole) AskForMasterKey(_ context.Context, masterKeyID strin
 // number hangsFrom, from 1, hangs with all later ones until answers is closed.
 type slowShare struct {
 	duration       time.Duration
-	hangsFrom      int64
+	hangsFrom      atomic.Int64
 	answers        chan struct{}
 	operationCount atomic.Int64
 }
@@ -54,9 +54,17 @@ type slowShare struct {
 func (share *slowShare) beforeOperation() {
 	operationNumber := share.operationCount.Add(1)
 	time.Sleep(share.duration)
-	if share.hangsFrom > 0 && operationNumber >= share.hangsFrom {
+	if hangsFrom := share.hangsFrom.Load(); hangsFrom > 0 && operationNumber >= hangsFrom {
 		<-share.answers
 	}
+}
+
+// newHangingShare returns a slowShare without a delay. It hangs from the operation with the number
+// hangsFrom until answers is closed.
+func newHangingShare(hangsFrom int64, answers chan struct{}) *slowShare {
+	share := &slowShare{answers: answers}
+	share.hangsFrom.Store(hangsFrom)
+	return share
 }
 
 // folderOn returns the folder of the backups for config, which lies on share.
@@ -81,7 +89,7 @@ func TestRestoreFromAShareThatHangs(test *testing.T) {
 		// The keys are the same, and what a restore changes in the data is another test's.
 		namesBefore := folderNames(test, restored.config.DataDirectory)
 		synctest.Test(test, func(test *testing.T) {
-			share := &slowShare{hangsFrom: hangsFrom, answers: make(chan struct{})}
+			share := newHangingShare(hangsFrom, make(chan struct{}))
 			startedAt := time.Now()
 			_, restoreError := restoreData(context.Background(), RestoreConfig{Hub: restored.config, Name: restored.backup.Name}, folderOn(restored.config, share),
 				&testConsole{}, slog.New(slog.DiscardHandler))
@@ -135,8 +143,8 @@ func TestListOfASlowShare(test *testing.T) {
 		isListed                 bool
 		minimumWait, maximumWait time.Duration
 	}{
-		{"hangs at once", restored.config, &slowShare{hangsFrom: 1}, backup.StateUnanswered, false, 0, 3 * time.Second},
-		{"hangs later", restored.config, &slowShare{hangsFrom: 5}, backup.StateUnanswered, false, 0, 3 * time.Second},
+		{"hangs at once", restored.config, newHangingShare(1, nil), backup.StateUnanswered, false, 0, 3 * time.Second},
+		{"hangs later", restored.config, newHangingShare(5, nil), backup.StateUnanswered, false, 0, 3 * time.Second},
 		{"slow", restored.config, &slowShare{duration: 400 * time.Millisecond}, backup.StateUsable, true, 3 * time.Second, slowListLimit},
 		{"too slow", crowdedConfig, &slowShare{duration: 400 * time.Millisecond}, backup.StateUsable, false, slowListLimit, slowListLimit + 3*time.Second},
 	} {

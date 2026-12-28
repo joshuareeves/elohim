@@ -446,3 +446,29 @@ func TestUpdateSignalsRedirectServerChanges(test *testing.T) {
 		}
 	}
 }
+
+// Spec m2/backup, decision "The metric history": it's in a backup unless that was turned off, which is
+// stored and audited like the other settings.
+func TestTheMetricHistoryIsInABackupByDefault(test *testing.T) {
+	store := newTestStore(test)
+	if !DefaultValues().BackupIncludesMetricHistory || !store.mustGet(test).BackupIncludesMetricHistory {
+		test.Error("the metric history isn't in a backup by default")
+	}
+	for _, isIncluded := range []bool{false, false, true} {
+		want := DefaultValues()
+		want.BackupIncludesMetricHistory = isIncluded
+		if updated := store.mustUpdate(test, Update{BackupIncludesMetricHistory: new(isIncluded)}); !reflect.DeepEqual(updated, want) || !reflect.DeepEqual(store.mustGet(test), want) {
+			test.Errorf("Update returned %+v and Get %+v, want %+v", updated, store.mustGet(test), want)
+		}
+	}
+	records := store.auditRecords(test)
+	if len(records) != 2 {
+		test.Fatalf("%d audit entries, want one for each change", len(records))
+	}
+	for recordIndex, wantDetails := range []map[string]any{{"old": true, "new": false}, {"old": false, "new": true}} {
+		record := records[recordIndex]
+		if record.Action != "setting.changed" || record.TargetID != "backupIncludesMetricHistory" || !reflect.DeepEqual(record.Details, wantDetails) {
+			test.Errorf("audit entry %d is %+v, want setting.changed on backupIncludesMetricHistory with %v", recordIndex, record, wantDetails)
+		}
+	}
+}

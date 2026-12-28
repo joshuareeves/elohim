@@ -46,11 +46,14 @@ const (
 	NameMetricsTenMinuteRetentionHours Name = "metricsTenMinuteRetentionHours"
 	// NameDeveloperMode is developer mode (spec m1/module-sdk).
 	NameDeveloperMode Name = "developerMode"
+	// NameBackupIncludesMetricHistory is whether a backup has the metric history
+	// in it (spec m2/backup).
+	NameBackupIncludesMetricHistory Name = "backupIncludesMetricHistory"
 )
 
 // Values is every setting's value in effect: what an admin entered, or else the
 // setting's default. An empty string is a setting with no value; the redirect
-// servers, the retention hours and developer mode always have one, and so do
+// servers, the retention hours and the two booleans always have one, and so do
 // ReleaseFilesURL and AgentImageRepository in a build that has default
 // addresses (Addresses).
 type Values struct {
@@ -77,6 +80,9 @@ type Values struct {
 	// DeveloperMode is whether the hub offers the module that is for diagnosing
 	// (package modules).
 	DeveloperMode bool
+	// BackupIncludesMetricHistory is whether a backup has the metric history in
+	// it. A backup keeps the value that it started with.
+	BackupIncludesMetricHistory bool
 }
 
 // DefaultValues returns the settings of a hub on which none was changed, in a
@@ -89,6 +95,7 @@ func DefaultValues() Values {
 		MetricsRawRetentionHours:       24,
 		MetricsOneMinuteRetentionHours: 7 * 24,
 		MetricsTenMinuteRetentionHours: 30 * 24,
+		BackupIncludesMetricHistory:    true,
 	}
 }
 
@@ -124,6 +131,7 @@ type Update struct {
 	MetricsOneMinuteRetentionHours *HoursChange
 	MetricsTenMinuteRetentionHours *HoursChange
 	DeveloperMode                  *bool
+	BackupIncludesMetricHistory    *bool
 }
 
 // DeveloperModules is what Update needs of the modules that only developer mode
@@ -196,7 +204,8 @@ func NewStore(mainDatabase *sql.DB, auditLog *audit.Log, defaultAddresses Addres
 func (store *Store) Get(ctx context.Context) (Values, error) {
 	stored, scanError := scanValues(store.mainDatabase.QueryRowContext(ctx, `
 		SELECT release_files_url, release_redirect_servers, agent_image_repository, hub_address,
-			metrics_raw_retention_hours, metrics_one_minute_retention_hours, metrics_ten_minute_retention_hours, developer_mode
+			metrics_raw_retention_hours, metrics_one_minute_retention_hours, metrics_ten_minute_retention_hours, developer_mode,
+			backup_includes_metric_history
 		FROM settings WHERE id = 1`))
 	if scanError != nil {
 		return Values{}, fmt.Errorf("reading the settings: %w", scanError)
@@ -225,7 +234,7 @@ func scanValues(row *sql.Row) (Values, error) {
 	var releaseFilesURL, releaseRedirectServers, agentImageRepository, hubAddress sql.NullString
 	scanError := row.Scan(&releaseFilesURL, &releaseRedirectServers, &agentImageRepository, &hubAddress,
 		&values.MetricsRawRetentionHours, &values.MetricsOneMinuteRetentionHours, &values.MetricsTenMinuteRetentionHours,
-		&values.DeveloperMode)
+		&values.DeveloperMode, &values.BackupIncludesMetricHistory)
 	if scanError != nil {
 		return Values{}, scanError
 	}
@@ -281,7 +290,8 @@ func (store *Store) Update(ctx context.Context, update Update, developerModules 
 		stored, scanError := scanValues(transaction.QueryRowContext(ctx, `
 			UPDATE settings SET id = id WHERE id = 1
 			RETURNING release_files_url, release_redirect_servers, agent_image_repository, hub_address,
-				metrics_raw_retention_hours, metrics_one_minute_retention_hours, metrics_ten_minute_retention_hours, developer_mode`))
+				metrics_raw_retention_hours, metrics_one_minute_retention_hours, metrics_ten_minute_retention_hours, developer_mode,
+				backup_includes_metric_history`))
 		if scanError != nil {
 			return fmt.Errorf("reading the settings: %w", scanError)
 		}
@@ -310,12 +320,12 @@ func (store *Store) Update(ctx context.Context, update Update, developerModules 
 		_, writeError := transaction.ExecContext(ctx, `
 			UPDATE settings SET release_files_url = ?, release_redirect_servers = ?, agent_image_repository = ?, hub_address = ?,
 				metrics_raw_retention_hours = ?, metrics_one_minute_retention_hours = ?, metrics_ten_minute_retention_hours = ?,
-				developer_mode = ?
+				developer_mode = ?, backup_includes_metric_history = ?
 			WHERE id = 1`,
 			nullUnlessSet(updatedStored.ReleaseFilesURL), storedRedirectServers,
 			nullUnlessSet(updatedStored.AgentImageRepository), nullUnlessSet(updatedStored.HubAddress),
 			updated.MetricsRawRetentionHours, updated.MetricsOneMinuteRetentionHours, updated.MetricsTenMinuteRetentionHours,
-			updated.DeveloperMode)
+			updated.DeveloperMode, updated.BackupIncludesMetricHistory)
 		if writeError != nil {
 			return fmt.Errorf("storing the settings: %w", writeError)
 		}
@@ -369,6 +379,9 @@ func (update Update) applyTo(values Values, defaultAddresses Addresses) Values {
 	if update.DeveloperMode != nil {
 		values.DeveloperMode = *update.DeveloperMode
 	}
+	if update.BackupIncludesMetricHistory != nil {
+		values.BackupIncludesMetricHistory = *update.BackupIncludesMetricHistory
+	}
 	return values
 }
 
@@ -414,6 +427,7 @@ func changesBetween(currentValues, updatedValues Values) []valueChange {
 		{NameMetricsOneMinuteRetentionHours, currentValues.MetricsOneMinuteRetentionHours, updatedValues.MetricsOneMinuteRetentionHours},
 		{NameMetricsTenMinuteRetentionHours, currentValues.MetricsTenMinuteRetentionHours, updatedValues.MetricsTenMinuteRetentionHours},
 		{NameDeveloperMode, currentValues.DeveloperMode, updatedValues.DeveloperMode},
+		{NameBackupIncludesMetricHistory, currentValues.BackupIncludesMetricHistory, updatedValues.BackupIncludesMetricHistory},
 	}
 	changes := make([]valueChange, 0, len(settings))
 	for _, setting := range settings {
@@ -508,6 +522,7 @@ func (update Update) normalize() (Update, error) {
 	normalized.MetricsOneMinuteRetentionHours = update.MetricsOneMinuteRetentionHours
 	normalized.MetricsTenMinuteRetentionHours = update.MetricsTenMinuteRetentionHours
 	normalized.DeveloperMode = update.DeveloperMode
+	normalized.BackupIncludesMetricHistory = update.BackupIncludesMetricHistory
 	invalidFields = append(invalidFields, update.checkRetentionBounds()...)
 	if len(invalidFields) > 0 {
 		return Update{}, &InvalidUpdateError{Fields: invalidFields}

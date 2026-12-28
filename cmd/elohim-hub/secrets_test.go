@@ -39,9 +39,11 @@ import (
 type hubRecording struct {
 	test          *testing.T
 	dataDirectory string
-	address       string
-	places        []place
-	secrets       []secret
+	// backupDirectory is the folder that the hub makes its own backups in.
+	backupDirectory string
+	address         string
+	places          []place
+	secrets         []secret
 	// givenTimes has how many answers, log lines or commands gave a secret to its user,
 	// by the secret's text.
 	givenTimes map[string]int
@@ -62,7 +64,8 @@ type hubRecording struct {
 func newHubRecording(test *testing.T) *hubRecording {
 	recording := &hubRecording{
 		test: test, dataDirectory: filepath.Join(test.TempDir(), "data"), address: freeLoopbackAddress(test),
-		givenTimes: map[string]int{}, routes: http.NewServeMux(), uncalledRoutes: map[string]struct{}{},
+		backupDirectory: test.TempDir(),
+		givenTimes:      map[string]int{}, routes: http.NewServeMux(), uncalledRoutes: map[string]struct{}{},
 	}
 	for _, route := range httpserver.Routes() {
 		recording.routes.Handle(route, http.NotFoundHandler())
@@ -118,7 +121,7 @@ func (recording *hubRecording) newBarePassword() string {
 // start starts the hub, which has to begin serving, at the level debug.
 func (recording *hubRecording) start() *hubProcess {
 	process := startHubProcess(recording.test, "ELOHIM_DATA_DIR="+recording.dataDirectory, "ELOHIM_LISTEN="+recording.address,
-		"ELOHIM_LOG_LEVEL=debug")
+		"ELOHIM_BACKUP_DIR="+recording.backupDirectory, "ELOHIM_LOG_LEVEL=debug")
 	waitUntilServing(recording.test, process, recording.address)
 	return process
 }
@@ -461,6 +464,7 @@ const (
 	livePath          = "/api/v1/live"
 	machinesPath      = "/api/v1/machines"
 	zonesPath         = "/api/v1/zones"
+	backupsPath       = "/api/v1/backups"
 	settingsPath      = "/api/v1/settings"
 )
 
@@ -597,8 +601,9 @@ func (recording *hubRecording) waitForAnswer(admin caller, path, text string) {
 	}
 }
 
-// useEveryOperation calls the operations that the rest of the test doesn't.
-func (recording *hubRecording) useEveryOperation(admin, viewer caller, machineID string) {
+// useEveryOperation calls the operations that the rest of the test doesn't. adminKey is that of
+// the admin's authenticator.
+func (recording *hubRecording) useEveryOperation(admin, viewer caller, adminKey, machineID string) {
 	recording.test.Helper()
 	machinePath := machinesPath + "/" + machineID
 	modulePath := fmt.Sprintf("%s/modules/%s", machinePath, diagnostics.ModuleID)
@@ -628,6 +633,26 @@ func (recording *hubRecording) useEveryOperation(admin, viewer caller, machineID
 		recording.call(admin, http.MethodGet, path, "", http.StatusOK)
 	}
 	recording.call(admin, http.MethodDelete, zonePath, "", http.StatusNoContent)
+	recording.useBackups(admin, adminKey)
+}
+
+// useBackups makes a backup with the page's button and fails to restore it, once with a password where
+// the code belongs and once with one as the name. internal/hub restores one.
+func (recording *hubRecording) useBackups(admin caller, adminKey string) {
+	recording.test.Helper()
+	recording.call(admin, http.MethodPost, backupsPath, "", http.StatusAccepted)
+	recording.waitForAnswer(admin, backupsPath, `"lastBackupAt"`)
+	content, _ := recording.call(admin, http.MethodGet, backupsPath, "", http.StatusOK)
+	backups := decodeAnswer[struct{ Backups []struct{ Name string } }](recording.test, content).Backups
+	if len(backups) != 1 {
+		recording.test.Fatalf("the hub has %d backups, want one", len(backups))
+	}
+	restoreBody := func(dataName, code string) string { return jsonBody(map[string]any{"name": dataName, "code": code}) }
+	recording.call(admin, http.MethodPost, backupsPath+"/restore", restoreBody(backups[0].Name, recording.newPassword()), http.StatusBadRequest)
+	recording.call(admin, http.MethodPost, backupsPath+"/restore", restoreBody(recording.newPassword(), recording.wrongCode(adminKey)), http.StatusNotFound)
+	recording.call(admin, http.MethodPost, backupsPath+"/restore", restoreBody(backups[0].Name, recording.wrongCode(adminKey)), http.StatusBadRequest)
+	recording.sendMalformedBodies(admin, http.MethodPost, backupsPath+"/restore")
+	recording.call(admin, http.MethodDelete, backupsPath+"/replaced-data", "", http.StatusNotFound)
 }
 
 // expectedAuditActions are the actions that the test causes, but for those of the
@@ -640,6 +665,7 @@ var expectedAuditActions = []string{
 	"password.changed", "password.change_failed", "username.wait_started", "address.wait_started", "address.allowed",
 	"tls_certificate.reset", "setting.changed", "machine.registered", "machine.changed", "machine.token_issued",
 	"machine.update_requested", "module.enabled", "module.configured", "module.disabled", "zone.created", "zone.changed", "zone.deleted",
+	"backup.created", "backup.restore_refused",
 }
 
 // recordHub uses the real program in every way that has to do with passwords, sessions,
@@ -695,7 +721,7 @@ func recordHub(test *testing.T) *hubRecording {
 	recording.addStoredHashes()
 	const viewerAddress = "127.0.0.3" // so that the failures of each user count for another one
 	_, viewer := recording.call(recording.callerFrom(viewerAddress), http.MethodPost, sessionPath, signInBody("viewer", accountstest.Password), http.StatusCreated)
-	recording.useEveryOperation(admin, viewer, machineID)
+	recording.useEveryOperation(admin, viewer, key, machineID)
 	recording.useSecondFactor(viewer, viewerAddress)
 	recording.waitForEvents(page, "fleet", "machineState", "moduleEvents")
 	recording.call(viewer, http.MethodDelete, sessionPath, "", http.StatusNoContent)

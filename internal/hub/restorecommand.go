@@ -266,10 +266,7 @@ func auditDeletion(ctx context.Context, dataDirectory string, replacedData resto
 		return openError
 	}
 	defer closeAfterCommand(auditDatabase, logger)
-	return audit.New(auditDatabase).Append(ctx, audit.Entry{
-		ActorType: audit.ActorSystem, Action: "replaced_data.deleted", TargetType: "backup", TargetName: restore.ReplacedDataName, Result: audit.ResultSuccess,
-		Details: map[string]any{"replacedAt": replacedData.ReplacedAt.UTC().Format(time.RFC3339), "hubVersion": replacedData.HubVersion},
-	})
+	return audit.New(auditDatabase).Append(ctx, replacedData.DeletionEntry(nil))
 }
 
 // openForRestore checks the hub's folders, locks its data and, as the hub's start does, finishes a

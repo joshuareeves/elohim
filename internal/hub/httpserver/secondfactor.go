@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"elohim/internal/hub/accounts"
+	"elohim/internal/hub/restore"
 )
 
 // The names that the body of an operation that takes a code may hold: one of them.
@@ -22,12 +23,21 @@ var codeFields = map[accounts.CodeKind]string{
 	accounts.CodeFromRecovery:      recoveryCodeField,
 }
 
-// GetSignInStep says which step the request's unfinished sign-in is at. Anyone may
-// ask: without one, there is just no step in the answer.
+// GetSignInStep says which step the request's unfinished sign-in is at, and to which time the
+// hub's data was restored. Anyone may ask: without an unfinished sign-in, there is just no step
+// in the answer. The name of the backup isn't in it either, since that has the hub's version.
 func (operations operations) GetSignInStep(ctx context.Context, _ GetSignInStepRequestObject) (GetSignInStepResponseObject, error) {
+	var answer GetSignInStep200JSONResponse
+	restored, readError := operations.backups.LastRestore(ctx)
+	if readError != nil {
+		return nil, readError
+	}
+	if restored != nil {
+		answer.Restored = &RestoredTime{DataFrom: restored.CreatedAt, IsReplacedData: restored.BackupName == restore.ReplacedDataName}
+	}
 	signIn, lookupError := operations.accounts.UnfinishedSignIn(ctx, signInToken(ctx))
 	if errors.Is(lookupError, accounts.ErrNoUnfinishedSignIn) {
-		return GetSignInStep200JSONResponse{}, nil
+		return answer, nil
 	}
 	if lookupError != nil {
 		return nil, lookupError
@@ -36,7 +46,8 @@ func (operations operations) GetSignInStep(ctx context.Context, _ GetSignInStepR
 	if stepError != nil {
 		return nil, stepError
 	}
-	return GetSignInStep200JSONResponse{Current: &step}, nil
+	answer.Current = &step
+	return answer, nil
 }
 
 // signInStep returns the step that the sign-in is at, with the wait that the caller

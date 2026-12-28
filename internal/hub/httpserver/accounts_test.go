@@ -19,6 +19,7 @@ import (
 	"elohim/internal/hub/accounts"
 	"elohim/internal/hub/accounts/accountstest"
 	"elohim/internal/hub/audit"
+	"elohim/internal/hub/backupruns"
 	"elohim/internal/hub/vault/vaulttest"
 )
 
@@ -60,7 +61,7 @@ func newAccountAPI(test *testing.T) *accountAPI {
 	}
 	api.setupToken = setupToken
 	api.accountStore = accountStore
-	api.handler = newHandler(logger, operations{accounts: accountStore}, accountStore, fixtureUI, fixtureBoundAddress, nil)
+	api.handler = newHandler(logger, operations{accounts: accountStore, backups: backupruns.NewRunner(test.Context(), backupruns.Config{MainDatabase: mainDatabase})}, accountStore, fixtureUI, fixtureBoundAddress, nil)
 	return api
 }
 

@@ -190,6 +190,17 @@ func TestEveryOperationNeedsOneConnectionAtATime(test *testing.T) {
 	recoveryCodes = jsonFields(test, send(http.MethodPost, recoveryCodesPath, nextRecoveryCode(), http.StatusOK), http.StatusOK)["recoveryCodes"].([]any)
 	send(http.MethodPost, turnOffPath, recoveryCodeBody(wrongRecoveryCode), http.StatusForbidden)
 
+	api.current = api.current.Add(time.Minute) // so that the app shows a code that wasn't used yet
+	send(http.MethodPost, backupsPath, "", http.StatusAccepted)
+	api.waitUntilIdle(test)
+	backups := decodeResponse[Backups](test, send(http.MethodGet, backupsPath, "", http.StatusOK)).Backups
+	if len(backups) != 1 {
+		test.Fatalf("the hub has the backups %+v, want one", backups)
+	}
+	send(http.MethodDelete, replacedDataPath, "", http.StatusNoContent)
+	send(http.MethodPost, restorePath, restoreBody(backups[0].Name, accountstest.WrongAuthenticatorCode(test, key, api.current)), http.StatusBadRequest) // audited too
+	send(http.MethodPost, restorePath, restoreBody(backups[0].Name, accountstest.AuthenticatorCode(test, key, api.current)), http.StatusAccepted)
+
 	send(http.MethodGet, stepPath, "", http.StatusOK)
 	signInToken = cookieValue(test, send(http.MethodPost, sessionPath, signInBody("admin", newPassword), http.StatusOK), signInCookieName)
 	send(http.MethodGet, stepPath, "", http.StatusOK)

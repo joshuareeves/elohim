@@ -133,42 +133,56 @@ func TestSwapRefusesToReplaceAMountedKeyFile(test *testing.T) {
 	}
 }
 
-// inNamespaceVariable is set for the test binary that TestSwapRefusesADatabaseThatIsMountedItself
-// starts in namespaces of its own.
+// inNamespaceVariable is set for the test binary that isInNamespace starts in namespaces of its own.
 const inNamespaceVariable = "ELOHIM_TEST_IN_NAMESPACE"
 
+// isInNamespace reports whether the test runs as root of its own user namespace, whose mounts nobody
+// else sees: only root can mount a file. If not, it runs the test again in one, and fails it if that
+// fails. The test then has nothing left to do.
+func isInNamespace(test *testing.T) bool {
+	test.Helper()
+	if os.Getenv(inNamespaceVariable) != "" {
+		return true
+	}
+	executable, executableError := os.Executable()
+	if executableError != nil {
+		test.Fatal(executableError)
+	}
+	//nolint:gosec // G204: the program is this test binary, and the arguments are the test's own.
+	command := exec.CommandContext(test.Context(), executable, "-test.run=^"+test.Name()+"$", "-test.v")
+	command.Env = append(os.Environ(), inNamespaceVariable+"=1")
+	command.SysProcAttr = &syscall.SysProcAttr{
+		Cloneflags:  syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS,
+		UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}},
+		GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}},
+	}
+	if output, runError := command.CombinedOutput(); runError != nil || !bytes.Contains(output, []byte("--- PASS: "+test.Name())) {
+		test.Errorf("in namespaces of its own (which have to be allowed without root) the test gives %v:\n%s", runError, output)
+	}
+	return false
+}
+
+// mountItself mounts the file at path onto itself until the test ends.
+func mountItself(test *testing.T, path string) {
+	test.Helper()
+	if mountError := unix.Mount(path, path, "", unix.MS_BIND, ""); mountError != nil {
+		test.Fatal(mountError)
+	}
+	test.Cleanup(func() {
+		if unmountError := unix.Unmount(path, 0); unmountError != nil {
+			test.Error(unmountError)
+		}
+	})
+}
+
 // AC-11: a database file that is mounted itself can't be renamed. The restore is refused before
-// anything changes, not after its note is in place. Only root can mount a file, so the test starts
-// itself again as root of its own user namespace, whose mounts nobody else sees.
+// anything changes, not after its note is in place.
 func TestSwapRefusesADatabaseThatIsMountedItself(test *testing.T) {
-	if os.Getenv(inNamespaceVariable) == "" {
-		executable, executableError := os.Executable()
-		if executableError != nil {
-			test.Fatal(executableError)
-		}
-		//nolint:gosec // G204: the program is this test binary, and the arguments are the test's own.
-		command := exec.CommandContext(test.Context(), executable, "-test.run=^TestSwapRefusesADatabaseThatIsMountedItself$", "-test.v")
-		command.Env = append(os.Environ(), inNamespaceVariable+"=1")
-		command.SysProcAttr = &syscall.SysProcAttr{
-			Cloneflags:  syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS,
-			UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}},
-			GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}},
-		}
-		if output, runError := command.CombinedOutput(); runError != nil || !bytes.Contains(output, []byte("--- PASS: "+test.Name())) {
-			test.Errorf("in namespaces of its own (which have to be allowed without root) the test gives %v:\n%s", runError, output)
-		}
+	if !isInNamespace(test) {
 		return
 	}
 	root, source := lockedHub(test)
-	databasePath := filepath.Join(root, dataFolder, "audit.db")
-	if mountError := unix.Mount(databasePath, databasePath, "", unix.MS_BIND, ""); mountError != nil {
-		test.Fatal(mountError)
-	}
-	defer func() {
-		if unmountError := unix.Unmount(databasePath, 0); unmountError != nil {
-			test.Error(unmountError)
-		}
-	}()
+	mountItself(test, filepath.Join(root, dataFolder, "audit.db"))
 	data := openTestData(test, root, false)
 	defer closeTestData(test, data)
 
@@ -178,4 +192,27 @@ func TestSwapRefusesADatabaseThatIsMountedItself(test *testing.T) {
 		test.Errorf("the error is %v, want one before the restore counts", swapError)
 	}
 	checkCurrentData(test, root)
+}
+
+// Decision "Replaced data that the button can't restore": it shows beforehand that the data needs another
+// master key than the hub's, whose file is mounted itself.
+func TestReplacedDataThatNeedsAMountedKeyFileChanged(test *testing.T) {
+	if !isInNamespace(test) {
+		return
+	}
+	hubKey, currentKey := newTestKey(test, "KEY-OF-HUB"), newTestKey(test, "KEY-OF-BACKUP")
+	files := confirmableHub(test, hubKey, currentKey, hubKey)
+	delete(files, dataFolder+awaitedName)
+	root := files.write(test)
+	data := openTestData(test, root, false)
+	defer closeTestData(test, data)
+	if restorableError := data.CheckReplacedRestorable(test.Context()); restorableError != nil {
+		test.Errorf("before the file is mounted, the data is refused: %v", restorableError)
+	}
+	mountItself(test, filepath.Join(root, keyFolder, "master.key"))
+
+	restorableError := data.CheckReplacedRestorable(test.Context())
+	if !errors.Is(restorableError, ErrKeyFileMounted) || !strings.Contains(restorableError.Error(), hubKey.vault.MasterKeyID()) {
+		test.Errorf("the error is %v, want ErrKeyFileMounted with the key's ID", restorableError)
+	}
 }

@@ -475,6 +475,7 @@ func TestUnlessInterrupted(test *testing.T) {
 		wantError    bool
 	}{
 		{"cancellation during startup", cancelledContext, fmt.Errorf("applying main migrations: failed to initialize: %w", context.Canceled), false},
+		{"cancellation just before a commit", cancelledContext, fmt.Errorf("committing: %w", sql.ErrTxDone), false},
 		{"genuine failure while a signal arrives", cancelledContext, genuineError, true},
 		{"cancellation-like error without a signal", context.Background(), fmt.Errorf("lookup: %w", context.Canceled), true},
 		{"genuine failure", context.Background(), genuineError, true},

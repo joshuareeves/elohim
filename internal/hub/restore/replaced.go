@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"elohim/internal/hub/audit"
+	"elohim/internal/hub/backup"
 	"elohim/internal/hub/vault"
 )
 
@@ -53,6 +55,9 @@ type replacedNote struct {
 	WasLastWorking bool `json:"wasLastWorking"`
 }
 
+// deletedAction is the action of the audit entries about deleting the replaced data.
+const deletedAction = "replaced_data.deleted"
+
 // ReplacedData is the data that the last restore has replaced.
 type ReplacedData struct {
 	ReplacedAt time.Time
@@ -64,6 +69,26 @@ type ReplacedData struct {
 	// start has worked with the restored data yet: it can be the only copy that works. Say so
 	// before anybody deletes it.
 	IsLastWorking bool
+	// MasterKeyID is the ID of the master key that it needs, or empty if that isn't known.
+	MasterKeyID string
+}
+
+// DeletionEntry returns the entry about deleting the replaced data, to be added to the audit log before
+// that begins. caller is who has asked for it on the page, or nil for the command.
+func (replacedData ReplacedData) DeletionEntry(caller *audit.Caller) audit.Entry {
+	return byCallerOrSystem(audit.Entry{
+		Action: deletedAction, TargetType: "backup", TargetName: ReplacedDataName, Result: audit.ResultSuccess,
+		Details: map[string]any{"replacedAt": replacedData.ReplacedAt.UTC().Format(time.RFC3339), "hubVersion": replacedData.HubVersion},
+	}, caller)
+}
+
+// DeletionFailureEntry returns the entry for the audit log about the replaced data not being deleted, or
+// not all of it, because of cause. caller is who has asked for it on the page.
+func DeletionFailureEntry(caller audit.Caller, cause error) audit.Entry {
+	return audit.Entry{
+		Action: deletedAction, TargetType: "backup", TargetName: ReplacedDataName, Result: audit.ResultFailure,
+		Details: map[string]any{"reason": cause.Error()},
+	}.By(caller)
 }
 
 // FindReplacedData returns the replaced data in dataDirectory, or an error that wraps
@@ -86,7 +111,7 @@ func FindReplacedData(dataDirectory string) (ReplacedData, error) {
 	if inspectError != nil {
 		return ReplacedData{}, inspectError
 	}
-	return ReplacedData{ReplacedAt: note.ReplacedAt, HubVersion: note.HubVersion, Size: size, IsLastWorking: isLastWorking}, nil
+	return ReplacedData{ReplacedAt: note.ReplacedAt, HubVersion: note.HubVersion, Size: size, IsLastWorking: isLastWorking, MasterKeyID: note.MasterKeyID}, nil
 }
 
 // isLastThatWorked returns ReplacedData.IsLastWorking for the replaced data in dataDirectory with this
@@ -99,12 +124,22 @@ func isLastThatWorked(dataDirectory string, note replacedNote) (bool, error) {
 	return exists(filepath.Join(dataDirectory, awaitedName))
 }
 
-// readReplacedNote returns the note beside the replaced data in folder. The error wraps
-// fs.ErrNotExist if there is none, and errDamaged if it's damaged. Then it tells the user to delete
-// the folder: nothing else leads to the data's key, so the hub can neither restore nor delete it.
+// readReplacedNote returns the note beside the replaced data in folder. The error wraps errDamaged
+// if it's damaged, or missing beside data. Then it tells the user to delete the folder: nothing else
+// leads to the data's key, so the hub can neither restore nor delete it. It wraps fs.ErrNotExist if
+// neither the note nor any data is there: deleteSet deletes the data first.
 func readReplacedNote(folder string) (replacedNote, error) {
 	var note replacedNote
 	readError := readDocument(filepath.Join(folder, replacedNoteName), &note)
+	if errors.Is(readError, fs.ErrNotExist) {
+		hasData, inspectError := hasAnyData(folder)
+		if inspectError != nil {
+			return replacedNote{}, inspectError
+		}
+		if hasData {
+			readError = fmt.Errorf("%w: it's missing", errDamaged)
+		}
+	}
 	if errors.Is(readError, errDamaged) {
 		return replacedNote{}, fmt.Errorf(
 			"the replaced data in the folder %s can be neither restored nor deleted by the hub; delete this folder in the data folder by hand: its file %s is %w",
@@ -116,11 +151,22 @@ func readReplacedNote(folder string) (replacedNote, error) {
 	return note, nil
 }
 
+// hasAnyData reports whether a file or folder that a restore moves is in folder.
+func hasAnyData(folder string) (bool, error) {
+	for _, name := range movedNames {
+		isThere, inspectError := exists(filepath.Join(folder, name))
+		if inspectError != nil || isThere {
+			return isThere, inspectError
+		}
+	}
+	return false, nil
+}
+
 // ReplacedSource returns the replaced data for Swap, which puts it back in the place of the hub's
 // data. It takes the master key that the hub had with it: the hub's current one, the one that is
 // kept beside that, or typedKey, the vault with a key that the user has typed, which is nil if
 // there is none. Without the right one it returns a *KeyNeededError, and without any replaced
-// data ErrNoReplacedData.
+// data ErrNoReplacedData. No error names a path.
 //
 // If it isn't known which key the hub had, because it had lost it, it takes typedKey or the hub's
 // current one. The hub's next start then checks whether that one fits.
@@ -164,7 +210,21 @@ func (data *HubData) findKey(ctx context.Context, wantedID string, typedKey *vau
 	if errors.Is(openError, vault.ErrMasterKeyMissing) {
 		return nil, &KeyNeededError{MasterKeyID: wantedID}
 	}
-	return keyVault, openError
+	if openError != nil {
+		return nil, fmt.Errorf("the file %s with the master key of the replaced data can't be used: %w", filepath.Base(keyFile), withoutKeyPath(openError))
+	}
+	return keyVault, nil
+}
+
+// withoutKeyPath returns keyFileError, an error of package vault about a master key file, without the
+// path of the file, which not everybody who sees the page for backups may know.
+func withoutKeyPath(keyFileError error) error {
+	for _, fileError := range []error{vault.ErrMasterKeyPermissions, vault.ErrMasterKeyFormat, vault.ErrMasterKeyVersion} {
+		if errors.Is(keyFileError, fileError) {
+			return fileError
+		}
+	}
+	return backup.WithoutPath(keyFileError)
 }
 
 // DeleteReplacedData deletes the replaced data, with its master key if that isn't the hub's. If a

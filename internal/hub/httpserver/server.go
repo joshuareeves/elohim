@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"elohim/internal/hub/accounts"
+	"elohim/internal/hub/backupruns"
 	"elohim/internal/hub/history"
 	"elohim/internal/hub/hubrelease"
 	"elohim/internal/hub/live"
@@ -68,7 +69,8 @@ const (
 // of each API request.
 // settingsStore backs the settings operations, metricsStore the metric
 // operations, and releaseFetcher reports the release status; the machine
-// operations make install bundles from the settings and the release.
+// operations make install bundles from the settings and the release. backupRunner backs
+// the operations for backups, and says to the sign-in page what was restored.
 // boundAddress is the listener's address: on loopback, requests must name it (or
 // localhost) as their Host, which blocks DNS rebinding.
 //
@@ -93,11 +95,11 @@ func New(
 	uiFiles fs.FS, boundAddress net.Addr, liveChannel *live.Channel,
 	accountStore *accounts.Store,
 	machineRegistry *machines.Registry, moduleRegistry *modules.Registry, zoneRegistry *zones.Registry, hubPin string, settingsStore *settings.Store, metricsStore history.MetricsStore,
-	releaseFetcher *hubrelease.Fetcher,
+	releaseFetcher *hubrelease.Fetcher, backupRunner *backupruns.Runner,
 ) *http.Server {
 	api := operations{
 		accounts: accountStore, machines: machineRegistry, modules: moduleRegistry, zones: zoneRegistry, hubPin: hubPin,
-		settings: settingsStore, metrics: metricsStore, release: releaseFetcher,
+		settings: settingsStore, metrics: metricsStore, release: releaseFetcher, backups: backupRunner,
 	}
 	return &http.Server{
 		Handler:           newHandler(logger, api, accountStore, uiFiles, boundAddress, liveChannel),

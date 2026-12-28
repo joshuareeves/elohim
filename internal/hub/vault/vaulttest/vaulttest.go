@@ -23,10 +23,17 @@ const masterKeyBytes = 32
 // that a test finds only its own entries in the audit log.
 func Open(test testing.TB, mainDatabase *sql.DB) *vault.Vault {
 	test.Helper()
+	return OpenIn(test, mainDatabase, test.TempDir())
+}
+
+// OpenIn is Open for a test that needs the file with the master key too: it's master.key in
+// directory, as in the hub's data folder.
+func OpenIn(test testing.TB, mainDatabase *sql.DB, directory string) *vault.Vault {
+	test.Helper()
 	key := make([]byte, masterKeyBytes)
 	// It never returns an error: without random numbers it ends the program.
 	_, _ = rand.Read(key)
-	masterKeyFile := filepath.Join(test.TempDir(), "master.key")
+	masterKeyFile := filepath.Join(directory, "master.key")
 	keyLine := fmt.Sprintf("elohim-master-key-v1:%s\n", base64.StdEncoding.EncodeToString(key))
 	if writeError := os.WriteFile(masterKeyFile, []byte(keyLine), 0o400); writeError != nil {
 		test.Fatal(writeError)

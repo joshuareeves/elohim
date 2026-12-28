@@ -245,8 +245,8 @@ func (host hubHost) send(test *testing.T, method, path, body string, wantStatus 
 }
 
 // setUp creates the first admin with the last setup token in logs, the hub's, and signs them
-// in.
-func (host hubHost) setUp(test *testing.T, logs string) {
+// in. It returns the key of their authenticator.
+func (host hubHost) setUp(test *testing.T, logs string) (appKey string) {
 	test.Helper()
 	tokens := setupTokenPattern.FindAllStringSubmatch(logs, -1)
 	if len(tokens) == 0 {
@@ -255,6 +255,7 @@ func (host hubHost) setUp(test *testing.T, logs string) {
 	host.send(test, http.MethodPost, setupPath, setupBody(tokens[len(tokens)-1][1], "admin", accountstest.Password), http.StatusOK)
 	setup := decodeAnswer[struct{ Key string }](test, host.send(test, http.MethodGet, signInSetupPath, "", http.StatusOK))
 	host.send(test, http.MethodPost, firstCodePath, codeBody(accountstest.AuthenticatorCode(test, setup.Key, time.Now())), http.StatusCreated)
+	return setup.Key
 }
 
 // startRequest sends the hub a request whose body doesn't come, and waits until the hub reads

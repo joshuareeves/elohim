@@ -22,6 +22,7 @@ const ExampleSettings: components["schemas"]["Settings"] = {
   metricsOneMinuteRetentionHours: 168,
   metricsTenMinuteRetentionHours: 720,
   developerMode: true,
+  backupIncludesMetricHistory: true,
 };
 
 /** Answers for the settings and the release in the hub's place: the test hub is a development build. */

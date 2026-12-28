@@ -3,10 +3,17 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
+
+	"elohim/internal/hub/accounts/accountstest"
+	"elohim/internal/shared/containertest"
 )
 
 // composeFileWithBackups returns the compose file of the older release with the line for the
@@ -47,6 +54,33 @@ func (host hubHost) becomeNewMachine(test *testing.T) {
 	}
 }
 
+// restoreFromPage restores a backup with the API. The hub is back by itself, in the same process of the
+// same container, with the certificate of the backup and without a session (AC-13).
+func (host hubHost) restoreFromPage(test *testing.T, appKey, backupName, wantFingerprint string) {
+	test.Helper()
+	host.mustRun(test, "docker compose exec elohim-hub elohim-hub tls reset")
+	before := host.inspect(test)
+	// setUp has used the code of now.
+	code := accountstest.AuthenticatorCode(test, appKey, time.Now().Add(30*time.Second))
+	host.send(test, http.MethodPost, backupsPath+"/restore", jsonBody(map[string]any{"name": backupName, "code": code}), http.StatusAccepted)
+	containertest.WaitUntil(test, containedStartTimeout, "the hub to have the restored data", func() (progress string, isMet bool) {
+		response, sendError := host.client.Do(host.newRequest(test, http.MethodGet, stepPath, ""))
+		if sendError != nil {
+			return sendError.Error(), false
+		}
+		content, readError := io.ReadAll(response.Body)
+		closeError := response.Body.Close()
+		return fmt.Sprintf("%s (%v)", content, errors.Join(readError, closeError)), strings.Contains(string(content), `"restored"`)
+	})
+	if servedFingerprint := host.waitUntilServing(test); servedFingerprint != wantFingerprint {
+		test.Errorf("after the restore from the page the hub has the certificate %s, want that of the backup, %s", servedFingerprint, wantFingerprint)
+	}
+	if after := host.inspect(test); after.ID != before.ID || after.State.ProcessID != before.State.ProcessID || after.State.ProcessID == 0 {
+		test.Errorf("the hub ran as the process %d in the container %s, and now as %d in %s", before.State.ProcessID, before.ID, after.State.ProcessID, after.ID)
+	}
+	host.send(test, http.MethodGet, sessionPath, "", http.StatusUnauthorized)
+}
+
 // AC-7, AC-9 and AC-11 of m2/backup, with the image and the compose file: the commands work as the
 // command itself gives them. It lists the backups while the hub runs, and restores only once it has
 // stopped. On a new machine it takes the master key from standard input and from a terminal, which
@@ -55,11 +89,11 @@ func (host hubHost) becomeNewMachine(test *testing.T) {
 func checkRestore(test *testing.T, releases hubReleases) {
 	composeFile := composeFileWithBackups(test, releases)
 	host := startHubHost(test, releases, composeFile)
-	host.WriteFile(test, probeProgram, buildBackupProbe(test))
-	host.MustRun(test, "chmod", "0755", probeProgram)
 	host.MustRun(test, "install", "-d", "-o", packagedUserID, "-g", packagedUserID, "-m", "0700", machineBackupFolder)
 	fingerprint := host.up(test)
-	backupName := host.mustRun(test, fmt.Sprintf("docker compose run --rm --volume %[1]s:%[1]s:ro --entrypoint %[1]s elohim-hub backup 2>/dev/null", probeProgram))
+	appKey := host.setUp(test, host.logs(test))
+	backupName := host.backUp(test)
+	host.restoreFromPage(test, appKey, backupName, fingerprint)
 	keyLine := host.MustRun(test, "cat", keyVolumeFolder+"/master.key")
 	host.mustRun(test, "docker compose exec elohim-hub elohim-hub tls reset")
 	const command = "docker compose run --rm elohim-hub restore"

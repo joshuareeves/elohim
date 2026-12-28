@@ -3,27 +3,20 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
+	"net/http"
 	"regexp"
-	"runtime"
-	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"elohim/internal/shared/containertest"
 )
 
-// Integration tests for spec m2/backup, ACs 1 and 2: the folder of the backups with the line
-// from the compose file's comment and real mounts. What the hub sees of it is shown by a
-// program of the tests, which runs in the hub's container (internal/hub/backup/backupprobe).
+// Integration tests for spec m2/backup, ACs 1, 2 and 6: the folder of the backups with the line
+// from the compose file's comment and real mounts, as the API shows it to the page.
 
 const (
-	// probeProgram is where the machine has that program.
-	probeProgram = "/srv/backupprobe"
 	// backupMountFolder is the folder of the machine that the compose file's line mounts, and
 	// machineBackupFolder the one in it that has the backups.
 	backupMountFolder   = "/mnt/elohim"
@@ -33,56 +26,49 @@ const (
 // commentedBackupLinePattern finds the line for the backups in the compose file's comments.
 var commentedBackupLinePattern = regexp.MustCompile(`(?m)^      # - "` + backupMountFolder + `:.*"\n`)
 
-// folderReport is what the probe shows of the folder.
-type folderReport struct {
-	State, Reason, FileSystem string
-	FreeSize                  int64
-	IsOnDataDisk              bool
-	BackupNames               []string
-}
-
-// startBackupProbe starts a container like the hub's, by the compose file, with the probe in
-// place of the hub. It returns what gives its latest report.
-func (host hubHost) startBackupProbe(test *testing.T) (latestReport func() folderReport) {
-	test.Helper()
-	containerID := host.mustRun(test, fmt.Sprintf("docker compose run --detach --volume %[1]s:%[1]s:ro --entrypoint %[1]s elohim-hub look 2>/dev/null", probeProgram))
-	return func() (latest folderReport) {
-		test.Helper()
-		lines := strings.Split(host.MustRun(test, "docker", "logs", "--tail", "1", containerID), "\n")
-		if line := lines[len(lines)-1]; line != "" {
-			if decodeError := json.Unmarshal([]byte(line), &latest); decodeError != nil {
-				test.Fatalf("the probe says %q: %v", line, decodeError)
-			}
-		}
-		return latest
+// backupsAnswer is what the hub answers about its backups.
+type backupsAnswer struct {
+	IsHubInContainer bool
+	HubUserID        int `json:"hubUserId"`
+	Folder           struct {
+		State, Reason, FileSystem         string
+		FreeSize                          int64
+		IsOnDataDisk, IsPermissionMissing bool
 	}
+	Backups     []struct{ Name string }
+	Current     *struct{ Kind string }
+	LastFailure *struct{ Reason string }
 }
 
-// waitForFolder waits until the probe shows a state of the folder, and returns that report.
-func waitForFolder(test *testing.T, latestReport func() folderReport, occasion, wantState string) (latest folderReport) {
+func (host hubHost) backups(test *testing.T) backupsAnswer {
+	test.Helper()
+	return decodeAnswer[backupsAnswer](test, host.send(test, http.MethodGet, backupsPath, "", http.StatusOK))
+}
+
+// waitForFolder waits until the hub says that its folder for backups has this state, and returns that
+// answer.
+func (host hubHost) waitForFolder(test *testing.T, occasion, wantState string) (latest backupsAnswer) {
 	test.Helper()
 	containertest.WaitUntil(test, containedStartTimeout, fmt.Sprintf("%s: the folder to be %q", occasion, wantState), func() (progress string, isMet bool) {
-		latest = latestReport()
-		return fmt.Sprintf("%+v", latest), latest.State == wantState
+		latest = host.backups(test)
+		return fmt.Sprintf("%+v", latest), latest.Folder.State == wantState
 	})
 	return latest
 }
 
-// buildBackupProbe builds the probe, and returns its content.
-func buildBackupProbe(test *testing.T) string {
+// backUp has the hub make a backup, and returns its name. The first admin is signed in.
+func (host hubHost) backUp(test *testing.T) string {
 	test.Helper()
-	path := filepath.Join(test.TempDir(), "backupprobe")
-	//nolint:gosec // G204: the path is the test's own.
-	build := exec.CommandContext(test.Context(), "go", "build", "-tags", "integration", "-o", path, "elohim/internal/hub/backup/backupprobe")
-	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", fmt.Sprintf("GOARCH=%s", runtime.GOARCH))
-	if output, buildError := build.CombinedOutput(); buildError != nil {
-		test.Fatalf("building the probe: %v\n%s", buildError, output)
+	host.send(test, http.MethodPost, backupsPath, "", http.StatusAccepted)
+	var latest backupsAnswer
+	containertest.WaitUntil(test, containedStartTimeout, "the backup to end", func() (progress string, isMet bool) {
+		latest = host.backups(test)
+		return fmt.Sprintf("%+v", latest), latest.Current == nil
+	})
+	if latest.LastFailure != nil || len(latest.Backups) == 0 {
+		test.Fatalf("after the backup the hub answers %+v, with the failure %+v", latest, latest.LastFailure)
 	}
-	content, readError := os.ReadFile(filepath.Clean(path))
-	if readError != nil {
-		test.Fatal(readError)
-	}
-	return string(content)
+	return latest.Backups[0].Name
 }
 
 // AC-1, AC-2: with the line from the compose file's comment, the hub starts while its folder
@@ -93,37 +79,37 @@ func buildBackupProbe(test *testing.T) string {
 // and not another hub's. Without the line, there is no folder.
 func checkBackupFolder(test *testing.T, releases hubReleases) {
 	host := startHubHost(test, releases, composeFileWithBackups(test, releases))
-	host.WriteFile(test, probeProgram, buildBackupProbe(test))
-	host.MustRun(test, "chmod", "0755", probeProgram)
 	host.up(test)
-	latestReport := host.startBackupProbe(test)
+	host.setUp(test, host.logs(test))
 
-	waitForFolder(test, latestReport, "after the first start", "missing")
+	if answer := host.waitForFolder(test, "after the first start", "missing"); !answer.IsHubInContainer || strconv.Itoa(answer.HubUserID) != packagedUserID {
+		test.Errorf("the hub answers %+v, want that it runs in its container as the user %s", answer, packagedUserID)
+	}
 	if files := host.MustRun(test, "ls", "-A", backupMountFolder); files != "" {
 		test.Errorf("the hub or Docker has created %q", files)
 	}
 	// As the user page has it for the folder in the place of a share.
 	host.MustRun(test, "mkdir", machineBackupFolder)
-	if report := waitForFolder(test, latestReport, "with a folder of root's", "can only be read"); !strings.Contains(report.Reason, "permission denied") {
-		test.Errorf("the reason is %q, want the missing right", report.Reason)
+	if answer := host.waitForFolder(test, "with a folder of root's", "readOnly"); !answer.Folder.IsPermissionMissing || !strings.Contains(answer.Folder.Reason, "permission denied") {
+		test.Errorf("the folder is %+v, want that the right is missing", answer.Folder)
 	}
 
 	// Memory stands in for a share: it's on no disk.
 	host.MustRun(test, "mount", "-t", "tmpfs", "-o", "size=64m,mode=0700,uid="+packagedUserID+",gid="+packagedUserID, "share", machineBackupFolder)
 	const megabyte = 1 << 20
-	if report := waitForFolder(test, latestReport, "with a share", "usable"); report.FileSystem != "tmpfs" || report.IsOnDataDisk || report.FreeSize > 64*megabyte || report.FreeSize < 32*megabyte {
-		test.Errorf("the probe says %+v, want 64 MB of tmpfs without a warning", report)
+	if answer := host.waitForFolder(test, "with a share", "writable"); answer.Folder.FileSystem != "tmpfs" || answer.Folder.IsOnDataDisk || answer.Folder.FreeSize > 64*megabyte || answer.Folder.FreeSize < 32*megabyte {
+		test.Errorf("the folder is %+v, want 64 MB of tmpfs without a warning", answer.Folder)
 	}
 	host.MustRun(test, "umount", machineBackupFolder)
-	waitForFolder(test, latestReport, "without the share", "can only be read")
+	host.waitForFolder(test, "without the share", "readOnly")
 
 	host.mountDisk(test)
 	host.MustRun(test, "install", "-d", "-o", packagedUserID, "-g", packagedUserID, "-m", "0700", diskFolder+"/backups")
 	host.MustRun(test, "mount", "--bind", diskFolder+"/backups", machineBackupFolder)
-	if report := waitForFolder(test, latestReport, "with a folder on the disk of the hub's data", "usable"); !report.IsOnDataDisk || report.FileSystem == "" {
-		test.Errorf("the probe says %+v, want a warning and the kind of the file system", report)
+	if answer := host.waitForFolder(test, "with a folder on the disk of the hub's data", "writable"); !answer.Folder.IsOnDataDisk || answer.Folder.FileSystem == "" {
+		test.Errorf("the folder is %+v, want a warning and the kind of the file system", answer.Folder)
 	}
-	backupName := host.mustRun(test, fmt.Sprintf("docker compose run --rm --volume %[1]s:%[1]s:ro --entrypoint %[1]s elohim-hub backup 2>/dev/null", probeProgram))
+	backupName := host.backUp(test)
 	if rights := host.MustRun(test, "stat", "-c", "%n %a %u:%g", machineBackupFolder+"/"+backupName); rights != fmt.Sprintf("%s/%s 600 %s", machineBackupFolder, backupName, packagedOwner) {
 		test.Errorf("the backup is %s, want it readable by the hub's user only", rights)
 	}
@@ -135,10 +121,10 @@ func checkBackupFolder(test *testing.T, releases hubReleases) {
 	}
 
 	host.MustRun(test, "umount", machineBackupFolder)
-	waitForFolder(test, latestReport, "without the disk", "can only be read")
+	host.waitForFolder(test, "without the disk", "readOnly")
 	host.MustRun(test, "mount", "--bind", diskFolder+"/backups", machineBackupFolder)
-	if report := waitForFolder(test, latestReport, "with the disk back", "usable"); !slices.Equal(report.BackupNames, []string{backupName}) {
-		test.Errorf("the list has %q, want %s", report.BackupNames, backupName)
+	if answer := host.waitForFolder(test, "with the disk back", "writable"); len(answer.Backups) != 1 || answer.Backups[0].Name != backupName {
+		test.Errorf("the list has %q, want %s", answer.Backups, backupName)
 	}
 
 	const interruptedName, otherName = "elohim-backup-20260101T000000Z-v0.3.0", "elohim-backup-20260101T000001Z-v0.3.0"
@@ -156,5 +142,6 @@ func checkBackupFolder(test *testing.T, releases hubReleases) {
 	})
 
 	host.writeComposeFile(test, releases.composeFile(test, olderVersion))
-	waitForFolder(test, host.startBackupProbe(test), "without the line", "not set up")
+	host.up(test)
+	host.waitForFolder(test, "without the line", "notSetUp")
 }

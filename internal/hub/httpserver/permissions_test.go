@@ -40,6 +40,7 @@ type wholeAPI struct {
 	logs        *bytes.Buffer
 	// updatableID is the machine with the old agent.
 	updatableID string
+	backupHub
 }
 
 func newWholeAPI(test *testing.T) wholeAPI {
@@ -56,9 +57,12 @@ func newWholeAPI(test *testing.T) wholeAPI {
 		test.Fatal(newError)
 	}
 	api.liveChannel = liveChannel
-	api.accountStore = accounts.NewStore(api.mainDatabase, vaulttest.Open(test, api.mainDatabase), api.auditLog,
+	keyVault := vaulttest.OpenIn(test, api.mainDatabase, api.dataDirectory)
+	api.accountStore = accounts.NewStore(api.mainDatabase, keyVault, api.auditLog,
 		func() time.Time { return api.current }, quietLogger, liveChannel.EndSessions)
 	api.operations.accounts = api.accountStore
+	api.backupHub = newBackupHub(test, api.machineAPI, keyVault)
+	api.operations.backups = api.runner
 	api.handler = newHandler(slog.New(slog.NewJSONHandler(api.logs, nil)), api.operations, api.accountStore, fixtureUI, fixtureBoundAddress, liveChannel)
 	return api
 }
@@ -252,6 +256,11 @@ func expectedResults(test *testing.T, api wholeAPI) []expectedResult {
 		{"PATCH /api/v1/zones/{id}", zonePath(zoneID), `{"exposed": true}`, 401, 403, 403, 200, ManageHub},
 		{"DELETE /api/v1/zones/{id}", zonePath(zoneID), "", 401, 403, 403, 204, ManageHub},
 		{"PATCH /api/v1/settings", "/api/v1/settings", `{"developerMode": true}`, 401, 403, 403, 200, ManageHub},
+		{"GET /api/v1/backups", backupsPath, "", 401, 200, 200, 200, ""},
+		{createBackupRoute, backupsPath, "", 401, 403, 403, 202, ManageHub},
+		// There is no such backup.
+		{"POST /api/v1/backups/restore", restorePath, restoreBody(testBackupName, "123456"), 401, 403, 403, 404, ManageHub},
+		{"DELETE /api/v1/backups/replaced-data", replacedDataPath, "", 401, 403, 403, 204, ManageHub},
 	}
 }
 
@@ -305,6 +314,9 @@ func TestEveryOperationForEveryRole(test *testing.T) {
 			}
 			auditedCount := len(api.auditRecords(test))
 			check(user.Username, signIn.Token, wantStatus)
+			if row.route == createBackupRoute {
+				api.waitUntilIdle(test) // a backup is audited when it's made
+			}
 			isWrite := row.missing != "" || method != http.MethodGet && routePermissions[row.route] == OwnAccount
 			if isWrite && wantStatus < 300 {
 				api.checkActor(test, auditedCount, signIn.Session, row)

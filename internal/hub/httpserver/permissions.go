@@ -53,6 +53,7 @@ var routePermissions = map[string]Permission{
 	"GET /api/v1/zones/{id}":                            Read,
 	"GET /api/v1/settings":                              Read,
 	"GET /api/v1/release":                               Read,
+	"GET /api/v1/backups":                               Read,
 	"GET /api/v1/account/second-factor":                 Read,
 	"GET /api/v1/account/second-factor/setup":           Read,
 	"DELETE /api/v1/session":                            OwnAccount,
@@ -73,6 +74,9 @@ var routePermissions = map[string]Permission{
 	"PATCH /api/v1/zones/{id}":                    ManageHub,
 	"DELETE /api/v1/zones/{id}":                   ManageHub,
 	"PATCH /api/v1/settings":                      ManageHub,
+	"POST /api/v1/backups":                        ManageHub,
+	"POST /api/v1/backups/restore":                ManageHub,
+	"DELETE /api/v1/backups/replaced-data":        ManageHub,
 
 	// Enough for a read-only capability, which panels run by themselves to show
 	// data. The module registry refuses any other to a user without OperateMachines.

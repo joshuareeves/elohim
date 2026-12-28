@@ -203,11 +203,7 @@ func (store *Store) changeWithCode(
 	return store.runCodeAttempt(ctx, codeAttempt{
 		user: session.User, code: code, sourceIP: sourceIP,
 		failureEntry: refusedChange(session, action, sourceIP), failureMessage: "a change of a second factor failed at the code",
-		claim: func(transaction *sql.Tx) error {
-			// It changes nothing, but the transaction has to begin with a write.
-			updateResult, updateError := transaction.ExecContext(ctx, "UPDATE sessions SET id = id WHERE id = ?", session.ID)
-			return changedOne(updateResult, updateError, "looking for the session", ErrNoSession)
-		},
+		claim: func(transaction *sql.Tx) error { return claimSession(ctx, transaction, session.ID) },
 		complete: func(transaction *sql.Tx, _ bool) error {
 			details := map[string]any{codeDetail: string(code.kind)}
 			if changeError := change(transaction, details); changeError != nil {
@@ -218,6 +214,13 @@ func (store *Store) changeWithCode(
 			return store.auditLog.Append(ctx, entry)
 		},
 	})
+}
+
+// claimSession is codeAttempt.claim for an attempt that needs the session.
+func claimSession(ctx context.Context, transaction *sql.Tx, sessionID string) error {
+	// It changes nothing, but the transaction has to begin with a write.
+	updateResult, updateError := transaction.ExecContext(ctx, "UPDATE sessions SET id = id WHERE id = ?", sessionID)
+	return changedOne(updateResult, updateError, "looking for the session", ErrNoSession)
 }
 
 // refusedChange returns the audit entry for a wrong password or code at the change

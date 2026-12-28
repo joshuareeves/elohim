@@ -160,6 +160,22 @@ func (failingOperations) IssueMachineToken(context.Context, IssueMachineTokenReq
 	return nil, errors.New(internalErrorText)
 }
 
+func (failingOperations) GetBackups(context.Context, GetBackupsRequestObject) (GetBackupsResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) CreateBackup(context.Context, CreateBackupRequestObject) (CreateBackupResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) RestoreBackup(context.Context, RestoreBackupRequestObject) (RestoreBackupResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) DeleteReplacedData(context.Context, DeleteReplacedDataRequestObject) (DeleteReplacedDataResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
 func (failingOperations) GetSettings(context.Context, GetSettingsRequestObject) (GetSettingsResponseObject, error) {
 	return nil, errors.New(internalErrorText)
 }
@@ -341,6 +357,22 @@ func (panickingOperations) RequestMachineUpdate(context.Context, RequestMachineU
 }
 
 func (panickingOperations) IssueMachineToken(context.Context, IssueMachineTokenRequestObject) (IssueMachineTokenResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) GetBackups(context.Context, GetBackupsRequestObject) (GetBackupsResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) CreateBackup(context.Context, CreateBackupRequestObject) (CreateBackupResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) RestoreBackup(context.Context, RestoreBackupRequestObject) (RestoreBackupResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) DeleteReplacedData(context.Context, DeleteReplacedDataRequestObject) (DeleteReplacedDataResponseObject, error) {
 	panic(internalErrorText)
 }
 
@@ -666,7 +698,7 @@ func TestMalformedBodiesAreLoggedWithoutTheirContent(test *testing.T) {
 
 // AC-12: the server sets read-header, read and idle timeouts.
 func TestNewSetsReadAndIdleTimeouts(test *testing.T) {
-	server := New(slog.New(slog.DiscardHandler), nil, fixtureUI, fixtureBoundAddress, nil, nil, nil, nil, nil, "", nil, nil, nil)
+	server := New(slog.New(slog.DiscardHandler), nil, fixtureUI, fixtureBoundAddress, nil, nil, nil, nil, nil, "", nil, nil, nil, nil)
 	if server.ReadHeaderTimeout <= 0 || server.ReadTimeout <= 0 || server.IdleTimeout <= 0 {
 		test.Errorf("ReadHeaderTimeout %v, ReadTimeout %v, IdleTimeout %v, want all set",
 			server.ReadHeaderTimeout, server.ReadTimeout, server.IdleTimeout)

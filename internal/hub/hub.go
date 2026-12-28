@@ -18,6 +18,7 @@ import (
 	"elohim/internal/hub/agents"
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/backup"
+	"elohim/internal/hub/backupruns"
 	"elohim/internal/hub/database"
 	"elohim/internal/hub/history"
 	"elohim/internal/hub/httpserver"
@@ -26,6 +27,7 @@ import (
 	"elohim/internal/hub/live"
 	"elohim/internal/hub/machines"
 	"elohim/internal/hub/modules"
+	"elohim/internal/hub/restore"
 	"elohim/internal/hub/screens"
 	"elohim/internal/hub/settings"
 	"elohim/internal/hub/vault"
@@ -96,6 +98,11 @@ func snapshotDirectory(dataDirectory string) string {
 // after the agents' connections have closed, and metrics.db is closed last of the
 // three.
 //
+// Once a restore from the page is ready, it does all of the above but for the lock and the folders'
+// checks a second time, within the same process: it stops as at a shutdown, puts the restored data in
+// the place of its own, and starts again. If that isn't possible, it starts again with the data that
+// it had (hubProcess.putInPlace).
+//
 // It returns nil after a clean shutdown, including when ctx is cancelled
 // during startup (logged as interrupted), and an error if the hub couldn't
 // start or stopped unexpectedly.
@@ -132,6 +139,23 @@ type releaseSource struct {
 	httpClient       *http.Client
 }
 
+// errRequestsRunning is why a restore isn't carried out if a request still works with the databases.
+var errRequestsRunning = errors.New("the hub was still working on a request when it stopped for the restore; try again")
+
+// hubProcess is what stays the same when the hub starts again after a restore from the page.
+type hubProcess struct {
+	config            Config
+	logger            *slog.Logger
+	source            releaseSource
+	defaultAddresses  settings.Addresses
+	certificateChecks certificateSchedule
+	uiFiles           fs.FS
+	backupFolder      *backup.Folder
+	// hubData has the lock on the hub's data, so no other hub can take it between two starts.
+	hubData *restore.HubData
+	volumes containerVolumes
+}
+
 // run is Run with the release source, the schedule of the TLS certificate's
 // checks, the UI's files and the folder of the backups as parameters.
 func run(
@@ -146,14 +170,69 @@ func run(
 	if openDataError != nil {
 		return unlessInterrupted(ctx, logger, namingHubUser(openDataError))
 	}
-	// Deferred first, so that it runs after everything that works with the data has ended.
 	defer func() { runError = errors.Join(runError, hubData.Close()) }()
-	if finishError := finishRestore(ctx, hubData, logger); finishError != nil {
-		return unlessInterrupted(ctx, logger, namingHubUser(finishError))
+	process := &hubProcess{
+		config: config, logger: logger, source: source, defaultAddresses: defaultAddresses, certificateChecks: certificateChecks, uiFiles: uiFiles,
+		backupFolder: backupFolder, hubData: hubData, volumes: volumes,
 	}
-	hasMainDatabase, checkError := checkStart(ctx, config, volumes, logger)
+	var lastFailure *backupruns.Failure
+	for {
+		ready, startError := process.start(ctx, lastFailure)
+		if ready == nil {
+			return startError
+		}
+		lastFailure = process.putInPlace(ctx, ready, startError)
+		if ctx.Err() != nil {
+			return nil // it was asked to stop meanwhile
+		}
+	}
+}
+
+// putInPlace puts the data of a restore from the page in the place of the hub's, which has stopped for
+// it. stopError is what went wrong when it did, or nil. If the restore isn't possible, nothing has
+// changed: it logs and audits that, and returns the failure, for the next start to show.
+func (process *hubProcess) putInPlace(ctx context.Context, ready *backupruns.ReadyRestore, stopError error) *backupruns.Failure {
+	restoreError := stopError
+	if restoreError == nil {
+		restoreError = process.hubData.Swap(ctx, ready.Source, ready.Order)
+	}
+	if restoreError == nil {
+		return nil
+	}
+	if errors.Is(restoreError, restore.ErrUnfinished) {
+		process.logger.Warn("the restore was interrupted after it had begun to count; the next start finishes it", "error", restoreError)
+		return nil
+	}
+	process.logger.Error("the restore failed; the hub goes on with the data that it had", "error", restoreError)
+	// Also if the hub is to stop: the log has an entry already that says that the data was restored.
+	if auditError := process.auditFailedRestore(context.WithoutCancel(ctx), ready, restoreError); auditError != nil {
+		process.logger.Error("couldn't write into the audit log that the restore failed", "error", auditError)
+	}
+	return ready.Failed(time.Now(), restoreError)
+}
+
+// auditFailedRestore adds the entry about the failed restore to the audit log of the hub, which has
+// stopped.
+func (process *hubProcess) auditFailedRestore(ctx context.Context, ready *backupruns.ReadyRestore, restoreError error) error {
+	auditDatabase, openError := openForCommand(ctx, auditDatabasePath(process.config.DataDirectory), database.AuditMigrations(), true, process.logger)
+	if openError != nil {
+		return openError
+	}
+	defer closeAfterCommand(auditDatabase, process.logger)
+	return audit.New(auditDatabase).Append(ctx, restore.FailureEntry(ready.DataName, ready.Order, restoreError))
+}
+
+// start starts the hub, serves until ctx ends or a restore from the page is ready, and stops the hub. If
+// it stopped for a restore, it returns that: then nothing works with the data any more, unless startError
+// says otherwise. lastFailure is the backup or restore that failed before this start, or nil.
+func (process *hubProcess) start(ctx context.Context, lastFailure *backupruns.Failure) (ready *backupruns.ReadyRestore, startError error) {
+	config, logger, hubData, backupFolder := process.config, process.logger, process.hubData, process.backupFolder
+	if finishError := finishRestore(ctx, hubData, logger); finishError != nil {
+		return nil, unlessInterrupted(ctx, logger, namingHubUser(finishError))
+	}
+	hasMainDatabase, checkError := checkStart(ctx, config, process.volumes, logger)
 	if checkError != nil {
-		return unlessInterrupted(ctx, logger, namingHubUser(checkError))
+		return nil, unlessInterrupted(ctx, logger, namingHubUser(checkError))
 	}
 	// Before the migration, whose snapshot may need the space.
 	if copiesError := backupFolder.DeleteLeftoverCopies(); copiesError != nil {
@@ -163,45 +242,45 @@ func run(
 	defer stopDeletingPartialFiles()
 	mainDatabase, openError := database.Open(ctx, mainDatabasePath(config.DataDirectory))
 	if openError != nil {
-		return unlessInterrupted(ctx, logger, openError)
+		return nil, unlessInterrupted(ctx, logger, openError)
 	}
 	defer func() {
 		if closeError := mainDatabase.Close(); closeError != nil {
-			runError = errors.Join(runError, fmt.Errorf("closing the main database: %w", closeError))
+			startError = errors.Join(startError, fmt.Errorf("closing the main database: %w", closeError))
 		}
 	}()
 	if temporaryFilesError := database.KeepTemporaryFilesIn(ctx, mainDatabase, config.DataDirectory); temporaryFilesError != nil {
-		return unlessInterrupted(ctx, logger, temporaryFilesError)
+		return nil, unlessInterrupted(ctx, logger, temporaryFilesError)
 	}
 	migrateError := database.MigrateMain(ctx, mainDatabase, database.MainMigrations(), snapshotDirectory(config.DataDirectory), logger)
 	if migrateError != nil {
-		return unlessInterrupted(ctx, logger, migrateError)
+		return nil, unlessInterrupted(ctx, logger, migrateError)
 	}
 
 	auditDatabase, openAuditError := database.Open(ctx, auditDatabasePath(config.DataDirectory))
 	if openAuditError != nil {
-		return unlessInterrupted(ctx, logger, openAuditError)
+		return nil, unlessInterrupted(ctx, logger, openAuditError)
 	}
 	defer func() {
 		if closeError := auditDatabase.Close(); closeError != nil {
-			runError = errors.Join(runError, fmt.Errorf("closing the audit database: %w", closeError))
+			startError = errors.Join(startError, fmt.Errorf("closing the audit database: %w", closeError))
 		}
 	}()
 	if migrateAuditError := database.MigrateAudit(ctx, auditDatabase, database.AuditMigrations(), logger); migrateAuditError != nil {
-		return unlessInterrupted(ctx, logger, migrateAuditError)
+		return nil, unlessInterrupted(ctx, logger, migrateAuditError)
 	}
 	auditLog := audit.New(auditDatabase)
 	wasRestored, restoreError := completeRestore(ctx, hubData, mainDatabase, auditLog, logger)
 	if restoreError != nil {
-		return unlessInterrupted(ctx, logger, restoreError)
+		return nil, unlessInterrupted(ctx, logger, restoreError)
 	}
-	keys, keysError := loadKeys(ctx, config.MasterKeyFile, mainDatabase, auditLog, logger, certificateChecks.now)
+	keys, keysError := loadKeys(ctx, config.MasterKeyFile, mainDatabase, auditLog, logger, process.certificateChecks.now)
 	if keysError != nil {
-		return unlessInterrupted(ctx, logger, keysError)
+		return nil, unlessInterrupted(ctx, logger, keysError)
 	}
 	// Buffered, so a settings change never waits for the fetcher.
 	fetchSettingsChanged := make(chan struct{}, 1)
-	settingsStore := settings.NewStore(mainDatabase, auditLog, defaultAddresses, fetchSettingsChanged)
+	settingsStore := settings.NewStore(mainDatabase, auditLog, process.defaultAddresses, fetchSettingsChanged)
 	// Before the dialer, so that the dialer is also stopped first: nothing
 	// stores samples once the store closes.
 	metricsStore, openMetricsError := history.Open(ctx, history.Config{
@@ -209,20 +288,32 @@ func run(
 		Path: metricsDatabasePath(config.DataDirectory), IsFirstStart: !hasMainDatabase || wasRestored, Settings: settingsStore, Now: time.Now, Logger: logger,
 	})
 	if openMetricsError != nil {
-		return unlessInterrupted(ctx, logger, openMetricsError)
+		return nil, unlessInterrupted(ctx, logger, openMetricsError)
 	}
 	defer func() {
 		if closeError := metricsStore.Close(); closeError != nil {
-			runError = errors.Join(runError, closeError)
+			startError = errors.Join(startError, closeError)
 		}
 	}()
 	stopRetention := startRetention(ctx, metricsStore)
 	defer stopRetention()
+	requests := newRunningRequests()
+	// Deferred here, so that it runs once the live channel is closed, whose connections
+	// are requests too, and before the databases are.
+	defer func() {
+		if requests.waitForEnd(drainTimeout) {
+			return
+		}
+		logger.Warn("a request is still running although its connection is closed")
+		if ready != nil {
+			startError = errors.Join(startError, errRequestsRunning)
+		}
+	}()
 	// Before whatever publishes to it. It closes after serveUntilDone: Shutdown
 	// doesn't wait for live connections.
 	liveChannel, channelError := live.NewChannel(logger)
 	if channelError != nil {
-		return channelError
+		return nil, channelError
 	}
 	// Deferred here, so that it runs after the deferred stops below of the
 	// dialer and the comparison of machines: each waits until nothing of it runs
@@ -236,7 +327,7 @@ func run(
 	}()
 	screenValidator, validatorError := screens.NewValidator()
 	if validatorError != nil {
-		return validatorError
+		return nil, validatorError
 	}
 	agentDialer, dialerError := agents.NewDialer(agents.Config{
 		MainDatabase: mainDatabase, AuditLog: auditLog, AgentCA: keys.agentCA, Identity: keys.identity, Now: time.Now, Logger: logger,
@@ -247,7 +338,7 @@ func run(
 		ScreenValidator: screenValidator,
 	})
 	if dialerError != nil {
-		return dialerError
+		return nil, dialerError
 	}
 	machineRegistry := machines.NewRegistry(mainDatabase, auditLog, time.Now, agentDialer, metricsStore, logger)
 	moduleRegistry := modules.NewRegistry(mainDatabase, auditLog, agentDialer, logger)
@@ -255,21 +346,21 @@ func run(
 	accountStore := accounts.NewStore(mainDatabase, keys.vault, auditLog, time.Now, logger, liveChannel.EndSessions)
 	setupToken, setupTokenError := accountStore.IssueSetupToken(ctx)
 	if setupTokenError != nil {
-		return unlessInterrupted(ctx, logger, setupTokenError)
+		return nil, unlessInterrupted(ctx, logger, setupTokenError)
 	}
 	// The machines registered in earlier runs; later ones are woken by the
 	// registry.
 	if wakeError := agentDialer.WakeAll(ctx); wakeError != nil {
-		return unlessInterrupted(ctx, logger, wakeError)
+		return nil, unlessInterrupted(ctx, logger, wakeError)
 	}
 	stopDialer := startDialer(ctx, agentDialer)
 	defer stopDialer()
 	releaseFetcher := hubrelease.New(hubrelease.Config{
 		MainDatabase: mainDatabase, AuditLog: auditLog, Settings: settingsStore, FetchSettingsChanged: fetchSettingsChanged,
-		BuildVersion: source.buildVersion, TrustedKeys: source.trustedKeys, HTTPClient: source.httpClient, Now: time.Now, Logger: logger,
+		BuildVersion: process.source.buildVersion, TrustedKeys: process.source.trustedKeys, HTTPClient: process.source.httpClient, Now: time.Now, Logger: logger,
 	})
 	if loadError := releaseFetcher.LoadStored(ctx); loadError != nil {
-		return unlessInterrupted(ctx, logger, loadError)
+		return nil, unlessInterrupted(ctx, logger, loadError)
 	}
 	stopReleaseFetcher := startReleaseFetcher(ctx, releaseFetcher)
 	defer stopReleaseFetcher()
@@ -281,7 +372,7 @@ func run(
 	var listenConfig net.ListenConfig
 	listener, listenError := listenConfig.Listen(ctx, "tcp", config.ListenAddress)
 	if listenError != nil {
-		return unlessInterrupted(ctx, logger, fmt.Errorf("listening on ELOHIM_LISTEN %s: %w", config.ListenAddress, listenError))
+		return nil, unlessInterrupted(ctx, logger, fmt.Errorf("listening on ELOHIM_LISTEN %s: %w", config.ListenAddress, listenError))
 	}
 	// Nothing of the start can fail any more, so the restored data works.
 	if confirmError := hubData.Confirm(); confirmError != nil {
@@ -301,12 +392,21 @@ func run(
 	}
 	logWithAddress(ctx, logger, slog.LevelInfo, startedMessage, hubURL, "version", version.String(), "address", boundAddress.String(),
 		"certificate_fingerprint", keys.tlsCertificate.inUse().Fingerprint())
-	stopCertificateChecks := startCertificateChecks(ctx, keys.tlsCertificate, certificateChecks.interval, hubURL)
+	stopCertificateChecks := startCertificateChecks(ctx, keys.tlsCertificate, process.certificateChecks.interval, hubURL)
 	defer stopCertificateChecks()
 
-	return serveUntilDone(ctx, httpserver.New(logger, keys.tlsCertificate.forHandshake, uiFiles, boundAddress, liveChannel,
-		accountStore, machineRegistry, moduleRegistry, zoneRegistry, keys.identity.Pin, settingsStore, metricsStore, releaseFetcher),
-		limitConnections(listener, hubConnectionLimits, time.Now, logger), drainTimeout, logger)
+	servingContext, stopServing := context.WithCancel(ctx)
+	defer stopServing()
+	backupRunner := backupruns.NewRunner(ctx, backupruns.Config{
+		Folder: backupFolder, Data: hubData, DataDirectory: config.DataDirectory, InContainer: config.InContainer, MainDatabase: mainDatabase,
+		KeyVault: keys.vault, Settings: settingsStore, AuditLog: auditLog, HubVersion: version.String(), LastFailure: lastFailure,
+		StopHub: stopServing, Now: time.Now, Logger: logger,
+	})
+	server := httpserver.New(logger, keys.tlsCertificate.forHandshake, process.uiFiles, boundAddress, liveChannel,
+		accountStore, machineRegistry, moduleRegistry, zoneRegistry, keys.identity.Pin, settingsStore, metricsStore, releaseFetcher, backupRunner)
+	server.Handler = requests.counting(server.Handler)
+	serveError := serveUntilDone(servingContext, server, limitConnections(listener, hubConnectionLimits, time.Now, logger), drainTimeout, logger)
+	return backupRunner.Stop(), serveError
 }
 
 // startDeletingPartialFiles deletes what interrupted backups left in the folder of the
@@ -479,7 +579,8 @@ func checkDataDirectory(dataDirectory string) error {
 // cleanly. Every startup step reports cancellation as context.Canceled:
 // database/sql and modernc return ctx.Err(), even for a statement such as
 // VACUUM INTO interrupted part-way; goose wraps with %w; net wraps a
-// cancelled lookup. A genuine failure is returned even if a signal arrives
+// cancelled lookup. Only a commit can return sql.ErrTxDone instead, if database/sql
+// has rolled the transaction back for the cancellation already. A genuine failure is returned even if a signal arrives
 // at the same time. Migrations run in transactions and failed snapshots are
 // removed, so an interrupted startup leaves nothing half-done. Key creations
 // (master key, agent CA, hub identity, TLS certificate) append their audit
@@ -487,7 +588,8 @@ func checkDataDirectory(dataDirectory string) error {
 // without its entry, and the next start creates it again. An interrupted
 // replacement of the TLS certificate leaves the old one.
 func unlessInterrupted(ctx context.Context, logger *slog.Logger, startupError error) error {
-	if ctx.Err() == nil || !errors.Is(startupError, context.Canceled) {
+	isCancellation := errors.Is(startupError, context.Canceled) || errors.Is(startupError, sql.ErrTxDone)
+	if ctx.Err() == nil || !isCancellation {
 		return startupError
 	}
 	logger.Info("startup interrupted by a shutdown signal", "error", startupError)

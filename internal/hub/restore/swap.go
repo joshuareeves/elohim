@@ -128,6 +128,26 @@ func (data *HubData) requireFinished() error {
 	return inspectError
 }
 
+// CheckSwappable returns an error if Swap would refuse source because of what is mounted, or of the
+// hub's master key file, which it may have to replace. It changes nothing, and the hub's databases
+// may be open: call it before they are closed for Swap.
+func (data *HubData) CheckSwappable(source *Source) error {
+	_, planError := data.newPlan(source, Order{})
+	return planError
+}
+
+// CheckReplacedRestorable returns the error with which ReplacedSource without a typed key, or Swap
+// after it, would refuse the replaced data, or nil. It changes nothing. While the data is being
+// deleted, the error can be that of what is left of it: FindReplacedData returns ErrNoReplacedData
+// then, so call that one afterwards.
+func (data *HubData) CheckReplacedRestorable(ctx context.Context) error {
+	source, sourceError := data.ReplacedSource(ctx, nil)
+	if sourceError != nil {
+		return sourceError
+	}
+	return data.CheckSwappable(source)
+}
+
 // newPlan looks at what is there, and changes nothing.
 func (data *HubData) newPlan(source *Source, order Order) (*plan, error) {
 	isReplacedData := source.restoredID == ""

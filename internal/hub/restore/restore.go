@@ -100,7 +100,7 @@ type Config struct {
 // be that of an interrupted swap.
 //
 // Only one of its methods may be called at a time, but for ReadBackup, during which
-// DeleteReplacedData may be called.
+// DeleteReplacedData may be called, and CheckReplacedRestorable, which only reads.
 type HubData struct {
 	config Config
 	files  fileOperations
@@ -163,6 +163,9 @@ type Order struct {
 	CodeStep int64 `json:"codeStep"`
 }
 
+// restoredAction is the action of the audit entries about restores.
+const restoredAction = "backup.restored"
+
 // Restore is a restore whose swap is finished.
 type Restore struct {
 	// ID is another one for each restore.
@@ -178,14 +181,29 @@ func (restore Restore) AuditEntry() audit.Entry {
 }
 
 func auditEntry(content Content, order Order) audit.Entry {
-	entry := audit.Entry{
-		ActorType: audit.ActorSystem, Action: "backup.restored", TargetType: "backup", TargetName: content.BackupName, Result: audit.ResultSuccess,
+	return byCallerOrSystem(audit.Entry{
+		Action: restoredAction, TargetType: "backup", TargetName: content.BackupName, Result: audit.ResultSuccess,
 		Details: map[string]any{"createdAt": content.CreatedAt.UTC().Format(time.RFC3339), "hubVersion": content.HubVersion},
+	}, order.Caller)
+}
+
+// byCallerOrSystem returns entry with the user who has used the page as its actor, or the hub
+// itself if caller is nil, for the command.
+func byCallerOrSystem(entry audit.Entry, caller *audit.Caller) audit.Entry {
+	if caller != nil {
+		return entry.By(*caller)
 	}
-	if order.Caller != nil {
-		return entry.By(*order.Caller)
-	}
+	entry.ActorType = audit.ActorSystem
 	return entry
+}
+
+// FailureEntry returns the entry about a restore from the page that failed because of cause, for the
+// log that the hub goes on with. dataName is the name of the backup, or ReplacedDataName.
+func FailureEntry(dataName string, order Order, cause error) audit.Entry {
+	return byCallerOrSystem(audit.Entry{
+		Action: restoredAction, TargetType: "backup", TargetName: dataName, Result: audit.ResultFailure,
+		Details: map[string]any{"reason": cause.Error()},
+	}, order.Caller)
 }
 
 // Source is data that is ready to take the place of the hub's: ReadBackup and ReplacedSource

@@ -12,9 +12,100 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/oapi-codegen/runtime"
 )
+
+// Defines values for BackupMetricHistory.
+const (
+	Included    BackupMetricHistory = "included"
+	NotIncluded BackupMetricHistory = "notIncluded"
+	Unknown     BackupMetricHistory = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the BackupMetricHistory enum.
+func (e BackupMetricHistory) Valid() bool {
+	switch e {
+	case Included:
+		return true
+	case NotIncluded:
+		return true
+	case Unknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BackupProblem.
+const (
+	BackupProblemIncomplete     BackupProblem = "incomplete"
+	BackupProblemNewerVersion   BackupProblem = "newerVersion"
+	BackupProblemOtherMasterKey BackupProblem = "otherMasterKey"
+)
+
+// Valid indicates whether the value is a known member of the BackupProblem enum.
+func (e BackupProblem) Valid() bool {
+	switch e {
+	case BackupProblemIncomplete:
+		return true
+	case BackupProblemNewerVersion:
+		return true
+	case BackupProblemOtherMasterKey:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BackupFolderState.
+const (
+	Missing    BackupFolderState = "missing"
+	NotSetUp   BackupFolderState = "notSetUp"
+	ReadOnly   BackupFolderState = "readOnly"
+	Unanswered BackupFolderState = "unanswered"
+	Unreadable BackupFolderState = "unreadable"
+	Writable   BackupFolderState = "writable"
+)
+
+// Valid indicates whether the value is a known member of the BackupFolderState enum.
+func (e BackupFolderState) Valid() bool {
+	switch e {
+	case Missing:
+		return true
+	case NotSetUp:
+		return true
+	case ReadOnly:
+		return true
+	case Unanswered:
+		return true
+	case Unreadable:
+		return true
+	case Writable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BackupRunKind.
+const (
+	BackupRunKindBackup  BackupRunKind = "backup"
+	BackupRunKindRestore BackupRunKind = "restore"
+)
+
+// Valid indicates whether the value is a known member of the BackupRunKind enum.
+func (e BackupRunKind) Valid() bool {
+	switch e {
+	case BackupRunKindBackup:
+		return true
+	case BackupRunKindRestore:
+		return true
+	default:
+		return false
+	}
+}
 
 // Defines values for BundleProblemCode.
 const (
@@ -646,6 +737,27 @@ func (e ReleaseStatusStatus) Valid() bool {
 	}
 }
 
+// Defines values for ReplacedDataProblem.
+const (
+	ReplacedDataProblemMasterKeyFileMounted ReplacedDataProblem = "masterKeyFileMounted"
+	ReplacedDataProblemOther                ReplacedDataProblem = "other"
+	ReplacedDataProblemOtherMasterKey       ReplacedDataProblem = "otherMasterKey"
+)
+
+// Valid indicates whether the value is a known member of the ReplacedDataProblem enum.
+func (e ReplacedDataProblem) Valid() bool {
+	switch e {
+	case ReplacedDataProblemMasterKeyFileMounted:
+		return true
+	case ReplacedDataProblemOther:
+		return true
+	case ReplacedDataProblemOtherMasterKey:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Role.
 const (
 	Admin    Role = "admin"
@@ -914,6 +1026,130 @@ type AuthenticatorSetup struct {
 	RemainingSeconds int `json:"remainingSeconds"`
 }
 
+// Backup defines model for Backup.
+type Backup struct {
+	CreatedAt time.Time `json:"createdAt"`
+
+	// HubVersion The version of the hub that made it.
+	HubVersion string `json:"hubVersion"`
+
+	// MasterKeyId The ID of the master key that it needs. Only with otherMasterKey.
+	MasterKeyId *string `json:"masterKeyId,omitempty"`
+
+	// MetricHistory Whether the metric history is in it. unknown: it has a newer format than this hub knows.
+	MetricHistory BackupMetricHistory `json:"metricHistory"`
+	Name          string              `json:"name"`
+
+	// Problem Why it can't be restored here, if that shows already. newerVersion: it comes from a newer version of the hub. incomplete: the file doesn't have the size that it should. otherMasterKey: it was made with another master key, the one with masterKeyId; the command restore asks for that key.
+	Problem *BackupProblem `json:"problem,omitempty"`
+
+	// Size In bytes.
+	Size int64 `json:"size"`
+}
+
+// BackupMetricHistory Whether the metric history is in it. unknown: it has a newer format than this hub knows.
+type BackupMetricHistory string
+
+// BackupProblem Why it can't be restored here, if that shows already. newerVersion: it comes from a newer version of the hub. incomplete: the file doesn't have the size that it should. otherMasterKey: it was made with another master key, the one with masterKeyId; the command restore asks for that key.
+type BackupProblem string
+
+// BackupFailure The last backup or restore, if it has failed. It's gone once another one begins, and when the hub is restarted.
+type BackupFailure struct {
+	FailedAt time.Time     `json:"failedAt"`
+	Kind     BackupRunKind `json:"kind"`
+
+	// MissingSpace For a restore that the hub's disk has too little space for: what the replaced data has to do with it.
+	MissingSpace *MissingSpace `json:"missingSpace,omitempty"`
+
+	// Reason Why, in words, to be shown after a colon. After a failed restore, the hub's data is as it was.
+	Reason string `json:"reason"`
+
+	// RestoredName The name that a restore was asked for with.
+	RestoredName *string   `json:"restoredName,omitempty"`
+	StartedAt    time.Time `json:"startedAt"`
+}
+
+// BackupFolder What the hub sees of the folder that the backups are in.
+type BackupFolder struct {
+	// FileSystem Linux's name for the kind of its file system, such as ext4 or nfs4. Only if it's readOnly or writable, and the name has only letters, digits and . _ -.
+	FileSystem *string `json:"fileSystem,omitempty"`
+
+	// FreeSize How many bytes the hub can still write there. Only if it's readOnly or writable, and the file system says so.
+	FreeSize *int64 `json:"freeSize,omitempty"`
+
+	// IsOnDataDisk Whether it's certain to be on the same disk as the hub's data. false doesn't mean that it isn't.
+	IsOnDataDisk bool `json:"isOnDataDisk"`
+
+	// IsPermissionMissing Whether the reason is that the hub's user isn't let in.
+	IsPermissionMissing bool `json:"isPermissionMissing"`
+
+	// IsStuck Whether an earlier backup or restore was given up and is still waiting for the folder. Until that is over, no other can use the folder. The replaced data can still be restored and deleted.
+	IsStuck bool `json:"isStuck"`
+
+	// Reason Why it's unreadable or readOnly.
+	Reason *string `json:"reason,omitempty"`
+
+	// State notSetUp: there is no setting for it or, in the container, nothing of the machine is mounted for it. missing: it isn't there; the hub never creates it. unanswered: it doesn't answer, as on a share that is gone. unreadable: the hub can't look into it, for the reason. readOnly: its backups can be restored, but the hub can't write to it, for the reason. writable: the hub can also write to it, as far as can be told without doing so.
+	State BackupFolderState `json:"state"`
+}
+
+// BackupFolderState notSetUp: there is no setting for it or, in the container, nothing of the machine is mounted for it. missing: it isn't there; the hub never creates it. unanswered: it doesn't answer, as on a share that is gone. unreadable: the hub can't look into it, for the reason. readOnly: its backups can be restored, but the hub can't write to it, for the reason. writable: the hub can also write to it, as far as can be told without doing so.
+type BackupFolderState string
+
+// BackupRun What runs in the hub now. A restore is here until the hub has stopped to start again with the restored data.
+type BackupRun struct {
+	Kind BackupRunKind `json:"kind"`
+
+	// RestoredName The name that a restore was asked for with.
+	RestoredName *string   `json:"restoredName,omitempty"`
+	StartedAt    time.Time `json:"startedAt"`
+}
+
+// BackupRunKind defines model for BackupRunKind.
+type BackupRunKind string
+
+// Backups defines model for Backups.
+type Backups struct {
+	// Backups The backups in the folder, the newest first. Until one is restored, all of this is only what its file claims. A file that was renamed or has a damaged manifest isn't listed.
+	Backups []Backup `json:"backups"`
+
+	// Current What runs in the hub now. A restore is here until the hub has stopped to start again with the restored data.
+	Current *BackupRun `json:"current,omitempty"`
+
+	// Folder What the hub sees of the folder that the backups are in.
+	Folder BackupFolder `json:"folder"`
+
+	// HasMoreBackups Whether the folder has older ones than the newest 1000, which are listed.
+	HasMoreBackups bool `json:"hasMoreBackups"`
+
+	// HubUserId The number of the user that the hub runs as, who has to be allowed to use the folder.
+	HubUserId int `json:"hubUserId"`
+
+	// IsHubInContainer Whether the hub runs in its container, where compose.yaml sets the folder up, and not ELOHIM_BACKUP_DIR.
+	IsHubInContainer bool `json:"isHubInContainer"`
+
+	// IsListOld Whether the folder is slow, and its list is still being read. Then backups and unreadableFiles are those of the look before, and empty if there was none. A later request has the new ones.
+	IsListOld bool `json:"isListOld"`
+
+	// LastBackupAt The time of the newest backup in the list that is complete and made with the hub's own master key.
+	LastBackupAt *time.Time `json:"lastBackupAt,omitempty"`
+
+	// LastFailure The last backup or restore, if it has failed. It's gone once another one begins, and when the hub is restarted.
+	LastFailure *BackupFailure `json:"lastFailure,omitempty"`
+
+	// MetricHistorySize How many bytes the hub's metric history has now.
+	MetricHistorySize int64 `json:"metricHistorySize"`
+
+	// ReplacedData The hub's data from before the last restore. Its name for restoreBackup is replaced-data.
+	ReplacedData *ReplacedData `json:"replacedData,omitempty"`
+
+	// ReplacedDataProblem Why the hub can neither restore nor delete the data that the last restore replaced, and what to do about it. replacedData is absent then.
+	ReplacedDataProblem *string `json:"replacedDataProblem,omitempty"`
+
+	// UnreadableFiles Files with the name of a backup that the hub can't read, the newest first.
+	UnreadableFiles []UnreadableBackup `json:"unreadableFiles"`
+}
+
 // BundleProblem Why there is no install bundle, as RFC 9457 problem details with status 409. The machine and its token aren't affected: once the cause is gone, issuing a new token gives a bundle.
 type BundleProblem struct {
 	// Code The first of these that applies. settingMissing: the bundle needs settings that have no value; missingSettings names them. noVerifiedRelease: the hub has no verified manifest of its release; releaseReason says why. artifactMissing: its release has no agent for the platform.
@@ -973,6 +1209,9 @@ type CurrentAuthenticatorSetup struct {
 type CurrentSignInStep struct {
 	// Current A step that is missing before an unfinished sign-in becomes a session. code: enter one from the authenticator app, or a recovery code, with enterSignInCode, within five minutes of the password. newPassword: replace the temporary password that a command on the hub's host made, with chooseNewPassword, within 30 minutes of it. setup: set up the second factor, which the user's role needs, with getSignInSetup and confirmSignInSetup, within 30 minutes of the password.
 	Current *SignInStep `json:"current,omitempty"`
+
+	// Restored To which time the hub's data was restored last.
+	Restored *RestoredTime `json:"restored,omitempty"`
 }
 
 // DroppedSampleCount defines model for DroppedSampleCount.
@@ -1472,6 +1711,18 @@ type MetricSeries struct {
 	Points [][]float64 `json:"points"`
 }
 
+// MissingSpace For a restore that the hub's disk has too little space for: what the replaced data has to do with it.
+type MissingSpace struct {
+	// DeletionProblem Why the hub can't delete the replaced data, and what to do about it. Absent if it can.
+	DeletionProblem *string `json:"deletionProblem,omitempty"`
+
+	// IsReplacedDataLastWorking As in ReplacedData. Also true if the hub can't tell.
+	IsReplacedDataLastWorking bool `json:"isReplacedDataLastWorking"`
+
+	// ReplacedDataSize How many bytes deleting the replaced data frees, or 0 if there is none.
+	ReplacedDataSize int64 `json:"replacedDataSize"`
+}
+
 // Module A module, whichever machines it's on.
 type Module struct {
 	// EnabledMachineCount On how many machines the hub has the module enabled, those that are down included.
@@ -1622,6 +1873,45 @@ type ReleaseStatus struct {
 // ReleaseStatusStatus none: the hub has no verified manifest and isn't failing to get one (the reason says why). verified: it has its release's manifest, verified. failed: its last attempt to get one failed (the reason says how); it keeps retrying. A failure with an earlier releaseFilesUrl or earlier releaseRedirectServers doesn't count: that's none again, until the first attempt with the new ones ends.
 type ReleaseStatusStatus string
 
+// ReplacedData The hub's data from before the last restore. Its name for restoreBackup is replaced-data.
+type ReplacedData struct {
+	// HubVersion The version of the hub that replaced it.
+	HubVersion string `json:"hubVersion"`
+
+	// IsLastWorking Whether no start of the hub has worked with the restored data yet, so that this can be the only data that works.
+	IsLastWorking bool `json:"isLastWorking"`
+
+	// MasterKeyId The ID of the master key that it needs. Only with otherMasterKey and masterKeyFileMounted, and only if it's known.
+	MasterKeyId *string `json:"masterKeyId,omitempty"`
+
+	// Problem Why restoreBackup would refuse it, as in Backup. otherMasterKey: it needs another master key, the one with masterKeyId, which the hub doesn't have; the command restore asks for that key. masterKeyFileMounted: it needs the master key with masterKeyId, but the hub's key file is mounted from outside, so only the user can put that key there, and then restore it with the command. other: for the reason. It can be deleted all the same.
+	Problem *ReplacedDataProblem `json:"problem,omitempty"`
+
+	// Reason Why, in words. Only with other.
+	Reason *string `json:"reason,omitempty"`
+
+	// ReplacedAt Until when the hub had it.
+	ReplacedAt time.Time `json:"replacedAt"`
+
+	// Size In bytes.
+	Size int64 `json:"size"`
+}
+
+// ReplacedDataProblem Why restoreBackup would refuse it, as in Backup. otherMasterKey: it needs another master key, the one with masterKeyId, which the hub doesn't have; the command restore asks for that key. masterKeyFileMounted: it needs the master key with masterKeyId, but the hub's key file is mounted from outside, so only the user can put that key there, and then restore it with the command. other: for the reason. It can be deleted all the same.
+type ReplacedDataProblem string
+
+// RestoreRequest defines model for RestoreRequest.
+type RestoreRequest = json.RawMessage
+
+// RestoredTime To which time the hub's data was restored last.
+type RestoredTime struct {
+	// DataFrom The time of the data. What happened after it is gone.
+	DataFrom time.Time `json:"dataFrom"`
+
+	// IsReplacedData Whether it's the data that an earlier restore had replaced, which the hub had until dataFrom, and not a backup from then.
+	IsReplacedData bool `json:"isReplacedData"`
+}
+
 // Role What a user may do. viewer: see everything and change nothing. operator: also work with the machines and modules that are set up. admin: also decide what is set up.
 type Role string
 
@@ -1641,6 +1931,9 @@ type SecondFactor struct {
 type Settings struct {
 	// AgentImageRepository The agent image's repository, with its registry host and no tag or digest (the digest comes from the release manifest), e.g. ghcr.io/owner/elohim-agent. The default, if the build has one, is that of its own release.
 	AgentImageRepository *string `json:"agentImageRepository,omitempty"`
+
+	// BackupIncludesMetricHistory Whether a backup has the metric history in it. It's on unless it was turned off. A running backup keeps the value that it started with.
+	BackupIncludesMetricHistory bool `json:"backupIncludesMetricHistory"`
 
 	// DeveloperMode Whether the diagnostics module is offered. It's off unless it was turned on.
 	DeveloperMode bool `json:"developerMode"`
@@ -1764,6 +2057,12 @@ type TokenRequest = json.RawMessage
 
 // TokenState What became of the machine's newest enrollment token. usable: an agent can still enroll with it. used: an agent enrolled with it, or was refused with it on a machine that was enrolled already, or a restore of the hub ended it. expired: it ran out before an agent used it. rejected: an enrollment with it was refused on a machine that isn't enrolled, and a new token is needed. Unlike the conditions, it says this also of a machine that is up or enrolled.
 type TokenState string
+
+// UnreadableBackup defines model for UnreadableBackup.
+type UnreadableBackup struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
 
 // UpdateFailureReason Why an update failed; present only when its state is failed.
 //
@@ -1935,6 +2234,9 @@ type TurnOffSecondFactorJSONRequestBody = CodeEntry
 // TurnOnSecondFactorJSONRequestBody defines body for TurnOnSecondFactor for application/json ContentType.
 type TurnOnSecondFactorJSONRequestBody = PasswordEntry
 
+// RestoreBackupJSONRequestBody defines body for RestoreBackup for application/json ContentType.
+type RestoreBackupJSONRequestBody = RestoreRequest
+
 // RegisterMachineJSONRequestBody defines body for RegisterMachine for application/json ContentType.
 type RegisterMachineJSONRequestBody = MachineRegistration
 
@@ -2003,6 +2305,18 @@ type ServerInterface interface {
 	// TurnOnSecondFactor Start setting up the user's first authenticator.
 	// (POST /api/v1/account/second-factor/turn-on)
 	TurnOnSecondFactor(w http.ResponseWriter, r *http.Request)
+	// GetBackups The backups, the folder that they are in, and how the last backup or restore stands.
+	// (GET /api/v1/backups)
+	GetBackups(w http.ResponseWriter, r *http.Request)
+	// CreateBackup Back the hub up now.
+	// (POST /api/v1/backups)
+	CreateBackup(w http.ResponseWriter, r *http.Request)
+	// DeleteReplacedData Delete the data that the last restore replaced, for good.
+	// (DELETE /api/v1/backups/replaced-data)
+	DeleteReplacedData(w http.ResponseWriter, r *http.Request)
+	// RestoreBackup Put the data of a backup, or the replaced data, in the place of the hub's.
+	// (POST /api/v1/backups/restore)
+	RestoreBackup(w http.ResponseWriter, r *http.Request)
 	// ListMachines Every registered machine, with its connection state.
 	// (GET /api/v1/machines)
 	ListMachines(w http.ResponseWriter, r *http.Request)
@@ -2239,6 +2553,62 @@ func (siw *ServerInterfaceWrapper) TurnOnSecondFactor(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.TurnOnSecondFactor(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBackups operation middleware
+func (siw *ServerInterfaceWrapper) GetBackups(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBackups(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateBackup operation middleware
+func (siw *ServerInterfaceWrapper) CreateBackup(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateBackup(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteReplacedData operation middleware
+func (siw *ServerInterfaceWrapper) DeleteReplacedData(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteReplacedData(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreBackup operation middleware
+func (siw *ServerInterfaceWrapper) RestoreBackup(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreBackup(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3243,6 +3613,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/zones/{id}", wrapper.ChangeZone)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/settings", wrapper.GetSettings)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/settings", wrapper.UpdateSettings)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/backups", wrapper.GetBackups)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/backups", wrapper.CreateBackup)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/backups/restore", wrapper.RestoreBackup)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/backups/replaced-data", wrapper.DeleteReplacedData)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/release", wrapper.GetRelease)
 
 	return m
@@ -4100,6 +4474,366 @@ type TurnOnSecondFactordefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response TurnOnSecondFactordefaultApplicationProblemPlusJSONResponse) VisitTurnOnSecondFactorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBackupsRequestObject struct {
+}
+
+type GetBackupsResponseObject interface {
+	VisitGetBackupsResponse(w http.ResponseWriter) error
+}
+
+type GetBackups200JSONResponse Backups
+
+func (response GetBackups200JSONResponse) VisitGetBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBackups401ApplicationProblemPlusJSONResponse struct {
+	NotSignedInApplicationProblemPlusJSONResponse
+}
+
+func (response GetBackups401ApplicationProblemPlusJSONResponse) VisitGetBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotSignedInApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBackupsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetBackupsdefaultApplicationProblemPlusJSONResponse) VisitGetBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateBackupRequestObject struct {
+}
+
+type CreateBackupResponseObject interface {
+	VisitCreateBackupResponse(w http.ResponseWriter) error
+}
+
+type CreateBackup202Response struct {
+}
+
+func (response CreateBackup202Response) VisitCreateBackupResponse(w http.ResponseWriter) error {
+	w.WriteHeader(202)
+	return nil
+}
+
+type CreateBackup401ApplicationProblemPlusJSONResponse struct {
+	NotSignedInApplicationProblemPlusJSONResponse
+}
+
+func (response CreateBackup401ApplicationProblemPlusJSONResponse) VisitCreateBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotSignedInApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateBackup403ApplicationProblemPlusJSONResponse struct {
+	NotPermittedApplicationProblemPlusJSONResponse
+}
+
+func (response CreateBackup403ApplicationProblemPlusJSONResponse) VisitCreateBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotPermittedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateBackup409ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response CreateBackup409ApplicationProblemPlusJSONResponse) VisitCreateBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateBackupdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response CreateBackupdefaultApplicationProblemPlusJSONResponse) VisitCreateBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteReplacedDataRequestObject struct {
+}
+
+type DeleteReplacedDataResponseObject interface {
+	VisitDeleteReplacedDataResponse(w http.ResponseWriter) error
+}
+
+type DeleteReplacedData204Response struct {
+}
+
+func (response DeleteReplacedData204Response) VisitDeleteReplacedDataResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteReplacedData401ApplicationProblemPlusJSONResponse struct {
+	NotSignedInApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteReplacedData401ApplicationProblemPlusJSONResponse) VisitDeleteReplacedDataResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotSignedInApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteReplacedData403ApplicationProblemPlusJSONResponse struct {
+	NotPermittedApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteReplacedData403ApplicationProblemPlusJSONResponse) VisitDeleteReplacedDataResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotPermittedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteReplacedData404ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteReplacedData404ApplicationProblemPlusJSONResponse) VisitDeleteReplacedDataResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteReplacedData409ApplicationProblemPlusJSONResponse Problem
+
+func (response DeleteReplacedData409ApplicationProblemPlusJSONResponse) VisitDeleteReplacedDataResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteReplacedDatadefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response DeleteReplacedDatadefaultApplicationProblemPlusJSONResponse) VisitDeleteReplacedDataResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreBackupRequestObject struct {
+	Body *RestoreBackupJSONRequestBody
+}
+
+type RestoreBackupResponseObject interface {
+	VisitRestoreBackupResponse(w http.ResponseWriter) error
+}
+
+type RestoreBackup202Response struct {
+}
+
+func (response RestoreBackup202Response) VisitRestoreBackupResponse(w http.ResponseWriter) error {
+	w.WriteHeader(202)
+	return nil
+}
+
+type RestoreBackup400ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response RestoreBackup400ApplicationProblemPlusJSONResponse) VisitRestoreBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreBackup401ApplicationProblemPlusJSONResponse struct {
+	NotSignedInApplicationProblemPlusJSONResponse
+}
+
+func (response RestoreBackup401ApplicationProblemPlusJSONResponse) VisitRestoreBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotSignedInApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreBackup403ApplicationProblemPlusJSONResponse struct {
+	NotPermittedApplicationProblemPlusJSONResponse
+}
+
+func (response RestoreBackup403ApplicationProblemPlusJSONResponse) VisitRestoreBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotPermittedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreBackup404ApplicationProblemPlusJSONResponse Problem
+
+func (response RestoreBackup404ApplicationProblemPlusJSONResponse) VisitRestoreBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreBackup409ApplicationProblemPlusJSONResponse Problem
+
+func (response RestoreBackup409ApplicationProblemPlusJSONResponse) VisitRestoreBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreBackup429ApplicationProblemPlusJSONResponse struct {
+	TooManyFailuresApplicationProblemPlusJSONResponse
+}
+
+func (response RestoreBackup429ApplicationProblemPlusJSONResponse) VisitRestoreBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Retry-After: %w", err)
+		}
+		w.Header().Set("Retry-After", v)
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreBackupdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RestoreBackupdefaultApplicationProblemPlusJSONResponse) VisitRestoreBackupResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -7233,6 +7967,18 @@ type StrictServerInterface interface {
 	// TurnOnSecondFactor Start setting up the user's first authenticator.
 	// (POST /api/v1/account/second-factor/turn-on)
 	TurnOnSecondFactor(ctx context.Context, request TurnOnSecondFactorRequestObject) (TurnOnSecondFactorResponseObject, error)
+	// GetBackups The backups, the folder that they are in, and how the last backup or restore stands.
+	// (GET /api/v1/backups)
+	GetBackups(ctx context.Context, request GetBackupsRequestObject) (GetBackupsResponseObject, error)
+	// CreateBackup Back the hub up now.
+	// (POST /api/v1/backups)
+	CreateBackup(ctx context.Context, request CreateBackupRequestObject) (CreateBackupResponseObject, error)
+	// DeleteReplacedData Delete the data that the last restore replaced, for good.
+	// (DELETE /api/v1/backups/replaced-data)
+	DeleteReplacedData(ctx context.Context, request DeleteReplacedDataRequestObject) (DeleteReplacedDataResponseObject, error)
+	// RestoreBackup Put the data of a backup, or the replaced data, in the place of the hub's.
+	// (POST /api/v1/backups/restore)
+	RestoreBackup(ctx context.Context, request RestoreBackupRequestObject) (RestoreBackupResponseObject, error)
 	// ListMachines Every registered machine, with its connection state.
 	// (GET /api/v1/machines)
 	ListMachines(ctx context.Context, request ListMachinesRequestObject) (ListMachinesResponseObject, error)
@@ -7636,6 +8382,109 @@ func (sh *strictHandler) TurnOnSecondFactor(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(TurnOnSecondFactorResponseObject); ok {
 		if err := validResponse.VisitTurnOnSecondFactorResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetBackups operation middleware
+func (sh *strictHandler) GetBackups(w http.ResponseWriter, r *http.Request) {
+	var request GetBackupsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetBackups(ctx, request.(GetBackupsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBackups")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBackupsResponseObject); ok {
+		if err := validResponse.VisitGetBackupsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateBackup operation middleware
+func (sh *strictHandler) CreateBackup(w http.ResponseWriter, r *http.Request) {
+	var request CreateBackupRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateBackup(ctx, request.(CreateBackupRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateBackup")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateBackupResponseObject); ok {
+		if err := validResponse.VisitCreateBackupResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteReplacedData operation middleware
+func (sh *strictHandler) DeleteReplacedData(w http.ResponseWriter, r *http.Request) {
+	var request DeleteReplacedDataRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteReplacedData(ctx, request.(DeleteReplacedDataRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteReplacedData")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteReplacedDataResponseObject); ok {
+		if err := validResponse.VisitDeleteReplacedDataResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RestoreBackup operation middleware
+func (sh *strictHandler) RestoreBackup(w http.ResponseWriter, r *http.Request) {
+	var request RestoreBackupRequestObject
+
+	var body RestoreBackupJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RestoreBackup(ctx, request.(RestoreBackupRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RestoreBackup")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RestoreBackupResponseObject); ok {
+		if err := validResponse.VisitRestoreBackupResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
