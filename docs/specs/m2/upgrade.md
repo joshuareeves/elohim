@@ -34,7 +34,7 @@ Updating the hub, and going back to the version before if the new one is bad. Up
   |---|---|
   | A wait after failed sign-ins | Wait, or `login allow <address>` |
   | A forgotten password | `login reset-password <username>` |
-  | A lost phone | A recovery code, and then another authenticator on the account page. Without a code, `login reset-second-factor <username>` |
+  | A lost phone | A recovery code to sign in, and a second one to set up another authenticator on the account page. With fewer than two, `login reset-second-factor <username>` |
   | Both | `login reset-password`, then `login reset-second-factor` |
 
 - **Tasks,** in sequence:
@@ -55,6 +55,8 @@ Updating the hub, and going back to the version before if the new one is bad. Up
     - The table keeps its form for good, since older hubs read it in newer databases. A comment and a test say so.
   - **An entry is a snapshot whose schema is the recorded one.** Anything else is from the middle of an update. Snapshots with a newer schema than this version knows aren't listed either. A damaged one is named with the reason, as a damaged backup is.
   - **Three entries are kept,** the newest of each of the last three schemas. Snapshots from the middle of updates don't count towards them: of those, only the newest is kept. Otherwise a few failed updates would delete the only way back.
+    - The snapshot just taken is never deleted, and "newest" goes by the schema before the time, so that a wrong clock can't cost the way back.
+    - One that can't be read is never deleted, since the hub can't tell what it is.
   - **Going back twice works:** the entries older than the chosen one are copied into the restored data. The chosen one isn't, and the data that is moved aside keeps all of them.
   - **After a restore of a backup** there are no entries, as today. They come back with the replaced data.
   - **The refusing hub names the newest entry** that it can use, and says that `restore` without a name lists everything. Without an entry it says so, and which version has to be put back.
@@ -67,9 +69,38 @@ Updating the hub, and going back to the version before if the new one is bad. Up
     - The lock is taken before copying and held through the swap, so that nothing is added to the audit log in between.
     - A damaged audit log ends the command with nothing changed, and the text says to restore a backup instead: going back mustn't lose the audit log silently. A damaged history is left out with a warning. If either is missing, there is a warning too. "Damaged" is what SQLite calls unreadable; any other error ends the command.
   - **Another master key:** the snapshot tells which one it needs. If the hub has another one, the command asks for it, as for a backup.
-  - **The same command again after an interruption** says that it has worked, if the restore that was just finished, or that still waits for the hub's start, is the one with this name.
+  - **The same command again after an interruption** says that it has worked, if the restore that was just finished, or that still waits for the hub's start, is the one with this name. That holds only while the main database is still as the restore left it: if a version has begun to update it since, the name is unknown, and the command lists what there is.
   - **The restore's own files** (`unfinished-restore.json`, `restore-awaiting-start.json`, `replaced.json`) only get additions from now on, since another version may read them. A test has an example of each as it's stored.
   - **Words:** the notice says "At that time, this host was still waiting" instead of "In the backup, …", for every restore. The audit action stays `backup.restored`, with the entry's name.
+
+- **Settled before building task c** *(2026-12-28)*:
+  - **The upgrade from the published release (AC 7) is a task of its own,** `task upgrade-check`, since `task check` must not depend on GitHub. [release.md](../../process/release.md) has it run before every tag, and moved on to the new release afterwards, or back after a bad one.
+    - The release it starts from is a constant in the repo. The test checks the manifest's signature, and the image's digest in the downloaded `compose.yaml`, before it runs anything.
+    - "Back up now" isn't in it as long as it starts from `v0.1.0-alpha.1`, which doesn't have it.
+  - **Going back (AC 8) is tested in `task check`,** beside the existing tests of the user pages and within their 20 minutes. The report says how much longer the check takes.
+    - The made-up newer version gets its migration from Go's `-overlay`, with a number that no real one will take soon. The product has nothing of it. The existing version without a new migration shows going back with an unchanged database.
+    - The two agents belong to hosts that were added before the update, one of them then updated. Both come from this source, so an older protocol is what AC 7 shows.
+  - **"Updating the hub"** is `docs/updating-the-hub.md`:
+    - **Before:** Back up now. The old `image:` line stays as a comment below the new one. If it's gone, the version's release page has it.
+    - **Checking:** `docker compose ps` doesn't say "Restarting", signing in works, Settings shows the new version, the hosts are up and their charts go on. Only then remove old images and update the agents.
+    - **Going back** is taught one way: put the old line back and start. If the log refuses, stop, run the command that it names, start. One sentence says that the command works before that too.
+    - It says what is lost, how much space it takes, that a backup from before the update is the other way, and that starting the old version deletes the new one's log.
+    - One sentence says that there is no way back to `v0.1.0-alpha.1`.
+    - What comes after going back is linked in "Backing up the hub", whose text then fits both.
+  - **Changing the `image:` line is always enough to run a new version.** Anything else worth changing in `compose.yaml` goes under "Before you update" on the release's page.
+  - **The old heading in "Installing the hub" stays,** with one sentence and a link, since published releases link to it. The release page links to the new page.
+- **Settled before building task d** *(2026-12-28)*:
+  - **"Getting back in"** is `docs/getting-back-in.md`. Its commands use `docker compose exec`, since signing in needs a running hub.
+  - **A lost phone takes two recovery codes:** one to sign in, one to replace the authenticator. The page says so, and to make new codes afterwards. That stays as it is until `m2/passkeys-and-step-up` changes what a recovery code does.
+  - **It says where a command works but the sign-in still fails:**
+    - `login allow` lasts 2 minutes or 5 failures, so run it right before signing in. It also gets past the wait after wrong codes.
+    - A temporary password lasts an hour. Resetting doesn't end a wait.
+    - After `login reset-second-factor`, the password alone is enough until a new authenticator is set up, so sign in at once. If somebody else may know the password, reset it first.
+    - A wrong clock on the phone or the hub's machine makes right codes fail.
+    - `login reset-password` without a name lists the users.
+  - **It speaks of "a user",** though only the first admin exists until `m2/access-screens`. The tests use that account.
+  - **The tests** run each case's commands as written, then sign in completely and use the session. The first makes a real wait and shows that it refuses. The third signs in with one recovery code and replaces the authenticator with another.
+  - **The sign-in page gets no link to it.** "Installing the hub" and the release page do.
 
 ## Acceptance criteria
 
@@ -102,7 +133,7 @@ Updating the hub, and going back to the version before if the new one is bad. Up
 
 ## Out of scope
 
-- The hub updating itself, and saying that there is a new version (M7).
+- The hub updating itself, and saying that there is a new version (`m2/hub-update`).
 - Going back automatically if a new version doesn't start, and going back to `v0.1.0-alpha.1`.
 - Keeping what the main database recorded since the update when going back.
 - An agent's own way back after a bad update (M7).
