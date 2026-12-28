@@ -104,8 +104,10 @@ Backups of the hub from a page in Settings, into a folder that the user chooses,
   - **Tests:** a share that doesn't answer is stood in for by file operations that block on purpose. A missing folder, one without the right to write, and a share that comes back are tested in containers with the real line.
   - **The owner sees pictures of all states** before task d is merged, also of those that the mockup doesn't have: running, failed, no backups yet, the folder's states, and the restart.
 - **Settled while building the API of task d** *(2026-12-28)*:
-  - **What counts as a failure for the audit log:** a wrong code, and a backup or restore that the state of the folder or of the data refuses, before it begins or later. A 409 because something else runs, and a name that doesn't exist, aren't audited: nothing was attempted then.
+  - **What counts as a failure for the audit log:** a wrong code, and a backup or restore that the state of the folder or of the data refuses, before it begins or later. A 409 because something else runs, and a name that doesn't exist, aren't audited: nothing was attempted then. A folder in which an earlier backup is still stuck counts as the folder's state, so it's audited.
   - **Deleting the replaced data** also gets a 409 while a backup or restore runs, and the other way round.
+  - **Replaced data that the button can't restore,** because its master key isn't there or the key file can't be replaced, is in the list with the reason and a pointer to the command, like a backup with another key. Nobody has to type a code to find out.
+  - **Copies of a backup that was given up** are deleted at the restart after a restore too, although its write may still wait for the share. That backup has failed already. Once the share answers, the write fails and deletes its partial file.
   - **A backup's entry** is written once the file is there. If that write fails, the backup shows as failed, and the reason says that the file is there.
   - **A restore's entry** goes into the log that it replaces before the swap. If the swap then fails, an entry of the failure follows.
   - **If the swap isn't possible,** for example because a request doesn't end within about 20 seconds or a command uses the databases, the hub starts again with its old data, and the page says why.
