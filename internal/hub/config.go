@@ -276,17 +276,17 @@ type RestoreConfig struct {
 	// Hub has the hub's settings for its folders and its container, and not ListenAddress and
 	// LogLevel, which the command doesn't take.
 	Hub Config
-	// Name is what was given as the name of a backup, or "" for nothing. It may be anything,
-	// also a master key that was pasted into the wrong place.
+	// Name is what was given as the name of what is to be restored, or "" for nothing. It may be
+	// anything, also a master key that was pasted into the wrong place.
 	Name string
 	// DeletesReplacedData is whether the replaced data is to be deleted. Name is empty then.
 	DeletesReplacedData bool
 }
 
 // LoadRestoreConfig is LoadConfig for the command "restore", with arguments after its name: the
-// name of a backup, and before or after it the flags for the hub's folders, or the one for
-// deleting the replaced data. Without a name it returns no error: the command then says which
-// backups there are. It returns flag.ErrHelp for -help, once the flags are written to usageOutput.
+// name of what is to be restored, and before or after it the flags for the hub's folders, or the one
+// for deleting the replaced data. Without a name it returns no error: the command then says what there
+// is. It returns flag.ErrHelp for -help, once the flags are written to usageOutput.
 // The error about an unexpected argument doesn't repeat it, since it may be a key.
 func LoadRestoreConfig(arguments []string, lookupEnvironment func(string) string, usageOutput io.Writer) (RestoreConfig, error) {
 	flags := flag.NewFlagSet("elohim-hub restore <name>", flag.ContinueOnError)
@@ -312,7 +312,7 @@ func LoadRestoreConfig(arguments []string, lookupEnvironment func(string) string
 		return RestoreConfig{}, flag.ErrHelp
 	}
 	if parseError != nil || flags.NArg() > 0 || (name != "" && *deletesReplacedData) {
-		return RestoreConfig{}, errors.New("unexpected flag or argument: give one name from the list of backups, or --delete-replaced, or nothing for the list. The hub's folders are flags or ELOHIM_* variables")
+		return RestoreConfig{}, errors.New("unexpected flag or argument: give one name from the list, or --delete-replaced, or nothing for the list. The hub's folders are flags or ELOHIM_* variables")
 	}
 	absoluteDataDirectory, absoluteMasterKeyFile, pathsError := absolutePaths(*dataDirectory, *masterKeyFile)
 	if pathsError != nil {

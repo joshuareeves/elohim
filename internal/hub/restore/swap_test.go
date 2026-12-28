@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
 
 	"elohim/internal/hub/audit"
+	"elohim/internal/hub/database"
 	"elohim/internal/hub/vault"
 )
 
@@ -34,6 +37,8 @@ type swapCase struct {
 	initial tree
 	// restoresReplaced is whether the replaced data is restored, and not a backup.
 	restoresReplaced bool
+	// snapshotName is the name of the UpdateSnapshot that is restored, or empty for other data.
+	snapshotName string
 	// backupKey is the vault that the backup was read with.
 	backupKey *vault.Vault
 	// want is what there is once the restore is finished.
@@ -49,7 +54,10 @@ func swapCases(test *testing.T) (cases []swapCase, keys []testKey) {
 	// asWanted is the same as the trees that readable returns have it.
 	asWanted := func(files tree) tree { return files.readable(hubKey, otherKey, oldestKey) }
 	awaited := func(restored plan) tree {
-		restored.ID, restored.RestoredAt, restored.Order = testRestoredID, testTime, testOrder
+		restored.ID, restored.RestoredAt = testRestoredID, testTime
+		if !IsUpdateSnapshotName(restored.Content.BackupName) { // which only the command restores
+			restored.Order = testOrder
+		}
 		document, encodeError := json.Marshal(restored)
 		if encodeError != nil {
 			test.Fatal(encodeError)
@@ -59,7 +67,7 @@ func swapCases(test *testing.T) (cases []swapCase, keys []testKey) {
 	ofBackup, ofReplaced := Restore{Content: testBackup}, Restore{Content: Content{BackupName: ReplacedDataName, CreatedAt: testTime, HubVersion: "v0.2.0"}}
 	hubKeyID, otherKeyID, oldestKeyID := hubKey.vault.MasterKeyID(), otherKey.vault.MasterKeyID(), oldestKey.vault.MasterKeyID()
 
-	return []swapCase{
+	cases = []swapCase{
 		{
 			name:      "a backup with the hub's key",
 			initial:   joined(untouchedFiles, hubFiles(dataFolder, "current"), replacedSet(test, replacedFolder, "older", hubKey), tree{keyFolder: "", keyFile: hubKey.line}),
@@ -158,14 +166,80 @@ func swapCases(test *testing.T) (cases []swapCase, keys []testKey) {
 			want: asWanted(joined(untouchedFiles, backupFiles(dataFolder, "backup"), tree{keyFolder: "", keyFile: otherKey.line, replacedKeyPath(hubKey): hubKey.line},
 				awaited(plan{Restore: ofBackup, MasterKeyID: otherKeyID, ChangesKey: true}))),
 		},
-	}, []testKey{hubKey, otherKey, oldestKey}
+	}
+	keys = []testKey{hubKey, otherKey, oldestKey}
+
+	// m2/upgrade, AC 4: going back to a snapshot from before an update.
+	const snapshotFolder = dataFolder + "snapshots/"
+	ofSnapshot := Restore{Content: Content{BackupName: "before-update-20261201T091500Z-v0.1.0-beta.1", CreatedAt: time.Date(2026, time.December, 1, 9, 15, 0, 0, time.UTC), HubVersion: "v0.1.0-beta.1"}}
+	snapshotRecord := database.VersionRecord{SchemaVersion: 5, StartedVersion: "v0.1.0-beta.1", StartedSchemaVersion: 5, MigratingVersion: "v0.9.9"} // of testDatabase
+	updatedNote := func(folder string, wasLastWorking bool) tree {
+		note := replacedNote{ReplacedAt: testTime, HubVersion: "v0.3.0", SchemaVersion: 99_002, MasterKeyID: hubKeyID, WasLastWorking: wasLastWorking}
+		document, encodeError := json.Marshal(note)
+		if encodeError != nil {
+			test.Fatal(encodeError)
+		}
+		return tree{folder + replacedNoteName: string(document)}
+	}
+	snapshots := func(folder string) tree {
+		return tree{
+			folder:                                    "",
+			folder + "elohim-20261101T000000Z-v3.db":  testDatabase(test, "the oldest", hubKeyID, 3, "v0.1.0", 3),
+			folder + "elohim-20261115T000000Z-v3.db":  testDatabase(test, "the middle of an update", hubKeyID, 4, "v0.1.0", 3),
+			folder + "elohim-20261116T000000Z-v3.db":  "a damaged snapshot",
+			folder + "elohim-20261201T091500Z-v5.db":  testDatabase(test, "before the update", hubKeyID, 5, "v0.1.0-beta.1", 5),
+			folder + "elohim-20261220T000000Z-v99.db": testDatabase(test, "a newer update", hubKeyID, 99_001, "v0.2.0", 99_001),
+		}
+	}
+	updatedHub := func(folder string) tree {
+		return joined(snapshots(folder+"snapshots/"), tree{
+			folder: "", folder + "elohim.db": testDatabase(test, "after the updates", hubKeyID, 99_002, "v0.3.0", 99_002),
+			folder + "audit.db": testDatabase(test, "the audit log", "", 1, "", 0), folder + "metrics.db": testDatabase(test, "the history", "", 1, "", 0),
+		})
+	}
+	restoredFiles := tree{
+		dataFolder: "", dataFolder + "elohim.db": testDatabase(test, "before the update", hubKeyID, 5, "v0.1.0-beta.1", 5),
+		dataFolder + "audit.db": testDatabase(test, "the audit log", "", 1, "", 0), dataFolder + "metrics.db": testDatabase(test, "the history", "", 1, "", 0),
+		snapshotFolder: "", snapshotFolder + "elohim-20261101T000000Z-v3.db": testDatabase(test, "the oldest", hubKeyID, 3, "v0.1.0", 3),
+	}
+	snapshotCases := []swapCase{{
+		name: "a snapshot from before two updates", snapshotName: ofSnapshot.Content.BackupName,
+		initial: joined(untouchedFiles, updatedHub(dataFolder), replacedSet(test, replacedFolder, "older", hubKey), tree{keyFolder: "", keyFile: hubKey.line}),
+		want: asWanted(joined(untouchedFiles, restoredFiles, updatedHub(replacedFolder), updatedNote(replacedFolder, true), replacedSet(test, outdatedFolder, "older", hubKey),
+			tree{keyFolder: "", keyFile: hubKey.line}, awaited(plan{Restore: ofSnapshot, RestoredRecord: snapshotRecord, MasterKeyID: hubKeyID, HasCurrentData: true, IsCurrentLastWorking: true}))),
+	}, {
+		// The main database and the history are damaged, and there is no older snapshot. The key is
+		// one that an earlier restore has replaced.
+		name: "a snapshot for a hub with damaged data and another key", snapshotName: ofSnapshot.Content.BackupName,
+		initial: joined(untouchedFiles, tree{
+			dataFolder + "elohim.db": "damaged", dataFolder + "elohim.db-wal": "damaged", dataFolder + "metrics.db": "damaged",
+			dataFolder + "audit.db": testDatabase(test, "the audit log", "", 1, "", 0), snapshotFolder: "",
+			snapshotFolder + "elohim-20261201T091500Z-v5.db": testDatabase(test, "before the update", oldestKeyID, 5, "v0.1.0-beta.1", 5),
+			keyFolder: "", keyFile: hubKey.line, replacedKeyPath(oldestKey): oldestKey.line,
+		}),
+		want: asWanted(joined(untouchedFiles, tree{
+			dataFolder + "elohim.db": testDatabase(test, "before the update", oldestKeyID, 5, "v0.1.0-beta.1", 5), dataFolder + "audit.db": testDatabase(test, "the audit log", "", 1, "", 0),
+			replacedFolder: "", replacedFolder + "elohim.db": "damaged", replacedFolder + "elohim.db-wal": "damaged", replacedFolder + "metrics.db": "damaged",
+			replacedFolder + "audit.db": testDatabase(test, "the audit log", "", 1, "", 0), replacedFolder + "snapshots/": "",
+			replacedFolder + "snapshots/elohim-20261201T091500Z-v5.db": testDatabase(test, "before the update", oldestKeyID, 5, "v0.1.0-beta.1", 5),
+			replacedFolder + replacedNoteName:                          noteText(test, hubKeyID, true),
+			keyFolder:                                                  "", keyFile: oldestKey.line, replacedKeyPath(hubKey): hubKey.line,
+		}, awaited(plan{Restore: ofSnapshot, RestoredRecord: snapshotRecord, MasterKeyID: oldestKeyID, ChangesKey: true, HasCurrentData: true, IsCurrentLastWorking: true}))),
+	}, {
+		name: "a snapshot after a restore that no start has confirmed", snapshotName: ofSnapshot.Content.BackupName,
+		initial: joined(untouchedFiles, updatedHub(dataFolder), replacedSet(test, replacedFolder, "working", hubKey), awaited(plan{Restore: ofBackup, MasterKeyID: hubKeyID}),
+			tree{keyFolder: "", keyFile: hubKey.line}),
+		want: asWanted(joined(untouchedFiles, restoredFiles, updatedHub(outdatedFolder), updatedNote(outdatedFolder, false), replacedSet(test, replacedFolder, "working", hubKey),
+			tree{keyFolder: "", keyFile: hubKey.line}, awaited(plan{Restore: ofSnapshot, RestoredRecord: snapshotRecord, MasterKeyID: hubKeyID, HasCurrentData: true, DiscardsCurrentData: true}))),
+	}}
+	return slices.Concat(cases, snapshotCases), keys
 }
 
 // newDisk returns the case's hub, with the backup in the data folder that is to be restored.
 func (swapCase swapCase) newDisk(test *testing.T) *disk {
 	test.Helper()
 	caseDisk := newDisk(test, swapCase.initial)
-	if !swapCase.restoresReplaced {
+	if !swapCase.restoresReplaced && swapCase.snapshotName == "" {
 		caseDisk.addBackup(test, folderInData(restoredPrefix+testRestoredID), "backup")
 	}
 	return caseDisk
@@ -174,6 +248,10 @@ func (swapCase swapCase) newDisk(test *testing.T) *disk {
 // restore does the case's restore.
 func (swapCase swapCase) restore(test *testing.T, data *HubData) error {
 	test.Helper()
+	if swapCase.snapshotName != "" {
+		_, restoreError := data.RestoreUpdateSnapshot(context.Background(), swapCase.snapshotName, nil, slog.New(slog.DiscardHandler))
+		return restoreError
+	}
 	source := &Source{content: testBackup, restoredID: testRestoredID, keyVault: swapCase.backupKey}
 	if swapCase.restoresReplaced {
 		var sourceError error

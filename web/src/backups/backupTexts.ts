@@ -204,6 +204,7 @@ export function runningReason(kind: RunKind | undefined): string | undefined {
 
 /** Why this hub can't restore its replaced data with the button, or undefined if nothing shows that. */
 export function replacedDataRefusal({
+  hubVersion,
   problem,
   masterKeyId,
   reason,
@@ -213,6 +214,8 @@ export function replacedDataRefusal({
       return `Can't be restored here: it needs ${neededKeyText(masterKeyId)}, which the hub doesn't have. ${CommandAdvice}`;
     case "masterKeyFileMounted":
       return `Can't be restored here: it needs ${neededKeyText(masterKeyId)}, and the hub's key file is mounted from outside, such as a Docker secret. Put that key there, and then restore this data with the command elohim-hub restore.`;
+    case "newerVersion":
+      return `Can't be restored here: it's from ${hubVersion}, which is newer than this hub. The command elohim-hub restore can restore it. Then start ${hubVersion} again.`;
     case "other":
       return reason === undefined
         ? "Can't be restored here."

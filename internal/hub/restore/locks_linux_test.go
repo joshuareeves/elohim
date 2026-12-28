@@ -156,3 +156,41 @@ func TestSwapNoticesAnOpenDatabase(test *testing.T) {
 		})
 	}
 }
+
+// m2/upgrade, AC 4 and the decision "What is copied": going back has the databases to itself from before
+// the first copy until all is in place, so that nothing gets into the audit log that the copy lacks.
+func TestGoingBackKeepsCommandsOut(test *testing.T) {
+	root := updatedHub(test, newTestKey(test, "KEY-OF-HUB")).write(test)
+	data := openTestData(test, root, false)
+	defer closeTestData(test, data)
+	folder, openError := os.Open(filepath.Clean(filepath.Join(root, dataFolder)))
+	if openError != nil {
+		test.Fatal(openError)
+	}
+	defer func() {
+		if closeError := folder.Close(); closeError != nil {
+			test.Error(closeError)
+		}
+	}()
+	copyCount := 0
+	data.files.carryOut = func(operation fileOperation, change func() error) error {
+		if lockError := tryLock(folder, true); !errors.Is(lockError, errLocked) {
+			test.Errorf("a command can lock the databases (%v) before %s %s", lockError, operation.kind, filepath.Base(operation.path))
+		}
+		if operation.kind == copyDatabaseOperation {
+			copyCount++
+		}
+		return change()
+	}
+
+	if _, restoreError := goBack(test, data, betaSnapshotName, nil); restoreError != nil {
+		test.Fatal(restoreError)
+	}
+
+	if copyCount != 4 {
+		test.Errorf("%d databases were copied, want 4", copyCount)
+	}
+	if lockError := tryLock(folder, true); lockError != nil {
+		test.Errorf("a command still can't lock the databases afterwards: %v", lockError)
+	}
+}

@@ -1018,6 +1018,12 @@ describe("the replaced data", () => {
       { problem: "masterKeyFileMounted", masterKeyId: "" } as const,
       "Can't be restored here: it needs another master key, and the hub's key file is mounted from outside, such as a Docker secret. Put that key there, and then restore this data with the command elohim-hub restore.",
     ],
+    [
+      // m2/upgrade, AC 4
+      "it's from a newer version",
+      { problem: "newerVersion", hubVersion: "v0.2.0" } as const,
+      "Can't be restored here: it's from v0.2.0, which is newer than this hub. The command elohim-hub restore can restore it. Then start v0.2.0 again.",
+    ],
     ["of nothing that is known", { problem: "other" } as const, "Can't be restored here."],
     [
       "of something else",
@@ -1025,10 +1031,11 @@ describe("the replaced data", () => {
       "Can't be restored here: the key file is broken.",
     ],
   ])("can't be restored because %s, but deleted", async (_, changes, text) => {
-    await open(exampleBackups({ replacedData: exampleReplacedData(changes) }));
+    const replacedData = exampleReplacedData(changes);
+    await open(exampleBackups({ replacedData }));
     expect(restoreCard()).toContain(text);
     expect(optionTexts().at(-1)).toBe(
-      "Before the restore on 21 Dec 2026, 10:15 · v0.1.0-beta.1 · 398 MiB · can't be restored here (disabled)",
+      `Before the restore on 21 Dec 2026, 10:15 · ${replacedData.hubVersion} · 398 MiB · can't be restored here (disabled)`,
     );
     expect(descriptionOf(deleteButton())).toBe("");
   });

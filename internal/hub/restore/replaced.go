@@ -16,9 +16,9 @@ import (
 var (
 	// ErrNoReplacedData is for restoring or deleting the replaced data if there is none.
 	ErrNoReplacedData = errors.New("there is no data that a restore has replaced")
-	// ErrKeyNeeded is for replaced data that needs another master key than the hub's, which
-	// isn't in the folder of the hub's either.
-	ErrKeyNeeded = errors.New("the replaced data needs another master key")
+	// ErrKeyNeeded is for replaced data, or a snapshot, that needs another master key than the
+	// hub's, which isn't in the folder of the hub's either.
+	ErrKeyNeeded = errors.New("the data needs another master key")
 )
 
 // KeyNeededError is ErrKeyNeeded with the ID of the key.
@@ -45,8 +45,11 @@ const replacedNoteName = "replaced.json"
 // may be damaged.
 type replacedNote struct {
 	ReplacedAt time.Time `json:"replacedAt"`
-	// HubVersion is the version of the program that replaced it.
+	// HubVersion is the version of the hub that the data is from, or that of the program that
+	// replaced it if the data doesn't tell.
 	HubVersion string `json:"hubVersion"`
+	// SchemaVersion is the schema version of the data's main database, or 0 if that isn't known.
+	SchemaVersion int64 `json:"schemaVersion"`
 	// MasterKeyID is the ID of the key that the hub had with this data, or "" if there was no
 	// usable one. If it isn't the hub's any more, its file has the key's ID in its name
 	// (replacedKeySuffix).
@@ -61,7 +64,8 @@ const deletedAction = "replaced_data.deleted"
 // ReplacedData is the data that the last restore has replaced.
 type ReplacedData struct {
 	ReplacedAt time.Time
-	// HubVersion is the version of the program that replaced it.
+	// HubVersion is the version of the hub that the data is from, or that of the program that
+	// replaced it if the data doesn't tell.
 	HubVersion string
 	// Size is the size of all its files in bytes.
 	Size int64
@@ -192,12 +196,12 @@ func (data *HubData) ReplacedSource(ctx context.Context, typedKey *vault.Vault) 
 	}
 	return &Source{
 		content:  Content{BackupName: ReplacedDataName, CreatedAt: note.ReplacedAt, HubVersion: note.HubVersion},
-		keyVault: keyVault, wasLastWorking: note.WasLastWorking,
+		keyVault: keyVault, wasLastWorking: note.WasLastWorking, schemaVersion: note.SchemaVersion,
 	}, nil
 }
 
-// findKey returns a vault with the master key that has this ID, or with any if wantedID is empty:
-// typedKey, the hub's own, or one that a restore has replaced.
+// findKey returns a vault with the master key that the data to be restored needs: the one that has this
+// ID, or any if wantedID is empty. It's typedKey, the hub's own, or one that a restore has replaced.
 func (data *HubData) findKey(ctx context.Context, wantedID string, typedKey *vault.Vault) (*vault.Vault, error) {
 	if typedKey != nil && (wantedID == "" || isSameKey(typedKey.MasterKeyID(), wantedID)) {
 		return typedKey, nil
@@ -211,7 +215,7 @@ func (data *HubData) findKey(ctx context.Context, wantedID string, typedKey *vau
 		return nil, &KeyNeededError{MasterKeyID: wantedID}
 	}
 	if openError != nil {
-		return nil, fmt.Errorf("the file %s with the master key of the replaced data can't be used: %w", filepath.Base(keyFile), withoutKeyPath(openError))
+		return nil, fmt.Errorf("the file %s with the master key that the data needs can't be used: %w", filepath.Base(keyFile), withoutKeyPath(openError))
 	}
 	return keyVault, nil
 }

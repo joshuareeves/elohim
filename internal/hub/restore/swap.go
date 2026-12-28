@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"elohim/internal/hub/backup"
+	"elohim/internal/hub/database"
 	"elohim/internal/hub/vault"
 )
 
@@ -47,6 +48,9 @@ type plan struct {
 	// DiscardsCurrentData is whether the hub's data goes once the restore has worked, and the
 	// replaced data stays what it is.
 	DiscardsCurrentData bool `json:"discardsCurrentData"`
+	// RestoredRecord is what the main database of an UpdateSnapshot says about versions, and empty for
+	// other data. As long as the hub's says the same, no other version has changed it since.
+	RestoredRecord database.VersionRecord `json:"restoredRecord"`
 }
 
 // idPattern matches what newID returns.
@@ -82,19 +86,26 @@ func (plan *plan) sourceName() string {
 // one that source needs, its file is replaced: a file that can't be gives an error, which wraps
 // ErrKeyFileMounted or says what failed.
 func (data *HubData) Swap(ctx context.Context, source *Source, order Order) error {
-	swapError := data.swap(ctx, source, order)
-	if swapError == nil || errors.Is(swapError, ErrUnfinished) {
-		return swapError
-	}
-	return errors.Join(fmt.Errorf("putting the restored data in place: %w", swapError), data.ClearAway())
-}
-
-func (data *HubData) swap(ctx context.Context, source *Source, order Order) error {
 	unlock, lockError := data.lockForMoving(ctx)
 	if lockError != nil {
-		return lockError
+		return data.clearedAway(lockError)
 	}
 	defer unlock()
+	return data.clearedAway(data.swapLocked(ctx, source, order))
+}
+
+// clearedAway returns restoreError, the error of a restore or nil. If the restore doesn't count, it
+// deletes what that has prepared.
+func (data *HubData) clearedAway(restoreError error) error {
+	if restoreError == nil || errors.Is(restoreError, ErrUnfinished) {
+		return restoreError
+	}
+	return errors.Join(fmt.Errorf("putting the restored data in place: %w", restoreError), data.ClearAway())
+}
+
+// swapLocked is Swap for a caller that has the lock from lockForMoving, and leaves what it has prepared
+// if the restore doesn't count.
+func (data *HubData) swapLocked(ctx context.Context, source *Source, order Order) error {
 	if finishedError := data.requireFinished(); finishedError != nil {
 		return finishedError
 	}
@@ -102,7 +113,7 @@ func (data *HubData) swap(ctx context.Context, source *Source, order Order) erro
 	if planError != nil {
 		return planError
 	}
-	if prepareError := data.prepare(newPlan, source.keyVault); prepareError != nil {
+	if prepareError := data.prepare(ctx, newPlan, source.keyVault); prepareError != nil {
 		return prepareError
 	}
 	if contextError := ctx.Err(); contextError != nil {
@@ -128,18 +139,38 @@ func (data *HubData) requireFinished() error {
 	return inspectError
 }
 
-// CheckSwappable returns an error if Swap would refuse source because of what is mounted, or of the
-// hub's master key file, which it may have to replace. It changes nothing, and the hub's databases
-// may be open: call it before they are closed for Swap.
+// NewerDataError is CheckSwappable's refusal of data that this version of the hub can't use.
+type NewerDataError struct {
+	// HubVersion is the version that the data is from.
+	HubVersion string
+}
+
+// Error implements error.
+func (dataError *NewerDataError) Error() string {
+	return fmt.Sprintf("the data is from version %s of the hub, which is newer, and this version can't use it", dataError.HubVersion)
+}
+
+// CheckSwappable returns an error if a restore of source from the page has to be refused: Swap would,
+// because of what is mounted, or of the hub's master key file, which it may have to replace. Or this
+// version of the hub, which would start with the data, couldn't use it (*NewerDataError). Swap doesn't
+// refuse that: after the command, the newer version can start. It changes nothing, and the hub's
+// databases may be open: call it before they are closed for Swap.
 func (data *HubData) CheckSwappable(source *Source) error {
+	newestVersion, versionError := database.NewestVersion(database.MainMigrations())
+	if versionError != nil {
+		return versionError
+	}
+	if source.schemaVersion > newestVersion {
+		return &NewerDataError{HubVersion: source.content.HubVersion}
+	}
 	_, planError := data.newPlan(source, Order{})
 	return planError
 }
 
-// CheckReplacedRestorable returns the error with which ReplacedSource without a typed key, or Swap
-// after it, would refuse the replaced data, or nil. It changes nothing. While the data is being
-// deleted, the error can be that of what is left of it: FindReplacedData returns ErrNoReplacedData
-// then, so call that one afterwards.
+// CheckReplacedRestorable returns the error with which ReplacedSource without a typed key, or
+// CheckSwappable after it, would refuse the replaced data, or nil. It changes nothing. While the data
+// is being deleted, the error can be that of what is left of it: FindReplacedData returns
+// ErrNoReplacedData then, so call that one afterwards.
 func (data *HubData) CheckReplacedRestorable(ctx context.Context) error {
 	source, sourceError := data.ReplacedSource(ctx, nil)
 	if sourceError != nil {
@@ -153,7 +184,7 @@ func (data *HubData) newPlan(source *Source, order Order) (*plan, error) {
 	isReplacedData := source.restoredID == ""
 	newPlan := &plan{
 		Restore:     Restore{ID: source.restoredID, Content: source.content, RestoredAt: data.config.Now().UTC(), Order: order},
-		MasterKeyID: source.keyVault.MasterKeyID(), IsReplacedData: isReplacedData,
+		MasterKeyID: source.keyVault.MasterKeyID(), IsReplacedData: isReplacedData, RestoredRecord: source.record,
 	}
 	if isReplacedData {
 		newPlan.ID = newID()
@@ -230,7 +261,7 @@ func isSameKey(keyID, otherKeyID string) bool {
 // prepare writes everything that the swap needs under other names, and waits until it's on the
 // disk. All that needs space is written here, so that the steps after the note only rename and
 // delete.
-func (data *HubData) prepare(newPlan *plan, keyVault *vault.Vault) error {
+func (data *HubData) prepare(ctx context.Context, newPlan *plan, keyVault *vault.Vault) error {
 	asidePath := data.dataPath(asidePrefix + newPlan.ID)
 	if createError := data.files.createFolder(asidePath); createError != nil {
 		return createError
@@ -247,8 +278,9 @@ func (data *HubData) prepare(newPlan *plan, keyVault *vault.Vault) error {
 			return syncError
 		}
 	}
+	hubVersion, schemaVersion := data.currentVersions(ctx)
 	replaced := &replacedNote{
-		ReplacedAt: newPlan.RestoredAt, HubVersion: data.config.HubVersion, MasterKeyID: data.currentKeyID(), WasLastWorking: newPlan.IsCurrentLastWorking,
+		ReplacedAt: newPlan.RestoredAt, HubVersion: hubVersion, SchemaVersion: schemaVersion, MasterKeyID: data.currentKeyID(), WasLastWorking: newPlan.IsCurrentLastWorking,
 	}
 	if noteError := data.writeDocument(filepath.Join(asidePath, replacedNoteName), replaced); noteError != nil {
 		return noteError
@@ -259,8 +291,34 @@ func (data *HubData) prepare(newPlan *plan, keyVault *vault.Vault) error {
 	if syncError := data.files.syncFolder(asidePath); syncError != nil {
 		return syncError
 	}
-	// The databases of a backup were synced as they were read, but their folder wasn't.
+	// The restored databases were synced as they were written, but their folder wasn't.
 	return data.files.syncFolder(data.dataPath(newPlan.sourceName()))
+}
+
+// currentVersions returns the version of the hub that the current data is from, and the schema version
+// of its main database. If the database is missing or doesn't tell, because it's damaged, for example,
+// they are this program's version and 0: restoring is also for a hub in that state, so no error ends
+// it here.
+func (data *HubData) currentVersions(ctx context.Context) (hubVersion string, schemaVersion int64) {
+	record, readError := data.currentRecord(ctx)
+	if readError != nil {
+		return data.config.HubVersion, 0
+	}
+	hubVersion = record.DataVersion()
+	if !backup.IsHubVersion(hubVersion) {
+		hubVersion = data.config.HubVersion
+	}
+	return hubVersion, record.SchemaVersion
+}
+
+// currentRecord returns what the hub's main database says about versions.
+func (data *HubData) currentRecord(ctx context.Context) (database.VersionRecord, error) {
+	pool, openError := database.OpenForReading(ctx, data.dataPath(mainDatabaseName))
+	if openError != nil {
+		return database.VersionRecord{}, openError
+	}
+	record, readError := database.ReadVersionRecord(ctx, pool)
+	return record, errors.Join(readError, pool.Close())
 }
 
 // finish does the steps after the note, or what is left of them.

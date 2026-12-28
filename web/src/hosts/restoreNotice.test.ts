@@ -37,7 +37,7 @@ describe("the hosts in the notice after a restore", () => {
     ];
     expect(sentences(machines)).toEqual([
       "2 hosts need a new token: aspen, elder. Their agents got a new certificate after that time, so the hub refuses them. For each one, issue a new token in its Settings and run the new command on the host. Do it soon: until then, the hub would still accept the agent's old key.",
-      "2 more hosts need a new token: cedar, ginkgo. In the backup, these hosts were still waiting for their agents. For each one, issue a new token in its Settings and run the new command on the host.",
+      "2 more hosts need a new token: cedar, ginkgo. At that time, these hosts were still waiting for their agents. For each one, issue a new token in its Settings and run the new command on the host.",
       "2 hosts haven't answered since the restore: birch, fir. If they need a new token, they show above as soon as they answer.",
     ]);
   });
@@ -46,7 +46,7 @@ describe("the hosts in the notice after a restore", () => {
     expect(sentences([refusedHost("aspen"), unenrolledHost("cedar"), silentHost("birch")])).toEqual(
       [
         "1 host needs a new token: aspen. Its agent got a new certificate after that time, so the hub refuses it. Issue a new token in its Settings and run the new command on the host. Do it soon: until then, the hub would still accept the agent's old key.",
-        "1 more host needs a new token: cedar. In the backup, this host was still waiting for its agent. Issue a new token in its Settings and run the new command on the host.",
+        "1 more host needs a new token: cedar. At that time, this host was still waiting for its agent. Issue a new token in its Settings and run the new command on the host.",
         "1 host hasn't answered since the restore: birch. If it needs a new token, it shows above as soon as it answers.",
       ],
     );
@@ -103,7 +103,7 @@ describe("the hosts in the notice after a restore", () => {
   ] as const)("include it again once its new token is of no use: %s", (state, tokenState) => {
     const machine = { ...unenrolledHost("cedar"), state, tokenState };
     expect(sentences([machine])).toEqual([
-      expect.stringMatching(/^1 host needs a new token: cedar\. In the backup, /),
+      expect.stringMatching(/^1 host needs a new token: cedar\. At that time, /),
     ]);
   });
 

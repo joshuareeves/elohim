@@ -1779,7 +1779,7 @@ components:
         isReplacedData:
           description: >-
             Whether it's the data that an earlier restore had replaced, which
-            the hub had until dataFrom, and not a backup from then.
+            the hub had until dataFrom, and not a backup or a snapshot from then.
           type: boolean
     CurrentRestoreNotice:
       type: object
@@ -3461,7 +3461,10 @@ components:
           type: string
           format: date-time
         hubVersion:
-          description: The version of the hub that replaced it.
+          description: >-
+            The version of the hub that the data is from. If the data doesn't
+            tell, for example because it's damaged, it's the version that
+            replaced it.
           type: string
         size:
           description: In bytes.
@@ -3479,10 +3482,12 @@ components:
             doesn't have; the command restore asks for that key.
             masterKeyFileMounted: it needs the master key with masterKeyId, but
             the hub's key file is mounted from outside, so only the user can
-            put that key there, and then restore it with the command. other:
-            for the reason. It can be deleted all the same.
+            put that key there, and then restore it with the command.
+            newerVersion: it's from hubVersion, which is newer than this hub, so
+            this one couldn't start with it; the command can restore it, for
+            that version. other: for the reason. It can be deleted all the same.
           type: string
-          enum: [otherMasterKey, masterKeyFileMounted, other]
+          enum: [otherMasterKey, masterKeyFileMounted, newerVersion, other]
         masterKeyId:
           description: >-
             The ID of the master key that it needs. Only with otherMasterKey

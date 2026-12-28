@@ -47,7 +47,7 @@ func newTestHub(test *testing.T) testHub {
 	}
 	_, metricsError := database.MigrateMetrics(testContext, hub.metricsDatabase, database.MetricsMigrations(), logger)
 	migrateError := errors.Join(metricsError,
-		database.MigrateMain(testContext, hub.mainDatabase, database.MainMigrations(), filepath.Join(dataDirectory, "snapshots"), logger),
+		database.MigrateMain(testContext, hub.mainDatabase, database.MainMigrations(), "v0.1.0", filepath.Join(dataDirectory, "snapshots"), logger),
 		database.MigrateAudit(testContext, hub.auditDatabase, database.AuditMigrations(), logger))
 	if migrateError != nil {
 		test.Fatal(migrateError)

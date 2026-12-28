@@ -15,7 +15,7 @@ import (
 func TestTheUpdateEndsAllSessionsOnce(test *testing.T) {
 	testContext := context.Background()
 	pool := openForTest(test, filepath.Join(test.TempDir(), "elohim.db"))
-	if migrateError := MigrateMain(testContext, pool, databasetest.MigrationsBefore(test, MainMigrations(), "00018"), test.TempDir(), discardLogger()); migrateError != nil {
+	if migrateError := MigrateMain(testContext, pool, databasetest.MigrationsBefore(test, MainMigrations(), "00018"), "v0.1.0", test.TempDir(), discardLogger()); migrateError != nil {
 		test.Fatal(migrateError)
 	}
 	execute := func(statement string) {
@@ -35,7 +35,7 @@ func TestTheUpdateEndsAllSessionsOnce(test *testing.T) {
 		INSERT INTO unfinished_sign_ins (id, token_hash, user_id, created_at) VALUES ('three', x'03', 'birch', 0)`)
 	migrate := func() {
 		test.Helper()
-		if migrateError := MigrateMain(testContext, pool, MainMigrations(), test.TempDir(), discardLogger()); migrateError != nil {
+		if migrateError := MigrateMain(testContext, pool, MainMigrations(), "v0.1.0", test.TempDir(), discardLogger()); migrateError != nil {
 			test.Fatal(migrateError)
 		}
 	}

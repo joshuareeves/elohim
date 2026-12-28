@@ -88,14 +88,14 @@ function neverEnrolledGroup(hosts: NoticedHost[], isFirst: boolean): NoticedGrou
         lead: `1 ${moreOrNothing}host needs a new token`,
         hosts,
         advice:
-          "In the backup, this host was still waiting for its agent. Issue a new token in its Settings and run the new command on the host.",
+          "At that time, this host was still waiting for its agent. Issue a new token in its Settings and run the new command on the host.",
       }
     : {
         key: "neverEnrolled",
         lead: `${String(hosts.length)} ${moreOrNothing}hosts need a new token`,
         hosts,
         advice:
-          "In the backup, these hosts were still waiting for their agents. For each one, issue a new token in its Settings and run the new command on the host.",
+          "At that time, these hosts were still waiting for their agents. For each one, issue a new token in its Settings and run the new command on the host.",
       };
 }
 

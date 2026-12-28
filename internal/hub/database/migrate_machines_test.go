@@ -17,7 +17,7 @@ func TestMigrationGivesMachinesTheirChipColors(test *testing.T) {
 	migrations := MainMigrations()
 	older := databasetest.MigrationsBefore(test, migrations, "00011")
 	pool := openForTest(test, filepath.Join(test.TempDir(), "elohim.db"))
-	if migrateError := MigrateMain(testContext, pool, older, test.TempDir(), discardLogger()); migrateError != nil {
+	if migrateError := MigrateMain(testContext, pool, older, "v0.1.0", test.TempDir(), discardLogger()); migrateError != nil {
 		test.Fatal(migrateError)
 	}
 	const machineCount = 10
@@ -30,7 +30,7 @@ func TestMigrationGivesMachinesTheirChipColors(test *testing.T) {
 		}
 	}
 
-	if migrateError := MigrateMain(testContext, pool, migrations, test.TempDir(), discardLogger()); migrateError != nil {
+	if migrateError := MigrateMain(testContext, pool, migrations, "v0.1.0", test.TempDir(), discardLogger()); migrateError != nil {
 		test.Fatal(migrateError)
 	}
 

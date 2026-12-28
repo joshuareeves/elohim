@@ -746,6 +746,7 @@ func (e ReleaseStatusStatus) Valid() bool {
 // Defines values for ReplacedDataProblem.
 const (
 	ReplacedDataProblemMasterKeyFileMounted ReplacedDataProblem = "masterKeyFileMounted"
+	ReplacedDataProblemNewerVersion         ReplacedDataProblem = "newerVersion"
 	ReplacedDataProblemOther                ReplacedDataProblem = "other"
 	ReplacedDataProblemOtherMasterKey       ReplacedDataProblem = "otherMasterKey"
 )
@@ -754,6 +755,8 @@ const (
 func (e ReplacedDataProblem) Valid() bool {
 	switch e {
 	case ReplacedDataProblemMasterKeyFileMounted:
+		return true
+	case ReplacedDataProblemNewerVersion:
 		return true
 	case ReplacedDataProblemOther:
 		return true
@@ -1893,7 +1896,7 @@ type ReleaseStatusStatus string
 
 // ReplacedData The hub's data from before the last restore. Its name for restoreBackup is replaced-data.
 type ReplacedData struct {
-	// HubVersion The version of the hub that replaced it.
+	// HubVersion The version of the hub that the data is from. If the data doesn't tell, for example because it's damaged, it's the version that replaced it.
 	HubVersion string `json:"hubVersion"`
 
 	// IsLastWorking Whether no start of the hub has worked with the restored data yet, so that this can be the only data that works.
@@ -1902,7 +1905,7 @@ type ReplacedData struct {
 	// MasterKeyId The ID of the master key that it needs. Only with otherMasterKey and masterKeyFileMounted, and only if it's known.
 	MasterKeyId *string `json:"masterKeyId,omitempty"`
 
-	// Problem Why restoreBackup would refuse it, as in Backup. otherMasterKey: it needs another master key, the one with masterKeyId, which the hub doesn't have; the command restore asks for that key. masterKeyFileMounted: it needs the master key with masterKeyId, but the hub's key file is mounted from outside, so only the user can put that key there, and then restore it with the command. other: for the reason. It can be deleted all the same.
+	// Problem Why restoreBackup would refuse it, as in Backup. otherMasterKey: it needs another master key, the one with masterKeyId, which the hub doesn't have; the command restore asks for that key. masterKeyFileMounted: it needs the master key with masterKeyId, but the hub's key file is mounted from outside, so only the user can put that key there, and then restore it with the command. newerVersion: it's from hubVersion, which is newer than this hub, so this one couldn't start with it; the command can restore it, for that version. other: for the reason. It can be deleted all the same.
 	Problem *ReplacedDataProblem `json:"problem,omitempty"`
 
 	// Reason Why, in words. Only with other.
@@ -1915,7 +1918,7 @@ type ReplacedData struct {
 	Size int64 `json:"size"`
 }
 
-// ReplacedDataProblem Why restoreBackup would refuse it, as in Backup. otherMasterKey: it needs another master key, the one with masterKeyId, which the hub doesn't have; the command restore asks for that key. masterKeyFileMounted: it needs the master key with masterKeyId, but the hub's key file is mounted from outside, so only the user can put that key there, and then restore it with the command. other: for the reason. It can be deleted all the same.
+// ReplacedDataProblem Why restoreBackup would refuse it, as in Backup. otherMasterKey: it needs another master key, the one with masterKeyId, which the hub doesn't have; the command restore asks for that key. masterKeyFileMounted: it needs the master key with masterKeyId, but the hub's key file is mounted from outside, so only the user can put that key there, and then restore it with the command. newerVersion: it's from hubVersion, which is newer than this hub, so this one couldn't start with it; the command can restore it, for that version. other: for the reason. It can be deleted all the same.
 type ReplacedDataProblem string
 
 // RestoreNotice defines model for RestoreNotice.
@@ -1935,7 +1938,7 @@ type RestoredTime struct {
 	// DataFrom The time of the data. What happened after it is gone.
 	DataFrom time.Time `json:"dataFrom"`
 
-	// IsReplacedData Whether it's the data that an earlier restore had replaced, which the hub had until dataFrom, and not a backup from then.
+	// IsReplacedData Whether it's the data that an earlier restore had replaced, which the hub had until dataFrom, and not a backup or a snapshot from then.
 	IsReplacedData bool `json:"isReplacedData"`
 }
 

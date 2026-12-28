@@ -19,6 +19,7 @@ import (
 	"elohim/internal/hub/backup"
 	"elohim/internal/hub/restore"
 	"elohim/internal/hub/vault"
+	"elohim/internal/shared/version"
 )
 
 // lastWorkingWarning is for replaced data that may be the only copy that works
@@ -91,7 +92,7 @@ func (command *restoreCommand) listText(restorable hub.Restorable) (text string,
 	problem := command.folderProblem(restorable.Folder)
 	listing := restorable.Folder.Listing
 	hasBackups := problem == "" && len(listing.Backups) > 0
-	parts := make([]string, 0, 8)
+	parts := make([]string, 0, 12)
 	switch {
 	case problem != "":
 		parts = append(parts, inParagraphs(problem))
@@ -107,10 +108,11 @@ func (command *restoreCommand) listText(restorable hub.Restorable) (text string,
 		parts = append(parts, inParagraphs(fmt.Sprintf(
 			"The list ends here, at the newest %d. There are older ones in the folder, which can be restored by their names too.", backup.MaximumListedFiles)))
 	}
+	parts = append(parts, command.snapshotParts(restorable)...)
 	switch {
 	case restorable.IsUnfinished:
 		parts = append(parts, inParagraphs("A restore is under way, or was interrupted. The next start of the hub finishes one that was interrupted, and so does this command before it restores something. "+
-			"Afterwards, replaced-data is the data that the hub had before that restore. It isn't listed until then."))
+			"Afterwards, replaced-data is the data that the hub had before that restore. It isn't listed until then, and neither is the data from before updates."))
 	case restorable.ReplacedError != nil:
 		parts = append(parts, inParagraphs(fmt.Sprintf("The hub can't use the data that the last restore replaced: %v.", restorable.ReplacedError)))
 	case restorable.ReplacedData != nil:
@@ -120,11 +122,46 @@ func (command *restoreCommand) listText(restorable hub.Restorable) (text string,
 			parts = append(parts, inParagraphs(lastWorkingWarning))
 		}
 	}
-	if hasBackups || restorable.ReplacedData != nil {
+	if hasBackups || len(restorable.UpdateSnapshots.Usable) > 0 || restorable.ReplacedData != nil {
 		parts = append(parts, command.howToRestore())
 	}
-	isComplete = (problem == "" || restorable.Folder.State == backup.StateNotSetUp) && restorable.ReplacedError == nil
+	isComplete = (problem == "" || restorable.Folder.State == backup.StateNotSetUp) && restorable.SnapshotsError == nil && restorable.ReplacedError == nil
 	return strings.Join(parts, "\n"), isComplete
+}
+
+// snapshotParts returns the parts of the list about the data from before updates.
+func (command *restoreCommand) snapshotParts(restorable hub.Restorable) []string {
+	if restorable.SnapshotsError != nil {
+		return []string{inParagraphs(fmt.Sprintf("The hub can't tell which data from before updates there is: %v.", restorable.SnapshotsError))}
+	}
+	var parts []string
+	if snapshots := restorable.UpdateSnapshots.Usable; len(snapshots) > 0 {
+		advice := "To go back to a version that isn't listed here, start that version again. If it can't use the hub's data, it changes nothing and says so in its log."
+		if command.config.Hub.InContainer {
+			advice = "To go back to a version that isn't listed here, put its image: line back into compose.yaml and start the hub. If that version can't use the hub's data, it changes nothing and says so in its log."
+		}
+		parts = append(parts, "The hub's data from before its updates, the newest first:\n", snapshotRows(snapshots, restorable.MasterKeyID), inParagraphs(advice))
+	}
+	if unreadableSnapshots := restorable.UpdateSnapshots.Unreadable; len(unreadableSnapshots) > 0 {
+		var rows strings.Builder
+		for _, snapshot := range unreadableSnapshots {
+			fmt.Fprintf(&rows, "  %s\n      %v\n", snapshot.FileName, snapshot.ReadError)
+		}
+		parts = append(parts, "The hub can't read these files with data from before an update:\n", rows.String())
+	}
+	return parts
+}
+
+// snapshotRows returns the rows of the snapshots in the list. masterKeyID is that of the hub, or empty.
+func snapshotRows(snapshots []restore.UpdateSnapshot, masterKeyID string) string {
+	var rows strings.Builder
+	for _, snapshot := range snapshots {
+		fmt.Fprintf(&rows, "  %s\n      Before the update from %s, %s, %s\n", snapshot.Name, snapshot.HubVersion, timeText(snapshot.TakenAt), sizeText(snapshot.Size))
+		if snapshot.MasterKeyID != masterKeyID {
+			fmt.Fprintf(&rows, "      needs the master key with the ID %s, which the hub doesn't have\n", snapshot.MasterKeyID)
+		}
+	}
+	return rows.String()
 }
 
 // howToRestore says how to restore something from the list.
@@ -147,11 +184,7 @@ func (command *restoreCommand) withCommand(introduction string, arguments ...str
 
 // commandLine returns the line with which the user runs this command with arguments.
 func (command *restoreCommand) commandLine(arguments ...string) string {
-	program := "elohim-hub"
-	if command.config.Hub.InContainer {
-		program = "docker compose run --rm elohim-hub"
-	}
-	return fmt.Sprintf("  %s\n", strings.Join(append([]string{program, "restore"}, arguments...), " "))
+	return fmt.Sprintf("  %s\n", hub.RestoreCommandLine(command.config.Hub.InContainer, arguments...))
 }
 
 // folderProblem says why there is no list of the backups and what to do about it, or is empty if
@@ -246,10 +279,13 @@ func (command *restoreCommand) restore(ctx context.Context, logger *slog.Logger)
 func (command *restoreCommand) restoredText(restored hub.RestoredData) string {
 	createdAt := timeText(restored.Content.CreatedAt)
 	source := fmt.Sprintf("The hub's data is now that of the backup %s, from %s.", restored.Content.BackupName, createdAt)
-	if restored.Content.BackupName == restore.ReplacedDataName {
+	switch {
+	case restored.Content.BackupName == restore.ReplacedDataName:
 		source = fmt.Sprintf("The hub's data is now the one that it had until %s.", createdAt)
+	case restore.IsUpdateSnapshotName(restored.Content.BackupName):
+		source = fmt.Sprintf("The hub's main database is now the one from before the update from %s, from %s.", restored.Content.HubVersion, createdAt)
 	}
-	parts := make([]string, 0, 7)
+	parts := make([]string, 0, 8)
 	parts = append(parts, inParagraphs(source))
 	if replacedData := restored.ReplacedData; replacedData != nil {
 		parts = append(parts, command.withCommand(fmt.Sprintf(
@@ -261,10 +297,24 @@ func (command *restoreCommand) restoredText(restored hub.RestoredData) string {
 	}
 	parts = append(parts, inParagraphs(
 		"If a hub with the same data runs elsewhere, for example on the old machine, stop it for good before you start this one. Otherwise the two lock each other out of the agents."))
+	if restored.Content.HubVersion != version.String() {
+		parts = append(parts, command.versionAdvice(restored.Content.HubVersion))
+	}
 	if command.config.Hub.InContainer {
 		return strings.Join(append(parts, "Start the hub now:\n", "  docker compose up -d\n"), "\n")
 	}
 	return strings.Join(append(parts, "Start the hub now.\n"), "\n")
+}
+
+// versionAdvice says how to go on with dataVersion, the version of the hub that the restored data is
+// from, which isn't this program's.
+func (command *restoreCommand) versionAdvice(dataVersion string) string {
+	advice := fmt.Sprintf("To go on with %s, start the hub in that version.", dataVersion)
+	if command.config.Hub.InContainer {
+		advice = fmt.Sprintf("To go on with %s, its image has to be in the image: line of compose.yaml before you start the hub.", dataVersion)
+	}
+	return inParagraphs(fmt.Sprintf("This data is from version %s of the hub, and this command is from version %s. %s "+
+		"A newer version updates the data again. An older one may not be able to use it, and changes nothing then.", dataVersion, version.String(), advice))
 }
 
 // deleteReplacedData deletes the replaced data.
@@ -313,6 +363,8 @@ func (command *restoreCommand) explain(failure error) (reason string, advice []s
 		return failure.Error(), []string{"Stop the hub first.\n"}
 	case errors.Is(failure, hub.ErrReplacedDataChanged):
 		return failure.Error(), []string{command.withCommand("This says what replaced-data is now")}
+	case errors.Is(failure, restore.ErrUnknownUpdateSnapshot):
+		return failure.Error(), []string{command.withCommand("This lists what can be restored")}
 	case errors.Is(failure, hub.ErrUnknownBackup), errors.Is(failure, backup.ErrUnusable):
 		return failure.Error(), []string{command.withCommand("This lists the backups, or says what to do about the folder")}
 	case errors.Is(failure, restore.ErrKeyFileMounted):

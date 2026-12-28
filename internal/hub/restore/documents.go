@@ -16,7 +16,8 @@ import (
 var errDamaged = errors.New("damaged")
 
 // document is the content of a file that a swap leaves for a later one or for a later start: a
-// plan or a replacedNote.
+// plan or a replacedNote. Another version of the hub may read it, an older one too. So the JSON only
+// ever gets additions, which a version that doesn't know them ignores, and which can be missing.
 type document interface {
 	// check returns an error if this isn't what a swap writes. It checks everything that gets
 	// into a path, a message or the hub's log. The error repeats nothing of the content.
@@ -70,15 +71,15 @@ func (decodingError *decodingError) Error() string {
 func (decodingError *decodingError) Unwrap() error { return decodingError.cause }
 
 // check implements document. It leaves out who has ordered the restore, which gets into nothing but
-// columns of the audit log.
+// columns of the audit log, and RestoredRecord, which is only compared.
 func (plan *plan) check() error {
 	switch {
 	case !idPattern.MatchString(plan.ID):
 		return errors.New("it has no valid ID")
 	case !vault.IsMasterKeyID(plan.MasterKeyID):
 		return errors.New("it has no valid ID of a master key")
-	case plan.Content.BackupName != ReplacedDataName && !backup.IsFileName(plan.Content.BackupName):
-		return errors.New("it has no valid name of a backup")
+	case plan.Content.BackupName != ReplacedDataName && !backup.IsFileName(plan.Content.BackupName) && !IsUpdateSnapshotName(plan.Content.BackupName):
+		return errors.New("it has no valid name of a backup or a snapshot")
 	case !backup.IsHubVersion(plan.Content.HubVersion):
 		return errors.New("it has no valid version of a hub")
 	}

@@ -29,14 +29,19 @@ import (
 
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/backup"
+	"elohim/internal/hub/database"
 	"elohim/internal/hub/vault"
 )
 
-// mainDatabaseName is the hub's main database in its data folder. Every set of data has it.
-const mainDatabaseName = "elohim.db"
+// The names of the hub's databases in its data folder. Every set of data has the main database.
+const (
+	mainDatabaseName    = "elohim.db"
+	auditDatabaseName   = "audit.db"
+	metricsDatabaseName = "metrics.db"
+)
 
-// databaseNames are the hub's databases in its data folder.
-var databaseNames = []string{mainDatabaseName, "audit.db", "metrics.db"}
+// databaseNames are all of them.
+var databaseNames = []string{mainDatabaseName, auditDatabaseName, metricsDatabaseName}
 
 // movedNames is all that a restore moves: the databases, the files that SQLite keeps beside
 // them, without which changes would be lost, and the snapshots from before migrations. A
@@ -45,7 +50,7 @@ var movedNames = []string{
 	mainDatabaseName, "elohim.db-wal", "elohim.db-shm", "elohim.db-journal",
 	"audit.db", "audit.db-wal", "audit.db-shm", "audit.db-journal",
 	"metrics.db", "metrics.db-wal", "metrics.db-shm", "metrics.db-journal",
-	"snapshots",
+	snapshotsName,
 }
 
 // The names in the hub's data folder that belong to restores. Those that end in a hyphen are
@@ -59,7 +64,8 @@ const (
 	// awaitedName is what the same file is called once the swap is finished, until a start of
 	// the hub has worked with the restored data.
 	awaitedName = "restore-awaiting-start.json"
-	// restoredPrefix is for a folder with the databases of a backup that is read.
+	// restoredPrefix is for a folder with the databases of a backup that is read, or with the copies
+	// for going back to a snapshot.
 	restoredPrefix = "restored-data-"
 	// asidePrefix is for the folder that a swap moves the hub's current data into.
 	asidePrefix = "set-aside-data-"
@@ -145,12 +151,12 @@ func newID() string {
 
 // Content says which data a restore brings.
 type Content struct {
-	// BackupName is the name of the backup, or ReplacedDataName.
+	// BackupName is the name of the backup, ReplacedDataName, or UpdateSnapshot.Name.
 	BackupName string `json:"backupName"`
-	// CreatedAt is the time of the data: that of the backup, or when it was replaced.
+	// CreatedAt is the time of the data: that of the backup or the snapshot, or when it was replaced.
 	CreatedAt time.Time `json:"createdAt"`
-	// HubVersion is the version of the hub that made the backup, or of the program that
-	// replaced the data.
+	// HubVersion is the version of the hub that the data is from. For replaced data, it's
+	// ReplacedData.HubVersion.
 	HubVersion string `json:"hubVersion"`
 }
 
@@ -210,13 +216,17 @@ func FailureEntry(dataName string, order Order, cause error) audit.Entry {
 // return one, for Swap.
 type Source struct {
 	content Content
-	// restoredID is the ID in the name of the folder with the databases of a backup, or empty
-	// for the replaced data.
+	// restoredID is the ID in the name of the folder with the databases of a backup, or with the
+	// copies for going back to a snapshot, or empty for the replaced data.
 	restoredID string
 	// keyVault has the master key that the data needs.
 	keyVault *vault.Vault
-	// wasLastWorking is replacedNote.WasLastWorking, and false for a backup.
+	// wasLastWorking is replacedNote.WasLastWorking, and false for other data.
 	wasLastWorking bool
+	// schemaVersion is replacedNote.SchemaVersion, and 0 for other data.
+	schemaVersion int64
+	// record is plan.RestoredRecord.
+	record database.VersionRecord
 }
 
 // Content says which data it is.
@@ -229,8 +239,9 @@ func (source *Source) AuditEntry(order Order) audit.Entry {
 	return auditEntry(source.content, order)
 }
 
-// NoSpaceError is returned by ReadBackup if the hub's disk has too little space for the databases
-// of the backup beside the hub's own and the ones that an earlier restore replaced.
+// NoSpaceError is returned by ReadBackup and RestoreUpdateSnapshot if the hub's disk has too little
+// space for the restored databases beside the hub's own and the ones that an earlier restore
+// replaced.
 type NoSpaceError struct {
 	// ReplacedSize is how many bytes the replaced data takes up, which deleting it frees. It's 0
 	// if there is none.
@@ -248,7 +259,7 @@ type NoSpaceError struct {
 // about the replaced data is for the caller to tell.
 func (spaceError *NoSpaceError) Error() string { return spaceError.cause.Error() }
 
-// Unwrap returns the error of backup.Folder.Read.
+// Unwrap returns the error about the disk.
 func (spaceError *NoSpaceError) Unwrap() error { return spaceError.cause }
 
 // ReadBackup reads the backup called name from folder into the data folder, where nothing uses

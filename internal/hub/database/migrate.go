@@ -3,47 +3,44 @@ package database
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"os"
 	"path/filepath"
-	"regexp"
-	"slices"
-	"time"
 
 	"github.com/pressly/goose/v3"
 )
 
-// snapshotVersionsKept is of how many schema versions a pre-migration snapshot
-// stays on disk, the newest of each; the others are deleted after each new
-// snapshot. A plain number of snapshots wouldn't do: a migration that fails at
-// every restart would soon push out the one from before the update.
-const snapshotVersionsKept = 3
+// NewerSchemaError is MigrateMain's refusal of a main database that a newer hub has changed.
+type NewerSchemaError struct {
+	// SchemaVersion is that of the database, and NewestVersion the newest that this hub knows.
+	SchemaVersion, NewestVersion int64
+	// MigratingVersion is VersionRecord.MigratingVersion: the version that has changed it.
+	MigratingVersion string
+}
 
-// snapshotTimeLayout is a fixed-width UTC timestamp, so snapshot file names
-// sort in the order they were taken.
-const snapshotTimeLayout = "20060102T150405Z"
-
-// snapshotNamePattern matches the files writeSnapshot creates and nothing
-// else, so pruning never deletes a file an operator put in the snapshots
-// directory. Its group is the schema version.
-var snapshotNamePattern = regexp.MustCompile(`^elohim-\d{8}T\d{6}Z-v(\d+)\.db$`)
+// Error implements error. It leaves MigratingVersion out, whose form nobody has checked.
+func (schemaError *NewerSchemaError) Error() string {
+	return fmt.Sprintf("the main database has schema version %d, newer than this hub's newest migration %d", schemaError.SchemaVersion, schemaError.NewestVersion)
+}
 
 // MigrateMain brings the main database (elohim.db) up to the newest of
 // migrations, following its forward-only policy (ARCHITECTURE.md §10.1):
 //
-//   - a schema newer than the newest migration is refused with an error
-//     naming both versions, and the database is left as it was;
+//   - a schema newer than the newest migration is refused with a
+//     *NewerSchemaError, and the database is left as it was;
 //   - when migrations are pending on a database that already has a schema,
-//     a consistent snapshot is written to snapshotDirectory first, and only
-//     the newest one of each of the last few schema versions is kept. If the
-//     snapshot fails, nothing is applied;
-//   - a new database, or one with nothing pending, gets no snapshot.
+//     a consistent snapshot is written to snapshotDirectory first, and older
+//     ones that nobody needs are deleted (pruneSnapshots). If the snapshot
+//     fails, nothing is applied;
+//   - a new database, or one with nothing pending, gets no snapshot;
+//   - before it applies anything, it stores in the database that hubVersion, which is
+//     version.String(), has begun to (VersionRecord.MigratingVersion).
 //
 // Call it at startup before anything else uses the database. Other databases
 // have another policy (they are additive-only) and must not use it.
-func MigrateMain(ctx context.Context, mainDatabase *sql.DB, migrations fs.FS, snapshotDirectory string, logger *slog.Logger) error {
+func MigrateMain(ctx context.Context, mainDatabase *sql.DB, migrations fs.FS, hubVersion, snapshotDirectory string, logger *slog.Logger) error {
 	provider, providerError := goose.NewProvider(goose.DialectSQLite3, mainDatabase, migrations)
 	if providerError != nil {
 		return fmt.Errorf("loading main migrations: %w", providerError)
@@ -53,7 +50,8 @@ func MigrateMain(ctx context.Context, mainDatabase *sql.DB, migrations fs.FS, sn
 		return fmt.Errorf("reading the main schema version: %w", versionsError)
 	}
 	if currentVersion > newestVersion {
-		return fmt.Errorf("the main database has schema version %d, newer than this hub's newest migration %d: run a newer hub, or restore a snapshot taken before the upgrade", currentVersion, newestVersion)
+		record, recordError := ReadVersionRecord(ctx, mainDatabase)
+		return errors.Join(&NewerSchemaError{SchemaVersion: currentVersion, NewestVersion: newestVersion, MigratingVersion: record.MigratingVersion}, recordError)
 	}
 	hasPending, pendingError := provider.HasPending(ctx)
 	if pendingError != nil {
@@ -70,61 +68,25 @@ func MigrateMain(ctx context.Context, mainDatabase *sql.DB, migrations fs.FS, sn
 			return fmt.Errorf("snapshotting the main database before migrating; no migrations were applied: %w", snapshotError)
 		}
 		logger.Info("snapshotted the main database before migrating", "snapshot", snapshotPath, "schema_version", currentVersion)
-		if pruneError := pruneSnapshots(ctx, snapshotDirectory); pruneError != nil {
+		if pruneError := pruneSnapshots(ctx, snapshotDirectory, filepath.Base(snapshotPath)); pruneError != nil {
 			return fmt.Errorf("deleting old main database snapshots: %w", pruneError)
 		}
 	}
 
+	isRecorded, recordError := recordMigration(ctx, mainDatabase, hubVersion)
+	if recordError != nil {
+		return recordError
+	}
 	if _, upError := provider.Up(ctx); upError != nil {
 		return fmt.Errorf("applying main migrations: %w", upError)
 	}
+	// Only now is there a table for it in a database from before the record.
+	if !isRecorded {
+		if _, recordError = recordMigration(ctx, mainDatabase, hubVersion); recordError != nil {
+			return recordError
+		}
+	}
 	logger.Info("migrated the main database", "from_version", currentVersion, "to_version", newestVersion)
-	return nil
-}
-
-// writeSnapshot writes a snapshot of source to snapshotDirectory, which it creates if
-// it's missing, and returns its path.
-func writeSnapshot(ctx context.Context, source *sql.DB, snapshotDirectory string, schemaVersion int64) (string, error) {
-	if createDirectoryError := os.MkdirAll(snapshotDirectory, 0o700); createDirectoryError != nil {
-		return "", fmt.Errorf("creating %s: %w", snapshotDirectory, createDirectoryError)
-	}
-	name := fmt.Sprintf("elohim-%s-v%d.db", time.Now().UTC().Format(snapshotTimeLayout), schemaVersion)
-	if copyError := WriteCopy(ctx, source, snapshotDirectory, name); copyError != nil {
-		return "", copyError
-	}
-	return filepath.Join(snapshotDirectory, name), nil
-}
-
-// pruneSnapshots deletes all but the newest snapshot of each of the last
-// snapshotVersionsKept schema versions, the last being those snapshotted last: after
-// a way back to an older version, that isn't the highest number. It stops between
-// deletions if ctx is cancelled.
-func pruneSnapshots(ctx context.Context, snapshotDirectory string) error {
-	entries, readError := os.ReadDir(snapshotDirectory)
-	if readError != nil {
-		return fmt.Errorf("listing %s: %w", snapshotDirectory, readError)
-	}
-	keptVersions := make(map[string]struct{}, snapshotVersionsKept)
-	// os.ReadDir sorts by name, and names start with a fixed-width timestamp, so
-	// the newest snapshot comes last.
-	for _, entry := range slices.Backward(entries) {
-		nameParts := snapshotNamePattern.FindStringSubmatch(entry.Name())
-		if nameParts == nil || !entry.Type().IsRegular() {
-			continue
-		}
-		schemaVersion := nameParts[1]
-		if _, hasNewer := keptVersions[schemaVersion]; !hasNewer && len(keptVersions) < snapshotVersionsKept {
-			keptVersions[schemaVersion] = struct{}{}
-			continue
-		}
-		if contextError := ctx.Err(); contextError != nil {
-			return fmt.Errorf("deleting old snapshots: %w", contextError)
-		}
-		snapshotPath := filepath.Join(snapshotDirectory, entry.Name())
-		if removeError := os.Remove(snapshotPath); removeError != nil {
-			return fmt.Errorf("deleting %s: %w", snapshotPath, removeError)
-		}
-	}
 	return nil
 }
 

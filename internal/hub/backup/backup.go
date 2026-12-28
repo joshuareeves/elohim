@@ -29,6 +29,13 @@ const (
 // write-ahead log while the database is copied.
 const spareSpace = 64 << 20
 
+// CheckSpaceForData returns an error that wraps syscall.ENOSPC if the disk with folder, the hub's data
+// folder, has too little space for contentSize bytes beside what has to stay free. Call it before
+// writing databases there.
+func CheckSpaceForData(folder string, contentSize int64) error {
+	return checkFreeSpace(folder, contentSize, spareSpace)
+}
+
 // Why Folder.Read refuses a backup, each wrapped with the details. Any other error of its
 // says nothing about the backup, such as one of a disk that is full.
 var (

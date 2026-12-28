@@ -1,14 +1,15 @@
 package restore
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 
 	"elohim/internal/hub/backup"
+	"elohim/internal/hub/database"
 	"elohim/internal/hub/vault"
 )
 
@@ -21,6 +22,8 @@ const (
 	createFileOperation   operationKind = "create file"
 	// writeKeyFileOperation creates a master key file, writes it, syncs it and closes it.
 	writeKeyFileOperation operationKind = "write key file"
+	// copyDatabaseOperation creates a file and writes the copy of a database into it.
+	copyDatabaseOperation operationKind = "copy database"
 	writeFileOperation    operationKind = "write file"
 	syncFileOperation     operationKind = "sync file"
 	closeFileOperation    operationKind = "close file"
@@ -108,19 +111,37 @@ func (operations fileOperations) writeKeyFile(path string, keyVault *vault.Vault
 	return nil
 }
 
+// copyDatabase writes a copy of the database at path, which nobody may be writing to, to a new file at
+// newPath, for the hub's user only, and waits until it's on the disk. It doesn't change the original.
+// database.IsUnreadable is true for the error if that is damaged. There is no new file then. SQLite
+// keeps its temporary files in temporaryFolder (database.KeepTemporaryFilesIn).
+func (operations fileOperations) copyDatabase(ctx context.Context, path, newPath, temporaryFolder string) error {
+	copyError := operations.run(fileOperation{kind: copyDatabaseOperation, path: newPath}, func() error { return writeDatabaseCopy(ctx, path, newPath, temporaryFolder) })
+	if copyError != nil {
+		return database.WithoutPath(copyError)
+	}
+	syncError := operations.run(fileOperation{kind: syncFileOperation, path: newPath}, func() error { return database.SyncPath(newPath) })
+	if syncError != nil {
+		return fmt.Errorf("storing %s: %w", filepath.Base(newPath), syncError)
+	}
+	return nil
+}
+
+func writeDatabaseCopy(ctx context.Context, path, newPath, temporaryFolder string) (copyError error) {
+	pool, openError := database.OpenForReading(ctx, path)
+	if openError != nil {
+		return openError
+	}
+	defer func() { copyError = errors.Join(copyError, pool.Close()) }()
+	if temporaryFilesError := database.KeepTemporaryFilesIn(ctx, pool, temporaryFolder); temporaryFilesError != nil {
+		return temporaryFilesError
+	}
+	return database.WriteCopy(ctx, pool, filepath.Dir(newPath), filepath.Base(newPath))
+}
+
 // syncFolder waits until the disk has which names are in the folder at path.
 func (operations fileOperations) syncFolder(path string) error {
-	syncError := operations.run(fileOperation{kind: syncFolderOperation, path: path}, func() error {
-		folder, openError := os.Open(filepath.Clean(path))
-		if openError != nil {
-			return openError
-		}
-		folderError := folder.Sync()
-		if errors.Is(folderError, syscall.EINVAL) {
-			folderError = nil // some file systems can't do it for a folder
-		}
-		return errors.Join(folderError, folder.Close())
-	})
+	syncError := operations.run(fileOperation{kind: syncFolderOperation, path: path}, func() error { return database.SyncPath(path) })
 	if syncError != nil {
 		return fmt.Errorf("storing what is in the folder %s: %w", filepath.Base(path), syncError)
 	}

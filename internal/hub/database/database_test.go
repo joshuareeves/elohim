@@ -58,7 +58,7 @@ func TestOpenCreatesTheFileWithWALForeignKeysAndBusyTimeout(test *testing.T) {
 func TestOpenEnforcesForeignKeys(test *testing.T) {
 	testContext := context.Background()
 	pool := openForTest(test, filepath.Join(test.TempDir(), "elohim.db"))
-	if migrateError := MigrateMain(testContext, pool, fixtureMigrations(2), test.TempDir(), discardLogger()); migrateError != nil {
+	if migrateError := MigrateMain(testContext, pool, fixtureMigrations(2), "v0.1.0", test.TempDir(), discardLogger()); migrateError != nil {
 		test.Fatal(migrateError)
 	}
 
@@ -76,7 +76,7 @@ func TestCloseLeavesNoWALFile(test *testing.T) {
 	if openError != nil {
 		test.Fatal(openError)
 	}
-	if migrateError := MigrateMain(testContext, pool, fixtureMigrations(1), test.TempDir(), discardLogger()); migrateError != nil {
+	if migrateError := MigrateMain(testContext, pool, fixtureMigrations(1), "v0.1.0", test.TempDir(), discardLogger()); migrateError != nil {
 		test.Fatal(migrateError)
 	}
 	if _, insertError := pool.ExecContext(testContext, "INSERT INTO owners (id) VALUES (1)"); insertError != nil {

@@ -120,7 +120,10 @@ func newReplacedData(replacedData restore.ReplacedData, restorableError error) *
 	answer := &ReplacedData{
 		ReplacedAt: replacedData.ReplacedAt.UTC(), HubVersion: replacedData.HubVersion, Size: replacedData.Size, IsLastWorking: replacedData.IsLastWorking,
 	}
+	_, isNewer := errors.AsType[*restore.NewerDataError](restorableError)
 	switch {
+	case isNewer:
+		answer.Problem = new(ReplacedDataProblemNewerVersion)
 	case errors.Is(restorableError, restore.ErrKeyNeeded):
 		answer.Problem, answer.MasterKeyId = new(ReplacedDataProblemOtherMasterKey), unlessEmpty(replacedData.MasterKeyID)
 	case errors.Is(restorableError, restore.ErrKeyFileMounted):
@@ -197,7 +200,10 @@ func (operations operations) RestoreBackup(ctx context.Context, request RestoreB
 // refusalDetail returns why the data can't be restored here, and what the user can do instead.
 func refusalDetail(refusedError *backupruns.RefusedError) string {
 	detail := sentence(refusedError)
+	_, isNewer := errors.AsType[*restore.NewerDataError](refusedError)
 	switch {
+	case isNewer:
+		return detail + " The command elohim-hub restore can restore it, for that version to start with."
 	case errors.Is(refusedError, backup.ErrOtherKey), errors.Is(refusedError, restore.ErrKeyNeeded):
 		return detail + " The command elohim-hub restore can restore it: it asks for that key."
 	case errors.Is(refusedError, restore.ErrKeyFileMounted):

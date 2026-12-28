@@ -516,6 +516,7 @@ func TestTheAnswerSaysWhyReplacedDataCannotBeRestored(test *testing.T) {
 		{&restore.KeyNeededError{MasterKeyID: keyID}, keyID, ReplacedData{Problem: new(ReplacedDataProblemOtherMasterKey), MasterKeyId: new(keyID)}},
 		{&restore.KeyNeededError{}, "", ReplacedData{Problem: new(ReplacedDataProblemOtherMasterKey)}},
 		{fmt.Errorf("%w: put it there", restore.ErrKeyFileMounted), keyID, ReplacedData{Problem: new(ReplacedDataProblemMasterKeyFileMounted), MasterKeyId: new(keyID)}},
+		{&restore.NewerDataError{HubVersion: "v0.0.9"}, keyID, ReplacedData{Problem: new(ReplacedDataProblemNewerVersion)}},
 		{errors.New("it has no database"), keyID, ReplacedData{Problem: new(ReplacedDataProblemOther), Reason: new("it has no database")}},
 	} {
 		want := testCase.want

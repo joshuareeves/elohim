@@ -285,8 +285,15 @@ func (disk *disk) workOn(test *testing.T, isKeyWithData bool, interrupt interrup
 		if failure := interruptNow(); failure != nil {
 			return failure
 		}
-		if operation.kind == writeKeyFileOperation {
-			return disk.writeKeyFile(test, operation.path, interruptNow, change)
+		switch operation.kind {
+		case writeKeyFileOperation:
+			writeError := disk.writeInSteps(test, operation.path, []string{"", "elohim-master-key-v1:"}, interruptNow, change)
+			if writeError == nil {
+				disk.follow(test, fileOperation{kind: syncFileOperation, path: operation.path})
+			}
+			return writeError
+		case copyDatabaseOperation:
+			return disk.writeInSteps(test, operation.path, []string{"", "SQLite format"}, interruptNow, change)
 		}
 		if changeError := change(); changeError != nil {
 			return changeError
@@ -304,12 +311,13 @@ func (disk *disk) workOn(test *testing.T, isKeyWithData bool, interrupt interrup
 	return operationCount, isEnded
 }
 
-// writeKeyFile has write create the master key file at path. Before that, it calls interruptNow
-// with each file there that an interruption of write can leave without the whole key.
-func (disk *disk) writeKeyFile(test *testing.T, path string, interruptNow, write func() error) error {
+// writeInSteps has write create the file at path, or none if it fails. Before that, it calls
+// interruptNow with a file there that has each of partialContents, which an interruption of write can
+// leave.
+func (disk *disk) writeInSteps(test *testing.T, path string, partialContents []string, interruptNow, write func() error) error {
 	test.Helper()
 	disk.follow(test, fileOperation{kind: createFileOperation, path: path})
-	for _, partialContent := range []string{"", "elohim-master-key-v1:"} {
+	for _, partialContent := range partialContents {
 		if createError := os.WriteFile(path, []byte(partialContent), 0o400); createError != nil {
 			test.Error(createError)
 			return createError
@@ -322,9 +330,9 @@ func (disk *disk) writeKeyFile(test *testing.T, path string, interruptNow, write
 			return removeError
 		}
 	}
-	if writeError := write(); writeError != nil {
-		return writeError
+	writeError := write()
+	if writeError != nil {
+		disk.follow(test, fileOperation{kind: removeOperation, path: path})
 	}
-	disk.follow(test, fileOperation{kind: syncFileOperation, path: path})
-	return nil
+	return writeError
 }

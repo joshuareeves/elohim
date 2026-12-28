@@ -37,9 +37,13 @@ type Restorable struct {
 	Folder backup.View
 	// MasterKeyID is the ID of the hub's master key, or empty if it has no usable one.
 	MasterKeyID string
-	// IsUnfinished is whether a restore is under way, or was interrupted: then the replaced data
-	// isn't told, since the end of that restore changes what it is.
+	// IsUnfinished is whether a restore is under way, or was interrupted: then neither the snapshots
+	// nor the replaced data are told, since the end of that restore changes what they are.
 	IsUnfinished bool
+	// UpdateSnapshots are those from before updates of the hub.
+	UpdateSnapshots restore.UpdateSnapshots
+	// SnapshotsError is why the hub can't tell which there are.
+	SnapshotsError error
 	// ReplacedData is nil if there is none.
 	ReplacedData *restore.ReplacedData
 	// ReplacedError is why the hub can't tell anything about the replaced data.
@@ -71,29 +75,32 @@ type RestoreConsole interface {
 // ListRestorable is the command "restore" without a name. It changes nothing, and the hub may be
 // running.
 //
-// A folder of the backups that is missing, hangs, or can't be read is no error, and neither is
-// replaced data that can't be used: Restorable.Folder and ReplacedError say so. The errors are for
-// the hub itself: its data folder is missing, belongs to another user or isn't on a volume, its
-// master key file or the state of an interrupted restore can't be read, or ctx has ended.
+// A folder of the backups that is missing, hangs, or can't be read is no error, and neither are
+// snapshots or replaced data that can't be used: Restorable.Folder, UpdateSnapshots, SnapshotsError and
+// ReplacedError say so. The errors are for the hub itself: its data folder is missing, belongs to
+// another user or isn't on a volume, its master key file or the state of an interrupted restore can't
+// be read, or ctx has ended.
 func ListRestorable(ctx context.Context, config RestoreConfig) (Restorable, error) {
 	return listRestorable(ctx, config.Hub, newBackupFolder(config.Hub))
 }
 
 func listRestorable(ctx context.Context, config Config, folder *backup.Folder) (Restorable, error) {
+	restorable := Restorable{UpdateSnapshots: restore.NoUpdateSnapshots()}
 	if folderError := checkFoldersForRestore(config); folderError != nil {
-		return Restorable{}, folderError
+		return restorable, folderError
 	}
 	ownKey, keyError := usableMasterKey(ctx, config.MasterKeyFile)
 	if keyError != nil {
-		return Restorable{}, keyError
+		return restorable, keyError
 	}
-	restorable := Restorable{MasterKeyID: idOf(ownKey)}
+	restorable.MasterKeyID = idOf(ownKey)
 	isUnfinished, unfinishedError := restore.IsUnfinished(config.DataDirectory)
 	if unfinishedError != nil {
-		return Restorable{}, unfinishedError
+		return restorable, unfinishedError
 	}
 	restorable.IsUnfinished = isUnfinished
 	if !isUnfinished {
+		restorable.UpdateSnapshots, restorable.SnapshotsError = restore.FindUpdateSnapshots(ctx, config.DataDirectory)
 		restorable.ReplacedData, restorable.ReplacedError = findReplacedData(config.DataDirectory)
 	}
 	var lookError error
@@ -132,16 +139,21 @@ func findReplacedData(dataDirectory string) (*restore.ReplacedData, error) {
 	return &replacedData, nil
 }
 
-// RestoreData is the command "restore" with config.Name: it puts that backup, or the replaced data
-// (restore.ReplacedDataName), in the place of the hub's data. No hub may be running. The next start
-// of the hub completes the restore.
+// RestoreData is the command "restore" with config.Name: it puts that backup, the data from before an
+// update (restore.UpdateSnapshot), or the replaced data (restore.ReplacedDataName), in the place of the
+// hub's data. No hub may be running. The next start of the hub completes the restore. If that is
+// still to come for a restore of the same snapshot, there is nothing left to do, and it says so by
+// returning that one: the user may have run the command again after an interruption, and the hub's data
+// doesn't have this snapshot any more. Once another version has begun to update the restored data, the
+// name is unknown (restore.HubData.RestoredUpdateSnapshot).
 //
 // It asks console for the master key if the hub's own isn't the one that the data needs. An error
 // that wraps restore.ErrUnfinished means that a restore counts, but isn't finished. After any other,
 // the hub's data is as it was, or as an earlier restore has left it that was finished first. The
-// other errors are ErrUnknownBackup, restore.ErrInUse, restore.ErrKeyFileMounted, the ones of
-// console, those of backup.Folder.Read, restore.HubData.ReadBackup, ReplacedSource and Swap, and ones
-// about folders that the hub can't use, as from ListRestorable. Warnings go to logger.
+// other errors are ErrUnknownBackup, restore.ErrUnknownUpdateSnapshot, restore.ErrInUse,
+// restore.ErrKeyFileMounted, the ones of console, those of backup.Folder.Read,
+// restore.HubData.ReadBackup, RestoreUpdateSnapshot, ReplacedSource and Swap, and ones about folders
+// that the hub can't use, as from ListRestorable. Warnings go to logger.
 //
 // If the folder of the backups hangs, a file operation can still wait for it afterwards, so the
 // process should end.
@@ -167,25 +179,58 @@ func restoreData(
 		return RestoredData{}, keyFileError
 	}
 
-	var source *restore.Source
-	var sourceError error
-	if config.Name == restore.ReplacedDataName {
-		source, sourceError = replacedSource(ctx, data, console)
+	var content restore.Content
+	var restoreError error
+	if restore.IsUpdateSnapshotName(config.Name) {
+		content, restoreError = restoreUpdateSnapshot(ctx, data, config.Name, console, logger)
 	} else {
-		source, sourceError = backupSource(ctx, data, folder, config.Name, ownKey, console)
+		content, restoreError = swapData(ctx, data, folder, config.Name, ownKey, console)
 	}
-	if sourceError != nil {
-		return RestoredData{}, sourceError
+	if restoreError != nil {
+		return RestoredData{}, restoreError
 	}
-	if swapError := data.Swap(ctx, source, restore.Order{}); swapError != nil {
-		return RestoredData{}, swapError
-	}
-	restored := RestoredData{Content: source.Content(), IsKeyFileMounted: isKeyFileMounted}
+	restored := RestoredData{Content: content, IsKeyFileMounted: isKeyFileMounted}
 	var findError error
 	if restored.ReplacedData, findError = findReplacedData(config.Hub.DataDirectory); findError != nil {
 		logger.Warn("couldn't find out what is left of the data from before", "error", findError)
 	}
 	return restored, nil
+}
+
+// swapData puts the backup called name, or the replaced data, in the place of the hub's data.
+func swapData(
+	ctx context.Context, data *restore.HubData, folder *backup.Folder, name string, ownKey *vault.Vault, console RestoreConsole,
+) (restore.Content, error) {
+	var source *restore.Source
+	var sourceError error
+	if name == restore.ReplacedDataName {
+		source, sourceError = replacedSource(ctx, data, console)
+	} else {
+		source, sourceError = backupSource(ctx, data, folder, name, ownKey, console)
+	}
+	if sourceError != nil {
+		return restore.Content{}, sourceError
+	}
+	return source.Content(), data.Swap(ctx, source, restore.Order{})
+}
+
+// restoreUpdateSnapshot goes back to the snapshot called name, unless that is done already and only
+// waits for the hub's start.
+func restoreUpdateSnapshot(ctx context.Context, data *restore.HubData, name string, console RestoreConsole, logger *slog.Logger) (restore.Content, error) {
+	restoredContent, isRestored, awaitedError := data.RestoredUpdateSnapshot(ctx, name)
+	if awaitedError != nil || isRestored {
+		return restoredContent, awaitedError
+	}
+	content, restoreError := data.RestoreUpdateSnapshot(ctx, name, nil, logger)
+	neededError, isKeyNeeded := errors.AsType[*restore.KeyNeededError](restoreError)
+	if !isKeyNeeded {
+		return content, restoreError
+	}
+	typedKey, askError := askForKey(ctx, data, neededError.MasterKeyID, console)
+	if askError != nil {
+		return restore.Content{}, askError
+	}
+	return data.RestoreUpdateSnapshot(ctx, name, typedKey, logger)
 }
 
 // backupSource reads the backup called name.

@@ -42,7 +42,11 @@ func replacedKeyPath(key testKey) string {
 // whose path ends in a slash. A folder's own path is always there with what is in it.
 type tree map[string]string
 
-// readTree returns the tree of what is in root.
+// rebuiltName is the end of the path of a file that readTree leaves out: SQLite makes it anew whenever
+// it reads a main database with a WAL, which Swap has it do.
+const rebuiltName = "/elohim.db-shm"
+
+// readTree returns the tree of what is in root, but for what rebuiltName is about.
 func readTree(test *testing.T, root string) tree {
 	test.Helper()
 	read := tree{}
@@ -53,6 +57,9 @@ func readTree(test *testing.T, root string) tree {
 		}
 		if entry.IsDir() {
 			read[path+"/"] = ""
+			return nil
+		}
+		if strings.HasSuffix(path, rebuiltName) {
 			return nil
 		}
 		content, readError := fs.ReadFile(files, path)
@@ -118,7 +125,7 @@ func joined(trees ...tree) tree {
 // it: SQLite's files are still beside the databases, and there is a snapshot.
 func hubFiles(folder, owner string) tree {
 	files := joined(backupFiles(folder, owner), tree{folder + "snapshots/": "", folder + "snapshots/elohim-20260101T000000Z-v3.db": owner})
-	for _, name := range []string{"elohim.db-wal", "elohim.db-shm", "audit.db-wal", "metrics.db", "metrics.db-journal"} {
+	for _, name := range []string{"elohim.db-wal", "audit.db-wal", "audit.db-shm", "metrics.db", "metrics.db-journal"} {
 		files[folder+name] = owner
 	}
 	return files
@@ -172,9 +179,9 @@ func newTestKey(test *testing.T, name string) testKey {
 // anyIDPattern finds the IDs of restores.
 var anyIDPattern = regexp.MustCompile(`[a-z2-7]{26}`)
 
-// readable returns the tree with the names of keys in place of the keys and their IDs,
-// "<EARLIER-ID>" in place of testEarlierID, and "<ID>" in place of the IDs of other restores, so
-// that two restores leave the same tree.
+// readable returns the tree with what databaseText says in place of the databases, the names of keys
+// in place of the keys and their IDs, "<EARLIER-ID>" in place of testEarlierID, and "<ID>" in place
+// of the IDs of other restores, so that two restores leave the same tree.
 func (tree tree) readable(keys ...testKey) tree {
 	replacements := make([]string, 0, 2+4*len(keys))
 	replacements = append(replacements, testEarlierID, "<EARLIER-ID>")
@@ -184,6 +191,7 @@ func (tree tree) readable(keys ...testKey) tree {
 	replacer := strings.NewReplacer(replacements...)
 	readable := make(map[string]string, len(tree))
 	for path, content := range tree {
+		content = databaseText(content)
 		readable[anyIDPattern.ReplaceAllString(replacer.Replace(path), "<ID>")] = anyIDPattern.ReplaceAllString(replacer.Replace(content), "<ID>")
 	}
 	return readable

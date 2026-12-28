@@ -32,6 +32,25 @@ func MigrationsBefore(test *testing.T, migrations fs.FS, name string) fstest.Map
 	return older
 }
 
+// NewerMainMigrations returns migrations, which are database.MainMigrations(), and made-up ones of
+// newer hubs after them, one for each of schemaVersions, which are higher. Each creates a table that
+// NewerTable names.
+func NewerMainMigrations(test *testing.T, migrations fs.FS, schemaVersions ...int64) fstest.MapFS {
+	test.Helper()
+	newerMigrations := MigrationsBefore(test, migrations, "99")
+	for _, schemaVersion := range schemaVersions {
+		statement := fmt.Sprintf("-- +goose Up\nCREATE TABLE %s (id INTEGER PRIMARY KEY);\n", NewerTable(schemaVersion))
+		newerMigrations[fmt.Sprintf("%d_newer.sql", schemaVersion)] = &fstest.MapFile{Data: []byte(statement)}
+	}
+	return newerMigrations
+}
+
+// NewerTable returns the name of the table that the migration to schemaVersion creates in what
+// NewerMainMigrations returns.
+func NewerTable(schemaVersion int64) string {
+	return fmt.Sprintf("newer_%d", schemaVersion)
+}
+
 // NewerVersion is the schema version that NewerMetricsMigrations leads to.
 const NewerVersion = 99999
 

@@ -5,7 +5,8 @@
 // TLS certificate and its key, and "elohim-hub login allow" lets an address sign
 // in in spite of too many failed attempts. "elohim-hub login reset-password" and
 // "elohim-hub login reset-second-factor" let a user back in who has lost one of these.
-// "elohim-hub restore" puts a backup in the place of the hub's data, and lists the backups.
+// "elohim-hub restore" puts a backup in the place of the hub's data, or goes back to the data from
+// before an update, and lists what there is.
 // All of them write plain text (elohim-hub tls reset -help, for example).
 package main
 
@@ -48,11 +49,12 @@ const usage = `Usage:
       the hub's machine, while the hub runs, with the hub's setting for its data
       folder.
   elohim-hub restore <name> --data-dir <folder>
-      Put a backup in the place of the hub's data, or the data that the last
-      restore replaced, whose name is replaced-data. Without a name, list them.
+      Put a backup in the place of the hub's data, or the data from before an
+      update of the hub, or the data that the last restore replaced, whose name
+      is replaced-data. Without a name, list them.
       Run it on the hub's machine, with the hub's settings for its folders and
       its master key file. The hub has to be stopped, but not for the list. If
-      the backup needs another master key than the hub's, the command asks for
+      the data needs another master key than the hub's, the command asks for
       it and doesn't show it. It can also read the key from a file or a pipe on
       standard input, which with Docker takes "docker compose run --rm -T".
       Don't type the key then: with -T, what you type is shown.

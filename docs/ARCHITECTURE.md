@@ -672,14 +672,16 @@ Decided 2026-12-24 ([m2/hub-image](specs/m2/hub-image.md)). `deploy/compose.yaml
   - **One hub at a time** (decided 2026-12-27): the hub holds a lock on the data folder for as long as it runs. A second one on the same folder waits a few seconds and then refuses to start.
 
 **Three database files** (decided):
-- **`elohim.db`, the main database.** Migrations are **forward-only** (no down migrations). Before applying new migrations, the hub writes a snapshot of the database (`VACUUM INTO`) to its data directory. It keeps the newest one of each of the last three versions of the schema. It refuses to start on a schema newer than it knows.
+- **`elohim.db`, the main database.** Migrations are **forward-only** (no down migrations). Before applying new migrations, the hub writes a snapshot of the database (`VACUUM INTO`) to its data directory. It refuses to start on a schema newer than it knows, changes nothing then, and names the way back in its log.
+  - **It records which versions worked with it** (decided 2026-12-28): the version of the last start that worked, the schema at that start, and the version that last began to change the database. This table keeps its form for good, since older hubs read it in newer databases.
+  - **A snapshot is a way back** if its schema is the recorded one. Otherwise it's from the middle of an update. The hub keeps the newest one of each of the last three schemas that are a way back, and the newest from the middle of an update. "Newest" goes by the schema before the time, and the one just taken always stays, so a wrong clock can't cost the way back.
 - **`audit.db`: the audit log and the issued-certificate log.** Its migrations are **additive only**, so any older hub can go on reading and writing a newer file, with a warning in its log.
   - **They may add** tables, ordinary indexes, and columns that are empty or have a constant default. A test forbids everything else: renaming or dropping, changing or deleting rows, and whatever can make an older hub's writes fail, such as a trigger, a unique index or a foreign key to a table that was there before.
   - **A newer hub copes with rows that an older one wrote** after going back, such as an empty new column.
   - Entries reference users, machines and other objects **by value** (ID plus the name at the time), not by foreign key: an entry must outlive what it mentions, and SQLite can't enforce foreign keys across files anyway.
   - A fixed core of typed columns (time, actor, action, target, result, source IP, session) plus a JSON details column for action-specific data, since plugins add their own actions.
 - **`metrics.db`: metric samples and rollups** (§10.2), behind `MetricsStore`. About 1 GB of fast-changing data for 20 machines (§10.2), kept out of `elohim.db` so its migration snapshots and backups stay small. Its migrations are **additive only** too, under the same rules, so going back to an older hub keeps the history; a complete redesign would get a new file. Losing it loses only history: a missing file is recreated empty, and a damaged one is set aside. Series reference machines by ID; deleting a machine deletes its series explicitly, since foreign keys don't cross files.
-- **Why:** rolling back a hub version means restoring the main snapshot and running the older binary. That loses what the main database recorded since the upgrade, but never the audit trail or the metric history. The full rollback design (and whether main migrations become backward-compatible) is decided with hub self-update (M2).
+- **Why:** going back to an older version of the hub means restoring the main snapshot (§10.4) and running that version. That loses what the main database recorded since the update, but never the audit trail or the metric history.
 
 **Core entities** (main database): users, credentials, sessions, roles and permissions, machines, agents and agent certificates, modules and capabilities, compose projects (desired state), proxy instances, proxy hosts, certificates, owned public DNS records (ACME, DDNS), DDNS config, secrets (ciphertext), CA metadata, alert rules, alerts, alert occurrences, settings.
 
@@ -705,7 +707,7 @@ Decided 2026-12-24 ([m2/hub-image](specs/m2/hub-image.md)). `deploy/compose.yaml
 
 ### 10.3 Audit log and alert history
 
-- Kept **indefinitely**. No automatic cleanup. Restoring the hub puts the log back to the time of the backup too, with an entry about the restore. The one from before stays with the replaced data (§10.4).
+- Kept **indefinitely**. No automatic cleanup. Restoring a backup puts the log back to the time of the backup too, and the one from before stays with the replaced data. Going back to before an update keeps the whole log. Either adds an entry about the restore (§10.4).
 - A **manual purge** ("older than N, default 1 year") is available to admins with step-up auth. The purge itself is logged, and that record survives it.
 - Settings → Storage shows row counts and sizes.
 
@@ -726,6 +728,11 @@ Decided 2026-12-27 ([m2/backup](specs/m2/backup.md), which has the details). For
   - **After a restore from the page the hub starts again within its process,** not through Docker. It keeps the lock on its data meanwhile.
   - **An interruption leaves the old data or the restored one,** never a mixture. The next start finishes a swap that had begun to count.
   - **The replaced data is kept** in the data folder until the next restore has worked, and can be restored in the same way.
+- **Going back to before an update** is a restore too ([m2/upgrade](specs/m2/upgrade.md), decided 2026-12-28), but only with the command: a hub that needs it may not start.
+  - **Only `elohim.db` goes back,** to the snapshot from before the update (§10.1). The audit log and the metric history are copied, so they keep everything, and the replaced data stays complete.
+  - **The newer version can start with the replaced data again.** The page doesn't restore data that its own version can't use.
+  - **There is no way back to `v0.1.0-alpha.1`,** which recorded no version and knows no restores.
+  - **The files that note the state of a restore only ever get additions,** since another version may be the next to read them.
 - **After a restore, the hub refuses agents that got a new certificate since the backup** (§7), and says which hosts need a new enrollment token. An exception for certificates of its own CA would have let in a stolen key that had been replaced since.
   - **Accepted risk** (by the owner, 2026-12-27, and for going back to before an update on 2026-12-28): an agent's key from the time of the backup or snapshot counts again. Somebody who stole it back then and also controls the host's address can answer in its place until the host gets a new token.
 - **Accepted risk** (by the owner, 2026-12-27): somebody who can write to the folder can put a forged file there that fills most of the hub's disk while an Admin tries to restore it, until its seal fails.

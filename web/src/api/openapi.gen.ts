@@ -902,7 +902,7 @@ export interface components {
              * @description The time of the data. What happened after it is gone.
              */
             dataFrom: string;
-            /** @description Whether it's the data that an earlier restore had replaced, which the hub had until dataFrom, and not a backup from then. */
+            /** @description Whether it's the data that an earlier restore had replaced, which the hub had until dataFrom, and not a backup or a snapshot from then. */
             isReplacedData: boolean;
         };
         CurrentRestoreNotice: {
@@ -1737,7 +1737,7 @@ export interface components {
              * @description Until when the hub had it.
              */
             replacedAt: string;
-            /** @description The version of the hub that replaced it. */
+            /** @description The version of the hub that the data is from. If the data doesn't tell, for example because it's damaged, it's the version that replaced it. */
             hubVersion: string;
             /**
              * Format: int64
@@ -1747,10 +1747,10 @@ export interface components {
             /** @description Whether no start of the hub has worked with the restored data yet, so that this can be the only data that works. */
             isLastWorking: boolean;
             /**
-             * @description Why restoreBackup would refuse it, as in Backup. otherMasterKey: it needs another master key, the one with masterKeyId, which the hub doesn't have; the command restore asks for that key. masterKeyFileMounted: it needs the master key with masterKeyId, but the hub's key file is mounted from outside, so only the user can put that key there, and then restore it with the command. other: for the reason. It can be deleted all the same.
+             * @description Why restoreBackup would refuse it, as in Backup. otherMasterKey: it needs another master key, the one with masterKeyId, which the hub doesn't have; the command restore asks for that key. masterKeyFileMounted: it needs the master key with masterKeyId, but the hub's key file is mounted from outside, so only the user can put that key there, and then restore it with the command. newerVersion: it's from hubVersion, which is newer than this hub, so this one couldn't start with it; the command can restore it, for that version. other: for the reason. It can be deleted all the same.
              * @enum {string}
              */
-            problem?: "otherMasterKey" | "masterKeyFileMounted" | "other";
+            problem?: "otherMasterKey" | "masterKeyFileMounted" | "newerVersion" | "other";
             /** @description The ID of the master key that it needs. Only with otherMasterKey and masterKeyFileMounted, and only if it's known. */
             masterKeyId?: string;
             /** @description Why, in words. Only with other. */

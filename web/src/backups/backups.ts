@@ -70,6 +70,7 @@ const BackupProblems: Record<BackupProblem, true> = {
   otherMasterKey: true,
 };
 const ReplacedDataProblems: Record<ReplacedDataProblem, true> = {
+  newerVersion: true,
   otherMasterKey: true,
   masterKeyFileMounted: true,
   other: true,

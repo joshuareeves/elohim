@@ -149,7 +149,7 @@ func findMasterKey(ctx context.Context, mainDatabase *sql.DB, masterKeyFile stri
 	var storedKeyIDs []string
 	if mainDatabase != nil {
 		var readIDsError error
-		if storedKeyIDs, readIDsError = storedMasterKeyIDs(ctx, mainDatabase); readIDsError != nil {
+		if storedKeyIDs, readIDsError = StoredMasterKeyIDs(ctx, mainDatabase); readIDsError != nil {
 			return masterKey{}, false, readIDsError
 		}
 	}
@@ -202,10 +202,10 @@ func createMasterKey(ctx context.Context, masterKeyFile string, auditLog *audit.
 	return key, nil
 }
 
-// storedMasterKeyIDs lists the master key IDs the stored secrets were wrapped
+// StoredMasterKeyIDs lists the master key IDs the stored secrets were wrapped
 // with: none for a database without secrets, or from before there was a table for
-// them.
-func storedMasterKeyIDs(ctx context.Context, mainDatabase *sql.DB) (_ []string, readError error) {
+// them. Use it to find out which master key a database needs that isn't the hub's.
+func StoredMasterKeyIDs(ctx context.Context, mainDatabase *sql.DB) (_ []string, readError error) {
 	var hasSecretsTable bool
 	tableError := mainDatabase.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'secrets')").Scan(&hasSecretsTable)
 	if tableError != nil {

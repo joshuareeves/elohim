@@ -124,7 +124,7 @@ func newTestRegistry(test *testing.T) testRegistry {
 	directory := test.TempDir()
 	logger := slog.New(slog.DiscardHandler)
 	mainDatabase := openDatabase(test, filepath.Join(directory, "elohim.db"))
-	migrateError := database.MigrateMain(testContext, mainDatabase, database.MainMigrations(), filepath.Join(directory, "snapshots"), logger)
+	migrateError := database.MigrateMain(testContext, mainDatabase, database.MainMigrations(), "v0.1.0", filepath.Join(directory, "snapshots"), logger)
 	if migrateError != nil {
 		test.Fatal(migrateError)
 	}

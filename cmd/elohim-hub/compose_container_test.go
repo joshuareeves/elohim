@@ -527,7 +527,7 @@ func databaseWithSessions(test *testing.T, migrations fs.FS) string {
 	if openError != nil {
 		test.Fatal(openError)
 	}
-	migrateError := database.MigrateMain(testContext, pool, migrations, test.TempDir(), slog.New(slog.DiscardHandler))
+	migrateError := database.MigrateMain(testContext, pool, migrations, "v0.1.0", test.TempDir(), slog.New(slog.DiscardHandler))
 	_, fillError := pool.ExecContext(testContext, `
 		INSERT INTO users (id, username, role, password_hash, password_salt, password_memory_kibibytes, password_passes, password_lanes, created_at)
 		VALUES ('user-1', 'admin', 'admin', x'00', x'00', 1, 1, 1, 0);

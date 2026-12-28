@@ -1236,3 +1236,13 @@ Review entries:
 - **Kept open:** a schema that an older hub's SQLite can't read would count as damaged. The upgrade test of task c would show it for the release it starts from.
 - **Impact:** one fix round.
 - **Triage:** none
+
+### 2026-12-28: m2/upgrade task b merged (going back with `restore`)
+- **Spec:** m2/upgrade (ACs 2 to 6)
+- **What happened:** a full review and 2 rounds of verification. The full reviews found two real faults, both in the corners between decisions:
+  - With a clock that runs behind, the hub deleted the snapshot it had just taken, and migrated without it (security). "Newest" had always gone by the time in the file's name; it mattered little until the snapshot became the way back. The fix's own look for the same kind found another place.
+  - The same `restore` command again reported success after a newer version had begun to change the restored data (spec). The ruling itself didn't cover that state.
+  - The rest were names, comments, a text that spoke of the replaced data, and nil slices. The names that a fix round brought in needed the second verification.
+- **Impact:** two fix rounds, the second one names and a comment only.
+- **Triage:** review later: names in fix rounds were a finding again, though the brief asks for the check of new names.
+- **Action:** fixed, with tests of a clock that is set back. The owner accepted that an agent's key from the time of the snapshot counts again, as for a backup.

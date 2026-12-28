@@ -167,7 +167,7 @@ func storeBubbleMachine(test *testing.T, dialer *Dialer) machineFacts {
 	test.Helper()
 	directory := test.TempDir()
 	dialer.mainDatabase = openDatabase(test, filepath.Join(directory, "elohim.db"))
-	migrateError := database.MigrateMain(context.Background(), dialer.mainDatabase, database.MainMigrations(),
+	migrateError := database.MigrateMain(context.Background(), dialer.mainDatabase, database.MainMigrations(), "v0.1.0",
 		filepath.Join(directory, "snapshots"), slog.New(slog.DiscardHandler))
 	if migrateError != nil {
 		test.Fatal(migrateError)

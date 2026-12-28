@@ -47,7 +47,7 @@ func newTestStore(test *testing.T) *testStore {
 	directory := test.TempDir()
 	quietLogger := slog.New(slog.DiscardHandler)
 	mainDatabase := openDatabase(test, filepath.Join(directory, "elohim.db"))
-	migrateError := database.MigrateMain(context.Background(), mainDatabase, database.MainMigrations(), filepath.Join(directory, "snapshots"), quietLogger)
+	migrateError := database.MigrateMain(context.Background(), mainDatabase, database.MainMigrations(), "v0.1.0", filepath.Join(directory, "snapshots"), quietLogger)
 	if migrateError != nil {
 		test.Fatal(migrateError)
 	}

@@ -89,7 +89,8 @@ func snapshotDirectory(dataDirectory string) string {
 // returns. What the live channel's clients follow is published from the
 // background as well: new samples as they are stored (agents), and every few
 // seconds which machines changed (machines.Registry.PublishChanges). Both end
-// before the live channel closes. Once it listens, it deletes what a restore before the last one
+// before the live channel closes. Once it listens, it records that its version works with the main
+// database (database.RecordStart), and deletes what a restore before the last one
 // replaced (restore.HubData.Confirm). While it serves, which it does over HTTPS
 // only, it checks once a day whether its TLS certificate is due for replacement
 // (servedCertificate). While there are no users it logs a new setup token at each
@@ -252,9 +253,9 @@ func (process *hubProcess) start(ctx context.Context, lastFailure *backupruns.Fa
 	if temporaryFilesError := database.KeepTemporaryFilesIn(ctx, mainDatabase, config.DataDirectory); temporaryFilesError != nil {
 		return nil, unlessInterrupted(ctx, logger, temporaryFilesError)
 	}
-	migrateError := database.MigrateMain(ctx, mainDatabase, database.MainMigrations(), snapshotDirectory(config.DataDirectory), logger)
+	migrateError := database.MigrateMain(ctx, mainDatabase, database.MainMigrations(), version.String(), snapshotDirectory(config.DataDirectory), logger)
 	if migrateError != nil {
-		return nil, unlessInterrupted(ctx, logger, migrateError)
+		return nil, unlessInterrupted(ctx, logger, withWayBack(ctx, config, migrateError))
 	}
 
 	auditDatabase, openAuditError := database.Open(ctx, auditDatabasePath(config.DataDirectory))
@@ -373,6 +374,10 @@ func (process *hubProcess) start(ctx context.Context, lastFailure *backupruns.Fa
 	listener, listenError := listenConfig.Listen(ctx, "tcp", config.ListenAddress)
 	if listenError != nil {
 		return nil, unlessInterrupted(ctx, logger, fmt.Errorf("listening on ELOHIM_LISTEN %s: %w", config.ListenAddress, listenError))
+	}
+	// It's as late as anything can still fail. The start fails without it (database.RecordStart).
+	if recordError := database.RecordStart(ctx, mainDatabase, version.String()); recordError != nil {
+		return nil, unlessInterrupted(ctx, logger, errors.Join(recordError, listener.Close()))
 	}
 	// Nothing of the start can fail any more, so the restored data works.
 	if confirmError := hubData.Confirm(); confirmError != nil {

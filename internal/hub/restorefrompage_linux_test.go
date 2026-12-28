@@ -304,6 +304,37 @@ func TestRestoreTheReplacedDataFromThePage(test *testing.T) {
 	hub.send(test, http.MethodGet, "/session", "", http.StatusUnauthorized)
 }
 
+// AC-4 of m2/upgrade, decision "Replaced data from a newer version": after going back with the
+// command, the page says from which version the replaced data is, and doesn't restore it: this
+// version couldn't start with it. It doesn't know the snapshots, which only the command restores. No
+// code is used up.
+func TestThePageRestoresNoDataOfANewerVersion(test *testing.T) {
+	share := &slowShare{}
+	hub := startPageHub(test, share)
+	if stopError := hub.stop(); stopError != nil {
+		test.Fatal(stopError)
+	}
+	if updateError := startVersion(test, hub.config, "v0.9.0", newerMigrations(test, firstNewerSchema), 1); updateError != nil {
+		test.Fatal(updateError)
+	}
+	snapshotName := usableSnapshots(test, hub.config)[0]
+	restoreNamed(test, hub.config, snapshotName)
+	hub.start(test, share)
+	hub.signInAgain(test)
+	order := func(dataName string, wantStatus int) string {
+		return hub.send(test, http.MethodPost, "/backups/restore", fmt.Sprintf(`{"name": %q, "code": "123456"}`, dataName), wantStatus)
+	}
+
+	answer := hub.send(test, http.MethodGet, "/backups", "", http.StatusOK)
+	checkContains(test, answer, `"hubVersion":"v0.9.0"`, `"problem":"newerVersion"`)
+	checkContains(test, order(restore.ReplacedDataName, http.StatusConflict),
+		"The data is from version v0.9.0 of the hub, which is newer, and this version can't use it. The command elohim-hub restore can restore it, for that version to start with.")
+	checkContains(test, order(snapshotName, http.StatusNotFound), "The hub has no data with this name to restore.")
+	if count := hub.startCount(); count != 1 {
+		test.Errorf("the hub has started %d times, want once", count)
+	}
+}
+
 // AC-1 of m2/upgrade: a hub that has gone back to its version uses the metric history of the newer one, with
 // a warning. Its backup has that history, and the same hub restores it.
 func TestRestoreANewerHistoryFromThePage(test *testing.T) {

@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -78,7 +77,7 @@ func snapshotFileNames(test *testing.T, snapshotDirectory string) []string {
 
 func migrateForTest(test *testing.T, pool *sql.DB, newestVersion int, snapshotDirectory string) {
 	test.Helper()
-	if migrateError := MigrateMain(context.Background(), pool, fixtureMigrations(newestVersion), snapshotDirectory, discardLogger()); migrateError != nil {
+	if migrateError := MigrateMain(context.Background(), pool, fixtureMigrations(newestVersion), "v0.1.0", snapshotDirectory, discardLogger()); migrateError != nil {
 		test.Fatalf("migrating to version %d: %v", newestVersion, migrateError)
 	}
 }
@@ -86,7 +85,7 @@ func migrateForTest(test *testing.T, pool *sql.DB, newestVersion int, snapshotDi
 // AC-5: the embedded migrations load and apply to a new database.
 func TestMainMigrationsApplyToANewDatabase(test *testing.T) {
 	pool := openForTest(test, filepath.Join(test.TempDir(), "elohim.db"))
-	if migrateError := MigrateMain(context.Background(), pool, MainMigrations(), test.TempDir(), discardLogger()); migrateError != nil {
+	if migrateError := MigrateMain(context.Background(), pool, MainMigrations(), "v0.1.0", test.TempDir(), discardLogger()); migrateError != nil {
 		test.Fatal(migrateError)
 	}
 	if version := schemaVersion(test, pool); version < 1 {
@@ -158,65 +157,13 @@ func TestMigrateMainSnapshotsTheExistingDatabaseBeforeApplyingPendingMigrations(
 	}
 }
 
-// writeSnapshotFixtures puts files with names into snapshotDirectory.
-func writeSnapshotFixtures(test *testing.T, snapshotDirectory string, names []string) {
-	test.Helper()
-	if createDirectoryError := os.MkdirAll(snapshotDirectory, 0o700); createDirectoryError != nil {
-		test.Fatal(createDirectoryError)
-	}
-	for _, name := range names {
-		if writeError := os.WriteFile(filepath.Join(snapshotDirectory, name), []byte("fixture"), 0o600); writeError != nil {
-			test.Fatal(writeError)
-		}
-	}
-}
-
-// AC-6 and the ruling on snapshots of m2/hub-image: the newest snapshot of each of
-// the last three schema versions is kept, so a migration that fails at every restart
-// doesn't push out the one from before the update. Files that aren't snapshots are
-// left alone.
-func TestPruneSnapshotsKeepsTheNewestOfEachOfTheLastThreeVersions(test *testing.T) {
-	cases := []struct {
-		name          string
-		kept, deleted []string
-	}{
-		{"a migration that fails at every restart",
-			[]string{"elohim-20260101T000000Z-v5.db", "elohim-20260401T000500Z-v7.db"},
-			[]string{"elohim-20260401T000100Z-v7.db", "elohim-20260401T000200Z-v7.db", "elohim-20260401T000300Z-v7.db", "elohim-20260401T000400Z-v7.db"}},
-		{"many updates",
-			[]string{"elohim-20260301T000000Z-v9.db", "elohim-20260401T000000Z-v10.db", "elohim-20260501T000000Z-v11.db"},
-			[]string{"elohim-20260101T000000Z-v7.db", "elohim-20260201T000000Z-v8.db"}},
-		{"an older version again",
-			[]string{"elohim-20260301T000000Z-v9.db", "elohim-20260401T000000Z-v10.db", "elohim-20260501T000000Z-v7.db"},
-			[]string{"elohim-20260101T000000Z-v7.db", "elohim-20260201T000000Z-v8.db"}},
-		{"files of others", []string{"notes.txt", "elohim-manual-copy.db", "elohim-20260101T000000Z-v5.db.bak"}, nil},
-	}
-	for _, testCase := range cases {
-		test.Run(testCase.name, func(test *testing.T) {
-			snapshotDirectory := test.TempDir()
-			writeSnapshotFixtures(test, snapshotDirectory, testCase.kept)
-			writeSnapshotFixtures(test, snapshotDirectory, testCase.deleted)
-
-			if pruneError := pruneSnapshots(context.Background(), snapshotDirectory); pruneError != nil {
-				test.Fatal(pruneError)
-			}
-
-			remaining := snapshotFileNames(test, snapshotDirectory)
-			wanted := slices.Sorted(slices.Values(testCase.kept))
-			if !slices.Equal(remaining, wanted) {
-				test.Errorf("kept %v, want %v", remaining, wanted)
-			}
-		})
-	}
-}
-
 // AC-6: a new snapshot is followed by the deletion of old ones.
 func TestMigrateMainDeletesOldSnapshots(test *testing.T) {
 	pool := openForTest(test, filepath.Join(test.TempDir(), "elohim.db"))
 	snapshotDirectory := filepath.Join(test.TempDir(), "snapshots")
 	migrateForTest(test, pool, 1, snapshotDirectory)
 	olderSnapshot := "elohim-20200101T000000Z-v1.db"
-	writeSnapshotFixtures(test, snapshotDirectory, []string{olderSnapshot})
+	writeSnapshotDatabase(test, snapshotDirectory, olderSnapshot, 1, 0)
 
 	migrateForTest(test, pool, 2, snapshotDirectory)
 
@@ -236,7 +183,7 @@ func TestMigrateMainAppliesNothingWhenTheSnapshotFails(test *testing.T) {
 	}
 	migrateForTest(test, pool, 1, snapshotDirectory)
 
-	migrateError := MigrateMain(context.Background(), pool, fixtureMigrations(2), snapshotDirectory, discardLogger())
+	migrateError := MigrateMain(context.Background(), pool, fixtureMigrations(2), "v0.1.0", snapshotDirectory, discardLogger())
 
 	if migrateError == nil || !strings.Contains(migrateError.Error(), "snapshot") {
 		test.Fatalf("MigrateMain error = %v, want a snapshot error", migrateError)
@@ -258,10 +205,13 @@ func TestMigrateMainRefusesASchemaNewerThanItsMigrations(test *testing.T) {
 		test.Fatal(scanError)
 	}
 
-	migrateError := MigrateMain(testContext, pool, fixtureMigrations(2), snapshotDirectory, discardLogger())
+	migrateError := MigrateMain(testContext, pool, fixtureMigrations(2), "v0.1.0", snapshotDirectory, discardLogger())
 
 	if migrateError == nil {
 		test.Fatal("MigrateMain accepted a schema newer than its migrations")
+	}
+	if newerError, isNewer := errors.AsType[*NewerSchemaError](migrateError); !isNewer || *newerError != (NewerSchemaError{SchemaVersion: 3, NewestVersion: 2}) {
+		test.Errorf("the error is %#v, want a NewerSchemaError about the versions 3 and 2", migrateError)
 	}
 	if message := migrateError.Error(); !strings.Contains(message, "version 3") || !strings.Contains(message, "migration 2") {
 		test.Errorf("error %q doesn't state both versions (3 and 2)", message)
@@ -350,15 +300,12 @@ func TestNewestVersionIsTheOneMigratedTo(test *testing.T) {
 func TestPruneSnapshotsStopsWhenCancelled(test *testing.T) {
 	snapshotDirectory := test.TempDir()
 	for day := 1; day <= 5; day++ {
-		name := fmt.Sprintf("elohim-202001%02dT000000Z-v1.db", day)
-		if writeError := os.WriteFile(filepath.Join(snapshotDirectory, name), []byte("fixture"), 0o600); writeError != nil {
-			test.Fatal(writeError)
-		}
+		writeSnapshotDatabase(test, snapshotDirectory, fmt.Sprintf("elohim-202001%02dT000000Z-v1.db", day), 1, 1)
 	}
 	cancelledContext, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	pruneError := pruneSnapshots(cancelledContext, snapshotDirectory)
+	pruneError := pruneSnapshots(cancelledContext, snapshotDirectory, "elohim-20200105T000000Z-v1.db")
 
 	if !errors.Is(pruneError, context.Canceled) {
 		test.Errorf("pruneSnapshots error = %v, want context.Canceled", pruneError)
@@ -375,7 +322,7 @@ func TestSchemaVersionsOnlyReads(test *testing.T) {
 	pool := openForTest(test, filepath.Join(test.TempDir(), "elohim.db"))
 	for _, migratedTo := range []int64{0, 1, 3} {
 		if migratedTo > 0 {
-			if migrateError := MigrateMain(testContext, pool, fixtureMigrations(int(migratedTo)), test.TempDir(), discardLogger()); migrateError != nil {
+			if migrateError := MigrateMain(testContext, pool, fixtureMigrations(int(migratedTo)), "v0.1.0", test.TempDir(), discardLogger()); migrateError != nil {
 				test.Fatal(migrateError)
 			}
 		}

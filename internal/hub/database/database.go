@@ -100,6 +100,20 @@ func OpenExisting(ctx context.Context, path string) (*sql.DB, error) {
 	return open(ctx, path, url.Values{"mode": {"rw"}})
 }
 
+// OpenForReading opens the database at path, which nobody may be writing to, such as a snapshot or that
+// of a hub that has stopped. Unlike with OpenExisting, neither the file changes nor the WAL beside it,
+// if a hub that was killed has left one: SQLite only makes its -shm file anew then. Without a WAL, it
+// creates no file. The caller must Close the pool.
+func OpenForReading(ctx context.Context, path string) (*sql.DB, error) {
+	parameters := url.Values{"mode": {"ro"}}
+	_, walError := os.Lstat(path + "-wal")
+	_, journalError := os.Lstat(path + "-journal")
+	if errors.Is(walError, fs.ErrNotExist) && errors.Is(journalError, fs.ErrNotExist) {
+		parameters.Set("immutable", "1")
+	}
+	return open(ctx, path, parameters)
+}
+
 // open opens the database at path with parameters, those of the driver and of
 // SQLite's URIs, and what every connection of the hub has.
 func open(ctx context.Context, path string, parameters url.Values) (*sql.DB, error) {
@@ -209,12 +223,28 @@ func IsUnreadable(failure error) bool {
 	return primaryCode == sqlitecodes.SQLITE_NOTADB || primaryCode == sqlitecodes.SQLITE_CORRUPT
 }
 
+// WithoutPath returns the error of SQLite in failure, without the path of the database that the
+// functions here add. Any other error is returned as it is.
+func WithoutPath(failure error) error {
+	if sqliteError, isSQLiteError := errors.AsType[*sqlite.Error](failure); isSQLiteError {
+		return sqliteError
+	}
+	return failure
+}
+
 // IsLocked reports whether failure is SQLite giving up on another
 // connection's lock, after the busy timeout. Use it to tell someone who can
 // see to the other program that trying again may help.
 func IsLocked(failure error) bool {
 	sqliteError, isSQLiteError := errors.AsType[*sqlite.Error](failure)
 	return isSQLiteError && sqliteError.Code()&primaryCodeMask == sqlitecodes.SQLITE_BUSY
+}
+
+// IsFull reports whether failure is SQLite finding no space on the disk, which it doesn't report as
+// syscall.ENOSPC.
+func IsFull(failure error) bool {
+	sqliteError, isSQLiteError := errors.AsType[*sqlite.Error](failure)
+	return isSQLiteError && sqliteError.Code()&primaryCodeMask == sqlitecodes.SQLITE_FULL
 }
 
 // InTransaction runs change in a transaction on pool and commits it only if

@@ -298,7 +298,7 @@ func createOlderHub(test *testing.T, dataDirectory, masterKeyFile string) {
 		test.Fatal(openAuditError)
 	}
 	olderMigrations := databasetest.MigrationsBefore(test, database.MainMigrations(), "00019")
-	if migrateError := database.MigrateMain(testContext, mainDatabase, olderMigrations, test.TempDir(), quietLogger); migrateError != nil {
+	if migrateError := database.MigrateMain(testContext, mainDatabase, olderMigrations, "v0.1.0", test.TempDir(), quietLogger); migrateError != nil {
 		test.Fatal(migrateError)
 	}
 	if migrateError := database.MigrateAudit(testContext, auditDatabase, database.AuditMigrations(), quietLogger); migrateError != nil {

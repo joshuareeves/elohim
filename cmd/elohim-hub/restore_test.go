@@ -375,6 +375,10 @@ If a hub with the same data runs elsewhere, for example on the old machine,
 stop it for good before you start this one. Otherwise the two lock each other
 out of the agents.
 
+This data is from version v0.1.0 of the hub, and this command is from version dev. To go on
+with v0.1.0, start the hub in that version. A newer version updates the data again. An older
+one may not be able to use it, and changes nothing then.
+
 Start the hub now.
 `
 	if readable := timePattern.ReplaceAllString(sizePattern.ReplaceAllString(printed, "<size>"), "<now>"); exitCode != 0 || message != "" || singleSpaced(readable) != singleSpaced(want) {
@@ -426,7 +430,7 @@ func TestRestoreRefusals(test *testing.T) {
 	ownLine, otherLine := masterKeyLine(test, startedDirectory), masterKeyLine(test, otherDirectory)
 	otherNeed := fmt.Sprintf("This data needs the master key with the ID %s, which the hub doesn't have. The key is read from standard input. If you type it, it can be shown.", otherKey.MasterKeyID())
 	const unknownText = "elohim-hub restore: there is no backup with this name in the folder This lists the backups, or says what to do about the folder, with the same settings: elohim-hub restore Nothing was changed."
-	const argumentText = "elohim-hub restore: unexpected flag or argument: give one name from the list of backups, or --delete-replaced, or nothing for the list."
+	const argumentText = "elohim-hub restore: unexpected flag or argument: give one name from the list, or --delete-replaced, or nothing for the list."
 	for _, testCase := range []struct {
 		name      string
 		input     string
@@ -609,7 +613,7 @@ func createOlderDatabase(test *testing.T, path string) {
 		test.Fatal(openError)
 	}
 	migrations := databasetest.MigrationsBefore(test, database.MainMigrations(), "00018")
-	migrateError := database.MigrateMain(context.Background(), pool, migrations, test.TempDir(), slog.New(slog.DiscardHandler))
+	migrateError := database.MigrateMain(context.Background(), pool, migrations, "v0.1.0", test.TempDir(), slog.New(slog.DiscardHandler))
 	if closeError := pool.Close(); migrateError != nil || closeError != nil {
 		test.Fatal(errors.Join(migrateError, closeError))
 	}
@@ -647,7 +651,7 @@ func TestRestoreReplacedDataWithItsKey(test *testing.T) {
 		test.Fatal(removeError)
 	}
 	exitCode, _, message := runRestoreCommand(test, dataDirectory, backupDirectory, otherLine, "replaced-data")
-	if want := fmt.Sprintf("the replaced data needs another master key, the one with the ID %s Nothing was changed.", ownKeyID); exitCode != 1 || !strings.HasSuffix(singleSpaced(message), want) {
+	if want := fmt.Sprintf("the data needs another master key, the one with the ID %s Nothing was changed.", ownKeyID); exitCode != 1 || !strings.HasSuffix(singleSpaced(message), want) {
 		test.Errorf("with the wrong key: exit code %d, and the command says\n%s\nwant 1 and %q", exitCode, message, want)
 	}
 	if exitCode, _, message = runRestoreCommand(test, dataDirectory, backupDirectory, ownLine, "replaced-data"); exitCode != 0 {

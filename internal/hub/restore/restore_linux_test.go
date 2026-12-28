@@ -216,3 +216,20 @@ func TestReplacedDataThatNeedsAMountedKeyFileChanged(test *testing.T) {
 		test.Errorf("the error is %v, want ErrKeyFileMounted with the key's ID", restorableError)
 	}
 }
+
+// m2/upgrade, AC 4: what the swap would refuse because of a mounted file is refused before the copies
+// for going back, which can take long.
+func TestGoingBackWithAMountedKeyFileCopiesNothing(test *testing.T) {
+	hubKey := newTestKey(test, "KEY-OF-HUB")
+	data := openTestData(test, updatedHub(test, hubKey).write(test), false)
+	defer closeTestData(test, data)
+	data.config.MasterKeyFile = "/proc"
+	data.files.carryOut = func(operation fileOperation, change func() error) error {
+		test.Errorf("%s %s", operation.kind, filepath.Base(operation.path))
+		return change()
+	}
+
+	if _, restoreError := goBack(test, data, betaSnapshotName, hubKey.vault); !errors.Is(restoreError, ErrKeyFileMounted) {
+		test.Errorf("the error is %v, want %v", restoreError, ErrKeyFileMounted)
+	}
+}
