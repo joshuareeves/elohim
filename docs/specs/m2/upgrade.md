@@ -42,6 +42,11 @@ Updating the hub, and going back to the version before if the new one is bad. It
   - **c** The upgrade from the published release and back, with the page "Updating the hub" (ACs 7 to 9).
   - **d** The page "Getting back in" (AC 10).
   - **e** The release (ACs 11 and 12).
+- **Settled before building task a** *(2026-12-28)*:
+  - **A backup with a newer metric history can be restored,** as one with a newer audit log can. Otherwise an older hub that goes on with a newer history would refuse its own backups. This changes [m2/backup](backup.md)'s rule on what counts as "from a newer version": the format and the main database are left.
+  - **"Only additions" is stricter for both databases:** a migration may add tables, ordinary indexes and columns. Changing or deleting rows, a trigger and a unique index are forbidden too, since each can change old data or make an older hub's writes fail.
+  - **A newer hub has to cope with rows that an older one wrote** after going back, such as an empty new column. The comments on both sets of migrations say so.
+  - **This spec adds no migration to `metrics.db`:** `v0.1.0-alpha.1` still sets a newer history aside.
 
 ## Acceptance criteria
 
