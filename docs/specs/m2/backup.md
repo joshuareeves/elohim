@@ -150,7 +150,7 @@ Backups of the hub from a page in Settings, into a folder that the user chooses,
   - **Accepted risk** (by the owner, 2026-12-28): the reason goes by the times at which certificates were issued. If the hub's clock was wrong at some time, an old stolen certificate can look newer than the stored one after a restore. The host then says that its certificate is newer than the one the restored hub knows, although somebody else answers there. The connection stays refused, and the advice is the same as for any other refused certificate, so only the reason is wrong. Not explaining these refusals was the alternative.
   - **The reason needs no proof of the key,** as before: the hub refuses in the handshake, before the other side has shown that it holds the key. Nothing is stored or trusted by it.
   - **"Newer than the restored hub knows"** is only said on a hub that was restored at some time.
-  - **A host that never had an agent** leaves the notice as soon as it has a new token, since that is all that the notice asks for. A refused host leaves it when its agent is accepted.
+  - **A host that never had an agent** leaves the notice as soon as it has a new token, since that is all that the notice asks for. If that token runs out or is refused unused, the host is in the notice again, as it needs another one. A refused host leaves it when its agent is accepted.
   - **A host that answers with another problem,** such as an agent that is too old, isn't in the notice. Its row says what is wrong.
   - **A dismissal** reaches other open pages with their next request, within 15 seconds.
 - **Settled while writing the user page** *(2026-12-28)*:
