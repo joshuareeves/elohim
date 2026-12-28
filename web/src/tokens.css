@@ -121,6 +121,8 @@
   --spacing-tooltip: 288px;
   --spacing-cell: 240px;
   --spacing-cell-wide: 384px;
+  /* How high code gets before it scrolls. */
+  --spacing-code: 384px;
 
   --font-sans: Roboto, system-ui, sans-serif;
   --font-mono: "Roboto Mono", ui-monospace, monospace;

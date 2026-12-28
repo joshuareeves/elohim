@@ -925,6 +925,7 @@ tasks:
     desc: Verify the project's own Semgrep rules against their test cases.
     cmds:
       - semgrep --test --metrics=off --config .semgrep/naming.yml .semgrep/naming.go
+      - semgrep --test --metrics=off --config .semgrep/loops.yml .semgrep/loops.go
       - semgrep --test --metrics=off --config .semgrep/workflow.yml .semgrep/workflow.test.yml
       - semgrep --test --metrics=off --config .semgrep/workflow.yml .semgrep/dependabot.test.yml
       - semgrep --test --metrics=off --config .semgrep/release.yml .semgrep/release.test.yml

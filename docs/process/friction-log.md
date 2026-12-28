@@ -1222,3 +1222,7 @@ Review entries:
 - **Improvement for next spec:** `task check` finds a slice that is searched in a loop. Reviewers found that kind of thing in three of this spec's eight parts, and in earlier specs. Kept open: an edit that could do harm only runs with a stand-in, also in a container.
 - **Leftovers:** cleaned up with the new check. The discarded errors of `Close` in `builtinaddresses_test.go` and `bundles_test.go` do have their reason, in the comment above the first of them, so nothing was to do there.
 - **CLAUDE.md:** no change.
+
+### 2026-12-28: The check for hidden loops
+- **What happened:** the rule found one place in all of the code, in a test. Quality review: 3 warnings, fixed; verification clean. The gaps it leaves are in `docs/standards/quality.md`, among them all of TypeScript, where the same rule with ESLint mostly gave false alarms.
+- **The entry of m2/backup task f** still names two leftovers that are fixed now: the comment of `StateAwaitingEnrollment` and the height of long code blocks.

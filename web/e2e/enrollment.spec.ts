@@ -78,7 +78,7 @@ const upHost = exampleMachine({ id: MachineId, displayName: "birch", platform: "
  * Serves `machine` in the hub's place, and its new tokens: a bundle on
  * Docker and Linux, which the machine then waits with.
  */
-async function serveMachine(page: Page, machine: object) {
+async function serveMachine(page: Page, machine: object, linuxBundle = LinuxBundle) {
   let served = machine;
   await page.clock.setFixedTime(fixtureEnd);
   await page.route(`**/api/v1/machines/${MachineId}`, (route) => route.fulfill({ json: served }));
@@ -95,7 +95,7 @@ async function serveMachine(page: Page, machine: object) {
       pin: FakePin,
       token: FakeToken,
       tokenExpiresAt: waitingHost.tokenExpiresAt,
-      bundle: platform === "linux" ? LinuxBundle : dockerBundle(7475),
+      bundle: platform === "linux" ? linuxBundle : dockerBundle(7475),
     };
   };
   await page.route("**/api/v1/machines", (route) =>
@@ -265,5 +265,23 @@ test.describe("the enrollment banner (AC-11)", () => {
     await expect(banner(page)).toContainText("Paste this into a root shell on the host (sudo -i).");
     await expect(banner(page).locator("pre")).toHaveText(LinuxBundle.trimEnd());
     await expectNoAccessibilityViolations(page);
+  });
+
+  test("scrolls a long bundle in its box, down to the last line", async ({ page }) => {
+    await serveMachine(page, upHost, `${"echo step\n".repeat(200)}echo done\n`);
+    await page.goto(`/hosts/${MachineId}?section=settings`);
+    await page
+      .locator('[data-panel="token"]')
+      .getByRole("button", { name: "Issue new token" })
+      .click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Issue new token" }).click();
+
+    const code = banner(page).locator("pre");
+    await expect(code).toContainText("echo done");
+    expect((await code.boundingBox())?.height).toBe(384);
+    await code.press("End");
+    const bottomDistance = () =>
+      code.evaluate((box) => box.scrollHeight - box.clientHeight - box.scrollTop);
+    await expect.poll(bottomDistance).toBeLessThan(1);
   });
 });

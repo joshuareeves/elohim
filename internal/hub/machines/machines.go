@@ -57,8 +57,9 @@ var ErrNotFound = errors.New("machine not found")
 type State string
 
 const (
-	// StateAwaitingEnrollment is a machine with no certificate and a token
-	// that hasn't expired or been ended.
+	// StateAwaitingEnrollment is a machine whose agent hasn't answered yet:
+	// it has a token that hasn't expired or been ended, or a certificate that
+	// no agent has presented.
 	StateAwaitingEnrollment State = "awaitingEnrollment"
 	// StateTokenExpired is a machine with no certificate whose token ran out
 	// before an agent enrolled with it, or was ended by a restore of the hub.

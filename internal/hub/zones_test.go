@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -58,9 +57,12 @@ func TestRunManagesZones(test *testing.T) {
 	if stopError := hub.stop(); stopError != nil {
 		test.Fatalf("Run returned %v, want nil", stopError)
 	}
-	actions := auditActions(test, dataDirectory)
+	actions := map[string]struct{}{}
+	for _, action := range auditActions(test, dataDirectory) {
+		actions[action] = struct{}{}
+	}
 	for _, want := range []string{"zone.created", "machine.changed", "zone.deleted"} {
-		if !slices.Contains(actions, want) {
+		if _, isAudited := actions[want]; !isAudited {
 			test.Errorf("audit actions %v, want %s", actions, want)
 		}
 	}

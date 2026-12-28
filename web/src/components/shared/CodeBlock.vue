@@ -83,7 +83,7 @@ onBeforeUnmount(() => {
     <pre
       :aria-label="label"
       tabindex="0"
-      class="max-h-96 overflow-auto rounded-control border border-border bg-inset p-3 font-mono text-secondary text-text-2"
+      class="max-h-code overflow-auto rounded-control border border-border bg-inset p-3 font-mono text-secondary text-text-2"
     ><code>{{ text }}</code></pre>
     <div class="flex items-center gap-2">
       <ActionButton :aria-label="`Copy ${label}`" @click="copy">Copy</ActionButton>

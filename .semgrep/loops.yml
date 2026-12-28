@@ -1,0 +1,42 @@
+# Searching a slice inside a loop (quality.md §3 and §4). Tests for this rule
+# live next to it in loops.go (task semgrep-test).
+rules:
+  - id: elohim-slice-search-in-loop
+    languages: [go]
+    severity: ERROR
+    paths:
+      exclude:
+        - "*.gen.go" # generated code follows its generator
+        - "*.pb.go" # generated from api/proto
+    message: >-
+      This searches a slice again in each round of a loop (quality.md §3). Fill
+      a map[string]struct{} or a map by key before the loop, and look it up there.
+    # Known gaps, which review checks: a function of our own that searches and
+    # is called in a loop, the other helpers of slices and maps, what a loop
+    # inside another one ranges over, and any loop in a subtest. Semgrep can't
+    # tell whether the loop or the subtest is the inner one, and one search per
+    # case of a table is fine.
+    patterns:
+      - pattern-either:
+          - pattern: slices.Contains(...)
+          - pattern: slices.ContainsFunc(...)
+          - pattern: slices.Index(...)
+          - pattern: slices.IndexFunc(...)
+      - pattern-inside: |
+          for ... {
+            ...
+          }
+      # What a loop ranges over is worked out once.
+      - pattern-not-inside:
+          patterns:
+            - pattern-either:
+                - pattern-inside: |
+                    for ... := range $RANGED {
+                      ...
+                    }
+                - pattern-inside: |
+                    for range $RANGED {
+                      ...
+                    }
+            - pattern: $RANGED
+      - pattern-not-inside: $TEST.Run($NAME, func(...) { ... })

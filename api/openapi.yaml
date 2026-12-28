@@ -2905,7 +2905,8 @@ components:
     MachineState:
       description: >-
         The state of the hub's connection to the machine's agent.
-        awaitingEnrollment: registered, with a token that can still be used.
+        awaitingEnrollment: its agent hasn't answered yet, and it has a token
+        that can still be used, or a certificate that no agent has presented.
         tokenExpired: never enrolled, and its token ran out.
         tokenRejected: an enrollment attempt failed; a new token is needed.
         up: enrolled, and its agent answers the hub's heartbeats, sent

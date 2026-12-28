@@ -1011,7 +1011,7 @@ One per feature in `docs/specs/`, with **numbered, testable acceptance criteria*
 
 - **A single check script** (`task check`) is the one definition of green on Linux. It first compares the installed tools with the versions in `tools/versions.env`, and then runs:
   - Go build for every target, unit tests **with the race detector** (`go test -race`), integration tests in containers, Pester tests of the Windows installer with stand-ins for Windows' commands, frontend type-check, tests and build;
-  - `golangci-lint` with the linter set in [standards/quality.md](standards/quality.md) (incl. `gosec`, `depguard`), ESLint (strict `typescript-eslint`), Semgrep CE with the project's own rules (names in Go, and what GitHub's workflows and Dependabot may do), `shellcheck` on the Linux installer and the scripts in `tools/`, PSScriptAnalyzer on the Windows installer;
+  - `golangci-lint` with the linter set in [standards/quality.md](standards/quality.md) (incl. `gosec`, `depguard`), ESLint (strict `typescript-eslint`), Semgrep CE with the project's own rules (names and searches in loops in Go, and what GitHub's workflows and Dependabot may do), `shellcheck` on the Linux installer and the scripts in `tools/`, PSScriptAnalyzer on the Windows installer;
   - `buf breaking` on `api/proto` against the local branch `main`, so no change breaks a protocol that released hubs and agents speak;
   - `govulncheck`, OSV-Scanner;
   - Gitleaks, on the whole git history.
