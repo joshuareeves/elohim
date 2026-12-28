@@ -17,6 +17,7 @@
   - Vue templates only. **No `v-html`**, and no `innerHTML`/`outerHTML`.
   - No building HTML strings.
   - Terminal output (xterm.js) is the one sanctioned raw channel, and it never feeds back into the DOM.
+- **A backup is untrusted until its seal fits** ([ARCHITECTURE.md](../ARCHITECTURE.md) §10.4). The hub checks the seal on its own copy, never on the file in the backup folder, and opens none of the databases before that. What it shows of a backup until then is only what the file claims, checked like other input.
 
 ## Injection
 
@@ -56,10 +57,12 @@ What agents send is an untrusted value as above. The commands on the hub's machi
 - **The agent → hub direction is report-only.** No agent message can trigger a hub action on another machine, a signing, or a secret release.
 - **Every API endpoint checks a permission** (§9.1), not just "is logged in". Sensitive actions require step-up re-authentication.
 - **Secrets go only to the agent that owns them** (e.g. a module's API key), and never to DMZ hosts beyond their own certificates.
+- **A restore ends whatever signs somebody in or enrolls an agent only once or for a limited time:** sessions, unfinished sign-ins, temporary passwords, authenticator codes and unused enrollment tokens. The backup can't know what was used since. Anything new of that kind has to end there too. Recovery codes are the one exception: those used since the backup work again.
 
 ## Secrets and keys
 
 - **Never in logs, errors, API responses, URLs, or the audit log body.** Redact them.
+- **The master key is in no backup,** and neither is any other secret in readable form.
 - **The DNS provider credential never leaves the hub.**
 - **Keys are generated with `crypto/rand`.** No `math/rand` anywhere near security.
 - **Comparisons of tokens, MACs and hashes use `subtle.ConstantTimeCompare`.**
@@ -84,7 +87,8 @@ What agents send is an untrusted value as above. The commands on the hub's machi
 
 ## Audit
 
-**Every security-relevant action writes an audit entry:** logins and failures, step-ups, role changes, signings, secret reads, enablement changes, CA rotation, TLS changes.
+**Every security-relevant action writes an audit entry:** logins and failures, step-ups, role changes, signings, secret reads, enablement changes, CA rotation, TLS changes, backups, restores, and deleting the data that a restore replaced.
 
 - Each entry records the actor, target, outcome and time.
 - No code path performs these actions without auditing them.
+- One exception: the command `elohim-hub restore` is for a hub that may not work. Its failures are only printed, and with `--delete-replaced` it warns and goes on if the audit log can't be written.

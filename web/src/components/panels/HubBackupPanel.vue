@@ -123,7 +123,7 @@ async function backUp() {
       :detail="SameDiskWarning.detail"
     />
   </BannerRegion>
-  <BackupFolderSetup :backups="backups" />
+  <BackupFolderSetup :backups="backups" :screen-id="screenId" />
   <dl v-if="isFolderUsable" class="flex flex-wrap gap-x-8 gap-y-3">
     <div class="min-w-0">
       <dt class="text-secondary font-medium text-text-secondary">Backup folder</dt>

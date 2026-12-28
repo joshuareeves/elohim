@@ -29,7 +29,7 @@ Open a root shell on the machine (`su -`, or `sudo -i`). All commands on this pa
 
 2. Get the file `compose.yaml` from the page of the [newest release](https://github.com/joshuareeves/elohim/releases/latest), where it's among the files at the end, and save it in that folder. If the machine has no browser, open the file on your computer and paste its text into an editor on the machine. Don't take the one from the source code: it doesn't name a version.
 
-   If you want the data on another disk, or the master key outside of Docker's volumes, [change the file now](#choices-before-the-first-start). That can't be changed later yet.
+   If you want the data on another disk, or the master key outside of Docker's volumes, [change the file now](#choices-before-the-first-start). Later, that takes [more steps](backing-up-the-hub.md#move-the-data-to-another-folder).
 
 3. Start the hub:
 
@@ -136,7 +136,7 @@ Your other machines are added in the same way. Their firewalls have to let in th
 
 ## Choices before the first start
 
-These are changes to the hub's `compose.yaml`. Keep the spaces at the beginning of the lines as they are. Moving the data or the key of a hub that has run already comes with a later version.
+These are changes to the hub's `compose.yaml`. Keep the spaces at the beginning of the lines as they are. If the hub has run already, [move its data](backing-up-the-hub.md#move-the-data-to-another-folder) or [its key](backing-up-the-hub.md#move-the-master-key-to-a-docker-secret) instead.
 
 ### The data on another disk
 
@@ -196,7 +196,7 @@ The master key is in a Docker volume of its own. A tool that backs up all of Doc
            target: "/var/lib/elohim-hub-key"
    ```
 
-   Put these in their place:
+   If the line for [the backups](backing-up-the-hub.md#the-line-in-composeyaml) is below them, move it above them first. Then put these in their place:
 
    ```yaml
        secrets:
@@ -304,17 +304,17 @@ docker compose logs
 ```
 
 - **It says "Restarting":** the last lines of the log say what is wrong and what to do. Docker tries again by itself, at the latest after a minute. After a change to `compose.yaml`, run `docker compose up -d`.
-- **The log says that the data folder is probably the wrong one:** the hub found its master key, but no data. First check the lines for the data in `compose.yaml`. The log also says how to start over with an empty hub, by removing the key's volume. Without that key, the secrets in your old data are lost.
+- **The log says that the data folder is probably the wrong one:** the hub found its master key, but no data. First check the lines for the data in `compose.yaml`. The log also says how to start over with an empty hub, by removing the key's volume. Without that key, the secrets in your old data are lost. If you have a backup, [restore it](backing-up-the-hub.md#restore-on-the-same-machine) instead.
 - **The hub isn't in the list:** Docker didn't start it, for example because its disk was missing when the machine started. Docker doesn't try that again. Mount the disk and run `docker compose up -d`, which also says what is missing.
 
 ## Backups
 
-A tested way to back up the hub comes with a later version. Until then, know what a backup of all of Docker's volumes has:
+[Backing up the hub](backing-up-the-hub.md) says how to back up the hub into a folder on another disk or on a network share, and how to restore it. Set that up soon after your first sign-in.
+
+A tool that backs up all of Docker's volumes doesn't replace that: a copy made while the hub runs may not work. If you use one, know what its backup has:
 
 | Where you keep the hub's things | What the backup has |
 |---|---|
 | As `compose.yaml` comes | The data **and the master key**. Keep the backup as safe as the hub itself. |
 | [The data on another disk](#the-data-on-another-disk) | The master key, but not the data. |
 | [The master key as a secret](#the-master-key-as-a-secret) | The data, but not the master key. A backup that includes `/etc/elohim-hub` has the key too. |
-
-A copy made while the hub runs may not work.

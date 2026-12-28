@@ -2,6 +2,11 @@
 # containers have networks of their own and forwarded ports.
 FROM docker:29.10.2-dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
 
+# The commands of util-linux that the hub's user pages name, as most Linux machines
+# have them. Those of the image know less. And the shell that most users have,
+# with dash for one that has nothing beyond what every shell has.
+RUN apk add --no-cache bash dash lsblk mount
+
 # As in docker-host.Dockerfile, but with Docker's own network.
 #
 # Docker would turn IPv6 off for a container whose network has none, and gives

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ import (
 
 // Integration tests for spec m2/hub-image, AC-13 and AC-14: the commands and the parts of the
 // compose file in docs/installing-the-hub.md are read from there and used as they are written.
+// What reads a page is also for docs/backing-up-the-hub.md (backupguide_container_test.go).
 
 const guidePath = "../../docs/installing-the-hub.md"
 
@@ -32,8 +34,8 @@ type codeBlock struct {
 
 var (
 	headingPattern = regexp.MustCompile(`^#+ (.+)$`)
-	// commandMentionPattern finds the Docker commands in a document's running text.
-	commandMentionPattern = regexp.MustCompile("`(docker [^`\n]+)`")
+	// commandMentionPattern finds the commands in a document's running text.
+	commandMentionPattern = regexp.MustCompile("`((?:docker|mount|umount|mountpoint|lsblk|install|cp|mv|rm|chown|chmod) [^`\n]+)`")
 	// imageLinePattern and portLinePattern find the lines of a compose file that name the
 	// image, and the machine's port that leads to the hub.
 	imageLinePattern = regexp.MustCompile(`(?m)^ +image: .*\n`)
@@ -78,10 +80,82 @@ func codeBlocks(test *testing.T, document string) []codeBlock {
 	return blocks
 }
 
-// installationGuide is docs/installing-the-hub.md.
-type installationGuide struct {
+// userPage is a document that the tests take their commands from, and also the words that they look
+// for in what the hub says. So the two can't differ.
+type userPage struct {
+	path string
 	// text is the whole page.
 	text string
+}
+
+// quote returns text, which the test is going to look for in what the hub or Docker says,
+// and fails the test unless the page has it too.
+func (page userPage) quote(test *testing.T, text string) string {
+	test.Helper()
+	if !strings.Contains(page.text, text) {
+		test.Errorf("%s doesn't have %q", page.path, text)
+	}
+	return text
+}
+
+// pageReader hands out the code blocks of a page. A test has to know all of them, so that
+// none goes untested.
+type pageReader struct {
+	userPage
+
+	remainingBlocks []codeBlock
+}
+
+// openUserPage reads the page at path. The blocks with a text in untestedCommands aren't among
+// those to hand out: each has to be on the page, and its value is why no test can run it.
+func openUserPage(test *testing.T, path string, untestedCommands map[string]string) *pageReader {
+	test.Helper()
+	content, readError := os.ReadFile(filepath.Clean(path))
+	if readError != nil {
+		test.Fatal(readError)
+	}
+	blocks := codeBlocks(test, string(content))
+	reader := &pageReader{userPage: userPage{path: path, text: string(content)}, remainingBlocks: make([]codeBlock, 0, len(blocks))}
+	untestedCount := 0
+	for _, block := range blocks {
+		if _, isUntested := untestedCommands[block.text]; isUntested {
+			untestedCount++
+			continue
+		}
+		reader.remainingBlocks = append(reader.remainingBlocks, block)
+	}
+	if untestedCount != len(untestedCommands) {
+		test.Fatalf("%s has %d of the blocks that no test can run, want %d", path, untestedCount, len(untestedCommands))
+	}
+	return reader
+}
+
+// next returns the text of the page's next block, which has to be this one.
+func (reader *pageReader) next(test *testing.T, heading, language string) string {
+	test.Helper()
+	if len(reader.remainingBlocks) == 0 {
+		test.Fatalf("%s lacks a %s block under %q", reader.path, language, heading)
+	}
+	block := reader.remainingBlocks[0]
+	if block.heading != heading || block.language != language {
+		test.Fatalf("%s: the next block is %s under %q, want %s under %q:\n%s", reader.path, block.language, block.heading, language, heading, block.text)
+	}
+	reader.remainingBlocks = reader.remainingBlocks[1:]
+	return block.text
+}
+
+// finish fails the test if the page has another block.
+func (reader *pageReader) finish(test *testing.T) {
+	test.Helper()
+	if len(reader.remainingBlocks) > 0 {
+		block := reader.remainingBlocks[0]
+		test.Fatalf("%s has a block that no test runs, %s under %q:\n%s", reader.path, block.language, block.heading, block.text)
+	}
+}
+
+// installationGuide is docs/installing-the-hub.md.
+type installationGuide struct {
+	userPage
 
 	// All its code blocks, in the page's order.
 	makeFolder, start, showLog, restart                 string
@@ -101,22 +175,8 @@ type installationGuide struct {
 // exactly the ones that the tests know, so that none goes untested.
 func readInstallationGuide(test *testing.T) installationGuide {
 	test.Helper()
-	content, readError := os.ReadFile(guidePath)
-	if readError != nil {
-		test.Fatal(readError)
-	}
-	remainingBlocks := codeBlocks(test, string(content))
-	next := func(heading, language string) string {
-		if len(remainingBlocks) == 0 {
-			test.Fatalf("%s lacks a %s block under %q", guidePath, language, heading)
-		}
-		block := remainingBlocks[0]
-		if block.heading != heading || block.language != language {
-			test.Fatalf("%s: the next block is %s under %q, want %s under %q:\n%s", guidePath, block.language, block.heading, language, heading, block.text)
-		}
-		remainingBlocks = remainingBlocks[1:]
-		return block.text
-	}
+	reader := openUserPage(test, guidePath, nil)
+	next := func(heading, language string) string { return reader.next(test, heading, language) }
 	const (
 		shell, compose                                     = "sh", "yaml"
 		startHeading, keyHeading, machineHeading           = "Start the hub", "Save the master key", "Add the hub's own machine"
@@ -125,7 +185,7 @@ func readInstallationGuide(test *testing.T) installationGuide {
 	)
 	// Go calls next in the order in which the calls are written here.
 	guide := installationGuide{
-		text:       string(content),
+		userPage:   reader.userPage,
 		makeFolder: next(startHeading, shell), start: next(startHeading, shell), showLog: next(startHeading, shell), restart: next(startHeading, shell),
 		showMasterKey: next(keyHeading, shell), deleteKeyCopy: next(keyHeading, shell),
 		makeAgentFolder: next(machineHeading, shell), showNetwork: next(machineHeading, shell),
@@ -138,37 +198,26 @@ func readInstallationGuide(test *testing.T) installationGuide {
 		resetCertificate: next(certificateHeading, shell), resetWhileStopped: next(certificateHeading, shell), useCertificate: next(certificateHeading, shell),
 		lookAtHub: next(problemHeading, shell),
 	}
-	if len(remainingBlocks) > 0 {
-		test.Fatalf("%s has a block that no test runs, %s under %q:\n%s", guidePath, remainingBlocks[0].language, remainingBlocks[0].heading, remainingBlocks[0].text)
-	}
+	reader.finish(test)
 	return guide
 }
 
-// quote returns text, which the test is going to look for in what the hub or Docker says,
-// and fails the test unless the page has it too.
-func (installationGuide installationGuide) quote(test *testing.T, text string) string {
-	test.Helper()
-	if !strings.Contains(installationGuide.text, text) {
-		test.Errorf("%s doesn't have %q", guidePath, text)
-	}
-	return text
-}
-
-// AC-14: a command in the page's running text is one that also stands in a block, and so is
-// tested.
-func TestInstallationGuideHasNoOtherCommands(test *testing.T) {
+// AC-14, and AC-15 of m2/backup: a command in a page's running text is one that also stands in a
+// block, and so is tested.
+func TestUserPagesHaveNoOtherCommands(test *testing.T) {
 	test.Parallel()
-	guide := readInstallationGuide(test)
-	// The page says what it changes, and never to run it.
+	// The page about installing says what it changes, and never to run it.
 	knownCommands := map[string]struct{}{"docker compose down": {}}
-	for _, block := range codeBlocks(test, guide.text) {
-		for line := range strings.Lines(block.text) {
-			knownCommands[strings.TrimSpace(line)] = struct{}{}
+	for _, page := range []userPage{readInstallationGuide(test).userPage, readBackupGuide(test).userPage} {
+		for _, block := range codeBlocks(test, page.text) {
+			for line := range strings.Lines(block.text) {
+				knownCommands[strings.TrimSuffix(strings.TrimSpace(line), " &&")] = struct{}{}
+			}
 		}
-	}
-	for _, mention := range commandMentionPattern.FindAllStringSubmatch(guide.text, -1) {
-		if _, isKnown := knownCommands[mention[1]]; !isKnown {
-			test.Errorf("%s has the command %q outside of its blocks, where no test runs it", guidePath, mention[1])
+		for _, mention := range commandMentionPattern.FindAllStringSubmatch(page.text, -1) {
+			if _, isKnown := knownCommands[mention[1]]; !isKnown {
+				test.Errorf("%s has the command %q outside of its blocks, where no test runs it", page.path, mention[1])
+			}
 		}
 	}
 }

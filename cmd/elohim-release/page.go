@@ -77,6 +77,6 @@ func releasePage(releaseVersion string, published addresses, changeList, compose
 	fmt.Fprintf(&page, "## What's new\n\n%s\n\n", versionChanges.whatIsNew)
 	fmt.Fprintf(&page, "## The line for `compose.yaml`\n\nTo update the hub, put this line in place of the one in your `compose.yaml` that begins with `image:`.\n\n```yaml\n%s\n```\n\n", imageLines[0])
 	documentsURL := fmt.Sprintf("%s/blob/v%s/docs", published.repositoryURL, releaseVersion)
-	fmt.Fprintf(&page, "## How to\n\n- [Install the hub, or change to another version](%[1]s/installing-the-hub.md)\n- [Update the agents](%[1]s/updating-agents.md)\n", documentsURL)
+	fmt.Fprintf(&page, "## How to\n\n- [Install the hub, or change to another version](%[1]s/installing-the-hub.md)\n- [Back up the hub, or restore it](%[1]s/backing-up-the-hub.md)\n- [Update the agents](%[1]s/updating-agents.md)\n", documentsURL)
 	return page.String(), nil
 }

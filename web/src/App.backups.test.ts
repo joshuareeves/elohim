@@ -39,6 +39,7 @@ const BackUpOperation = "POST /api/v1/backups";
 const RestoreOperation = "POST /api/v1/backups/restore";
 const DeleteOperation = "DELETE /api/v1/backups/replaced-data";
 const ReadSettingsOperation = "GET /api/v1/settings";
+const VersionOperation = "GET /api/v1/version";
 const ChangeSettingsOperation = "PATCH /api/v1/settings";
 
 const RefetchMilliseconds = 5000;
@@ -69,6 +70,7 @@ beforeEach(() => {
   hub.answers.set("GET /api/v1/screens/settings", () => jsonAnswer(200, SettingsScreen));
   hub.answers.set(ReadOperation, () => jsonAnswer(200, backups));
   hub.answers.set(ReadSettingsOperation, settingsAnswer);
+  hub.answers.set(VersionOperation, () => jsonAnswer(200, { version: "v0.3.0" }));
   hub.answers.set(ChangeSettingsOperation, () => {
     includesHistory = !includesHistory;
     return settingsAnswer();
@@ -260,6 +262,33 @@ describe("the backup folder (AC-2)", () => {
     expect(descriptionOf(backUpButton())).toBe("The hub has no backup folder yet.");
     expect(select().element.disabled).toBe(true);
     expect(descriptionOf(restoreButton())).toBe("There's nothing to restore.");
+  });
+
+  // AC-15: the page for users, as it was when the hub's version was released. Without a release's
+  // version, as in development, it's the newest.
+  it.each([
+    ["notSetUp", "v0.3.0", "v0.3.0"],
+    ["missing", "v0.3.0-beta.1", "v0.3.0-beta.1"],
+    ["missing", "dev", "main"],
+  ] as const)(
+    "links to the page about backups while it's %s, for %s",
+    async (state, version, revision) => {
+      hub.answers.set(VersionOperation, () => jsonAnswer(200, { version }));
+      await open(exampleBackupsWithoutAny({ state }));
+      const link = card("back-up").get("a");
+      expect(link.text()).toBe("Backing up the hub");
+      expect(link.attributes()).toMatchObject({
+        href: `https://github.com/joshuareeves/elohim/blob/${revision}/docs/backing-up-the-hub.md`,
+        rel: "noopener noreferrer",
+        target: "_blank",
+      });
+    },
+  );
+
+  it("links to the newest page about backups if the hub doesn't tell its version", async () => {
+    hub.answers.set(VersionOperation, unreachable);
+    await open(exampleBackupsWithoutAny({ state: "notSetUp" }));
+    expect(card("back-up").get("a").attributes("href")).toContain("/blob/main/docs/");
   });
 
   it("names the setting instead for a hub outside a container", async () => {

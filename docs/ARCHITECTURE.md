@@ -110,7 +110,7 @@ flowchart LR
     end
     ProxyI[Internal proxy<br/>Caddy]
     AgentsI[Internal agents]
-    NAS[(Backup target<br/>NFS)]
+    BackupFolder[(Backup folder<br/>e.g. a share of a NAS)]
     GW[Gateway API]
   end
   subgraph DMZ[Exposed zone]
@@ -131,7 +131,7 @@ flowchart LR
   Hub -->|ACME DNS-01| LE
   Hub -->|TXT records, DDNS| DNSP
   Hub -->|WAN IP| GW
-  Hub -->|DB backups| NAS
+  Hub -->|backups| BackupFolder
 ```
 
 ### Components
@@ -231,7 +231,7 @@ On top of the OWASP Top 10 and the OWASP API Security Top 10, check for:
 | Proxy manager | Proxy host source of truth; pushes config to proxy modules. |
 | DDNS | Tracks the configured WAN IP and updates the public DDNS records. |
 | Provider registry | Hub-side integrations behind interfaces (§8). |
-| Backup | Scheduled consistent DB snapshots to a backup target. |
+| Backup | Consistent copies of the databases in a folder that the user chooses, and restoring the hub from them (§10.4). |
 | Audit log | Append-only record of logins and sensitive actions. |
 
 ### First run
@@ -445,6 +445,7 @@ OIDC SSO comes later. Legacy Yubico OTP is not supported.
 - open a terminal or issue SSH certificates;
 - view or replace secrets;
 - delete machines;
+- restore the hub from a backup (§10.4);
 - change auth settings;
 - rotate CAs;
 - purge the audit log.
@@ -473,7 +474,7 @@ Key Vault–style and fully unattended:
 - Data keys are wrapped by a **master key file**, which only its owner, the hub's user, may read. It's the equivalent of a cloud app's certificate credential.
   - **The hub generates it on first start** if none exists at the configured path (an operator may instead mount their own, e.g. as a Docker secret).
   - It's a single line of text, so it can be pasted into a password or secret manager and restored by pasting it back into a file.
-- The master key file is **never in the DB and never in DB backups**.
+- The master key file is **never in the DB and never in backups** (§10.4).
 - **It must be backed up off-host** (e.g. a password manager), or DB backups can't be restored. **First-run setup shows it once** and asks the user to confirm they've saved it (§9.7). Skipping that is the user's call; the UI never shows it again.
 - Master key rotation works by re-wrapping the data keys (the secrets themselves aren't re-encrypted), and the new key is shown once to save, as in first-run setup. It ships in M2, with the first real secrets.
 - Secrets are write-only in the UI by default. Every access is audited.
@@ -640,7 +641,7 @@ The hub's DNS record is created manually (Elohim doesn't manage local DNS, §8).
 
 **No way to plain HTTP.**
 - **Lockout recovery** (e.g. an expired imported certificate, or a broken DNS record) is a command run on the hub host: `elohim-hub tls reset`. It returns the hub to the **self-signed setup-style certificate**, never to HTTP. Running it requires shell access to the hub host, which is already full control.
-  - **It's also for a key that may have leaked:** it always makes a new key and certificate, and prints the new fingerprint. The hub may be running, but uses them only from its next start. The reset doesn't revoke the old certificate, so each browser's stored exception for it has to be removed.
+  - **It's also for a key that may have leaked:** it always makes a new key and certificate, and prints the new fingerprint. The hub may be running, but uses them only from its next start. After a restore the hub has the certificate from the time of the backup again, so a leaked one has to be reset again. The reset doesn't revoke the old certificate, so each browser's stored exception for it has to be removed.
   - **It needs the hub's own settings** for the data folder and the master key file, as flags or variables, and the hub's user or root. In a container, run it there, where it gets the variables: `docker compose exec elohim-hub elohim-hub tls reset` or, since that needs a running hub, `docker compose run --rm elohim-hub tls reset`. It refuses, and changes nothing, unless it finds the data of a hub of its own version.
 
 ### 9.8 The hub's container and its log
@@ -648,7 +649,7 @@ The hub's DNS record is created manually (Elohim doesn't manage local DNS, §8).
 Decided 2026-12-24 ([m2/hub-image](specs/m2/hub-image.md)). `deploy/compose.yaml` is the hub's compose file.
 
 - **A Docker network of its own,** with port 443 forwarded to it, for IPv4 only. Over IPv4 the hub sees each visitor's own address, by which it limits sign-ins and connections. Over IPv6 all visitors would have one address of Docker's and share one limit, so the hub can't be reached that way. The network itself has no IPv6 either, so the hub can't reach an agent over it.
-- **An ordinary user** (10443) without any rights, and a read-only file system. The hub can write only to the folders of its data and its master key. The image has no shell and no other programs.
+- **An ordinary user** (10443) without any rights, and a read-only file system. The hub can write only to the folders of its data, its master key and, if one is set up, its backups. The image has no shell and no other programs.
 - **At most 100 MB of log.** The compose file has Docker keep five files of 20 MB. The hub can't notice if that is missing.
 - **The log has no usernames and nothing that a client can choose.** An ID stands for the user, the route for the path, and the kind for an error of a connection. So nobody can put a text of their own into it, for whoever reads it, a person or an AI (§11.8). The cost: it shows that somebody is probing the hub, but not what they tried. The rule is in [security.md](standards/security.md#the-hubs-log). The audit log keeps usernames beside the IDs, so that it can be read after a user is deleted.
 
@@ -668,6 +669,7 @@ Decided 2026-12-24 ([m2/hub-image](specs/m2/hub-image.md)). `deploy/compose.yaml
   - **In the container, the hub refuses to start** if it would lose one of the two folders (decided 2026-12-24): inside the container, in memory, or on a volume without a name. A key file that is itself mounted, as a Docker secret is, may be in memory.
   - **It also refuses** if there is a master key but no main database, since the data folder is then probably the wrong one. If the key file is itself mounted, a first start looks the same, so the hub only warns.
   - **Never a network share** (NFS, SMB): SQLite's WAL mode doesn't work over one. Backups may go there (§10.4).
+  - **One hub at a time** (decided 2026-12-27): the hub holds a lock on the data folder for as long as it runs. A second one on the same folder waits a few seconds and then refuses to start.
 
 **Three database files** (decided):
 - **`elohim.db`, the main database.** Migrations are **forward-only** (no down migrations). Before applying new migrations, the hub writes a snapshot of the database (`VACUUM INTO`) to its data directory. It keeps the newest one of each of the last three versions of the schema. It refuses to start on a schema newer than it knows.
@@ -701,16 +703,30 @@ Decided 2026-12-24 ([m2/hub-image](specs/m2/hub-image.md)). `deploy/compose.yaml
 
 ### 10.3 Audit log and alert history
 
-- Kept **indefinitely**. No automatic cleanup.
+- Kept **indefinitely**. No automatic cleanup. Restoring the hub puts the log back to the time of the backup too, with an entry about the restore. The one from before stays with the replaced data (§10.4).
 - A **manual purge** ("older than N, default 1 year") is available to admins with step-up auth. The purge itself is logged, and that record survives it.
 - Settings → Storage shows row counts and sizes.
 
 ### 10.4 Backups
 
-- Scheduled consistent snapshots (`VACUUM INTO` / online backup) of **`elohim.db` and `audit.db`** (and `metrics.db` if chosen; history is the only thing it holds) go to a backup target, e.g. an NFS share on a NAS.
+Decided 2026-12-27 ([m2/backup](specs/m2/backup.md), which has the details). For users: [Backing up the hub](backing-up-the-hub.md).
+
+- **An Admin backs the hub up with a button** under Settings → Backups. Schedules come later, with an alert when one fails (§11.2), and so does deleting old backups.
+- **A backup is one file** with consistent copies of `elohim.db`, `audit.db` and, unless a setting leaves it out, `metrics.db`. Every change in the first has its entry in the second.
+- **The master key is in no backup.** The user saves it separately (§9.2).
+- **It goes into a folder that the user mounts for it:** another disk, or a share of a NAS. It's off by default, since a folder on the hub's own disk would look like a safe backup. The hub warns if it's on that disk, and doesn't refuse.
+  - The compose file mounts the folder *above* it, `/mnt/elohim`, with `rslave`. So the hub starts while a share is off, and sees it come back without a restart.
+  - **A share that hangs holds up nothing but backups,** not even the hub's stop. Whatever touches the folder runs apart and is given up after a time limit.
 - **The live DB never sits on network storage.** NFS locking corrupts SQLite, and the monitor must not depend on a NAS it monitors.
-- A failed backup raises an alert.
-- The master key file is backed up separately (§9.2).
+- **A backup has a seal** made with a key derived from the master key. Otherwise somebody who can write to the folder could put an admin of their own into a backup. The hub checks the seal on the copy in its data folder, and uses nothing in it before that.
+- **Restoring** happens on the page, with a code from the authenticator app, or with the command `elohim-hub restore`, for a hub that doesn't work or a new machine. The command asks for no code, since whoever can run it controls the hub's machine. It asks for the master key if the hub has another one.
+  - **Everything goes back to the time of the backup.** All sessions end, and so does whatever could otherwise work a second time: unfinished sign-ins, temporary passwords, unused enrollment tokens and the authenticators' codes up to now.
+  - **After a restore from the page the hub starts again within its process,** not through Docker. It keeps the lock on its data meanwhile.
+  - **An interruption leaves the old data or the restored one,** never a mixture. The next start finishes a swap that had begun to count.
+  - **The replaced data is kept** in the data folder until the next restore has worked, and can be restored in the same way.
+- **After a restore, the hub refuses agents that got a new certificate since the backup** (§7), and says which hosts need a new enrollment token. An exception for certificates of its own CA would have let in a stolen key that had been replaced since.
+  - **Accepted risk** (by the owner, 2026-12-27): an agent's key from the time of the backup counts again. Somebody who stole it back then and also controls the host's address can answer in its place until the host gets a new token.
+- **Accepted risk** (by the owner, 2026-12-27): somebody who can write to the folder can put a forged file there that fills most of the hub's disk while an Admin tries to restore it, until its seal fails.
 
 ---
 
@@ -868,7 +884,7 @@ A direction, not a design (2026-12-24). Nothing of it is in v1.
     - **Account mapping:** role → principal → default OS account, with per-host overrides.
     - **Certificate authorities:** one card per CA (algorithm, created, what it issues, who trusts it, fingerprint, recent signings) with **Rotate…** (step-up) and a link to the signing log.
     - **Your access:** your current certificate and the three steps to connect from your own machine (install the CLI, `elohim login`, `ssh`).
-  - **Settings:** grouped sections. **Hub:** General, Hub TLS, Storage and backups. **Access:** Users, Roles, Sign-in policy. **Fleet:** Zones, Agent distribution, Domains, DNS provider, Modules. **Advanced:** Developer mode.
+  - **Settings:** grouped sections. **Hub:** General, Hub TLS, Storage, Backups. **Access:** Users, Roles, Sign-in policy. **Fleet:** Zones, Agent distribution, Domains, DNS provider, Modules. **Advanced:** Developer mode.
     - **Hub TLS** shows the current mode, hostname, certificate and passkey binding, with **Change mode or hostname…** and the confirm-from-the-new-address flow spelled out (§9.7).
     - Users, Domains and Zones are lists in the standard pattern. The other sections aren't mocked up yet.
 
@@ -886,7 +902,7 @@ A direction, not a design (2026-12-24). Nothing of it is in v1.
 | Other Linux hosts | Native agent (systemd) | ~15–30 MB RAM, <1% CPU |
 | Windows hosts (amd64) | Native agent (Windows service) | OpenSSH Server for terminal access |
 | Appliances | Agent as an appliance app (monitoring only) | — |
-| Backup target | NFS share for DB snapshots | Any NAS |
+| Backup folder | The hub's backups (§10.4) | Another disk or a network share, mounted on the hub host |
 
 **Migration from existing tools:** each capability is rolled out alongside the tool it replaces and verified before that tool is retired. The concrete plan for the first deployment is in `homelab.md` in the private companion repo `elohim-homelab`.
 

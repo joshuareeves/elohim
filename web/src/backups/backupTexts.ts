@@ -343,3 +343,15 @@ export function folderCommand(hubUserId: number): string {
   const userId = String(hubUserId);
   return `install -d -o ${userId} -g ${userId} -m 0700 /mnt/elohim/backups`;
 }
+
+const ReleaseVersionPattern = /^v[0-9][0-9A-Za-z.-]*$/;
+
+/**
+ * The address of the page for users about backing up the hub, docs/backing-up-the-hub.md, in
+ * the hub's version. Without one, as in development or until it's known, it's the newest.
+ */
+export function guideUrl(hubVersion: string | undefined): string {
+  const revision =
+    hubVersion !== undefined && ReleaseVersionPattern.test(hubVersion) ? hubVersion : "main";
+  return `https://github.com/joshuareeves/elohim/blob/${revision}/docs/backing-up-the-hub.md`;
+}

@@ -44,23 +44,25 @@ services:
       # In this order, the folder is only there while the disk is. If the disk is
       # missing, "create_host_path: false" keeps the hub from starting without
       # its data. The disk needs a file system of Linux's, such as ext4, and
-      # can't be a network share.
+      # can't be a network share. The page "Backing up the hub" says how to move
+      # the data of a hub that has run already.
       - type: "volume"
         source: "elohim-hub-data"
         target: "/var/lib/elohim-hub"
+      # For backups, take away the "# " in front of the line below. They go into
+      # the folder /mnt/elohim/backups of the machine, which the hub doesn't
+      # create. Mount another disk or a network share there, since a backup on
+      # the hub's own disk is lost along with the hub. The user 10443 has to be
+      # allowed to write to it. With "rslave", the hub also sees what is mounted
+      # there later, without a restart. The page "Backing up the hub" has the steps.
+      # - "/mnt/elohim:/var/lib/elohim-hub-backup:rslave"
+
       # The key to the secrets among the data, in a volume of its own, so that a
       # copy of the data alone doesn't give them away. Without this key, the
       # secrets are lost.
       - type: "volume"
         source: "elohim-hub-key"
         target: "/var/lib/elohim-hub-key"
-      # For backups, take away the "# " in front of the line below. They go into
-      # the folder /mnt/elohim/backups of the machine, which the hub doesn't
-      # create. Mount another disk or a network share there, since a backup on
-      # the hub's own disk is lost along with the hub. The user 10443 has to be
-      # allowed to write to it. With "rslave", the hub also sees what is mounted
-      # there later, without a restart.
-      # - "/mnt/elohim:/var/lib/elohim-hub-backup:rslave"
     # At most 100 MB of log. Without these lines the log can fill the disk, and
     # the hub doesn't notice that they are missing.
     logging:

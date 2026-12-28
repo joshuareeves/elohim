@@ -133,11 +133,7 @@ func checkRestore(test *testing.T, releases hubReleases) {
 
 	host.becomeNewMachine(test)
 	guide := readInstallationGuide(test)
-	// The line for the backups is the last of the volumes, and the secret's lines end these.
-	commentedLine := commentedBackupLinePattern.FindString(releases.composeFile(test, olderVersion))
-	backupLine := strings.Replace(commentedLine, "# ", "", 1)
-	secretComposeFile := replaceOnce(test, replaceOnce(test, composeFile, backupLine, ""), guide.keyVolumeLines, backupLine+guide.keySecretLines)
-	host.writeComposeFile(test, secretComposeFile+guide.secretFileLines)
+	host.writeComposeFile(test, replaceOnce(test, composeFile, guide.keyVolumeLines, guide.keySecretLines)+guide.secretFileLines)
 	host.mustRun(test, guide.makeMasterKey)
 	host.checkSays(test, command+" "+backupName, false, "put the master key with the ID ", "Put that key into the file that is mounted there", "Nothing was changed.")
 	const mountedKeyFile = "/etc/elohim-hub/master.key"

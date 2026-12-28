@@ -87,6 +87,30 @@ func TestTheInstallationGuideHasOnlyTheSettingForWindows(test *testing.T) {
 	}
 }
 
+// m2/backup AC-15: docs/backing-up-the-hub.md has nothing about the API, and names
+// the setting with the hub's address, and the section for backups, as the Settings
+// screen does.
+func TestTheBackupGuideNamesTheSettings(test *testing.T) {
+	guideFile, readError := os.ReadFile("../../docs/backing-up-the-hub.md")
+	if readError != nil {
+		test.Fatal(readError)
+	}
+	guide := string(guideFile)
+
+	if mentions := apiMentionPattern.FindAllString(guide, -1); len(mentions) > 0 {
+		test.Errorf("the guide mentions the API: %q", mentions)
+	}
+	screenTitle, sectionTitle, hubAddressTitle := settingsFieldTitles(test, settings.NameHubAddress)
+	for _, want := range []string{
+		fmt.Sprintf("**%s**, under **%s → %s**", hubAddressTitle, screenTitle, sectionTitle),
+		fmt.Sprintf("**%s → Backups**", screenTitle),
+	} {
+		if !strings.Contains(guide, want) {
+			test.Errorf("the guide doesn't have %s", want)
+		}
+	}
+}
+
 // settingsFieldTitles returns the titles of the Settings screen, of the section
 // that has the field for the setting, and of that field.
 func settingsFieldTitles(test *testing.T, name settings.Name) (screenTitle, sectionTitle, fieldTitle string) {

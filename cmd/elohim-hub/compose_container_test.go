@@ -165,12 +165,20 @@ func (host hubHost) writeComposeFile(test *testing.T, composeFile string) {
 	host.WriteFile(test, host.folder+"/compose.yaml", composeFile)
 }
 
-// run runs command lines, as a user types them, in the folder with the compose file. The
-// first one that fails ends them.
+// watchCommands has the shell keep the exit code of the first command that has failed, and end with
+// it. A failed command on the left of a || counts too.
+const watchCommands = `keepFailure() { lastCode=$?; [ "$lastCode" = 0 ] || failedCode=${failedCode:-$lastCode}; }; ` +
+	"trap keepFailure DEBUG; trap 'keepFailure; exit \"${failedCode:-0}\"' EXIT\n"
+
+// run runs command lines in the folder with the compose file, as a shell does that a user pastes
+// them into: it goes on after a line that has failed, and a command that reads input gets the lines
+// after it. The exit code is that of the first command that has failed.
 func (host hubHost) run(test *testing.T, commandLines string) containertest.Result {
 	test.Helper()
-	// Both are arguments of the script, not part of its text.
-	return host.Run(test, containertest.Command{Arguments: []string{"sh", "-e", "-c", `cd "$1"; eval "$2"`, "sh", host.folder, commandLines}})
+	return host.Run(test, containertest.Command{
+		Arguments: []string{"sh", "-c", `cd "$1" && exec bash -s`, "sh", host.folder},
+		Input:     watchCommands + strings.TrimSuffix(commandLines, "\n") + "\n",
+	})
 }
 
 // mustRun is run for commands that have to succeed, and returns their output.
@@ -380,6 +388,8 @@ func TestReleasedHubInDocker(test *testing.T) {
 		{"the folder of the backups", checkBackupFolder},
 		{"restoring", checkRestore},
 		{"the user page", checkInstallationGuide},
+		{"the page about backups: the folder", checkBackupGuideFolder},
+		{"the page about backups: restoring and moving", checkBackupGuideRestore},
 	} {
 		test.Run(testCase.name, func(test *testing.T) {
 			test.Parallel()
