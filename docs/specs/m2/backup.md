@@ -103,6 +103,15 @@ Backups of the hub from a page in Settings, into a folder that the user chooses,
   - **The panels** are two internal types in a section "Backups", in a new group "Hub".
   - **Tests:** a share that doesn't answer is stood in for by file operations that block on purpose. A missing folder, one without the right to write, and a share that comes back are tested in containers with the real line.
   - **The owner sees pictures of all states** before task d is merged, also of those that the mockup doesn't have: running, failed, no backups yet, the folder's states, and the restart.
+- **Settled while building the API of task d** *(2026-12-28)*:
+  - **What counts as a failure for the audit log:** a wrong code, and a backup or restore that the state of the folder or of the data refuses, before it begins or later. A 409 because something else runs, and a name that doesn't exist, aren't audited: nothing was attempted then.
+  - **Deleting the replaced data** also gets a 409 while a backup or restore runs, and the other way round.
+  - **A backup's entry** is written once the file is there. If that write fails, the backup shows as failed, and the reason says that the file is there.
+  - **A restore's entry** goes into the log that it replaces before the swap. If the swap then fails, an entry of the failure follows.
+  - **If the swap isn't possible,** for example because a request doesn't end within about 20 seconds or a command uses the databases, the hub starts again with its old data, and the page says why.
+  - **The last failure** is kept in memory only, until the next backup or restore begins or the hub ends. The audit log has it for good.
+  - **Every role sees** why something failed and the IDs of master keys, which aren't secret. No path of the backup folder is in there.
+  - **The sign-in page** gets the time of the restored data and whether it was replaced data, nothing else.
 - **Settled before building tasks e and f (ACs 14 to 16)** *(third question pass, 2026-12-27)*:
   - **A refusal comes from the restore** if the agent's certificate is from the hub's own agent CA, names this machine, isn't stored, and was issued no earlier than the newest one stored for it. The backup's time isn't used, since that goes wrong after a second restore. An old stolen key never matches. The words "because the hub was restored" need a row in `last_restore`.
   - **It has a condition code of its own in the API,** `certificateNewerThanRestore`, since the page picks its advice by the code. The connection's state stays `certificateRejected`.
