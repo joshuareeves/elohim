@@ -1194,3 +1194,15 @@ Review entries:
 - **Spec gap found:** when a host that never had an agent leaves the notice. Two decisions said different things, and the spec now has one.
 - **Impact:** one fix round.
 - **Triage:** none
+
+### 2026-12-28: a timing test failed in a full check
+- **Spec:** none; `TestASlowFileTimesOut` in `internal/hub/hubrelease`, from M1
+- **What happened:** it failed in the full check of m2/backup task f, which doesn't touch it, and then in 6 of 1000 runs under load. When the client gave up, the test's server ended its handler normally, which sends an empty answer with status 200, and the client could still read that while it hung up. The server now breaks the connection off. 3000 runs under the same load passed.
+- **Impact:** one full check was red. The hub itself is right: an empty manifest is never accepted, only the reason shown would be another one.
+- **Triage:** none
+
+### 2026-12-28: a breaking edit copied a container's whole file system
+- **Spec:** m2/backup task f
+- **What happened:** the review had found a command on the user page that copies the whole machine if one part of it comes out empty. To see the new test fail, the developer ran the old command in the test's container, where it did just that for five minutes and took up to 565 GB of the WSL disk, until the test's time limit. The space is free again, but the disk's file on Windows may have grown.
+- **Impact:** no data lost. The test now has a stand-in for the command.
+- **Triage:** the brief of the next round said that an edit which could copy, delete or fill something only runs with a stand-in, also in a container. A lesson if it happens again.

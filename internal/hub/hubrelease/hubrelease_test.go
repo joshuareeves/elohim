@@ -878,6 +878,8 @@ func TestASlowFileTimesOut(test *testing.T) {
 	testHarness.fetcher.fileTimeout = 50 * time.Millisecond
 	testHarness.point.handle(manifestPath, func(_ http.ResponseWriter, request *http.Request) {
 		<-request.Context().Done()
+		// Returning would answer with an empty 200, which the client can still read while it hangs up.
+		panic(http.ErrAbortHandler)
 	})
 	testHarness.setReleaseFilesURLQuietly(test, testHarness.point.releaseFilesURL())
 	started := time.Now()
