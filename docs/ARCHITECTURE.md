@@ -727,7 +727,7 @@ Decided 2026-12-27 ([m2/backup](specs/m2/backup.md), which has the details). For
   - **An interruption leaves the old data or the restored one,** never a mixture. The next start finishes a swap that had begun to count.
   - **The replaced data is kept** in the data folder until the next restore has worked, and can be restored in the same way.
 - **After a restore, the hub refuses agents that got a new certificate since the backup** (§7), and says which hosts need a new enrollment token. An exception for certificates of its own CA would have let in a stolen key that had been replaced since.
-  - **Accepted risk** (by the owner, 2026-12-27): an agent's key from the time of the backup counts again. Somebody who stole it back then and also controls the host's address can answer in its place until the host gets a new token.
+  - **Accepted risk** (by the owner, 2026-12-27, and for going back to before an update on 2026-12-28): an agent's key from the time of the backup or snapshot counts again. Somebody who stole it back then and also controls the host's address can answer in its place until the host gets a new token.
 - **Accepted risk** (by the owner, 2026-12-27): somebody who can write to the folder can put a forged file there that fills most of the hub's disk while an Admin tries to restore it, until its seal fails.
 
 ---
