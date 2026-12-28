@@ -26,7 +26,15 @@ The `elohim` CLI isn't released yet: so far it only prints its version. It will 
 VERSION=0.3.0
 ```
 
-1. **The orchestrator writes what is new** into [CHANGELOG.md](../../CHANGELOG.md), whose beginning says in which form, and checks that a release can be built from the tag:
+1. **The orchestrator checks the update from the newest release,** in the source code that gets the tag:
+
+   ```sh
+   git fetch origin --tags
+   task upgrade-check
+   ```
+
+   The first command gets the tag of that release, with which its `compose.yaml` is compared. The second one takes a few minutes and needs the internet. It downloads that release, checks its signature and its `compose.yaml`, and starts its hub with an agent, in containers. Then it updates the hub to the version built from the source, and checks that the first admin, the host with its history and the audit log are still there. Which release that is stands in `publishedVersion` in [upgrade_container_test.go](../../cmd/elohim-hub/upgrade_container_test.go), and has to be the newest that users have. A failure has to be cleared up before the tag.
+2. **The orchestrator writes what is new** into [CHANGELOG.md](../../CHANGELOG.md), whose beginning says in which form, and checks that a release can be built from the tag:
 
    ```sh
    go run ./cmd/elohim-release check --tag "v$VERSION" --change-list CHANGELOG.md
@@ -34,9 +42,9 @@ VERSION=0.3.0
 
    It stops, and says why, if the tag isn't a valid version, if the change list has no text for it, or if `trusted-keys.json` lists no key.
 
-2. **`main` is pushed,** with the owner's OK, and has to be green on GitHub.
-3. **The orchestrator asks the owner for the OK for this version** and shows the text from the change list.
-4. **The orchestrator pushes the tag,** by itself:
+3. **`main` is pushed,** with the owner's OK, and has to be green on GitHub.
+4. **The orchestrator asks the owner for the OK for this version** and shows the text from the change list.
+5. **The orchestrator pushes the tag,** by itself:
 
    ```sh
    git fetch origin
@@ -46,11 +54,11 @@ VERSION=0.3.0
 
    Only one at a time, never with `--tags`: GitHub [starts no workflow](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push) when more than three tags are pushed at once. A pushed tag can't be moved or deleted. If it's on the wrong commit, the owner rejects the run, and the next number is taken.
 
-5. **The workflow [release.yml](../../.github/workflows/release.yml) checks and builds.** These are all its jobs:
+6. **The workflow [release.yml](../../.github/workflows/release.yml) checks and builds.** These are all its jobs:
 
    | Job | What it does |
    |---|---|
-   | `start` | Checks the tag as in step 1, and that its commit is on GitHub's `main`. Nothing else starts before that. |
+   | `start` | Checks the tag as in step 2, and that its commit is on GitHub's `main`. Nothing else starts before that. |
    | `check` | Runs `task check` and the tests on Windows, with [check.yml](../../.github/workflows/check.yml), as for a push. |
    | `build` | [Builds everything](#1-build-the-programs). Then it starts the built hub once and compares its version and its two addresses. |
    | `sign` | Waits for the owner's approval, once all of the above is green. Then it [signs the manifest](#4-sign-the-manifest). |
@@ -59,8 +67,8 @@ VERSION=0.3.0
 
    Nothing is published before the approval. Anyone signed in to GitHub can download the run's files, though, which are kept for 35 days. They are unsigned, so no hub or agent takes them.
 
-6. **The owner reads the run's page and approves.** It shows the version, the commit and the text of the release's page. Compare them with what the OK was for. Then press **Review deployments**, choose `release`, and press **Approve and deploy**, or **Reject**. GitHub waits for this for at most 30 days.
-7. **Afterwards, the orchestrator looks at the result:**
+7. **The owner reads the run's page and approves.** It shows the version, the commit and the text of the release's page. Compare them with what the OK was for. Then press **Review deployments**, choose `release`, and press **Approve and deploy**, or **Reject**. GitHub waits for this for at most 30 days.
+8. **Afterwards, the orchestrator looks at the result:**
    - The run is green to its end.
    - The release's page has the right text, and the highest version without a hyphen is marked as the latest release.
    - The published release passes the check from outside, which uses no account. Run it in the source code of that release, since it compares the release with that: with the keys in `trusted-keys.json`, with `deploy/compose.yaml` and with the instructions in [Installing the hub](../installing-the-hub.md):
@@ -74,7 +82,8 @@ VERSION=0.3.0
      A version older than this command is checked from `main` instead, as long as `trusted-keys.json` has its key there and `deploy/compose.yaml` hasn't changed since.
 
      It builds the UI by itself, checks the page's files and marks, the signature, the programs and both images, and starts a hub with the published `compose.yaml` and an agent, in containers. It says what it found in a line for each, with "WRONG" for what isn't as it should be. If the hub or the agent can't even be started, it can also end with the error alone. For a copy of Elohim, add `REPOSITORY=<owner>/<name>`.
-8. **[The packages are updated](#6-after-the-release-update-the-packages).**
+9. **`task upgrade-check` starts from the new release:** the orchestrator sets `publishedVersion` to it on `main`, and runs the task once.
+10. **[The packages are updated](#6-after-the-release-update-the-packages).**
 
 ## After a failure
 
@@ -105,7 +114,8 @@ If the job `publish` had begun, a draft of the old release may be left over, whi
 **A published release is never changed or deleted.** A hub on that version needs its files to add and update machines. Instead:
 
 1. **The owner puts a warning at the top of its page:** under **Releases**, press the button "Edit" beside it, write what is wrong and what users should do, and press **Update release**. The files and the tag can't be changed any more, but the text can.
-2. **The next version fixes it.** Until then, `latest` stays where it is, since an older hub may refuse the newer database.
+2. **`task upgrade-check` starts from the release before it again:** the orchestrator sets `publishedVersion` back.
+3. **The next version fixes it.** Until then, `latest` stays where it is, since an older hub may refuse the newer database.
 
 ### If it does harm by being available
 

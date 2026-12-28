@@ -87,14 +87,14 @@ func readBackupGuide(test *testing.T) backupGuide {
 	return guide
 }
 
-// startByGuide starts a machine and goes to the hub's folder, as both pages have it. The hub doesn't
-// run yet.
-func startByGuide(test *testing.T, releases hubReleases, guide backupGuide, installing installationGuide, composeFile string) hubHost {
+// startByGuide starts a machine and goes to the hub's folder, as docs/installing-the-hub.md has it and
+// with another page's enterFolder. The hub doesn't run yet.
+func startByGuide(test *testing.T, releases hubReleases, enterFolder string, installing installationGuide, composeFile string) hubHost {
 	test.Helper()
 	host := startHubHost(test, releases, composeFile)
 	host.enterFolder(test, installing.makeFolder)
 	installationFolder := host.folder
-	host.enterFolder(test, guide.enterFolder)
+	host.enterFolder(test, enterFolder)
 	if host.folder != installationFolder {
 		test.Errorf("one page has the hub in %s, the other in %s", installationFolder, host.folder)
 	}
@@ -170,7 +170,7 @@ exec mount -i -t tmpfs -o "size=64m$options" "$kind-stand-in" "$2"
 func checkBackupGuideFolder(test *testing.T, releases hubReleases) {
 	guide, installing := readBackupGuide(test), readInstallationGuide(test)
 	composeFile := releases.composeFile(test, olderVersion)
-	host := startByGuide(test, releases, guide, installing, composeFile)
+	host := startByGuide(test, releases, guide.enterFolder, installing, composeFile)
 	checkComposeFileChanges(test, host, guide, installing, composeFile)
 
 	host.mustRun(test, guide.makeFolder)
@@ -308,7 +308,7 @@ func (host hubHost) checkSignIn(test *testing.T, occasion string) {
 func checkBackupGuideRestore(test *testing.T, releases hubReleases) {
 	guide, installing := readBackupGuide(test), readInstallationGuide(test)
 	composeFile := replaceOnce(test, releases.composeFile(test, olderVersion), guide.commentedLine, guide.folderLine)
-	host := startByGuide(test, releases, guide, installing, composeFile)
+	host := startByGuide(test, releases, guide.enterFolder, installing, composeFile)
 	host.mustRun(test, guide.makeFolder+guide.makeOrdinaryFolder+guide.startWithFolder)
 	fingerprint := host.waitUntilServing(test)
 	host.setUp(test, host.logs(test))

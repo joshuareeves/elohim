@@ -9,8 +9,8 @@
 name: "elohim"
 services:
   elohim-hub:
-    # The version, and exactly the image that was released as it. To update,
-    # replace the line with the one from the new release's page.
+    # The version, and exactly the image that was released as it. The page
+    # "Updating the hub" says how to change to another one.
     image: "ghcr.io/<owner>/elohim-hub:v<version>@<digest>"
     restart: "unless-stopped"
     # The hub finishes running requests and closes its databases first. Docker

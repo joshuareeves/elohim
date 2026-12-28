@@ -6,7 +6,7 @@ run:
   build-tags:
     - integration # the container tests (task go-test-integration)
     - faultinjection # the test-only fault-injection module (task go-test)
-    - releasecheck # the check of a published release (task published-release-check)
+    - releasecheck # the tests with a published release (tasks published-release-check and upgrade-check)
 
 linters:
   default: standard # errcheck, govet, ineffassign, staticcheck, unused

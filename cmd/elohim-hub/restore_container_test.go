@@ -91,7 +91,7 @@ func checkRestore(test *testing.T, releases hubReleases) {
 	host := startHubHost(test, releases, composeFile)
 	host.MustRun(test, "install", "-d", "-o", packagedUserID, "-g", packagedUserID, "-m", "0700", machineBackupFolder)
 	fingerprint := host.up(test)
-	appKey := host.setUp(test, host.logs(test))
+	appKey, _ := host.setUp(test, host.logs(test))
 	backupName := host.backUp(test)
 	host.restoreFromPage(test, appKey, backupName, fingerprint)
 	keyLine := host.MustRun(test, "cat", keyVolumeFolder+"/master.key")

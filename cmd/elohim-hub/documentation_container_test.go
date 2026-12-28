@@ -18,7 +18,8 @@ import (
 
 // Integration tests for spec m2/hub-image, AC-13 and AC-14: the commands and the parts of the
 // compose file in docs/installing-the-hub.md are read from there and used as they are written.
-// What reads a page is also for docs/backing-up-the-hub.md (backupguide_container_test.go).
+// What reads a page is also for docs/backing-up-the-hub.md (backupguide_container_test.go) and
+// docs/updating-the-hub.md (updateguide_container_test.go).
 
 const guidePath = "../../docs/installing-the-hub.md"
 
@@ -165,8 +166,6 @@ type installationGuide struct {
 	makeMasterKey, showSecret                           string
 	keyVolumeLines, keySecretLines, secretFileLines     string
 	portLine                                            string
-	startVersion, latestImageLine, pullLatest           string
-	removeOldImages                                     string
 	resetCertificate, resetWhileStopped, useCertificate string
 	lookAtHub                                           string
 }
@@ -178,10 +177,10 @@ func readInstallationGuide(test *testing.T) installationGuide {
 	reader := openUserPage(test, guidePath, nil)
 	next := func(heading, language string) string { return reader.next(test, heading, language) }
 	const (
-		shell, compose                                     = "sh", "yaml"
-		startHeading, keyHeading, machineHeading           = "Start the hub", "Save the master key", "Add the hub's own machine"
-		folderHeading, secretHeading, portHeading          = "The data on another disk", "The master key as a secret", "Another port"
-		versionHeading, certificateHeading, problemHeading = "Change to another version", "The hub's certificate", "If the hub doesn't start"
+		shell, compose                            = "sh", "yaml"
+		startHeading, keyHeading, machineHeading  = "Start the hub", "Save the master key", "Add the hub's own machine"
+		folderHeading, secretHeading, portHeading = "The data on another disk", "The master key as a secret", "Another port"
+		certificateHeading, problemHeading        = "The hub's certificate", "If the hub doesn't start"
 	)
 	// Go calls next in the order in which the calls are written here.
 	guide := installationGuide{
@@ -192,9 +191,7 @@ func readInstallationGuide(test *testing.T) installationGuide {
 		makeDataFolder: next(folderHeading, shell), dataVolumeLines: next(folderHeading, compose), dataFolderLines: next(folderHeading, compose),
 		makeMasterKey: next(secretHeading, shell), showSecret: next(secretHeading, shell),
 		keyVolumeLines: next(secretHeading, compose), keySecretLines: next(secretHeading, compose), secretFileLines: next(secretHeading, compose),
-		portLine:     next(portHeading, compose),
-		startVersion: next(versionHeading, shell), latestImageLine: next(versionHeading, compose), pullLatest: next(versionHeading, shell),
-		removeOldImages:  next(versionHeading, shell),
+		portLine:         next(portHeading, compose),
 		resetCertificate: next(certificateHeading, shell), resetWhileStopped: next(certificateHeading, shell), useCertificate: next(certificateHeading, shell),
 		lookAtHub: next(problemHeading, shell),
 	}
@@ -202,13 +199,13 @@ func readInstallationGuide(test *testing.T) installationGuide {
 	return guide
 }
 
-// AC-14, and AC-15 of m2/backup: a command in a page's running text is one that also stands in a
-// block, and so is tested.
+// AC-14, AC-15 of m2/backup and AC-9 of m2/upgrade: a command in a page's running text is one that also
+// stands in a block, and so is tested.
 func TestUserPagesHaveNoOtherCommands(test *testing.T) {
 	test.Parallel()
 	// The page about installing says what it changes, and never to run it.
 	knownCommands := map[string]struct{}{"docker compose down": {}}
-	for _, page := range []userPage{readInstallationGuide(test).userPage, readBackupGuide(test).userPage} {
+	for _, page := range []userPage{readInstallationGuide(test).userPage, readBackupGuide(test).userPage, readUpdateGuide(test).userPage} {
 		for _, block := range codeBlocks(test, page.text) {
 			for line := range strings.Lines(block.text) {
 				knownCommands[strings.TrimSuffix(strings.TrimSpace(line), " &&")] = struct{}{}
@@ -238,7 +235,7 @@ func (host hubHost) replaceInComposeFile(test *testing.T, replaced, replacement 
 
 // AC-13, AC-14: whoever follows the page from the top gets to a hub with its first admin, has
 // the master key, and can let the hub in to the agent on its machine. After that, the page's
-// commands lead to another version, another port and another certificate.
+// commands lead to another port and another certificate.
 func checkInstallationGuide(test *testing.T, releases hubReleases) {
 	guide := readInstallationGuide(test)
 	host := startHubHost(test, releases, releases.composeFile(test, olderVersion))
@@ -294,20 +291,6 @@ func checkInstallationGuide(test *testing.T, releases hubReleases) {
 	// Its compose.yaml has the agent's enrollment token.
 	if openFolder := agentHost.mustRun(test, "find . -perm /077"); openFolder != "" {
 		test.Errorf("others than root can use %s", agentHost.folder)
-	}
-
-	for _, version := range []string{newerVersion, olderVersion, newerVersion} {
-		composeFile := host.MustRun(test, "cat", host.folder+"/compose.yaml")
-		host.replaceInComposeFile(test, imageLine(test, composeFile), imageLine(test, releases.composeFile(test, version)))
-		host.mustRun(test, guide.startVersion)
-		checkCertificate()
-		if !strings.Contains(logs, fmt.Sprintf(`"version":"v%s"`, version)) {
-			test.Errorf("the hub isn't version %s:\n%s", version, logs)
-		}
-	}
-	host.mustRun(test, guide.removeOldImages)
-	if images := strings.Fields(host.mustRun(test, "docker images --quiet --all")); len(images) != 1 {
-		test.Errorf("the machine has the images %q, want only the one that runs", images)
 	}
 
 	fingerprint := checkCertificate()

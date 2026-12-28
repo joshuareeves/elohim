@@ -17,8 +17,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -63,7 +61,7 @@ func startStandInRelease(test *testing.T) (published publication, stopServer fun
 	signer := releasetest.NewSigner(test)
 	trustTestKey(test, signer)
 	serverURL := fmt.Sprintf("https://%s", listener.Addr())
-	folder := buildRelease(test, builder, registryAddress, standInVersion, "--server", serverURL)
+	folder := buildRelease(test, builder, registryAddress, standInVersion, nil, "--server", serverURL)
 	hubReleases{registryAddress: registryAddress, builder: builder}.upload(test, folder, standInVersion)
 	for _, name := range publishedFileNames {
 		page.Assets = append(page.Assets, releasePageAsset{name})
@@ -91,7 +89,7 @@ func startStandInRelease(test *testing.T) (published publication, stopServer fun
 	test.Cleanup(transport.CloseIdleConnections)
 	return publication{
 		version: standInVersion, pagesURL: serverURL + "/tags", filesURL: serverURL + filesPath, imagePrefix: fmt.Sprintf("%s/%s", registryAddress, releaseImageOwner),
-		client: &http.Client{Transport: transport, Timeout: time.Minute}, trustedKeys: signer.TrustedKeyFile(),
+		client: &http.Client{Transport: transport, Timeout: time.Minute}, trustedKeys: signer.TrustedKeyFile(), composeTemplate: readDocument(test, "../../deploy/compose.yaml"),
 		network: network, insecureRegistry: registryAddress, tools: builder, skopeoOptions: []string{"--src-tls-verify=false"}, files: map[string][]byte{},
 	}, server.Close
 }
@@ -100,20 +98,7 @@ func startStandInRelease(test *testing.T) (published publication, stopServer fun
 // no others. The file with the real keys isn't touched.
 func trustTestKey(test *testing.T, signer releasetest.Signer) {
 	test.Helper()
-	trustedKeysPath, pathError := filepath.Abs("../../internal/shared/release/trusted-keys.json")
-	if pathError != nil {
-		test.Fatal(pathError)
-	}
-	folder := test.TempDir()
-	testKeysPath, overlayPath := filepath.Join(folder, "trusted-keys.json"), filepath.Join(folder, "overlay.json")
-	overlay := jsonBody(map[string]any{"Replace": map[string]string{trustedKeysPath: testKeysPath}})
-	if writeError := os.WriteFile(testKeysPath, signer.TrustedKeyFile(), 0o600); writeError != nil {
-		test.Fatal(writeError)
-	}
-	if writeError := os.WriteFile(overlayPath, []byte(overlay), 0o600); writeError != nil {
-		test.Fatal(writeError)
-	}
-	test.Setenv("GOFLAGS", "-overlay="+overlayPath)
+	test.Setenv("GOFLAGS", overlayFlag(test, "../../internal/shared/release/trusted-keys.json", signer.TrustedKeyFile()))
 }
 
 // makeServerCertificate returns a certificate for a server at address, and its public part as
@@ -156,12 +141,16 @@ func TestReleaseCheckOnStandIn(test *testing.T) {
 		agentDigest, hubDigest := changed.manifestDigest(release.ComponentAgent), changed.manifestDigest(release.ComponentHub)
 		changed.files["manifest.json"] = bytes.ReplaceAll(changed.files["manifest.json"], []byte(agentDigest), []byte(hubDigest))
 	}
+	useOtherHubImage := func(changed *publication) {
+		agentDigest, hubDigest := changed.manifestDigest(release.ComponentAgent), changed.manifestDigest(release.ComponentHub)
+		changed.files["compose.yaml"] = bytes.ReplaceAll(changed.files["compose.yaml"], []byte(hubDigest), []byte(agentDigest))
+	}
 	agentComposeFile := agentHost.mustRun(test, "cat compose.yaml")
 	checkAgentComposeFile := func(changed publication, _ *testing.T) (finding string, checkError error) {
 		return "", changed.checkAgentComposeFile(agentComposeFile)
 	}
 	checkAgent := func(changed publication, test *testing.T) (finding string, checkError error) {
-		return "", changed.checkAgent(test, host, machineID)
+		return "", host.checkAgent(test, machineID, changed.version)
 	}
 	for _, testCase := range []struct {
 		name      string
@@ -178,6 +167,7 @@ func TestReleaseCheckOnStandIn(test *testing.T) {
 		{"4. an image that isn't the manifest's", setVersion(singleVersion), publication.checkHubImage, "and the manifest lists"},
 		{"4. an image for one platform", setVersion(singleVersion), publication.checkHubImage, `is for "", want`},
 		{"5. a changed compose.yaml", addLine("compose.yaml"), publication.checkComposeFile, "it isn't deploy/compose.yaml"},
+		{"5. a compose.yaml with another image", useOtherHubImage, publication.checkComposeFile, "it isn't deploy/compose.yaml"},
 		{"6. an agent's compose.yaml without the manifest's image", listOtherAgentImage, checkAgentComposeFile, "its compose.yaml doesn't have the image"},
 		{"6. an agent that is up, of another version", setVersion("0.3.1"), checkAgent, `"state":"up"`},
 	} {
@@ -189,10 +179,10 @@ func TestReleaseCheckOnStandIn(test *testing.T) {
 	}
 
 	agentHost.mustRun(test, "docker compose stop")
-	waitUntilWrong(test, "6. an agent that has stopped", func() error { return published.checkAgent(test, host, machineID) }, `"state":"down"`)
+	waitUntilWrong(test, "6. an agent that has stopped", func() error { return host.checkAgent(test, machineID, standInVersion) }, `"state":"down"`)
 
 	stopServer()
-	otherHost, _ := published.startHub(test)
+	otherHost, _, _ := published.startHub(test)
 	waitUntilWrong(test, "5. a hub without its manifest", func() error { return published.checkHubRelease(test, otherHost) }, `"reason":"unreachable"`)
 	wantWrong(test, "5. a hub that never verifies its release", waitUntilRight(0, func() error { return published.checkHubRelease(test, otherHost) }), "after 0s, the hub says")
 	otherHost.send(test, http.MethodPatch, settingsPath, jsonBody(map[string]any{"releaseFilesUrl": releaseFilesURL}), http.StatusOK)

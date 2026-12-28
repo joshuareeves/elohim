@@ -63,9 +63,9 @@ touch "$outputFolder/../` + uiBuildMark + `"
 `
 
 // runBuildScript runs tools/build-release.sh for the release of a version, with more options.
-// Its Docker is that of builder. It returns the folder that the release is in, and what the
-// script says.
-func runBuildScript(test *testing.T, builder containertest.Container, options ...string) (folder, output string, runError error) {
+// Its Docker is that of builder. environment holds NAME=value entries that it gets besides this
+// process's own. It returns the folder that the release is in, and what the script says.
+func runBuildScript(test *testing.T, builder containertest.Container, environment []string, options ...string) (folder, output string, runError error) {
 	test.Helper()
 	realDocker, lookError := exec.LookPath("docker")
 	if lookError != nil {
@@ -84,23 +84,41 @@ func runBuildScript(test *testing.T, builder containertest.Container, options ..
 	script := exec.CommandContext(test.Context(), "../../tools/build-release.sh", arguments...)
 	script.Env = append(os.Environ(), fmt.Sprintf("PATH=%s:%s", standInFolder, os.Getenv("PATH")), "realDocker="+realDocker, "builderId="+builder.ID,
 		"certificatesFolder="+certificatesFolder, "outputFolder="+folder)
+	script.Env = append(script.Env, environment...)
 	scriptOutput, runError := script.CombinedOutput()
 	return folder, string(scriptOutput), runError
 }
 
 // buildRelease builds the release of the version on builder, for registryAddress, and returns
-// the folder with it. options are more options of the script.
-func buildRelease(test *testing.T, builder containertest.Container, registryAddress, version string, options ...string) (folder string) {
+// the folder with it. environment and options are more for runBuildScript.
+func buildRelease(test *testing.T, builder containertest.Container, registryAddress, version string, environment []string, options ...string) (folder string) {
 	test.Helper()
 	changeListPath := filepath.Join(test.TempDir(), "CHANGELOG.md")
 	if writeError := os.WriteFile(changeListPath, fmt.Appendf(nil, "## %s\n\nNew in %s.\n", version, version), 0o600); writeError != nil {
 		test.Fatal(writeError)
 	}
-	folder, output, buildError := runBuildScript(test, builder, append([]string{"--version", version, "--registry", registryAddress, "--change-list", changeListPath}, options...)...)
+	folder, output, buildError := runBuildScript(test, builder, environment, append([]string{"--version", version, "--registry", registryAddress, "--change-list", changeListPath}, options...)...)
 	if buildError != nil {
 		test.Fatalf("building the release %s: %v\n%s", version, buildError, output)
 	}
 	return folder
+}
+
+// overlayFlag returns the flag with which Go builds as if the file at path, seen from this folder,
+// had this content. The path itself isn't touched, and there needn't be a file.
+func overlayFlag(test *testing.T, path string, content []byte) string {
+	test.Helper()
+	absolutePath, pathError := filepath.Abs(path)
+	if pathError != nil {
+		test.Fatal(pathError)
+	}
+	folder := test.TempDir()
+	contentPath, overlayPath := filepath.Join(folder, "content"), filepath.Join(folder, "overlay.json")
+	overlay := jsonBody(map[string]any{"Replace": map[string]string{absolutePath: contentPath}})
+	if writeError := errors.Join(os.WriteFile(contentPath, content, 0o600), os.WriteFile(overlayPath, []byte(overlay), 0o600)); writeError != nil {
+		test.Fatal(writeError)
+	}
+	return "-overlay=" + overlayPath
 }
 
 // readReleaseFile returns a file of the release in folder.
@@ -325,7 +343,7 @@ func TestReleaseBuildNeedsAnotherImageStore(test *testing.T) {
 	const registryAddress = "127.0.0.1:1" // nothing is uploaded
 	builder := containertest.StartDockerHost(test, containertest.NewNetwork(test), registryAddress, containertest.ClassicStore)
 	builder.MustRun(test, "mkdir", "-p", certificatesFolder)
-	folder, output, buildError := runBuildScript(test, builder, "--version", olderVersion, "--registry", registryAddress)
+	folder, output, buildError := runBuildScript(test, builder, nil, "--version", olderVersion, "--registry", registryAddress)
 	checkBuildRefused(test, folder, output, buildError, "Docker couldn't write an image for several platforms into a file;")
 }
 
@@ -339,7 +357,7 @@ func TestReleaseBuildNeedsJq(test *testing.T) {
 	}
 	test.Setenv("PATH", fmt.Sprintf("%s:%s", failingJqFolder, os.Getenv("PATH")))
 	// It doesn't get to Docker, for which this names no container.
-	folder, output, buildError := runBuildScript(test, containertest.Container{}, "--version", olderVersion, "--registry", "registry.example.com")
+	folder, output, buildError := runBuildScript(test, containertest.Container{}, nil, "--version", olderVersion, "--registry", "registry.example.com")
 	checkBuildRefused(test, folder, output, buildError, "jq isn't installed or doesn't run.")
 }
 
@@ -376,7 +394,7 @@ func TestReleaseBuildChecksItsInputs(test *testing.T) {
 		test.Run(testCase.name, func(test *testing.T) {
 			test.Parallel()
 			// It doesn't get to Docker, for which this names no container.
-			folder, output, buildError := runBuildScript(test, containertest.Container{}, testCase.options...)
+			folder, output, buildError := runBuildScript(test, containertest.Container{}, nil, testCase.options...)
 			checkBuildRefused(test, folder, output, buildError, testCase.wantMessage)
 		})
 	}

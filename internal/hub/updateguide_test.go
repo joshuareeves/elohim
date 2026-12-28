@@ -111,6 +111,34 @@ func TestTheBackupGuideNamesTheSettings(test *testing.T) {
 	}
 }
 
+// m2/upgrade AC-9: docs/updating-the-hub.md has nothing about the API, and names the places where the
+// hub is backed up and shows its version as the Settings screen does.
+func TestTheHubUpdateGuideNamesTheSettings(test *testing.T) {
+	guideFile, readError := os.ReadFile("../../docs/updating-the-hub.md")
+	if readError != nil {
+		test.Fatal(readError)
+	}
+	guide := string(guideFile)
+
+	if mentions := apiMentionPattern.FindAllString(guide, -1); len(mentions) > 0 {
+		test.Errorf("the guide mentions the API: %q", mentions)
+	}
+	screenTitle, sectionTitle, _ := settingsFieldTitles(test, settings.NameReleaseFilesURL)
+	declaration, _ := screens.CoreScreen("settings")
+	const releaseTitle = "Hub release"
+	if !strings.Contains(string(declaration), fmt.Sprintf("%q", releaseTitle)) {
+		test.Errorf("the Settings screen has nothing called %s", releaseTitle)
+	}
+	for _, want := range []string{
+		fmt.Sprintf("**%s → %s**. The new version stands under **%s**", screenTitle, sectionTitle, releaseTitle),
+		fmt.Sprintf("**%s → Backups**", screenTitle),
+	} {
+		if !strings.Contains(guide, want) {
+			test.Errorf("the guide doesn't have %s", want)
+		}
+	}
+}
+
 // settingsFieldTitles returns the titles of the Settings screen, of the section
 // that has the field for the setting, and of that field.
 func settingsFieldTitles(test *testing.T, name settings.Name) (screenTitle, sectionTitle, fieldTitle string) {

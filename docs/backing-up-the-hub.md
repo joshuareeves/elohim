@@ -147,7 +147,7 @@ The hub warns that the folder is on the same disk as its data, if it is.
 
    With `rslave`, a disk or a share that is mounted later, or that comes back, shows up in the hub without a restart.
 
-   If your file is from `v0.1.0-alpha.1`, it doesn't have the line. [Change to a newer version](installing-the-hub.md#change-to-another-version) first, and then add the line right below `    volumes:`, the one with four spaces in front.
+   If your file is from `v0.1.0-alpha.1`, it doesn't have the line. [Update the hub](updating-the-hub.md) first, and then add the line right below `    volumes:`, the one with four spaces in front.
 
 2. Start the hub with it:
 
@@ -210,6 +210,8 @@ Open **Settings → Backups** and press **Back up now**. The hub goes on working
 
 ## After a restore
 
+These steps are also for a hub that has [gone back to the version before](updating-the-hub.md#go-back-to-the-version-before) with the command `restore`. The time of the backup is then the time right before the update.
+
 1. **Sign in as you did then,** with the password, the authenticator and the recovery codes from the time of the backup. The first code from the app can take up to a minute to work. If somebody had a temporary password, make them a new one.
 2. **Do again what you did since the backup to keep somebody out.** A user whom you removed, or whose role you changed, has the old account and role again. Old passwords, authenticators and used recovery codes work again too, also for somebody who got hold of them.
 3. **The browser may warn you about the certificate again,** if the hub had another one then. Reload the page, and [compare the fingerprint](installing-the-hub.md#open-it-in-the-browser) with the last one in the log. If you had replaced the certificate because somebody else may have its key, [replace it again](installing-the-hub.md#the-hubs-certificate) now.
@@ -233,7 +235,9 @@ docker compose stop &&
   docker compose up -d
 ```
 
-The two then change places, so you can go back once more. The same steps [after a restore](#after-a-restore) are left to do.
+The two then change places, so you can go back once more. What the hub recorded since the restore isn't in this data, also not in its audit log and charts. The same steps [after a restore](#after-a-restore) are left to do.
+
+**If that data is from a newer version of the hub,** because you went back to the version before, the page doesn't restore it. In `compose.yaml`, first put the line of the newer version back, as in [the first step of an update](updating-the-hub.md#update). Then run the commands above.
 
 If you don't need this data any more, press **Delete** beside it on the page, or use these commands. **Both delete it for good:**
 
@@ -392,9 +396,11 @@ This table goes by a few words of what the hub says, on its page, in the answer 
 | "hasn't started properly with its current data yet", "hasn't started with its current data yet" | Don't delete the replaced data before the hub has started: it could be the only copy that works. |
 | "needs the master key with the ID" | The backup was made with another key than the hub has now. Restore it with [the command](#restore-on-the-same-machine), which asks for the key. |
 | "mounted from outside" | Your key is a Docker secret. Put the key with the ID that it names into `/etc/elohim-hub/master.key`, and restore again with the command. |
-| "from a newer version of the hub" | [Change the hub to that version](installing-the-hub.md#change-to-another-version), and restore again. |
+| "from a newer version of the hub" | [Update the hub](updating-the-hub.md#update) to that version or a newer one, and restore again. |
 | "it's incomplete", "is incomplete or was changed" | The file can't be used. Take another backup. |
 | "its name isn't the one that it was made with" | Give the file its old name back. |
+| "there is no snapshot with this name" | Take the name from the hub's log, or from the list that `docker compose run --rm elohim-hub restore` shows. |
+| "the hub's audit log is damaged, and would be lost" | [Going back to the version before](updating-the-hub.md#go-back-to-the-version-before) keeps the audit log, which isn't possible now. Restore a backup instead. |
 | "a hub is running with this data folder" | Run `docker compose stop`, and the command again. |
 | "restore a backup into an empty data folder" | A disk error has most likely damaged the hub's data. In `compose.yaml`, put a new folder in the place of the data's, as in [The data on another disk](installing-the-hub.md#the-data-on-another-disk), and restore a backup with the command. The old data stays where it is. |
 | "can be neither restored nor deleted by the hub", "couldn't delete the data that an earlier restore had replaced" | A disk error has most likely damaged the replaced data. [Delete it by hand](#delete-replaced-data-by-hand). |

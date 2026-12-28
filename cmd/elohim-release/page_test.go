@@ -63,10 +63,12 @@ The pre-release.
 // of a release with one.
 func TestPageCommand(test *testing.T) {
 	const wantEnding = "## The line for `compose.yaml`\n\n" +
-		"To update the hub, put this line in place of the one in your `compose.yaml` that begins with `image:`.\n\n" +
+		"The `compose.yaml` on this page has this line already. A hub that you have gets it with an update: " +
+		"[Updating the hub](https://github.com/Some-Owner/elohim/blob/v%[1]s/docs/updating-the-hub.md) says how, and what to do with the old line.\n\n" +
 		"```yaml\n%[2]s\n```\n\n" +
 		"## How to\n\n" +
-		"- [Install the hub, or change to another version](https://github.com/Some-Owner/elohim/blob/v%[1]s/docs/installing-the-hub.md)\n" +
+		"- [Install the hub](https://github.com/Some-Owner/elohim/blob/v%[1]s/docs/installing-the-hub.md)\n" +
+		"- [Update the hub, or go back to the version before](https://github.com/Some-Owner/elohim/blob/v%[1]s/docs/updating-the-hub.md)\n" +
 		"- [Back up the hub, or restore it](https://github.com/Some-Owner/elohim/blob/v%[1]s/docs/backing-up-the-hub.md)\n" +
 		"- [Update the agents](https://github.com/Some-Owner/elohim/blob/v%[1]s/docs/updating-agents.md)\n"
 	for releaseVersion, wantBeginning := range map[string]string{
@@ -80,7 +82,7 @@ func TestPageCommand(test *testing.T) {
 		}
 	}
 	// What the links lead to.
-	for _, document := range []string{"installing-the-hub.md", "backing-up-the-hub.md", "updating-agents.md"} {
+	for _, document := range []string{"installing-the-hub.md", "updating-the-hub.md", "backing-up-the-hub.md", "updating-agents.md"} {
 		if _, inspectError := os.Stat(filepath.Join("../../docs", document)); inspectError != nil {
 			test.Error(inspectError)
 		}

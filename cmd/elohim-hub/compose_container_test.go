@@ -41,8 +41,12 @@ import (
 // refer to the spec.
 
 const (
-	// olderVersion and newerVersion are the releases that the tests make.
+	// olderVersion and newerVersion are releases that the tests make. Their main databases are the
+	// same.
 	olderVersion, newerVersion = "0.3.0", "0.4.0"
+	// migratedVersion is a made-up newer one, whose main database has a migration more than this
+	// source.
+	migratedVersion = "0.5.0"
 	// composeFolder is where the machines have the compose file, unless a test goes to
 	// another folder. Its name isn't the project's, which Compose would otherwise take from it.
 	composeFolder = "/srv/hub-files"
@@ -59,7 +63,7 @@ const (
 	packagedOwner = packagedUserID + ":" + packagedUserID
 )
 
-// hubReleases are two releases, with their images in a registry of the test's.
+// hubReleases are releases of the test's, with their images in a registry of its own.
 type hubReleases struct {
 	network         containertest.Network
 	registryAddress string
@@ -80,11 +84,10 @@ func authorityCertificates(test *testing.T) string {
 	return container.MustRun(test, "cat", "/etc/ssl/certs/ca-certificates.crt") + "\n"
 }
 
-// releaseHub builds both versions with the script of the release workflow, and uploads their
-// images.
-func releaseHub(test *testing.T) hubReleases {
+// releaseHub builds the versions with the script of the release workflow, and uploads their images to
+// a registry on network.
+func releaseHub(test *testing.T, network containertest.Network, versions ...string) hubReleases {
 	test.Helper()
-	network := containertest.NewNetwork(test)
 	registryAddress := containertest.StartRegistry(test, network)
 	releases := hubReleases{
 		network: network, registryAddress: registryAddress, folders: map[string]string{}, digests: map[string]string{},
@@ -92,9 +95,12 @@ func releaseHub(test *testing.T) hubReleases {
 	}
 	releases.builder.MustRun(test, "mkdir", "-p", certificatesFolder+"/etc/ssl/certs")
 	releases.builder.WriteFile(test, certificatesFolder+"/etc/ssl/certs/ca-certificates.crt", authorityCertificates(test))
-	versions := []string{olderVersion, newerVersion}
 	for _, version := range versions {
-		releases.folders[version] = buildRelease(test, releases.builder, registryAddress, version)
+		var environment []string
+		if version == migratedVersion {
+			environment = []string{"GOFLAGS=" + newerMigrationFlag(test)}
+		}
+		releases.folders[version] = buildRelease(test, releases.builder, registryAddress, version, environment)
 	}
 	// AC-3 of m2/release-workflow: the builds have published nothing.
 	var catalog struct{ Repositories []string }
@@ -108,6 +114,19 @@ func releaseHub(test *testing.T) hubReleases {
 		releases.digests[version] = imageDigests(test, folder)[release.ComponentHub]
 	}
 	return releases
+}
+
+// newerMigrationFlag returns the flag with which Go builds a hub that has one migration of the main
+// database more than this source, with a number that no real one gets soon.
+func newerMigrationFlag(test *testing.T) string {
+	test.Helper()
+	const schemaVersion = 90_001
+	name := fmt.Sprintf("%d_newer.sql", schemaVersion)
+	migration, found := databasetest.NewerMainMigrations(test, database.MainMigrations(), schemaVersion)[name]
+	if !found {
+		test.Fatalf("there is no made-up migration %s", name)
+	}
+	return overlayFlag(test, "../../internal/hub/database/migrations/main/"+name, migration.Data)
 }
 
 // composeFile returns the compose file of the version's release.
@@ -253,8 +272,8 @@ func (host hubHost) send(test *testing.T, method, path, body string, wantStatus 
 }
 
 // setUp creates the first admin with the last setup token in logs, the hub's, and signs them
-// in. It returns the key of their authenticator.
-func (host hubHost) setUp(test *testing.T, logs string) (appKey string) {
+// in. It returns the key of their authenticator, and their recovery codes.
+func (host hubHost) setUp(test *testing.T, logs string) (appKey string, recoveryCodes []string) {
 	test.Helper()
 	tokens := setupTokenPattern.FindAllStringSubmatch(logs, -1)
 	if len(tokens) == 0 {
@@ -262,8 +281,8 @@ func (host hubHost) setUp(test *testing.T, logs string) (appKey string) {
 	}
 	host.send(test, http.MethodPost, setupPath, setupBody(tokens[len(tokens)-1][1], "admin", accountstest.Password), http.StatusOK)
 	setup := decodeAnswer[struct{ Key string }](test, host.send(test, http.MethodGet, signInSetupPath, "", http.StatusOK))
-	host.send(test, http.MethodPost, firstCodePath, codeBody(accountstest.AuthenticatorCode(test, setup.Key, time.Now())), http.StatusCreated)
-	return setup.Key
+	signInAnswer := host.send(test, http.MethodPost, firstCodePath, codeBody(accountstest.AuthenticatorCode(test, setup.Key, time.Now())), http.StatusCreated)
+	return setup.Key, decodeAnswer[struct{ RecoveryCodes []string }](test, signInAnswer).RecoveryCodes
 }
 
 // startRequest sends the hub a request whose body doesn't come, and waits until the hub reads
@@ -370,7 +389,7 @@ func (host hubHost) auditRecords(test *testing.T) []audit.Record {
 // The hub's image and its compose file, on machines of their own that share the releases.
 func TestReleasedHubInDocker(test *testing.T) {
 	test.Parallel()
-	releases := releaseHub(test)
+	releases := releaseHub(test, containertest.NewNetwork(test), olderVersion, newerVersion, migratedVersion)
 	for _, testCase := range []struct {
 		name string
 		run  func(test *testing.T, releases hubReleases)
@@ -390,6 +409,7 @@ func TestReleasedHubInDocker(test *testing.T) {
 		{"the user page", checkInstallationGuide},
 		{"the page about backups: the folder", checkBackupGuideFolder},
 		{"the page about backups: restoring and moving", checkBackupGuideRestore},
+		{"the page about updating", checkUpdateGuide},
 	} {
 		test.Run(testCase.name, func(test *testing.T) {
 			test.Parallel()
@@ -726,11 +746,12 @@ func checkSecretAsMasterKey(test *testing.T, releases hubReleases) {
 	}
 }
 
-// AC-11, AC-14: a hub started with the tag latest, as the user page has it, works the same,
-// and goes on with its data when the tag has moved to a new version.
+// AC-11, AC-14: a hub started with the tag latest, as docs/updating-the-hub.md has it, works the same,
+// and goes on with its data when the tag has moved to a new version. It goes back to the version before by
+// that one's own line.
 func checkLatestTag(test *testing.T, releases hubReleases) {
 	latestImage := releases.image(release.ComponentHub) + ":latest"
-	guide := readInstallationGuide(test)
+	guide := readUpdateGuide(test)
 	composeFile := releases.composeFile(test, olderVersion)
 	latestImageLine := replaceOnce(test, guide.latestImageLine, "ghcr.io/joshuareeves/elohim-hub:latest", latestImage)
 	host := startHubHost(test, releases, replaceOnce(test, composeFile, imageLine(test, composeFile), latestImageLine))
@@ -747,6 +768,13 @@ func checkLatestTag(test *testing.T, releases hubReleases) {
 	if len(fingerprints) != 1 {
 		test.Errorf("the two versions have the certificates %v, want one", fingerprints)
 	}
+	host.setUp(test, host.logs(test))
+	guide.quote(test, "Then go on with [Check that it works](#check-that-it-works).")
+	host.checkVersion(test, "with the tag latest", guide.lookAtNewer, newerVersion)
+	guide.quote(test, "put the line from the page of the old version's release above the one with `latest`, and `# ` in front of the `image:` of that one")
+	host.addImageLine(test, imageLine(test, composeFile), latestImageLine)
+	host.mustRun(test, guide.startOlder)
+	host.checkVersion(test, "back from the tag latest", guide.lookAtOlder, olderVersion)
 }
 
 // AC-12: "docker compose stop" gives the hub the time to end by itself and to close its

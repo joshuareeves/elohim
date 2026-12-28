@@ -1246,3 +1246,15 @@ Review entries:
 - **Impact:** two fix rounds, the second one names and a comment only.
 - **Triage:** review later: names in fix rounds were a finding again, though the brief asks for the check of new names.
 - **Action:** fixed, with tests of a clock that is set back. The owner accepted that an agent's key from the time of the snapshot counts again, as for a backup.
+
+### 2026-12-28: m2/upgrade task c merged (the tested upgrade, and "Updating the hub")
+- **Spec:** m2/upgrade (ACs 7 to 9)
+- **What happened:** a full review and one round of verification, clean. The updating itself had no faults: the published `v0.1.0-alpha.1` comes to today's version with everything, and alpha.1 changes nothing when it is started again. The findings were in the pages and the tests:
+  - Readers left without a next step (spec, 4 warnings): from the release's page, with `latest`, after trying to go back to alpha.1. Asked to read the page as each kind of reader, the developer found six more.
+  - A log that the page has the reader save was readable by every user of the machine (security).
+  - A name, and two weak helpers in the tests (quality).
+- **Agent mistake:** two container test runs beside my full check, though the brief forbids it. The look with `ps` was in the same command as the run. The check passed. Briefs now ask for the look in a command of its own.
+- **Kept open:** if an older hub's SQLite can't parse a newer schema, its log says "malformed database schema" and names no command. It changes nothing, `restore` works, and the page has a line for it. It takes a migration with syntax that is new in SQLite.
+- **Impact:** one fix round. `task check` takes about a minute longer.
+- **Triage:** review later: reading a user page as each kind of reader could be part of the brief.
+- **Action:** fixed. `task upgrade-check` runs before each release.

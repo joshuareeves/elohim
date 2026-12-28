@@ -711,23 +711,40 @@ tasks:
 
   published-release-check:
     desc: "Check a published release from outside, without an account: task published-release-check VERSION=0.3.0 [REPOSITORY=owner/name]"
-    # docs/process/release.md, step 7. Not part of check: it needs the internet
+    # docs/process/release.md, step 8. Not part of check: it needs the internet
     # and a release. go-lint sees that its code still compiles.
     requires: { vars: [VERSION] }
-    deps: [web-build]
     vars:
       REPOSITORY: '{{.REPOSITORY | default "joshuareeves/elohim"}}'
+    cmds:
+      - task: go-test-published
+        vars:
+          TEST: TestPublishedRelease
+          OPTIONS: -release-version={{shellQuote .VERSION}} -release-repository={{shellQuote .REPOSITORY}}
+
+  upgrade-check:
+    desc: Update a hub of the newest published release, with an agent, to the version built from this source, and check that nothing is lost.
+    # docs/process/release.md, before each tag. Not part of check: it needs the
+    # internet. The release is a constant in
+    # cmd/elohim-hub/upgrade_container_test.go.
+    cmds:
+      - task: go-test-published
+        vars: { TEST: TestUpgradeFromPublishedRelease }
+
+  # Runs the one test TEST, which uses a published release, with more OPTIONS.
+  go-test-published:
+    internal: true
+    deps: [web-build]
     set: [pipefail]
     cmds:
       # go test also succeeds when it finds no test to run, so awk looks for the
       # line that says that this one has passed.
       - |
-        go test -count=1 -v -timeout 30m -tags integration,releasecheck -run '^TestPublishedRelease$' ./cmd/elohim-hub \
-          -release-version={{shellQuote .VERSION}} -release-repository={{shellQuote .REPOSITORY}} |
-          awk '{ print } /^--- PASS: TestPublishedRelease / { hasPassed = 1 } END { if (!hasPassed) { print "The release has not passed the check."; exit 1 } }'
+        go test -count=1 -v -timeout 30m -tags integration,releasecheck -run '^{{.TEST}}$' ./cmd/elohim-hub {{.OPTIONS}} |
+          awk '{ print } /^--- PASS: {{.TEST}} / { hasPassed = 1 } END { if (!hasPassed) { print "The test has not passed."; exit 1 } }'
 
   published-release-check-test:
-    desc: Verify that published-release-check fails without a valid version and repository, and unless its test has run and passed.
+    desc: Verify that published-release-check fails without a valid version and repository, and unless its test has run and passed, which goes for upgrade-check too.
     # Nothing here reaches the internet. With -exec, go test runs a stand-in in
     # place of the test's program. Where a rule is missing, the test stops at
     # Docker, which it doesn't find.

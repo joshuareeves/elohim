@@ -35,7 +35,6 @@ const (
 	noInsecureRegistry = "127.0.0.1:1"
 	// maximumDownloadSize is far above the size of an agent's program, the largest file.
 	maximumDownloadSize = 200 << 20
-	agentStartTimeout   = 2 * time.Minute
 )
 
 var (
@@ -60,7 +59,9 @@ type publication struct {
 	client                          *http.Client
 	// trustedKeys is the content of trusted-keys.json.
 	trustedKeys []byte
-	network     containertest.Network
+	// composeTemplate is the deploy/compose.yaml that the release was made from.
+	composeTemplate string
+	network         containertest.Network
 	// insecureRegistry is the one that the hub's machine may use without TLS.
 	insecureRegistry string
 	// tools is a machine with skopeo and minisign, and skopeoOptions are more for fetching.
@@ -85,7 +86,7 @@ func newGitHubRelease(test *testing.T, releaseVersion, repository string) public
 		pagesURL:    fmt.Sprintf("https://api.github.com/repos/%s/releases/tags", repository),
 		filesURL:    fmt.Sprintf("https://github.com/%s/releases/download", repository),
 		imagePrefix: fmt.Sprintf("ghcr.io/%s", strings.ToLower(owner)),
-		client:      &http.Client{Timeout: 5 * time.Minute}, trustedKeys: trustedKeys,
+		client:      &http.Client{Timeout: 5 * time.Minute}, trustedKeys: trustedKeys, composeTemplate: readDocument(test, "../../deploy/compose.yaml"),
 		network: network, insecureRegistry: noInsecureRegistry,
 		tools: containertest.StartDockerHost(test, network, noInsecureRegistry, containertest.ContainerdStore),
 		files: map[string][]byte{},
@@ -133,7 +134,7 @@ func (publication publication) check(test *testing.T) (host, agentHost hubHost, 
 
 	report("5. the hub", func(test *testing.T) (finding string, checkError error) {
 		var fingerprint string
-		host, fingerprint = publication.startHub(test)
+		host, fingerprint, _ = publication.startHub(test)
 		return fmt.Sprintf("it runs as %s, has the certificate %s of its log, and has its first admin with a second factor", host.inspect(test).Config.Image, fingerprint), nil
 	})
 	report("5. the hub's release", func(test *testing.T) (finding string, checkError error) {
@@ -142,7 +143,7 @@ func (publication publication) check(test *testing.T) (host, agentHost hubHost, 
 	})
 	report("6. the agent", func(test *testing.T) (finding string, checkError error) {
 		agentHost, machineID = publication.startAgent(test, host)
-		upError := waitUntilRight(agentStartTimeout, func() error { return publication.checkAgent(test, host, machineID) })
+		upError := waitUntilRight(agentStartTimeout, func() error { return host.checkAgent(test, machineID, publication.version) })
 		return fmt.Sprintf("the hub made its compose.yaml with the image of the manifest, and its machine is up, with the version v%s", publication.version), upError
 	})
 	return host, agentHost, machineID
@@ -360,25 +361,22 @@ func (publication publication) checkImage(test *testing.T, component string) (fi
 	return fmt.Sprintf("%s was fetched whole without an account, for %s, with the manifest's digest %s", image, platforms, digest), errors.Join(problems...)
 }
 
-// checkComposeFile compares the file with the source code's, in which only the image's line is
+// checkComposeFile compares the file with the composeTemplate, in which only the image's line is
 // to fill in. Neither the signature nor the manifest covers it.
 func (publication publication) checkComposeFile(test *testing.T) (finding string, checkError error) {
 	test.Helper()
-	template, readError := os.ReadFile("../../deploy/compose.yaml")
-	if readError != nil {
-		return "", readError
-	}
 	image := fmt.Sprintf("%s:v%s@%s", publication.image(release.ComponentHub), publication.version, publication.manifestDigest(release.ComponentHub))
 	composeFile := string(publication.files["compose.yaml"])
-	if composeFile != replaceOnce(test, string(template), imageLine(test, string(template)), fmt.Sprintf("    image: %q\n", image)) {
+	if composeFile != replaceOnce(test, publication.composeTemplate, imageLine(test, publication.composeTemplate), fmt.Sprintf("    image: %q\n", image)) {
 		return "", fmt.Errorf("it isn't deploy/compose.yaml, which has to be the release's, with the image %s; its images are %q", image, imageLinePattern.FindAllString(composeFile, -1))
 	}
 	return fmt.Sprintf("it's deploy/compose.yaml with the image %s, with the manifest's digest", image), nil
 }
 
 // startHub starts the hub with the published compose file, as docs/installing-the-hub.md
-// says, and creates its first admin. It returns the fingerprint of the hub's certificate.
-func (publication publication) startHub(test *testing.T) (host hubHost, fingerprint string) {
+// says, and creates its first admin. It returns the fingerprint of the hub's certificate, and the
+// key of the admin's authenticator.
+func (publication publication) startHub(test *testing.T) (host hubHost, fingerprint, appKey string) {
 	test.Helper()
 	guide := readInstallationGuide(test)
 	composeFile := string(publication.files["compose.yaml"])
@@ -391,8 +389,8 @@ func (publication publication) startHub(test *testing.T) (host hubHost, fingerpr
 	if !strings.Contains(logs, fingerprint) {
 		test.Fatalf("WRONG: 5. the hub: a browser sees the certificate %s, which isn't in the log:\n%s", fingerprint, logs)
 	}
-	host.setUp(test, logs)
-	return host, fingerprint
+	appKey, _ = host.setUp(test, logs)
+	return host, fingerprint, appKey
 }
 
 // checkHubRelease fails unless the hub says that its release is verified.
@@ -422,24 +420,11 @@ func (publication publication) checkHubSettings(test *testing.T, host hubHost) e
 // compose file that the hub makes.
 func (publication publication) startAgent(test *testing.T, host hubHost) (agentHost hubHost, machineID string) {
 	test.Helper()
-	registration := jsonBody(map[string]any{"address": host.Address, "displayName": "Hub", "platform": "docker"})
-	answer := host.send(test, http.MethodPost, machinesPath, registration, http.StatusCreated)
-	credentials := decodeAnswer[struct {
-		MachineID, Bundle string
-		BundleProblem     json.RawMessage
-	}](test, answer)
+	credentials := host.addMachine(test, host.Address, "Hub")
 	if imageError := publication.checkAgentComposeFile(credentials.Bundle); imageError != nil {
 		test.Fatalf("WRONG: 6. the agent: %v; the hub's problem: %s", imageError, credentials.BundleProblem)
 	}
-
-	agentHost = host
-	agentHost.enterFolder(test, readInstallationGuide(test).makeAgentFolder)
-	agentHost.writeComposeFile(test, credentials.Bundle)
-	// The container has no D-Bus. The agent doesn't use it yet, so an empty file does.
-	host.MustRun(test, "mkdir", "-p", "/var/run/dbus")
-	host.WriteFile(test, "/var/run/dbus/system_bus_socket", "")
-	agentHost.mustRun(test, "docker compose up -d")
-	return agentHost, credentials.MachineID
+	return host.startAgent(test, credentials.Bundle), credentials.MachineID
 }
 
 // checkAgentComposeFile fails unless the compose file that the hub made for the agent has the
@@ -450,21 +435,4 @@ func (publication publication) checkAgentComposeFile(composeFile string) error {
 		return fmt.Errorf("its compose.yaml doesn't have the image %s", wantImage)
 	}
 	return nil
-}
-
-// checkAgent fails unless the hub says that the machine is up, with an agent of the release.
-func (publication publication) checkAgent(test *testing.T, host hubHost, machineID string) error {
-	test.Helper()
-	answer := host.send(test, http.MethodGet, machinesPath, "", http.StatusOK)
-	for _, machine := range decodeAnswer[struct {
-		Machines []struct {
-			ID, State string
-			Agent     struct{ Version string }
-		}
-	}](test, answer).Machines {
-		if machine.ID == machineID && machine.State == "up" && machine.Agent.Version == "v"+publication.version {
-			return nil
-		}
-	}
-	return fmt.Errorf("the hub has the machines %s, want %s up with an agent of v%s", answer, machineID, publication.version)
 }

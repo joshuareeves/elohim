@@ -647,3 +647,31 @@ func TestListRestorableHasTheSnapshots(test *testing.T) {
 	}
 	checkNoSnapshots(test, "without a data folder", restorable.UpdateSnapshots)
 }
+
+// AC-9: what docs/updating-the-hub.md says for an older version whose SQLite can't parse the newer
+// schema: it changes nothing, and the command still lists and restores the data from before the update.
+func TestGoingBackFromASchemaThatCannotBeRead(test *testing.T) {
+	const wantReason = "malformed database schema"
+	guide, readError := os.ReadFile("../../docs/updating-the-hub.md")
+	if readError != nil || !strings.Contains(string(guide), wantReason) {
+		test.Errorf("the page about updating doesn't have %q (%v)", wantReason, readError)
+	}
+	config := backupConfig(test)
+	startOnce(test, config)
+	if updateError := startVersion(test, config, "v0.9.0", newerMigrations(test, firstNewerSchema), 1); updateError != nil {
+		test.Fatal(updateError)
+	}
+	executeOn(test, mainDatabasePath(config.DataDirectory), fmt.Sprintf("PRAGMA writable_schema = ON; UPDATE sqlite_schema SET sql = sql || ' FROM_THE_FUTURE' WHERE name = '%s'", databasetest.NewerTable(firstNewerSchema)))
+	before := contentIn(test, config.DataDirectory)
+
+	refusal, _ := refusedStart(test, config)
+
+	checkContains(test, refusal, wantReason)
+	checkFolderUnchanged(test, config.DataDirectory, before)
+	restorable, listError := ListRestorable(context.Background(), RestoreConfig{Hub: config})
+	if listError != nil || len(restorable.UpdateSnapshots.Usable) != 1 {
+		test.Fatalf("the command lists %+v (%v), want one snapshot", restorable.UpdateSnapshots, listError)
+	}
+	restoreNamed(test, config, restorable.UpdateSnapshots.Usable[0].Name)
+	startAndStop(test, config.DataDirectory)
+}

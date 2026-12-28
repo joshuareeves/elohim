@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -61,7 +62,7 @@ func TestUserPagesLinkToWhatIsThere(test *testing.T) {
 		}
 		return document
 	}
-	for _, name := range []string{"backing-up-the-hub.md", "installing-the-hub.md", "updating-agents.md", "removing-the-agent.md"} {
+	for _, name := range []string{"backing-up-the-hub.md", "installing-the-hub.md", "updating-the-hub.md", "updating-agents.md", "removing-the-agent.md"} {
 		links := documentLinkPattern.FindAllStringSubmatch(documentCalled(name).text, -1)
 		if len(links) == 0 {
 			test.Errorf("%s has no links, so this shows nothing", name)
@@ -81,21 +82,7 @@ func TestUserPagesLinkToWhatIsThere(test *testing.T) {
 // AC-15: the table of what the hub says has the words of the page for backups, of the command and of
 // the hub's log.
 func TestBackupGuideQuotesTheHub(test *testing.T) {
-	var sources strings.Builder
-	for _, pattern := range []string{"*.go", "../../internal/hub/*.go", "../../internal/hub/backup/*.go", "../../internal/hub/restore/*.go", "../../web/src/backups/backupTexts.ts"} {
-		paths, globError := filepath.Glob(pattern)
-		if globError != nil {
-			test.Fatal(globError)
-		}
-		for _, path := range paths {
-			if !strings.HasSuffix(path, "_test.go") {
-				sources.WriteString(readDocument(test, path))
-			}
-		}
-	}
-	// Linux's own words for a full disk, which the hub's message begins with.
-	sources.WriteString("no space left on device")
-	allSources := sources.String()
+	allSources := hubSources(test)
 
 	_, table, _ := strings.Cut(readDocument(test, filepath.Join(documentsFolder, "backing-up-the-hub.md")), "## If something is wrong")
 	quoteCount := 0
@@ -114,6 +101,39 @@ func TestBackupGuideQuotesTheHub(test *testing.T) {
 	if quoteCount < 20 {
 		test.Errorf("the table has %d quotes, so this shows little", quoteCount)
 	}
+}
+
+// AC-9 of m2/upgrade: the messages that docs/updating-the-hub.md quotes are ones that the hub has.
+func TestUpdateGuideQuotesTheHub(test *testing.T) {
+	page, allSources := readDocument(test, filepath.Join(documentsFolder, "updating-the-hub.md")), hubSources(test)
+	for _, quoted := range []string{"the main database has schema version", "There is no data from before the update"} {
+		if !strings.Contains(page, fmt.Sprintf("%q", quoted)) || !strings.Contains(allSources, quoted) {
+			test.Errorf("the page and the hub don't both say %q", quoted)
+		}
+	}
+}
+
+// hubSources returns the source code that has what the hub and its command say about data.
+func hubSources(test *testing.T) string {
+	test.Helper()
+	var sources strings.Builder
+	for _, pattern := range []string{
+		"*.go", "../../internal/hub/*.go", "../../internal/hub/backup/*.go", "../../internal/hub/database/*.go", "../../internal/hub/restore/*.go",
+		"../../web/src/backups/backupTexts.ts",
+	} {
+		paths, globError := filepath.Glob(pattern)
+		if globError != nil {
+			test.Fatal(globError)
+		}
+		for _, path := range paths {
+			if !strings.HasSuffix(path, "_test.go") {
+				sources.WriteString(readDocument(test, path))
+			}
+		}
+	}
+	// Linux's own words for a full disk, which the hub's message begins with.
+	sources.WriteString("no space left on device")
+	return sources.String()
 }
 
 // AC-15: the page's command for Windows, which no test can run, names the firewall rule that the

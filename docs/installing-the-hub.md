@@ -233,38 +233,7 @@ The address to open then has the port too: `https://192.0.2.10:8443`. You can al
 
 ## Change to another version
 
-**To a newer one:**
-
-1. Copy the line that begins with `image:` from the new release's page over the one in your `compose.yaml`. You can skip versions.
-2. In the hub's folder, start that version, and look at its log:
-
-   ```sh
-   docker compose up -d
-   docker compose logs
-   ```
-
-3. [Update the agents](updating-agents.md).
-
-**Back to an older one:** do the same with that release's line. This works only as long as the older hub accepts the data. If it doesn't, it changes nothing, doesn't start, and says in its log that the database is newer: put the newer line back. `v0.1.0-alpha.1` can also start with an empty history in its charts. A tested way back comes with a later version.
-
-**If you don't want to name a version,** the line can also be this:
-
-```yaml
-    image: "ghcr.io/joshuareeves/elohim-hub:latest"
-```
-
-Docker then stays on the version that it has downloaded until you ask for the newest:
-
-```sh
-docker compose pull
-docker compose up -d
-```
-
-The old versions stay on the disk. If you like, remove those that nothing uses:
-
-```sh
-docker image prune --all --force --filter label=elohim.component=hub
-```
+[Updating the hub](updating-the-hub.md) says how to change to a newer version and how to go back to the one before.
 
 ## The hub's certificate
 
