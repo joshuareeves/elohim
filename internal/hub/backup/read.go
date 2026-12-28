@@ -19,8 +19,8 @@ import (
 //
 // If the folder is on a share that hangs, so does read, whatever happens to ctx.
 func (use *folderUse) read(ctx context.Context, name, destination string, keyVault *vault.Vault) (Manifest, error) {
-	if !fileNamePattern.MatchString(name) {
-		return Manifest{}, fmt.Errorf("the name isn't one of a backup: %w", fs.ErrNotExist)
+	if !IsFileName(name) {
+		return Manifest{}, errNoFileName
 	}
 	file, openError := use.openOrdinaryFile(filepath.Join(use.folder, name))
 	if openError != nil {
@@ -74,7 +74,7 @@ func (use *folderUse) unpack(
 	if versionError := manifest.checkVersions(); versionError != nil {
 		return Manifest{}, nil, versionError
 	}
-	if keyError := manifest.checkKey(keyVault); keyError != nil {
+	if keyError := manifest.checkKey(keyVault.MasterKeyID()); keyError != nil {
 		return Manifest{}, nil, keyError
 	}
 	details, inspectError := file.Inspect()
@@ -220,6 +220,9 @@ func checkEnd(file, sealedContent io.Reader, seal *vault.BackupSeal) error {
 	}
 	return nil
 }
+
+// errNoFileName is for the name of a backup that none can have.
+var errNoFileName = fmt.Errorf("the name isn't one of a backup: %w", fs.ErrNotExist)
 
 // errEndsTooEarly is for a backup with less in it than its beginning says.
 var errEndsTooEarly = fmt.Errorf("%w: it ends too early", ErrDamaged)

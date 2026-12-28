@@ -119,7 +119,8 @@ func TestConfirmKeepsAKeyThatIsStillNeeded(test *testing.T) {
 }
 
 // AC-11: the size and the time of the replaced data, for the page and the command, also while the
-// hub runs, and nothing if there is none.
+// hub runs, and nothing if there is none. It's the last data that worked until a start of the hub has
+// worked with the restored data, unless it had never worked itself.
 func TestFindReplacedData(test *testing.T) {
 	hubKey := newTestKey(test, "KEY-OF-HUB")
 	root := confirmableHub(test, hubKey, hubKey, hubKey).write(test)
@@ -135,8 +136,18 @@ func TestFindReplacedData(test *testing.T) {
 
 	found, findError := FindReplacedData(dataDirectory)
 
-	if want := (ReplacedData{ReplacedAt: testTime, HubVersion: "v0.2.0", Size: wantSize}); findError != nil || found != want {
+	if want := (ReplacedData{ReplacedAt: testTime, HubVersion: "v0.2.0", Size: wantSize, IsLastWorking: true}); findError != nil || found != want {
 		test.Errorf("found %+v, error %v, want %+v", found, findError, want)
+	}
+	untriedRoot := joined(confirmableHub(test, hubKey, hubKey, hubKey), untriedSet(test, folderInData(ReplacedDataName), "replaced", hubKey)).write(test)
+	if untried, untriedError := FindReplacedData(filepath.Join(untriedRoot, dataFolder)); untriedError != nil || untried.IsLastWorking {
+		test.Errorf("of data that never worked, found %+v, error %v, want that it isn't the last that worked", untried, untriedError)
+	}
+	if confirmError := data.Confirm(); confirmError != nil {
+		test.Fatal(confirmError)
+	}
+	if found, findError = FindReplacedData(dataDirectory); findError != nil || found.IsLastWorking {
+		test.Errorf("once the restored data has worked, found %+v, error %v, want that it isn't the last that worked any more", found, findError)
 	}
 	if deleteError := data.DeleteReplacedData(); deleteError != nil {
 		test.Fatal(deleteError)
@@ -186,6 +197,9 @@ func TestReplacedSourceFindsTheKey(test *testing.T) {
 			if testCase.wantKeyID == "" {
 				if !errors.Is(sourceError, ErrKeyNeeded) || !strings.Contains(sourceError.Error(), testCase.notedKeyID) {
 					test.Errorf("the error is %v, want ErrKeyNeeded with the key's ID", sourceError)
+				}
+				if neededError, isKeyNeeded := errors.AsType[*KeyNeededError](sourceError); !isKeyNeeded || neededError.MasterKeyID != testCase.notedKeyID {
+					test.Errorf("the error is %#v, want a KeyNeededError with the ID %q", sourceError, testCase.notedKeyID)
 				}
 				return
 			}

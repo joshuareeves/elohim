@@ -19,6 +19,23 @@ var (
 	ErrKeyNeeded = errors.New("the replaced data needs another master key")
 )
 
+// KeyNeededError is ErrKeyNeeded with the ID of the key.
+type KeyNeededError struct {
+	// MasterKeyID is empty if the hub had no usable key when the data was replaced.
+	MasterKeyID string
+}
+
+// Error implements error.
+func (neededError *KeyNeededError) Error() string {
+	if neededError.MasterKeyID == "" {
+		return fmt.Sprintf("%v: the hub had none when the data was replaced, and has none now", ErrKeyNeeded)
+	}
+	return fmt.Sprintf("%v, the one with the ID %s", ErrKeyNeeded, neededError.MasterKeyID)
+}
+
+// Unwrap returns ErrKeyNeeded.
+func (neededError *KeyNeededError) Unwrap() error { return ErrKeyNeeded }
+
 // replacedNoteName is a file beside data that a restore has replaced, with a replacedNote.
 const replacedNoteName = "replaced.json"
 
@@ -43,10 +60,15 @@ type ReplacedData struct {
 	HubVersion string
 	// Size is the size of all its files in bytes.
 	Size int64
+	// IsLastWorking is whether this is the last data that the hub has worked with, because no
+	// start has worked with the restored data yet: it can be the only copy that works. Say so
+	// before anybody deletes it.
+	IsLastWorking bool
 }
 
 // FindReplacedData returns the replaced data in dataDirectory, or an error that wraps
-// ErrNoReplacedData. It only reads, so it needs no HubData, and a hub may be running.
+// ErrNoReplacedData. Any other error says why the hub can't use the data, such as a damaged note. It
+// only reads, so it needs no HubData, and a hub may be running.
 func FindReplacedData(dataDirectory string) (ReplacedData, error) {
 	folder := filepath.Join(dataDirectory, ReplacedDataName)
 	note, noteError := readReplacedNote(folder)
@@ -60,7 +82,21 @@ func FindReplacedData(dataDirectory string) (ReplacedData, error) {
 	if sizeError != nil {
 		return ReplacedData{}, sizeError
 	}
-	return ReplacedData{ReplacedAt: note.ReplacedAt, HubVersion: note.HubVersion, Size: size}, nil
+	isLastWorking, inspectError := isLastThatWorked(dataDirectory, note)
+	if inspectError != nil {
+		return ReplacedData{}, inspectError
+	}
+	return ReplacedData{ReplacedAt: note.ReplacedAt, HubVersion: note.HubVersion, Size: size, IsLastWorking: isLastWorking}, nil
+}
+
+// isLastThatWorked returns ReplacedData.IsLastWorking for the replaced data in dataDirectory with this
+// note. The note alone doesn't tell: it's from when the data was replaced, and the hub may have
+// worked with the restored data since.
+func isLastThatWorked(dataDirectory string, note replacedNote) (bool, error) {
+	if !note.WasLastWorking {
+		return false, nil
+	}
+	return exists(filepath.Join(dataDirectory, awaitedName))
 }
 
 // readReplacedNote returns the note beside the replaced data in folder. The error wraps
@@ -83,8 +119,8 @@ func readReplacedNote(folder string) (replacedNote, error) {
 // ReplacedSource returns the replaced data for Swap, which puts it back in the place of the hub's
 // data. It takes the master key that the hub had with it: the hub's current one, the one that is
 // kept beside that, or typedKey, the vault with a key that the user has typed, which is nil if
-// there is none. Without the right one it returns an error that wraps ErrKeyNeeded and has the
-// key's ID, and without any replaced data ErrNoReplacedData.
+// there is none. Without the right one it returns a *KeyNeededError, and without any replaced
+// data ErrNoReplacedData.
 //
 // If it isn't known which key the hub had, because it had lost it, it takes typedKey or the hub's
 // current one. The hub's next start then checks whether that one fits.
@@ -126,10 +162,7 @@ func (data *HubData) findKey(ctx context.Context, wantedID string, typedKey *vau
 	}
 	keyVault, openError := vault.OpenExisting(ctx, nil, keyFile)
 	if errors.Is(openError, vault.ErrMasterKeyMissing) {
-		if wantedID == "" {
-			return nil, fmt.Errorf("%w: the hub had none when the data was replaced, and has none now", ErrKeyNeeded)
-		}
-		return nil, fmt.Errorf("%w, the one with the ID %s", ErrKeyNeeded, wantedID)
+		return nil, &KeyNeededError{MasterKeyID: wantedID}
 	}
 	return keyVault, openError
 }
@@ -140,28 +173,9 @@ func (data *HubData) findKey(ctx context.Context, wantedID string, typedKey *vau
 // it's interrupted, or fails, the next ClearAway goes on with it. Nothing is deleted if the note
 // beside the data is damaged.
 func (data *HubData) DeleteReplacedData() error {
-	if finishedError := data.requireFinished(); finishedError != nil {
-		return finishedError
-	}
-	outdatedNames, listError := data.namesWith(outdatedPrefix)
-	if listError != nil {
-		return listError
-	}
-	hasReplacedData, inspectError := exists(data.dataPath(ReplacedDataName))
-	if inspectError != nil {
-		return inspectError
-	}
-	if !hasReplacedData {
-		return ErrNoReplacedData
-	}
-	names := make([]string, 0, len(outdatedNames)+1)
-	names = append(append(names, outdatedNames...), ReplacedDataName)
-	// deleteSet needs the notes to find the keys. With a damaged one, it couldn't come to an end,
-	// and by then the data would have lost the name that the user can find it by.
-	for _, name := range names {
-		if _, noteError := readReplacedNote(data.dataPath(name)); noteError != nil && !errors.Is(noteError, fs.ErrNotExist) {
-			return noteError
-		}
+	names, checkError := data.replacedNames()
+	if checkError != nil {
+		return checkError
 	}
 	deletedPaths := make([]string, 0, len(names))
 	for _, name := range names {
@@ -181,6 +195,42 @@ func (data *HubData) DeleteReplacedData() error {
 		}
 	}
 	return nil
+}
+
+// CheckReplacedDeletable returns the error with which DeleteReplacedData would refuse before it
+// deletes anything, or nil. Call it before saying that the data is about to be deleted, or how.
+func (data *HubData) CheckReplacedDeletable() error {
+	_, checkError := data.replacedNames()
+	return checkError
+}
+
+// replacedNames returns the names of the folders that DeleteReplacedData deletes, or the error with
+// which it refuses.
+func (data *HubData) replacedNames() ([]string, error) {
+	if finishedError := data.requireFinished(); finishedError != nil {
+		return nil, finishedError
+	}
+	outdatedNames, listError := data.namesWith(outdatedPrefix)
+	if listError != nil {
+		return nil, listError
+	}
+	hasReplacedData, inspectError := exists(data.dataPath(ReplacedDataName))
+	if inspectError != nil {
+		return nil, inspectError
+	}
+	if !hasReplacedData {
+		return nil, ErrNoReplacedData
+	}
+	names := make([]string, 0, len(outdatedNames)+1)
+	names = append(append(names, outdatedNames...), ReplacedDataName)
+	// deleteSet needs the notes to find the keys. With a damaged one, it couldn't come to an end,
+	// and by then the data would have lost the name that the user can find it by.
+	for _, name := range names {
+		if _, noteError := readReplacedNote(data.dataPath(name)); noteError != nil && !errors.Is(noteError, fs.ErrNotExist) {
+			return nil, noteError
+		}
+	}
+	return names, nil
 }
 
 // deleteSet deletes the data in folder, then the master key that only this data needed, and last

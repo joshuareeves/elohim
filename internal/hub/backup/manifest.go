@@ -184,12 +184,26 @@ func (manifest Manifest) checkVersions() error {
 }
 
 // checkKey returns an error that wraps ErrOtherKey if the manifest names another master
-// key than keyVault's.
-func (manifest Manifest) checkKey(keyVault *vault.Vault) error {
-	if subtle.ConstantTimeCompare([]byte(manifest.MasterKeyID), []byte(keyVault.MasterKeyID())) != 1 {
-		return fmt.Errorf("%w: it needs the key with the ID %s, and this one is %s", ErrOtherKey, manifest.MasterKeyID, keyVault.MasterKeyID())
+// key than the one with the ID masterKeyID, which is empty for none.
+func (manifest Manifest) checkKey(masterKeyID string) error {
+	switch {
+	case masterKeyID == "":
+		return fmt.Errorf("%w: it needs the key with the ID %s", ErrOtherKey, manifest.MasterKeyID)
+	case subtle.ConstantTimeCompare([]byte(manifest.MasterKeyID), []byte(masterKeyID)) != 1:
+		return fmt.Errorf("%w: it needs the key with the ID %s, and this one is %s", ErrOtherKey, manifest.MasterKeyID, masterKeyID)
 	}
 	return nil
+}
+
+// HasHistory reports whether the metric history is in the backup. It's false for a backup of a
+// newer format, of which this hub can't tell.
+func (manifest Manifest) HasHistory() bool {
+	for _, databaseEntry := range manifest.Databases {
+		if databaseEntry.Name == metricsDatabaseName {
+			return true
+		}
+	}
+	return false
 }
 
 // archiveSize returns the size of the whole backup. manifestSize is that of

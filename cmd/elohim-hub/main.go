@@ -5,6 +5,7 @@
 // TLS certificate and its key, and "elohim-hub login allow" lets an address sign
 // in in spite of too many failed attempts. "elohim-hub login reset-password" and
 // "elohim-hub login reset-second-factor" let a user back in who has lost one of these.
+// "elohim-hub restore" puts a backup in the place of the hub's data, and lists the backups.
 // All of them write plain text (elohim-hub tls reset -help, for example).
 package main
 
@@ -46,6 +47,17 @@ const usage = `Usage:
       for a short time. The sign-in page shows the address to allow. Run it on
       the hub's machine, while the hub runs, with the hub's setting for its data
       folder.
+  elohim-hub restore <name> --data-dir <folder>
+      Put a backup in the place of the hub's data, or the data that the last
+      restore replaced, whose name is replaced-data. Without a name, list them.
+      Run it on the hub's machine, with the hub's settings for its folders and
+      its master key file. The hub has to be stopped, but not for the list. If
+      the backup needs another master key than the hub's, the command asks for
+      it and doesn't show it. It can also read the key from a file or a pipe on
+      standard input, which with Docker takes "docker compose run --rm -T".
+      Don't type the key then: with -T, what you type is shown.
+  elohim-hub restore --delete-replaced --data-dir <folder>
+      Delete the data that the last restore replaced. The hub has to be stopped.
   elohim-hub login reset-password <username> --data-dir <folder>
       Give a user a temporary password, which is valid for one hour and leads
       to choosing a new one. All their sessions end. Their second factor stays.
@@ -56,7 +68,7 @@ const usage = `Usage:
 Run the last two on the hub's machine, with the hub's setting for its data
 folder. The hub may be running. Without a username they list the hub's users.
 
-Every flag is also an ELOHIM_* variable: elohim-hub -help,
+Every flag for a setting is also an ELOHIM_* variable: elohim-hub -help,
 elohim-hub tls reset -help, or elohim-hub login allow -help, for example.
 `
 
@@ -111,6 +123,9 @@ func run(ctx context.Context, arguments []string, lookupEnvironment func(string)
 	}
 	if len(arguments) >= 2 && arguments[0] == "login" && arguments[1] == "reset-second-factor" {
 		return resetSecondFactor(ctx, arguments[2:], lookupEnvironment, standardOutput, standardError)
+	}
+	if arguments[0] == "restore" {
+		return runRestore(ctx, arguments[1:], lookupEnvironment, os.Stdin, standardOutput, standardError)
 	}
 	// It doesn't repeat the arguments: people paste passwords into the wrong place.
 	writeStandardError(standardError, "elohim-hub: unknown command: run the hub with flags only, or give one of the commands below\n\n"+usage)

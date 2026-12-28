@@ -92,13 +92,7 @@ func buildBackupProbe(test *testing.T) string {
 // there for the disk of the hub's data only. The next start deletes the hub's own partial file,
 // and not another hub's. Without the line, there is no folder.
 func checkBackupFolder(test *testing.T, releases hubReleases) {
-	originalFile := releases.composeFile(test, olderVersion)
-	commentedLine := commentedBackupLinePattern.FindString(originalFile)
-	if commentedLine == "" {
-		test.Fatalf("the compose file's comments have no line for the backups:\n%s", originalFile)
-	}
-	composeFile := replaceOnce(test, originalFile, commentedLine, strings.Replace(commentedLine, "# ", "", 1))
-	host := startHubHost(test, releases, composeFile)
+	host := startHubHost(test, releases, composeFileWithBackups(test, releases))
 	host.WriteFile(test, probeProgram, buildBackupProbe(test))
 	host.MustRun(test, "chmod", "0755", probeProgram)
 	host.up(test)
@@ -161,6 +155,6 @@ func checkBackupFolder(test *testing.T, releases hubReleases) {
 		return progress, progress == wantFiles && host.MustRun(test, "find", dataVolumeFolder, "-name", "*.copies") == ""
 	})
 
-	host.writeComposeFile(test, originalFile)
+	host.writeComposeFile(test, releases.composeFile(test, olderVersion))
 	waitForFolder(test, host.startBackupProbe(test), "without the line", "not set up")
 }

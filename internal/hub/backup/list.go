@@ -10,10 +10,10 @@ import (
 	"slices"
 )
 
-// maximumListedFiles is how many files list looks into: with a backup each day, those of
+// MaximumListedFiles is how many files a look goes into: with a backup each day, those of
 // almost three years. Without a limit, somebody who fills the folder with small files
 // could keep it busy for hours.
-const maximumListedFiles = 1000
+const MaximumListedFiles = 1000
 
 // listChunkSize is how many names list reads from the folder at once.
 const listChunkSize = 1000
@@ -69,7 +69,7 @@ func (use *folderUse) list(ctx context.Context) (Listing, error) {
 }
 
 // newestNames returns those names in use's folder that a backup can have, at most
-// maximumListedFiles, with the latest times in them and the latest first. hasMore is
+// MaximumListedFiles, with the latest times in them and the latest first. hasMore is
 // whether there are others.
 func (use *folderUse) newestNames(ctx context.Context) (names []string, hasMore bool, listError error) {
 	directory, openError := use.openFile(use.folder)
@@ -105,8 +105,8 @@ func (use *folderUse) newestNames(ctx context.Context) (names []string, hasMore 
 		// After each chunk, so that a folder with millions of names doesn't fill the
 		// memory. The time comes first in what differs between the names.
 		slices.Sort(names)
-		if len(names) > maximumListedFiles {
-			names, hasMore = names[len(names)-maximumListedFiles:], true
+		if len(names) > MaximumListedFiles {
+			names, hasMore = names[len(names)-MaximumListedFiles:], true
 		}
 	}
 }
@@ -128,5 +128,5 @@ func (use *folderUse) inspectFile(name string) (_ File, inspectError error) {
 		return File{}, fmt.Errorf("reading the size of the backup: %w", sizeError)
 	}
 	isIncomplete := manifest.FormatVersion <= formatVersion && details.Size() != manifest.archiveSize(manifestSize)
-	return File{Name: name, Manifest: manifest, IsIncomplete: isIncomplete}, nil
+	return File{Name: name, Manifest: manifest, Size: details.Size(), IsIncomplete: isIncomplete}, nil
 }

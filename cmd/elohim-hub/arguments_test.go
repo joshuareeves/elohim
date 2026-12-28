@@ -21,6 +21,8 @@ func TestNoCommandRepeatsAnUnexpectedArgument(test *testing.T) {
 		{"a start of the hub", []string{"--log-level", "info", pasted}, "a command comes before its flags"},
 		{"tls reset", []string{"tls", "reset", pasted}, "unexpected argument: settings are flags or ELOHIM_* variables"},
 		{"a second address", []string{"login", "allow", "192.0.2.7", pasted}, "unexpected argument: give one address"},
+		{"restore", []string{"restore", "elohim-backup-20261220T184000Z-v0.1.0.tar", pasted}, "unexpected flag or argument: give one name from the list of backups"},
+		{"a flag of restore", []string{"restore", "--" + pasted}, "unexpected flag or argument: give one name from the list of backups"},
 		{"no IP address", []string{"login", "allow", pasted}, "isn't an IP address, such as 192.0.2.7 or 2001:db8::7"},
 	} {
 		test.Run(testCase.name, func(test *testing.T) {

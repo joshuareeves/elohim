@@ -187,7 +187,7 @@ func (copies *databaseCopies) write(ctx context.Context, use *folderUse) (File, 
 		writeError = use.finish()
 	}
 	if writeError == nil {
-		return File{Name: name, Manifest: copies.manifest}, nil
+		return File{Name: name, Manifest: copies.manifest, Size: copies.manifest.archiveSize(int64(len(copies.manifestDocument)))}, nil
 	}
 	if writtenPath != "" {
 		if removeError := removeWritten(use, writtenPath); removeError != nil {

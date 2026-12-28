@@ -163,6 +163,40 @@ func damageTLSCertificate(test *testing.T, dataDirectory string) {
 	}
 }
 
+// restoreWithTypedKeys restores the backup of the hub in dataDirectory on a new machine, with the
+// hub's master key given in every way, also in the wrong place, and returns all that this printed.
+func restoreWithTypedKeys(test *testing.T, dataDirectory, backupPath string) string {
+	test.Helper()
+	keyLine, backupName := masterKeyLine(test, dataDirectory), filepath.Base(backupPath)
+	newDirectory := newEmptyDirectory(test)
+	var output strings.Builder
+	for _, testCase := range []struct {
+		input        string
+		arguments    []string
+		wantExitCode int
+	}{
+		{"", nil, 0},
+		{"", []string{keyLine}, 1},
+		{"", []string{"--" + keyLine}, 1},
+		{"", []string{"replaced-data", keyLine}, 1},
+		{keyLine + " trailing", []string{backupName}, 1},
+		{keyLine[:len(keyLine)-1], []string{backupName}, 1},
+		{strings.TrimPrefix(keyLine, "elohim-master-key-v1:"), []string{backupName}, 1},
+		{keyLine, []string{backupName}, 0},
+		{"", []string{backupName}, 0},
+		{"", []string{"replaced-data"}, 0},
+		{"", []string{"--delete-replaced"}, 0},
+	} {
+		exitCode, printed, message := runRestoreCommand(test, newDirectory, filepath.Dir(backupPath), testCase.input, testCase.arguments...)
+		if exitCode != testCase.wantExitCode {
+			test.Errorf("restoring: exit code %d, want %d:\n%s", exitCode, testCase.wantExitCode, message)
+		}
+		output.WriteString(printed)
+		output.WriteString(message)
+	}
+	return output.String()
+}
+
 // AC-13: across a first start, a restart and a failed start, no output line
 // or error contains the master key, a data key or a private key; the CA
 // fingerprint and hub pin are logged, and the same both times. AC-8, AC-9,
@@ -172,6 +206,7 @@ func damageTLSCertificate(test *testing.T, dataDirectory string) {
 // all of that holds for the TLS certificate's key too, and for the old and the
 // new one across a replacement and a reset, which also prints none of them, nor
 // does one that fails. m2/backup AC-4: none of it is in a backup either.
+// m2/backup AC-9: the command "restore" prints none of it, wherever the key was typed.
 func TestNoKeyMaterialInAnyOutput(test *testing.T) {
 	dataDirectory := filepath.Join(test.TempDir(), "data")
 	var output bytes.Buffer
@@ -223,6 +258,7 @@ func TestNoKeyMaterialInAnyOutput(test *testing.T) {
 		test.Fatal(backupReadError)
 	}
 	checkNoKeyMaterial(test, "a backup", backupContent, material)
+	output.WriteString(restoreWithTypedKeys(test, dataDirectory, backupPath))
 
 	// A failed start whose key file holds the real key in a malformed line:
 	// the format error must not repeat it.

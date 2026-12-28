@@ -28,6 +28,7 @@ import (
 	"elohim/internal/hub/backup"
 	"elohim/internal/hub/database"
 	"elohim/internal/hub/httpserver"
+	"elohim/internal/hub/restore"
 	"elohim/internal/hub/vault"
 	"elohim/internal/shared/version"
 	"elohim/sdk"
@@ -707,14 +708,21 @@ func recordHub(test *testing.T) *hubRecording {
 	recording.runCommand(1, "login", "allow", "nowhere")
 	recording.runCommand(1, "tls", "reset", "--data-dir", filepath.Join(recording.dataDirectory, "missing"))
 	recording.runCommand(2, "no", "command")
+	recording.runCommand(1, "restore", password)
 	recording.runCommand(0, "-help")
 	newPassword := recording.resetPassword(nobody, recoveryCodes[2], recoveryCodes[3])
 	recording.runCommand(0, "login", "allow", viewerAddress)
 	recording.resetSecondFactors(nobody, recording.callerFrom(viewerAddress), newPassword)
 
 	recording.addDataFolder("while the hub runs")
-	recording.addBackup()
+	backupPath := recording.addBackup()
+	backupSettings := []string{"--backup-dir", filepath.Dir(backupPath), "--data-dir"}
+	recording.runCommand(0, slices.Concat([]string{"restore"}, backupSettings, []string{recording.dataDirectory})...)
 	secondRun.stop(test)
+	restoredCopy := copyDataDirectory(test, recording.dataDirectory)
+	for _, name := range []string{filepath.Base(backupPath), restore.ReplacedDataName} {
+		recording.runCommand(0, slices.Concat([]string{"restore", name}, backupSettings, []string{restoredCopy})...)
+	}
 	recording.addHubOutput("second start", secondRun)
 	recording.addLiveMessages(page)
 	recording.addLiveMessages(otherPage)
@@ -767,8 +775,9 @@ func makeBackup(test *testing.T, dataDirectory string) (path, restoredDirectory 
 	return filepath.Join(folder, file.Name), restoredDirectory
 }
 
-// addBackup adds a backup of the hub: the file, and what is in each of its databases.
-func (recording *hubRecording) addBackup() {
+// addBackup adds a backup of the hub: the file, whose path it returns, and what is in each of its
+// databases.
+func (recording *hubRecording) addBackup() (path string) {
 	recording.test.Helper()
 	path, restoredDirectory := makeBackup(recording.test, recording.dataDirectory)
 	content, readError := os.ReadFile(filepath.Clean(path))
@@ -780,6 +789,7 @@ func (recording *hubRecording) addBackup() {
 	for _, name := range []string{"elohim.db", "audit.db", "metrics.db"} {
 		recording.add(backupPlace, "values of "+name, databaseValues(recording.test, filepath.Join(restoredDirectory, name)))
 	}
+	return path
 }
 
 // addViewer adds a user who can only look, beside a running hub.

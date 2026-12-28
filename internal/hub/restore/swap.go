@@ -170,14 +170,25 @@ func (data *HubData) newPlan(source *Source, order Order) (*plan, error) {
 		return newPlan, nil
 	}
 	newPlan.ChangesKey = true
-	isKeyMountPoint, mountError := isMounted(data.config.MasterKeyFile)
-	if mountError != nil {
-		return nil, mountError
-	}
-	if isKeyMountPoint {
-		return nil, fmt.Errorf("%w: put the master key with the ID %s there", ErrKeyFileMounted, newPlan.MasterKeyID)
+	if replaceError := data.CheckKeyReplaceable(newPlan.MasterKeyID); replaceError != nil {
+		return nil, replaceError
 	}
 	return newPlan, nil
+}
+
+// CheckKeyReplaceable returns an error that wraps ErrKeyFileMounted if Swap can't give the hub
+// another master key than its own. The error says that the user has to put the key with the ID
+// neededID there, or one that isn't known if that is empty. Call it before asking somebody to type
+// that key.
+func (data *HubData) CheckKeyReplaceable(neededID string) error {
+	isKeyMountPoint, mountError := isMounted(data.config.MasterKeyFile)
+	switch {
+	case mountError != nil || !isKeyMountPoint:
+		return mountError
+	case neededID == "":
+		return fmt.Errorf("%w: put the master key there that the data needs", ErrKeyFileMounted)
+	}
+	return fmt.Errorf("%w: put the master key with the ID %s there", ErrKeyFileMounted, neededID)
 }
 
 // currentKeyID returns the ID of the hub's master key, or "" if there is no usable one: restoring

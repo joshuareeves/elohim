@@ -201,6 +201,9 @@ type Source struct {
 	wasLastWorking bool
 }
 
+// Content says which data it is.
+func (source *Source) Content() Content { return source.content }
+
 // AuditEntry returns the entry about the restore for the log that it is about to replace, which
 // a restore from the page has to add before the hub closes its databases for Swap. The command
 // adds none: the hub may not work.
@@ -211,21 +214,23 @@ func (source *Source) AuditEntry(order Order) audit.Entry {
 // NoSpaceError is returned by ReadBackup if the hub's disk has too little space for the databases
 // of the backup beside the hub's own and the ones that an earlier restore replaced.
 type NoSpaceError struct {
-	// ReplacedSize is how many bytes the replaced data takes up, which DeleteReplacedData
-	// frees. It's 0 if there is none.
+	// ReplacedSize is how many bytes the replaced data takes up, which deleting it frees. It's 0
+	// if there is none.
 	ReplacedSize int64
-	cause        error
+	// IsReplacedLastWorking is ReplacedData.IsLastWorking. It's also true if the note can't be
+	// read, which leaves that open.
+	IsReplacedLastWorking bool
+	// DeletionError is why DeleteReplacedData would refuse to delete the replaced data, such as a
+	// damaged note, with what the user can do about it. It's nil if it wouldn't.
+	DeletionError error
+	cause         error
 }
 
-// Error implements error.
-func (spaceError *NoSpaceError) Error() string {
-	if spaceError.ReplacedSize == 0 {
-		return spaceError.cause.Error()
-	}
-	return fmt.Sprintf("%v. The data that the last restore replaced takes %d MiB, and can be deleted", spaceError.cause, spaceError.ReplacedSize>>20)
-}
+// Error implements error. It says how much space is free, and how much is needed. What the fields say
+// about the replaced data is for the caller to tell.
+func (spaceError *NoSpaceError) Error() string { return spaceError.cause.Error() }
 
-// Unwrap returns the error that says how much space is free, and how much is needed.
+// Unwrap returns the error of backup.Folder.Read.
 func (spaceError *NoSpaceError) Unwrap() error { return spaceError.cause }
 
 // ReadBackup reads the backup called name from folder into the data folder, where nothing uses
@@ -258,17 +263,30 @@ func (data *HubData) ReadBackup(ctx context.Context, folder *backup.Folder, name
 
 // explainNoSpace returns cause as a *NoSpaceError.
 func (data *HubData) explainNoSpace(cause error) error {
+	spaceError := &NoSpaceError{cause: cause}
+	deletionError := data.CheckReplacedDeletable()
+	if errors.Is(deletionError, ErrNoReplacedData) {
+		return spaceError
+	}
+	spaceError.DeletionError = deletionError
 	names, listError := data.namesWith(outdatedPrefix)
 	if listError != nil {
 		return errors.Join(cause, listError)
 	}
-	spaceError := &NoSpaceError{cause: cause}
 	for _, name := range append(names, ReplacedDataName) {
 		size, sizeError := folderSize(data.dataPath(name))
 		if sizeError != nil {
 			return errors.Join(cause, sizeError)
 		}
 		spaceError.ReplacedSize += size
+	}
+	note, noteError := readReplacedNote(data.dataPath(ReplacedDataName))
+	if noteError != nil {
+		note.WasLastWorking = true // it may have been
+	}
+	var inspectError error
+	if spaceError.IsReplacedLastWorking, inspectError = isLastThatWorked(data.config.DataDirectory, note); inspectError != nil {
+		return errors.Join(cause, inspectError)
 	}
 	return spaceError
 }

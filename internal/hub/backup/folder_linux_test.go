@@ -306,3 +306,58 @@ func TestLookSeesAFolderThatComesBack(test *testing.T) {
 		test.Errorf("the states are %q, want %q with the backup", states, want)
 	}
 }
+
+// AC-8, spec decision "Backups that can't be restored here": what the list and Inspect tell of a
+// backup says whether it can be restored with a key, in the words of Read. It has its size, and
+// whether the history is in it, which can't be told of a newer format.
+func TestCheckRestorable(test *testing.T) {
+	keyVault := vaulttest.Open(test, nil)
+	ownKeyID, otherKeyID := keyVault.MasterKeyID(), vaulttest.Open(test, nil).MasterKeyID()
+	for _, testCase := range []struct {
+		name        string
+		change      func(forged *forgery)
+		keyID       string
+		wantHistory bool
+		wantError   error
+	}{
+		{"the hub's own", nil, ownKeyID, true, nil},
+		{"without the history", func(forged *forgery) {
+			forged.manifest.Databases, forged.databases = forged.manifest.Databases[:2], forged.databases[:2]
+		}, ownKeyID, false, nil},
+		{"another key", nil, otherKeyID, true, ErrOtherKey},
+		{"no key", nil, "", true, ErrOtherKey},
+		{"incomplete, whatever the key", func(forged *forgery) {
+			forged.changeWhole = func(content []byte) []byte { return content[:len(content)-1] }
+		}, otherKeyID, true, ErrDamaged},
+		{"a newer format, whatever else", func(forged *forgery) { forged.manifest.FormatVersion = 2 }, otherKeyID, false, ErrNewer},
+	} {
+		test.Run(testCase.name, func(test *testing.T) {
+			fixture, forged := newFolderFixture(test), newForgery(keyVault)
+			if testCase.change != nil {
+				testCase.change(forged)
+			}
+			content := forged.content(test)
+			writeTestFile(test, filepath.Join(fixture.config.Path, testName), content)
+			folder := fixture.open(test)
+			inspectedFile, inspectError := folder.Inspect(context.Background(), testName)
+			if inspectError != nil {
+				test.Fatal(inspectError)
+			}
+			for _, file := range append(lookAt(test, folder).Listing.Backups, inspectedFile) {
+				if checkError := file.CheckRestorable(testCase.keyID); !errors.Is(checkError, testCase.wantError) {
+					test.Errorf("the error is %v, want %v", checkError, testCase.wantError)
+				}
+				if file.Name != testName || file.Size != int64(len(content)) || file.Manifest.HasHistory() != testCase.wantHistory {
+					test.Errorf("the backup is %s with %d bytes and the history: %t, want %s, %d and %t",
+						file.Name, file.Size, file.Manifest.HasHistory(), testName, len(content), testCase.wantHistory)
+				}
+			}
+		})
+	}
+	folder := newFolderFixture(test).open(test)
+	for _, name := range []string{testName, "../" + testName, "", "elohim-master-key-v1:pasted"} {
+		if _, inspectError := folder.Inspect(context.Background(), name); !errors.Is(inspectError, fs.ErrNotExist) || strings.Contains(inspectError.Error(), "pasted") {
+			test.Errorf("a missing backup gives %v, want fs.ErrNotExist without the name", inspectError)
+		}
+	}
+}

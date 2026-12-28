@@ -388,6 +388,34 @@ func (folder *Folder) prepareCopies(ctx context.Context, config Config, includes
 	return makeCopies(ctx, config, includesHistory)
 }
 
+// Inspect returns the backup called name as Look lists it, and also one that is older than those
+// that Look goes into. It says nothing about the seal, which Read checks. Call it to find out which
+// master key a backup needs. The errors are those of Read, but for ErrOtherKey and ErrNewer:
+// File.CheckRestorable returns these.
+func (folder *Folder) Inspect(ctx context.Context, name string) (File, error) {
+	if !IsFileName(name) {
+		return File{}, errNoFileName
+	}
+	use, useError := folder.beginUse()
+	if useError != nil {
+		return File{}, useError
+	}
+	if stateError := folder.checkUsable(ctx, false); stateError != nil {
+		folder.endUse()
+		return File{}, stateError
+	}
+	var file File
+	inspectError := folder.runApart(ctx, use, func(context.Context) (workError error) {
+		file, workError = use.inspectFile(name)
+		return workError
+	})
+	if inspectError != nil {
+		// Not with file, which work that was given up may still write to.
+		return File{}, inspectError
+	}
+	return file, nil
+}
+
 // Read reads the backup called name, writes its databases into destination under their own
 // names, and returns its manifest. The databases are only to be used once Read has returned
 // them: until then they may be anybody's. destination is a folder on the hub's own disk that

@@ -377,6 +377,7 @@ func TestReleasedHubInDocker(test *testing.T) {
 		{"the tag latest", checkLatestTag},
 		{"stopping while it's in use", checkStopWhileInUse},
 		{"the folder of the backups", checkBackupFolder},
+		{"restoring", checkRestore},
 		{"the user page", checkInstallationGuide},
 	} {
 		test.Run(testCase.name, func(test *testing.T) {

@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -139,6 +140,18 @@ func MasterKeyFileID(path string) (string, error) {
 		return "", readError
 	}
 	return key.id, nil
+}
+
+// ParseMasterKey returns a vault without a database, with the master key in text: the whole line
+// of a master key file, which is what a user has saved, with any space around it. Only a restore
+// needs it, for a key that somebody types. For the key in a file, use OpenExisting. The error wraps
+// ErrMasterKeyFormat or ErrMasterKeyVersion, and repeats nothing of text.
+func ParseMasterKey(text []byte) (*Vault, error) {
+	key, parseError := parseMasterKey(bytes.TrimSpace(text))
+	if parseError != nil {
+		return nil, parseError
+	}
+	return &Vault{masterKey: newMasterKey(key)}, nil
 }
 
 // WriteMasterKeyFile creates a master key file at path with the vault's master key, for its

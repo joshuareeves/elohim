@@ -60,10 +60,27 @@ func IsFileName(text string) bool {
 type File struct {
 	Name     string
 	Manifest Manifest
+	// Size is the size of the file in bytes.
+	Size int64
 	// IsIncomplete is whether the size of the file isn't what its manifest leads to.
 	// Folder.Read refuses such a backup. It's false for a backup of a newer format, whose
 	// size this hub can't tell.
 	IsIncomplete bool
+}
+
+// CheckRestorable returns why Folder.Read would refuse the backup with the master key that has
+// this ID, or with none if that is empty, as far as the beginning and the size of the file tell.
+// The error wraps ErrNewer, ErrDamaged or, only if the backup has neither fault, ErrOtherKey. Use
+// it for a list, and before asking somebody for a key: nil doesn't mean that the backup is whole
+// or genuine.
+func (file File) CheckRestorable(masterKeyID string) error {
+	if versionError := file.Manifest.checkVersions(); versionError != nil {
+		return versionError
+	}
+	if file.IsIncomplete {
+		return fmt.Errorf("%w: it doesn't have the size that its manifest says", ErrDamaged)
+	}
+	return file.Manifest.checkKey(masterKeyID)
 }
 
 // copyChunkSize is how much copyExactly holds in memory. Between two chunks it checks

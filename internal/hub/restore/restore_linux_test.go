@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,21 +20,40 @@ import (
 
 // AC-8, AC-11 and spec decision "When the disk is short of space": there has to be room for the
 // databases of the backup beside the hub's own and the replaced ones. If there isn't, the error
-// says how much the replaced ones take, and nothing has changed.
+// says how much the replaced ones take, and whether they are the last that worked, which a damaged
+// note leaves open. Nothing has changed.
 func TestReadBackupWithoutTheSpace(test *testing.T) {
 	hubKey := newTestKey(test, "KEY-OF-HUB")
 	const outdatedSize = 5 << 20
 	withReplaced := confirmableHub(test, hubKey, hubKey, hubKey)
 	withReplaced[folderInData(outdatedPrefix+testRestoredID)+"metrics.db"] = strings.Repeat("x", outdatedSize)
+	withDamagedNote := joined(withReplaced, tree{folderInData(ReplacedDataName) + replacedNoteName: "damaged"})
+	withDamagedOutdated := joined(withReplaced, tree{folderInData(outdatedPrefix+testRestoredID) + replacedNoteName: "damaged"})
+	// As after the user has deleted the replaced data by hand. DeleteReplacedData leaves the rest.
+	withoutReplaced := joined(withReplaced)
+	for path := range withReplaced {
+		if strings.HasPrefix(path, folderInData(ReplacedDataName)) {
+			delete(withoutReplaced, path)
+		}
+	}
+	withUntried := joined(withReplaced, untriedSet(test, folderInData(ReplacedDataName), "replaced", hubKey))
+	confirmed := joined(withReplaced)
+	delete(confirmed, dataFolder+awaitedName)
 	backupDirectory, name := test.TempDir(), "elohim-backup-20261220T000000Z-v0.1.0.tar"
 	writeHugeBackup(test, filepath.Join(backupDirectory, name), hubKey)
 	for _, testCase := range []struct {
-		name         string
-		files        tree
-		hasMoreSpace bool
+		name          string
+		files         tree
+		hasMoreSpace  bool
+		isLastWorking bool
 	}{
-		{"with replaced data", withReplaced, true},
-		{"without", joined(untouchedFiles, hubFiles(dataFolder, "current"), tree{keyFolder: "", keyFolder + "master.key": hubKey.line}), false},
+		{"with replaced data", withReplaced, true, true},
+		{"with a damaged note", withDamagedNote, true, true},
+		{"with a damaged note beside older data", withDamagedOutdated, true, true},
+		{"with only older data", withoutReplaced, false, false},
+		{"with replaced data that never worked", withUntried, true, false},
+		{"after the restored data has worked", confirmed, true, false},
+		{"without", joined(untouchedFiles, hubFiles(dataFolder, "current"), tree{keyFolder: "", keyFolder + "master.key": hubKey.line}), false, false},
 	} {
 		test.Run(testCase.name, func(test *testing.T) {
 			root := testCase.files.write(test)
@@ -52,12 +72,17 @@ func TestReadBackupWithoutTheSpace(test *testing.T) {
 			if testCase.hasMoreSpace != (spaceError.ReplacedSize > outdatedSize) || !testCase.hasMoreSpace && spaceError.ReplacedSize != 0 {
 				test.Errorf("the replaced data takes %d bytes", spaceError.ReplacedSize)
 			}
-			saysMore := strings.HasSuffix(spaceError.Error(), "The data that the last restore replaced takes 5 MiB, and can be deleted")
-			if saysMore != testCase.hasMoreSpace || !strings.Contains(spaceError.Error(), "are needed") {
+			if spaceError.IsReplacedLastWorking != testCase.isLastWorking {
+				test.Errorf("the replaced data is the last that worked: %t, want %t", spaceError.IsReplacedLastWorking, testCase.isLastWorking)
+			}
+			if !strings.Contains(spaceError.Error(), "are needed") {
 				test.Errorf("the error is %q", spaceError)
 			}
 			if wrong := differences(readTree(test, root), testCase.files); wrong != "" {
 				test.Errorf("something has changed:\n%s", wrong)
+			}
+			if deleteError := data.DeleteReplacedData(); testCase.hasMoreSpace && fmt.Sprint(spaceError.DeletionError) != fmt.Sprint(deleteError) || !testCase.hasMoreSpace && spaceError.DeletionError != nil {
+				test.Errorf("deleting the replaced data is to give %v, and gives %v", spaceError.DeletionError, deleteError)
 			}
 		})
 	}
@@ -103,6 +128,9 @@ func TestSwapRefusesToReplaceAMountedKeyFile(test *testing.T) {
 		test.Errorf("the error is %v, want ErrKeyFileMounted with the key's ID", swapError)
 	}
 	checkCurrentData(test, root)
+	if unknownError := data.CheckKeyReplaceable(""); !errors.Is(unknownError, ErrKeyFileMounted) || !strings.HasSuffix(unknownError.Error(), "put the master key there that the data needs") {
+		test.Errorf("without the key's ID, the error is %v", unknownError)
+	}
 }
 
 // inNamespaceVariable is set for the test binary that TestSwapRefusesADatabaseThatIsMountedItself

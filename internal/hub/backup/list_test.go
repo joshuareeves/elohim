@@ -168,7 +168,7 @@ func TestListIsLimited(test *testing.T) {
 	for _, testCase := range []struct {
 		addUpTo  int
 		wantMore bool
-	}{{maximumListedFiles, false}, {maximumListedFiles + 1, true}} {
+	}{{MaximumListedFiles, false}, {MaximumListedFiles + 1, true}} {
 		for ; fileCount < testCase.addUpTo; fileCount++ {
 			addForgery(test, folder, forged, testTime.Add(time.Duration(fileCount)*time.Second))
 		}
@@ -176,12 +176,12 @@ func TestListIsLimited(test *testing.T) {
 		if listError != nil {
 			test.Fatal(listError)
 		}
-		if len(listing.Backups) != maximumListedFiles || listing.HasMore != testCase.wantMore {
+		if len(listing.Backups) != MaximumListedFiles || listing.HasMore != testCase.wantMore {
 			test.Fatalf("of %d backups the list has %d, and more: %t, want %d and %t",
-				fileCount, len(listing.Backups), listing.HasMore, maximumListedFiles, testCase.wantMore)
+				fileCount, len(listing.Backups), listing.HasMore, MaximumListedFiles, testCase.wantMore)
 		}
 		oldest := listing.Backups[len(listing.Backups)-1].Manifest.CreatedAt
-		if want := testTime.Add(time.Duration(fileCount-maximumListedFiles) * time.Second); !oldest.Equal(want) {
+		if want := testTime.Add(time.Duration(fileCount-MaximumListedFiles) * time.Second); !oldest.Equal(want) {
 			test.Errorf("the oldest backup in the list is of %s, want %s", oldest, want)
 		}
 	}

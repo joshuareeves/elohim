@@ -101,12 +101,9 @@ func LoadConfig(arguments []string, lookupEnvironment func(string) string, usage
 	if pathsError != nil {
 		return Config{}, pathsError
 	}
-	absoluteBackupDirectory := *backupDirectory
-	if absoluteBackupDirectory != "" {
-		var backupDirectoryError error
-		if absoluteBackupDirectory, backupDirectoryError = filepath.Abs(*backupDirectory); backupDirectoryError != nil {
-			return Config{}, fmt.Errorf("ELOHIM_BACKUP_DIR (--backup-dir) %q: %w", *backupDirectory, backupDirectoryError)
-		}
+	absoluteBackupDirectory, backupDirectoryError := absoluteBackupPath(*backupDirectory)
+	if backupDirectoryError != nil {
+		return Config{}, backupDirectoryError
 	}
 	if listenError := checkListenAddress(*listenAddress); listenError != nil {
 		return Config{}, fmt.Errorf("ELOHIM_LISTEN (--listen) %q: %w", *listenAddress, listenError)
@@ -115,15 +112,15 @@ func LoadConfig(arguments []string, lookupEnvironment func(string) string, usage
 	if !knownLevel {
 		return Config{}, fmt.Errorf("ELOHIM_LOG_LEVEL (--log-level) %q: must be debug, info, warn or error", *logLevel)
 	}
-	packaging := lookupEnvironment("ELOHIM_PACKAGING")
-	if packaging != "" && packaging != containerPackaging {
-		return Config{}, fmt.Errorf("ELOHIM_PACKAGING %q: must be %s, as the hub's image sets it, or not be set", packaging, containerPackaging)
+	inContainer, packagingError := isInContainer(lookupEnvironment)
+	if packagingError != nil {
+		return Config{}, packagingError
 	}
 
 	return Config{
 		DataDirectory: absoluteDataDirectory, MasterKeyFile: absoluteMasterKeyFile, BackupDirectory: absoluteBackupDirectory,
 		ListenAddress: *listenAddress, LogLevel: level,
-		InContainer: packaging == containerPackaging, MountTable: linuxMountTable, BlockDevices: linuxBlockDevices,
+		InContainer: inContainer, MountTable: linuxMountTable, BlockDevices: linuxBlockDevices,
 	}, nil
 }
 
@@ -272,6 +269,93 @@ func absolutePaths(dataDirectory, masterKeyFile string) (absoluteDataDirectory, 
 		return "", "", fmt.Errorf("ELOHIM_MASTER_KEY_FILE (--master-key-file) %q: %w", masterKeyFile, masterKeyFileError)
 	}
 	return absoluteDataDirectory, absoluteMasterKeyFile, nil
+}
+
+// RestoreConfig is what ListRestorable, RestoreData and DeleteReplacedData need.
+type RestoreConfig struct {
+	// Hub has the hub's settings for its folders and its container, and not ListenAddress and
+	// LogLevel, which the command doesn't take.
+	Hub Config
+	// Name is what was given as the name of a backup, or "" for nothing. It may be anything,
+	// also a master key that was pasted into the wrong place.
+	Name string
+	// DeletesReplacedData is whether the replaced data is to be deleted. Name is empty then.
+	DeletesReplacedData bool
+}
+
+// LoadRestoreConfig is LoadConfig for the command "restore", with arguments after its name: the
+// name of a backup, and before or after it the flags for the hub's folders, or the one for
+// deleting the replaced data. Without a name it returns no error: the command then says which
+// backups there are. It returns flag.ErrHelp for -help, once the flags are written to usageOutput.
+// The error about an unexpected argument doesn't repeat it, since it may be a key.
+func LoadRestoreConfig(arguments []string, lookupEnvironment func(string) string, usageOutput io.Writer) (RestoreConfig, error) {
+	flags := flag.NewFlagSet("elohim-hub restore <name>", flag.ContinueOnError)
+	flags.SetOutput(io.Discard) // its errors repeat what was typed
+	dataDirectory := flags.String("data-dir", lookupEnvironment("ELOHIM_DATA_DIR"),
+		"the hub's data folder, which must exist (env ELOHIM_DATA_DIR, required)")
+	masterKeyFile := flags.String("master-key-file", lookupEnvironment("ELOHIM_MASTER_KEY_FILE"),
+		"the hub's master key file, which may be missing (env ELOHIM_MASTER_KEY_FILE, default <data dir>/master.key)")
+	backupDirectory := flags.String("backup-dir", lookupEnvironment("ELOHIM_BACKUP_DIR"),
+		"folder with the hub's backups (env ELOHIM_BACKUP_DIR)")
+	deletesReplacedData := flags.Bool("delete-replaced", false,
+		"delete the data that the last restore replaced, which can't be restored any more then")
+	var name string
+	parseError := flags.Parse(arguments)
+	if parseError == nil && flags.NArg() > 0 {
+		// Parse stops at the name, so what follows it is parsed on its own.
+		name = flags.Arg(0)
+		parseError = flags.Parse(flags.Args()[1:])
+	}
+	if errors.Is(parseError, flag.ErrHelp) {
+		flags.SetOutput(usageOutput)
+		flags.Usage()
+		return RestoreConfig{}, flag.ErrHelp
+	}
+	if parseError != nil || flags.NArg() > 0 || (name != "" && *deletesReplacedData) {
+		return RestoreConfig{}, errors.New("unexpected flag or argument: give one name from the list of backups, or --delete-replaced, or nothing for the list. The hub's folders are flags or ELOHIM_* variables")
+	}
+	absoluteDataDirectory, absoluteMasterKeyFile, pathsError := absolutePaths(*dataDirectory, *masterKeyFile)
+	if pathsError != nil {
+		return RestoreConfig{}, pathsError
+	}
+	absoluteBackupDirectory, backupDirectoryError := absoluteBackupPath(*backupDirectory)
+	if backupDirectoryError != nil {
+		return RestoreConfig{}, backupDirectoryError
+	}
+	inContainer, packagingError := isInContainer(lookupEnvironment)
+	if packagingError != nil {
+		return RestoreConfig{}, packagingError
+	}
+	return RestoreConfig{
+		Hub: Config{
+			DataDirectory: absoluteDataDirectory, MasterKeyFile: absoluteMasterKeyFile, BackupDirectory: absoluteBackupDirectory,
+			InContainer: inContainer, MountTable: linuxMountTable, BlockDevices: linuxBlockDevices,
+		},
+		Name: name, DeletesReplacedData: *deletesReplacedData,
+	}, nil
+}
+
+// absoluteBackupPath returns the setting for the folder of the backups as an absolute path, or
+// "" if there is none.
+func absoluteBackupPath(backupDirectory string) (string, error) {
+	if backupDirectory == "" {
+		return "", nil
+	}
+	absoluteDirectory, directoryError := filepath.Abs(backupDirectory)
+	if directoryError != nil {
+		return "", fmt.Errorf("ELOHIM_BACKUP_DIR (--backup-dir) %q: %w", backupDirectory, directoryError)
+	}
+	return absoluteDirectory, nil
+}
+
+// isInContainer reports whether the program runs in the container of the hub's image, which
+// says so.
+func isInContainer(lookupEnvironment func(string) string) (bool, error) {
+	packaging := lookupEnvironment("ELOHIM_PACKAGING")
+	if packaging != "" && packaging != containerPackaging {
+		return false, fmt.Errorf("ELOHIM_PACKAGING %q: must be %s, as the hub's image sets it, or not be set", packaging, containerPackaging)
+	}
+	return packaging == containerPackaging, nil
 }
 
 func valueOr(value, fallback string) string {

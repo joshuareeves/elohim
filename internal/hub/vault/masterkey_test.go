@@ -227,6 +227,32 @@ func TestReadMasterKeyFileGivesEachRefusalItsOwnMessage(test *testing.T) {
 	}
 }
 
+// m2/backup, AC-9: a key is taken as a user types it: the line of a key file with any space around
+// it. Anything else is refused like a key file, and no error repeats it.
+func TestParseMasterKey(test *testing.T) {
+	line := strings.TrimSpace(randomKeyLine(test))
+	path := filepath.Join(test.TempDir(), "master.key")
+	writeKeyFile(test, path, line, 0o400)
+	wantKey, readError := readMasterKeyFile(path)
+	if readError != nil {
+		test.Fatal(readError)
+	}
+	for _, text := range []string{line, line + "\n", " \t" + line + " \r\n", "\n\n\u00a0" + line + "\u2003\n"} {
+		if keyVault, parseError := ParseMasterKey([]byte(text)); parseError != nil || keyVault.MasterKeyID() != wantKey.id {
+			test.Errorf("a line with %d characters of space gives %v, want the key", len(text)-len(line), parseError)
+		}
+	}
+	encodedKey := strings.TrimPrefix(line, "elohim-master-key-v1:")
+	for text, wantError := range map[string]error{
+		"": ErrMasterKeyFormat, encodedKey: ErrMasterKeyFormat, line[:len(line)-1]: ErrMasterKeyFormat, line + " " + line: ErrMasterKeyFormat,
+		"elohim-master-key-v1: " + encodedKey: ErrMasterKeyFormat, "elohim-master-key-v2:" + encodedKey: ErrMasterKeyVersion,
+	} {
+		if _, parseError := ParseMasterKey([]byte(text)); !errors.Is(parseError, wantError) || strings.Contains(fmt.Sprint(parseError), encodedKey[:16]) {
+			test.Errorf("a wrong line of %d characters gives an error that isn't %v, or that repeats the key", len(text), wantError)
+		}
+	}
+}
+
 // m2/backup, ACs 9 and 11: a restore writes the key that a backup was made with, in the form of a
 // master key file, and tells by a key's ID which one is in a file.
 // The file is for its owner only from the start, and never replaces another one.
