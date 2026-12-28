@@ -145,6 +145,14 @@ Backups of the hub from a page in Settings, into a folder that the user chooses,
     - "Hosts that were added after that time aren't in the list any more. Add them again." This part always shows.
   - **Its color** is the one of a warning while it has one of the first two parts, and grey with the last one alone. The row of a refused host says "The agent's certificate is newer than the one the restored hub knows."
   - **An Admin ends it with Dismiss,** for everybody. It goes into the audit log as `restore_notice.dismissed`, and ends the sign-in page's text about the restore too. The others see the button disabled, with the reason. The row in `last_restore` stays, with the time of the dismissal, so refused hosts keep their reason. The next restore shows the notice again.
+- **Settled while building the notice** *(2026-12-28)*:
+  - **The built notice is approved** by the owner, with pictures, also the part for hosts that had no agent yet in the backup, the page of a refused host, and "The agent of another host answers at this host's address."
+  - **Accepted risk** (by the owner, 2026-12-28): the reason goes by the times at which certificates were issued. If the hub's clock was wrong at some time, an old stolen certificate can look newer than the stored one after a restore. The host then says that its certificate is newer than the one the restored hub knows, although somebody else answers there. The connection stays refused, and the advice is the same as for any other refused certificate, so only the reason is wrong. Not explaining these refusals was the alternative.
+  - **The reason needs no proof of the key,** as before: the hub refuses in the handshake, before the other side has shown that it holds the key. Nothing is stored or trusted by it.
+  - **"Newer than the restored hub knows"** is only said on a hub that was restored at some time.
+  - **A host that never had an agent** leaves the notice as soon as it has a new token, since that is all that the notice asks for. A refused host leaves it when its agent is accepted.
+  - **A host that answers with another problem,** such as an agent that is too old, isn't in the notice. Its row says what is wrong.
+  - **A dismissal** reaches other open pages with their next request, within 15 seconds.
 
 ## Acceptance criteria
 
