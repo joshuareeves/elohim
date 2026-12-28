@@ -153,6 +153,13 @@ Backups of the hub from a page in Settings, into a folder that the user chooses,
   - **A host that never had an agent** leaves the notice as soon as it has a new token, since that is all that the notice asks for. A refused host leaves it when its agent is accepted.
   - **A host that answers with another problem,** such as an agent that is too old, isn't in the notice. Its row says what is wrong.
   - **A dismissal** reaches other open pages with their next request, within 15 seconds.
+- **Settled while writing the user page** *(2026-12-28)*:
+  - **The backup line in `compose.yaml` stands above the key's lines,** so that Compose takes the file with the backups and the key as a secret, in whichever order they're changed. The installing page says to move it in an older file.
+  - **The app links to the user page of the hub's own version** on GitHub, or to the one on `main` if the version isn't a release's.
+  - **Formatting a disk isn't on the page,** since it deletes everything on it. The page says that the disk needs a file system of Linux's.
+  - **The password of an SMB share** goes into a file that only root can read, not into `/etc/fstab`.
+  - **Tried so far:** a disk with ext4 by hand, and an ordinary folder. NFS and SMB only run with a stand-in for `mount`, and the page says so.
+  - **One command has no test:** changing the Windows firewall rule. A test compares the rule's name with the installer's.
 
 ## Acceptance criteria
 
