@@ -1157,3 +1157,13 @@ Review entries:
 - **Pre-existing:** the comment of `StateAwaitingEnrollment` in `internal/hub/machines/machines.go` leaves out a certificate that no agent has presented yet, and `builtinaddresses_test.go` and `bundles_test.go` discard errors of `Close` without a reason. Not fixed.
 - **Impact:** three fix rounds.
 - **Triage:** none
+
+### 2026-12-27: m2/backup task c, second part merged
+- **Spec:** m2/backup, ACs 7, 8, 9 and 11: the command `elohim-hub restore`
+- **What happened:** full review: security 1 warning, spec 1 blocking, 2 warnings and 1 question, quality 2 blocking and 3 warnings. All three blocking ones were in tests. Verification 1: quality 1 warning, a comment, corrected without another review.
+- **Went well:** the developer noticed that the advice for a full disk could lead to deleting the only copy that works. Asked for the other cases of each finding's kind, they found an audit entry for a deletion that was then refused.
+- **Security reviewer:** found that Docker's `-T` shows a key that is typed, which the command can't notice. Its help says so now.
+- **Spec gaps found:** the audit entry of `--delete-replaced`, the list during an interrupted restore, output that can't be written, and a damaged note when space is short. All are in the spec now.
+- **For task f:** following the user page, the backup line and the key as a Docker secret end up in an order that Compose refuses.
+- **Impact:** one fix round.
+- **Triage:** none
