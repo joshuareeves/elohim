@@ -159,6 +159,7 @@ Backups of the hub from a page in Settings, into a folder that the user chooses,
   - **Formatting a disk isn't on the page,** since it deletes everything on it. The page says that the disk needs a file system of Linux's.
   - **The password of an SMB share** goes into a file that only root can read, not into `/etc/fstab`.
   - **Tried so far:** a disk with ext4 by hand, and an ordinary folder. NFS and SMB only run with a stand-in for `mount`, and the page says so.
+  - **The four additions to security.md are approved** by the owner (2026-12-28): a backup is untrusted until its seal fits, what a restore ends, no key or readable secret in a backup, and what is audited, with the exception for the command.
   - **One command has no test:** changing the Windows firewall rule. A test compares the rule's name with the installer's.
 
 ## Acceptance criteria
