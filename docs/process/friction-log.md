@@ -1185,3 +1185,12 @@ Review entries:
 - **Pre-existing:** `web/src/components/shared/CodeBlock.vue` uses the class `max-h-96`, which the built CSS doesn't have, so long blocks don't scroll. Not fixed.
 - **Impact:** one fix round.
 - **Triage:** none
+
+### 2026-12-28: m2/backup task e merged
+- **Spec:** m2/backup, AC 14: the notice on the Hosts page after a restore, and why an agent is refused
+- **What happened:** full review: security clean, spec 2 warnings and 1 question, quality 1 warning, nothing blocking. Verification 1: one warning about two names in a test, corrected afterwards.
+- **Went well:** the approved mockup, so the built page needed no change. The developer brought the case of a wrong clock to the owner, who accepted it as a risk.
+- **Orchestrator:** the brief and the spec differed on a certificate that names an unknown machine. The developer followed the spec, which was right.
+- **Spec gap found:** when a host that never had an agent leaves the notice. Two decisions said different things, and the spec now has one.
+- **Impact:** one fix round.
+- **Triage:** none
