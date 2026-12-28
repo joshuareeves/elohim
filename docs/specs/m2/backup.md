@@ -114,6 +114,13 @@ Backups of the hub from a page in Settings, into a folder that the user chooses,
   - **The last failure** is kept in memory only, until the next backup or restore begins or the hub ends. The audit log has it for good.
   - **Every role sees** why something failed and the IDs of master keys, which aren't secret. No path of the backup folder is in there.
   - **The sign-in page** gets the time of the restored data and whether it was replaced data, nothing else.
+- **Settled while building the page** *(2026-12-28)*:
+  - **The page is approved** by the owner, with pictures of all its states. How it looks on a phone is left to the phone pass.
+  - **The table shows the newest 10** and has a button for all of them, so that the card for restoring doesn't end up below a thousand lines.
+  - **Files that the hub can't read** are named below the table with the reason, since they have no time, version or size, and can't be chosen for restoring.
+  - **A lost answer to Restore** counts as a restore that may have begun: the dialog says so, and doesn't send another one before the state has been read again.
+  - **The restart page** shows as soon as a request fails while a restore runs.
+  - **Another tab** ends on the sign-in page when somebody comes back to it, at the latest after a minute.
 - **Settled before building tasks e and f (ACs 14 to 16)** *(third question pass, 2026-12-27)*:
   - **A refusal comes from the restore** if the agent's certificate is from the hub's own agent CA, names this machine, isn't stored, and was issued no earlier than the newest one stored for it. The backup's time isn't used, since that goes wrong after a second restore. An old stolen key never matches. The words "because the hub was restored" need a row in `last_restore`.
   - **It has a condition code of its own in the API,** `certificateNewerThanRestore`, since the page picks its advice by the code. The connection's state stays `certificateRejected`.
