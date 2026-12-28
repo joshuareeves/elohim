@@ -1,6 +1,6 @@
 # Spec m2/backup
 
-**Status:** In build · **Milestone:** M2 · **Depends on:** [m2/release-workflow](release-workflow.md) · [M2 index](README.md)
+**Status:** Done · **Milestone:** M2 · **Depends on:** [m2/release-workflow](release-workflow.md) · [M2 index](README.md)
 
 Backups of the hub from a page in Settings, into a folder that the user chooses, and restoring them there or with a command. It ends in a hub that can be brought back on a new machine from a backup and the saved master key. The way back after an update comes with `m2/upgrade`.
 

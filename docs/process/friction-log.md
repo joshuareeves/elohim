@@ -1215,3 +1215,10 @@ Review entries:
 - **Orchestrator:** the brief asked for commands that run in tests as written, but didn't say in which kind of shell.
 - **Impact:** two fix rounds.
 - **Triage:** Tooling: the tests' shell is changed for all user pages with commands that run in a container.
+
+### 2026-12-28: Review: m2/backup
+- **Went well:** the owner approved mockups before the page and the notice were built, so the built ones needed hardly any change. Asked for the other cases of each finding's kind, the developers found real faults, among them two ways to lose the last copy of the data that works. Tests that interrupt a restore at every step found four gaps before the review.
+- **Didn't:** the tests ran the user page's commands in a shell that stops at the first failure, so a dangerous command came as far as the review. Proving that its fix works then filled this PC's disk for some minutes.
+- **Improvement for next spec:** `task check` finds a slice that is searched in a loop. Reviewers found that kind of thing in three of this spec's eight parts, and in earlier specs. Kept open: an edit that could do harm only runs with a stand-in, also in a container.
+- **Leftovers:** cleaned up with the new check. The discarded errors of `Close` in `builtinaddresses_test.go` and `bundles_test.go` do have their reason, in the comment above the first of them, so nothing was to do there.
+- **CLAUDE.md:** no change.
