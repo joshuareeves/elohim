@@ -1176,3 +1176,12 @@ Review entries:
 - **Process:** the page was begun during the fix round, in a worktree of its own. The full check ran in two parts at the same time.
 - **Impact:** one fix round.
 - **Triage:** none
+
+### 2026-12-28: m2/backup task d, second part merged
+- **Spec:** m2/backup, ACs 2, 5, 12 and 13: the page Settings → Backups
+- **What happened:** full review: security clean, spec 2 blocking, 3 warnings and 1 question, quality 1 blocking, 3 warnings and 1 question. One blocking one was the limit of the list, which the spec now has; the others were a missing test and names in tests. Verification 1 clean.
+- **Went well:** the owner approved the page from pictures of the real page in all its states, which the developer took with made-up answers. Asked for the other cases of each finding's kind, the developer found that empty texts from the hub got past every fallback.
+- **Orchestrator:** noticed the frame around a heading in the pictures, which no reviewer had named. The brief asked for pictures in light mode, which the app doesn't have.
+- **Pre-existing:** `web/src/components/shared/CodeBlock.vue` uses the class `max-h-96`, which the built CSS doesn't have, so long blocks don't scroll. Not fixed.
+- **Impact:** one fix round.
+- **Triage:** none
