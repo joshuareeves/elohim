@@ -20,6 +20,8 @@ type ConditionCode = Schemas["MachineConditionCode"];
 const Expected: Record<ConditionCode, [Schemas["MachineConditionSeverity"], "banner" | "none"]> = {
   down: ["down", "banner"],
   certificateRejected: ["down", "banner"],
+  certificateNewerThanRestore: ["down", "banner"],
+  certificateOfOtherMachine: ["down", "banner"],
   tokenExpired: ["down", "none"],
   tokenRejected: ["down", "none"],
   incompatible: ["critical", "banner"],
@@ -86,6 +88,15 @@ describe("the banners of a host", () => {
     expect(readBanners(machineWith(code, "down"))[0]?.detail).toContain(
       "issue a new token in Settings",
     );
+  });
+
+  // m2/backup AC 14: a host's page says why its agent is refused after a restore, and what to do.
+  it("say what to do about a certificate from after the restore, or of another host", () => {
+    expect(readBanners(machineWith("certificateNewerThanRestore", "down"))[0]?.detail).toBe(
+      "The agent got it after the time that the hub was restored to, so the hub refuses it. Issue a new token in Settings and run the new command on the host.",
+    );
+    const other = readBanners(machineWith("certificateOfOtherMachine", "down"))[0]?.detail;
+    expect(other).toBe("To fix this, check the address and the port in Settings.");
   });
 
   it("say it for a host that's down only after a failed update", () => {

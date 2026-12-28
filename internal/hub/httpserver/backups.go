@@ -238,6 +238,38 @@ func (operations operations) DeleteReplacedData(ctx context.Context, _ DeleteRep
 	return DeleteReplacedData204Response{}, nil
 }
 
+// newRestoredTime returns what everybody may know of the hub's last restore, also without a session.
+func newRestoredTime(notice backupruns.RestoreNotice) RestoredTime {
+	return RestoredTime{DataFrom: notice.DataFrom, IsReplacedData: notice.IsReplacedData}
+}
+
+// GetRestoreNotice answers with the notice about the hub's last restore, or without one.
+func (operations operations) GetRestoreNotice(ctx context.Context, _ GetRestoreNoticeRequestObject) (GetRestoreNoticeResponseObject, error) {
+	notice, readError := operations.backups.RestoreNotice(ctx)
+	if readError != nil {
+		return nil, readError
+	}
+	var answer GetRestoreNotice200JSONResponse
+	if notice != nil {
+		answer.Current = &RestoreNotice{Id: notice.RestoreID, Restored: newRestoredTime(*notice)}
+	}
+	return answer, nil
+}
+
+// DismissRestoreNotice answers 204 once the notice is dismissed for everybody, by whomever.
+func (operations operations) DismissRestoreNotice(ctx context.Context, request DismissRestoreNoticeRequestObject) (DismissRestoreNoticeResponseObject, error) {
+	dismissError := operations.backups.DismissRestoreNotice(ctx, request.Id, requestCaller(ctx))
+	if errors.Is(dismissError, backupruns.ErrUnknownNotice) {
+		return DismissRestoreNotice404ApplicationProblemPlusJSONResponse{
+			ProblemApplicationProblemPlusJSONResponse(newProblem(http.StatusNotFound, "The hub's last restore is another one.")),
+		}, nil
+	}
+	if dismissError != nil {
+		return nil, dismissError
+	}
+	return DismissRestoreNotice204Response{}, nil
+}
+
 func newConflictResponse(detail string) ProblemApplicationProblemPlusJSONResponse {
 	return ProblemApplicationProblemPlusJSONResponse(newProblem(http.StatusConflict, detail))
 }

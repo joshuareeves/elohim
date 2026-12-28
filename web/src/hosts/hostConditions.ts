@@ -20,6 +20,8 @@ type ConditionCode = components["schemas"]["MachineConditionCode"];
 const ConditionPlaces: Record<ConditionCode, "banner" | "enrollment" | "besideState" | "header"> = {
   down: "banner",
   certificateRejected: "banner",
+  certificateNewerThanRestore: "banner",
+  certificateOfOtherMachine: "banner",
   tokenExpired: "enrollment",
   tokenRejected: "enrollment",
   incompatible: "banner",
@@ -63,11 +65,19 @@ const ReinstallText =
 const ReinstallAfterUpdateText =
   "If the agent doesn't come back by itself, issue a new token in Settings and install the agent again with it.";
 
+const NewTokenAfterRestoreText =
+  "The agent got it after the time that the hub was restored to, so the hub refuses it. Issue a new token in Settings and run the new command on the host.";
+const CheckAddressText = "To fix this, check the address and the port in Settings.";
+
 function detailOf(machine: unknown, code: string): string | undefined {
   switch (code) {
     case "certificateRejected":
     case "incompatible":
       return ReinstallText;
+    case "certificateNewerThanRestore":
+      return NewTokenAfterRestoreText;
+    case "certificateOfOtherMachine":
+      return CheckAddressText;
     case "down":
       return hasFailedUpdate(machine) ? ReinstallAfterUpdateText : undefined;
     case "updateFailed":

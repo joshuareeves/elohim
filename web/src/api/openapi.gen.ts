@@ -76,7 +76,7 @@ export interface paths {
         };
         /**
          * Which step the request's unfinished sign-in is at.
-         * @description Also answers without one, with no step in it: it has ended, or there never was one. Ask after a reload. If the hub's data was restored, it also says to which time, since the password and the authenticator of that time count.
+         * @description Also answers without one, with no step in it: it has ended, or there never was one. Ask after a reload. If the hub's data was restored, it also says to which time, since the password and the authenticator of that time count, until an Admin dismisses the notice about it.
          */
         get: operations["getSignInStep"];
         put?: never;
@@ -754,6 +754,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/restore-notice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The notice about the hub's last restore.
+         * @description Until an Admin dismisses it. Which hosts the restore left something to do for is in listMachines: those with the condition certificateNewerThanRestore, and those with isAwaitedSinceRestore, except while such a machine only waits for an agent to enroll with a new token. It never looks at the folder of the backups.
+         */
+        get: operations["getRestoreNotice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/restore-notice/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Dismiss the notice about a restore, for everybody.
+         * @description It ends what getSignInStep says about the restore too. Also 204 if somebody else has dismissed it. 404 if the hub's last restore is another one, whose notice stays. It's audited.
+         */
+        delete: operations["dismissRestoreNotice"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/release": {
         parameters: {
             query?: never;
@@ -864,6 +904,14 @@ export interface components {
             dataFrom: string;
             /** @description Whether it's the data that an earlier restore had replaced, which the hub had until dataFrom, and not a backup from then. */
             isReplacedData: boolean;
+        };
+        CurrentRestoreNotice: {
+            current?: components["schemas"]["RestoreNotice"];
+        };
+        RestoreNotice: {
+            /** @description Of the restore, for dismissRestoreNotice. */
+            id: string;
+            restored: components["schemas"]["RestoredTime"];
         };
         /** @description Either of the two codes, and not both. */
         CodeEntry: {
@@ -1029,6 +1077,8 @@ export interface components {
              */
             tokenExpiresAt: number;
             tokenState: components["schemas"]["TokenState"];
+            /** @description Whether the machine was in the data that the hub was last restored to, and its agent hasn't answered a heartbeat since. False on a hub that was never restored. */
+            isAwaitedSinceRestore: boolean;
             /**
              * Format: int64
              * @description When the agent last answered, in Unix milliseconds; absent until it has.
@@ -1209,6 +1259,8 @@ export interface components {
          * @description Severity down:
          *     - down: enrolled, and its agent isn't connected or hasn't answered a heartbeat yet.
          *     - certificateRejected, tokenExpired, tokenRejected: as in MachineState.
+         *     - certificateNewerThanRestore, in place of certificateRejected: the hub issued the certificate and lost it by a restore. It's for this machine, or for one that the hub doesn't know, and no older than the machine's stored one. The agent needs a new token. The certificate is only what was presented: nobody has proven to hold its key.
+         *     - certificateOfOtherMachine, in place of certificateRejected: it's for another machine that the hub knows, whose agent most likely answers at the address.
          *
          *     Severity critical:
          *     - incompatible, certificateExpired: as in MachineState.
@@ -1232,7 +1284,7 @@ export interface components {
          *     - updateAvailable: the agent's version differs from the hub's release.
          * @enum {string}
          */
-        MachineConditionCode: "down" | "certificateRejected" | "tokenExpired" | "tokenRejected" | "incompatible" | "certificateExpired" | "noMetrics" | "clockSkewed" | "metricsDropped" | "updateFailed" | "memoryHigh" | "diskHigh" | "temperatureHigh" | "moreMetersHigh" | "waitingForAgent" | "enrolled" | "updating" | "updateAvailable";
+        MachineConditionCode: "down" | "certificateRejected" | "certificateNewerThanRestore" | "certificateOfOtherMachine" | "tokenExpired" | "tokenRejected" | "incompatible" | "certificateExpired" | "noMetrics" | "clockSkewed" | "metricsDropped" | "updateFailed" | "memoryHigh" | "diskHigh" | "temperatureHigh" | "moreMetersHigh" | "waitingForAgent" | "enrolled" | "updating" | "updateAvailable";
         RejectedBatchCount: {
             reason: components["schemas"]["MetricRejectionReason"];
             /** Format: int64 */
@@ -3149,6 +3201,53 @@ export interface operations {
             403: components["responses"]["NotPermitted"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    getRestoreNotice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The notice, if there is one. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurrentRestoreNotice"];
+                };
+            };
+            401: components["responses"]["NotSignedIn"];
+            default: components["responses"]["Problem"];
+        };
+    };
+    dismissRestoreNotice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The notice's id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The notice is dismissed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotPermitted"];
+            404: components["responses"]["Problem"];
             default: components["responses"]["Problem"];
         };
     };

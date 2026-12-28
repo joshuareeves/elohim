@@ -22,6 +22,7 @@ const HealthyMachine: Machine = {
   conditions: [],
   tokenExpiresAt: fixtureEnd - 86_400_000,
   tokenState: "used",
+  isAwaitedSinceRestore: false,
   lastSeenAt: fixtureEnd - 12_000,
   clockOffsetMilliseconds: 4,
   clockSkewed: false,

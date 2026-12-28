@@ -9,6 +9,35 @@ import (
 	"elohim/internal/hub/database"
 )
 
+// m2/backup AC-14: after a restore every machine that is in the data is awaited, whatever its state,
+// and one that is registered later isn't, also not with a clock that was set back.
+func TestAwaitAllAgents(test *testing.T) {
+	registry := newTestRegistry(test)
+	enrolledID := registry.mustRegister(test, "enrolled.example.com", 7475, "Enrolled").MachineID
+	registry.presentCurrentCertificate(test, enrolledID)
+	waitingID := registry.mustRegister(test, "waiting.example.com", 7475, "Waiting").MachineID
+	for _, machine := range registry.mustList(test) {
+		if machine.IsAwaitedSinceRestore {
+			test.Errorf("without a restore %s is awaited since one", machine.DisplayName)
+		}
+	}
+
+	awaitError := database.InTransaction(context.Background(), registry.mainDatabase, func(transaction *sql.Tx) error {
+		return AwaitAllAgents(context.Background(), transaction)
+	})
+	if awaitError != nil {
+		test.Fatal(awaitError)
+	}
+	registry.clock.advance(-time.Hour)
+	laterID := registry.mustRegister(test, "later.example.com", 7475, "Later").MachineID
+
+	for machineID, want := range map[string]bool{enrolledID: true, waitingID: true, laterID: false} {
+		if machine := registry.machineNow(test, machineID); machine.IsAwaitedSinceRestore != want {
+			test.Errorf("%s is awaited since the restore: %t, want %t", machine.DisplayName, machine.IsAwaitedSinceRestore, want)
+		}
+	}
+}
+
 // m2/backup, "After the swap": a restore ends the tokens that are unused in the restored data. The
 // page shows their machines as those whose token has expired, and a new token works as usual. What
 // else the page shows about a token stays, such as when it expired by itself.

@@ -212,6 +212,11 @@ export interface ScreenDataSources {
    * the user's, so it's the session's (`Session.startRestore`).
    */
   deleteReplacedData(): Promise<void>;
+  /**
+   * Dismisses the notice about the restore with this ID, for everybody. Rejects with a
+   * `NotFoundError` if the hub's last restore is another one, whose notice stays.
+   */
+  dismissRestoreNotice(restoreId: string): Promise<void>;
 }
 
 // Bounds on a metrics answer. A machine has at most 500 series (the shared
@@ -342,6 +347,7 @@ const ReadOperationPaths: { [Operation in ReadOperation]: ReadPath<Operation> } 
   getSettings: "/api/v1/settings",
   getRelease: "/api/v1/release",
   getBackups: "/api/v1/backups",
+  getRestoreNotice: "/api/v1/restore-notice",
 };
 
 /** The path a binding's operation reads from, or undefined for an operation that isn't a GET in the contract. */
@@ -719,6 +725,13 @@ export function createHubDataSources(client: Client<paths>): ScreenDataSources {
     },
     async deleteReplacedData() {
       await call(undefined, () => client.DELETE("/api/v1/backups/replaced-data"), backupError);
+    },
+    async dismissRestoreNotice(restoreId) {
+      await call(
+        undefined,
+        () => client.DELETE("/api/v1/restore-notice/{id}", { params: { path: { id: restoreId } } }),
+        operationError,
+      );
     },
   };
 }

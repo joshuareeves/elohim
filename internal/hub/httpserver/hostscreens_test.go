@@ -317,6 +317,7 @@ func TestHealthColorsAndIconsAreDeclared(test *testing.T) {
 		machines.ConditionIncompatible, machines.ConditionCertificateExpired, machines.ConditionNoMetrics, machines.ConditionClockSkewed,
 		machines.ConditionMetricsDropped, machines.ConditionUpdateFailed, machines.ConditionWaitingForAgent, machines.ConditionEnrolled,
 		machines.ConditionUpdating, machines.ConditionUpdateAvailable,
+		machines.ConditionCertificateNewerThanRestore, machines.ConditionCertificateOfOtherMachine,
 	} {
 		if !MachineConditionCode(code).Valid() {
 			test.Errorf("the API doesn't declare the condition %q", code)

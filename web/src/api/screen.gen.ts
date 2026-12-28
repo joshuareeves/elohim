@@ -55,7 +55,7 @@ export type Panel = PanelTypeRules & {
  */
 export type PanelTypeRules = unknown;
 /**
- * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, hostEnrollment, hostToken, overview, releaseStatus, developerMode, hubBackup, hubRestore, zoneList, zoneHeader, zoneChip, groupedTemperatures, diskUsage, moduleOrigin and hostModules are internal, for the core only.
+ * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, hostEnrollment, hostToken, overview, releaseStatus, developerMode, hubBackup, hubRestore, restoreNotice, zoneList, zoneHeader, zoneChip, groupedTemperatures, diskUsage, moduleOrigin and hostModules are internal, for the core only.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "PanelType".
@@ -79,6 +79,7 @@ export type PanelType =
   | "developerMode"
   | "hubBackup"
   | "hubRestore"
+  | "restoreNotice"
   | "zoneList"
   | "zoneHeader"
   | "zoneChip"
@@ -1947,6 +1948,13 @@ export interface HubBackupOptions {}
  * via the `definition` "HubRestoreOptions".
  */
 export interface HubRestoreOptions {}
+/**
+ * Internal. The notice after a restore of the hub: to which time, which hosts need a new token, and which haven't answered since. Nothing shows without one. An Admin dismisses it. The data is the API's notice (getRestoreNotice); the hosts are the ones that the screen reads with listMachines. It takes no options.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "RestoreNoticeOptions".
+ */
+export interface RestoreNoticeOptions {}
 /**
  * Internal. The zones in the list pattern, as a table. The panel knows the API's zone, so the data is an array of those (listZones). It takes no options.
  *

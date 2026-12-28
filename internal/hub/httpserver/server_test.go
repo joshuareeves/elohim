@@ -176,6 +176,14 @@ func (failingOperations) DeleteReplacedData(context.Context, DeleteReplacedDataR
 	return nil, errors.New(internalErrorText)
 }
 
+func (failingOperations) GetRestoreNotice(context.Context, GetRestoreNoticeRequestObject) (GetRestoreNoticeResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
+func (failingOperations) DismissRestoreNotice(context.Context, DismissRestoreNoticeRequestObject) (DismissRestoreNoticeResponseObject, error) {
+	return nil, errors.New(internalErrorText)
+}
+
 func (failingOperations) GetSettings(context.Context, GetSettingsRequestObject) (GetSettingsResponseObject, error) {
 	return nil, errors.New(internalErrorText)
 }
@@ -373,6 +381,14 @@ func (panickingOperations) RestoreBackup(context.Context, RestoreBackupRequestOb
 }
 
 func (panickingOperations) DeleteReplacedData(context.Context, DeleteReplacedDataRequestObject) (DeleteReplacedDataResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) GetRestoreNotice(context.Context, GetRestoreNoticeRequestObject) (GetRestoreNoticeResponseObject, error) {
+	panic(internalErrorText)
+}
+
+func (panickingOperations) DismissRestoreNotice(context.Context, DismissRestoreNoticeRequestObject) (DismissRestoreNoticeResponseObject, error) {
 	panic(internalErrorText)
 }
 

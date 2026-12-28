@@ -453,19 +453,3 @@ func (runner *Runner) Status(ctx context.Context) (Status, error) {
 	}
 	return status, nil
 }
-
-// LastRestore returns which data the hub was last restored to, or nil if it never was.
-func (runner *Runner) LastRestore(ctx context.Context) (*restore.Content, error) {
-	var createdAt int64
-	content := &restore.Content{}
-	readError := runner.config.MainDatabase.QueryRowContext(ctx, "SELECT backup_name, backup_created_at, backup_hub_version FROM last_restore").
-		Scan(&content.BackupName, &createdAt, &content.HubVersion)
-	if errors.Is(readError, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if readError != nil {
-		return nil, fmt.Errorf("reading what the hub was restored to: %w", readError)
-	}
-	content.CreatedAt = time.UnixMilli(createdAt).UTC()
-	return content, nil
-}

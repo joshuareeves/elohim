@@ -81,11 +81,12 @@ const SpanClasses = [
   <RangePicker v-if="section.hasRangePicker" v-model="range" />
   <div class="@container">
     <div class="grid grid-cols-12 gap-3" data-grid>
-      <!-- Empty while its panel is left out, and then no gap in the grid either. -->
+      <!-- Empty while its panel is left out, and then no gap in the grid either. Nor is there one
+           for a panel that has nothing in the layout (`PanelCard`). -->
       <div
         v-for="panel in gridPanels"
         :key="panel.id"
-        class="col-span-12 empty:hidden"
+        class="col-span-12 empty:hidden [&:not(:has(>*>:not(.sr-only,:empty)))]:absolute"
         :class="[
           SpanClasses[panel.layout.span - 1],
           unstretchedIds.has(panel.id) ? 'self-start' : '',

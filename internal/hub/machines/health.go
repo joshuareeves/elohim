@@ -42,22 +42,26 @@ type ConditionCode string
 const (
 	ConditionDown                ConditionCode = "down"
 	ConditionCertificateRejected ConditionCode = "certificateRejected"
-	ConditionTokenExpired        ConditionCode = "tokenExpired"
-	ConditionTokenRejected       ConditionCode = "tokenRejected"
-	ConditionIncompatible        ConditionCode = "incompatible"
-	ConditionCertificateExpired  ConditionCode = "certificateExpired"
-	ConditionNoMetrics           ConditionCode = "noMetrics"
-	ConditionClockSkewed         ConditionCode = "clockSkewed"
-	ConditionMetricsDropped      ConditionCode = "metricsDropped"
-	ConditionUpdateFailed        ConditionCode = "updateFailed"
-	ConditionMemoryHigh          ConditionCode = "memoryHigh"
-	ConditionDiskHigh            ConditionCode = "diskHigh"
-	ConditionTemperatureHigh     ConditionCode = "temperatureHigh"
-	ConditionMoreMetersHigh      ConditionCode = "moreMetersHigh"
-	ConditionWaitingForAgent     ConditionCode = "waitingForAgent"
-	ConditionEnrolled            ConditionCode = "enrolled"
-	ConditionUpdating            ConditionCode = "updating"
-	ConditionUpdateAvailable     ConditionCode = "updateAvailable"
+	// ConditionCertificateNewerThanRestore and ConditionCertificateOfOtherMachine
+	// are in place of ConditionCertificateRejected, by the RejectionCause.
+	ConditionCertificateNewerThanRestore ConditionCode = "certificateNewerThanRestore"
+	ConditionCertificateOfOtherMachine   ConditionCode = "certificateOfOtherMachine"
+	ConditionTokenExpired                ConditionCode = "tokenExpired"
+	ConditionTokenRejected               ConditionCode = "tokenRejected"
+	ConditionIncompatible                ConditionCode = "incompatible"
+	ConditionCertificateExpired          ConditionCode = "certificateExpired"
+	ConditionNoMetrics                   ConditionCode = "noMetrics"
+	ConditionClockSkewed                 ConditionCode = "clockSkewed"
+	ConditionMetricsDropped              ConditionCode = "metricsDropped"
+	ConditionUpdateFailed                ConditionCode = "updateFailed"
+	ConditionMemoryHigh                  ConditionCode = "memoryHigh"
+	ConditionDiskHigh                    ConditionCode = "diskHigh"
+	ConditionTemperatureHigh             ConditionCode = "temperatureHigh"
+	ConditionMoreMetersHigh              ConditionCode = "moreMetersHigh"
+	ConditionWaitingForAgent             ConditionCode = "waitingForAgent"
+	ConditionEnrolled                    ConditionCode = "enrolled"
+	ConditionUpdating                    ConditionCode = "updating"
+	ConditionUpdateAvailable             ConditionCode = "updateAvailable"
 )
 
 // Condition is one thing to know about a machine as it is now.
@@ -111,7 +115,14 @@ func healthOf(stored facts, releaseVersion string, now time.Time) (health Health
 			add(ConditionDown, HealthDown, "The agent doesn't answer the hub.", time.Time{})
 		}
 	case StateCertificateRejected:
-		add(ConditionCertificateRejected, HealthDown, "The agent presented a certificate that the hub doesn't accept for this host.", time.Time{})
+		switch stored.rejectionCause {
+		case RejectionNewerThanRestore:
+			add(ConditionCertificateNewerThanRestore, HealthDown, "The agent's certificate is newer than the one the restored hub knows.", time.Time{})
+		case RejectionOfOtherMachine:
+			add(ConditionCertificateOfOtherMachine, HealthDown, "The agent of another host answers at this host's address.", time.Time{})
+		case RejectionUnexplained:
+			add(ConditionCertificateRejected, HealthDown, "The agent presented a certificate that the hub doesn't accept for this host.", time.Time{})
+		}
 	case StateTokenExpired:
 		expiredAt := stored.tokenExpiresAt
 		if expiredAt.After(now) {

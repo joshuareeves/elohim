@@ -134,9 +134,28 @@ const (
 	ConnectionIncompatible ConnectionStatus = "incompatible"
 )
 
+// RejectionCause is how it comes that the hub refuses the certificate that an
+// agent presented, as far as the certificate shows it. The certificate is
+// refused all the same: this only decides what the user is told to do.
+type RejectionCause string
+
+const (
+	// RejectionUnexplained is any certificate that isn't one of the others.
+	RejectionUnexplained RejectionCause = ""
+	// RejectionNewerThanRestore means the hub was restored to a time before it
+	// issued the certificate, and so doesn't know it any more. The agent needs a
+	// new token.
+	RejectionNewerThanRestore RejectionCause = "newerThanRestore"
+	// RejectionOfOtherMachine means the certificate names another machine that
+	// the hub knows: most likely that one has the address now.
+	RejectionOfOtherMachine RejectionCause = "otherMachine"
+)
+
 // Connection is what the dialer last saw of a machine, and where it dialed.
 type Connection struct {
 	Status ConnectionStatus
+	// RejectionCause means nothing unless Status is ConnectionCertificateRejected.
+	RejectionCause RejectionCause
 	// Address and Port are the machine's as they were for that attempt.
 	Address string
 	Port    int
@@ -251,6 +270,9 @@ type Machine struct {
 	// LastSeen is when the agent last answered a heartbeat, by the hub's
 	// clock; nil until it has answered one.
 	LastSeen *time.Time
+	// IsAwaitedSinceRestore says the hub was restored, and the machine, which
+	// was in the restored data, hasn't answered a heartbeat since.
+	IsAwaitedSinceRestore bool
 	// ClockOffsetMilliseconds is how far the agent's clock was ahead of the
 	// hub's (negative: behind) when it last answered a heartbeat; nil until
 	// it has answered one with its time, and when the last answer held none.
@@ -514,7 +536,7 @@ func (registry *Registry) Get(ctx context.Context, machineID, releaseVersion str
 // selectMachines reads the columns that scanMachine scans, of every machine.
 const selectMachines = `
 	SELECT machines.id, display_name, address, port, platform, chip_color, icon_override,
-		zones.id, zones.name, zones.exposed, token_expires_at, token_used_at, token_rejected_at, last_seen_at, clock_offset_milliseconds,
+		zones.id, zones.name, zones.exposed, token_expires_at, token_used_at, token_rejected_at, last_seen_at, awaited_since_restore, clock_offset_milliseconds,
 		agent_version, agent_os, agent_os_version, agent_os_id, agent_architecture,
 		agent_hostname, agent_hardware_model, agent_cpu_model, agent_cpu_core_count,
 		agent_protocol_major, update_id, update_target_version, update_requested_at, update_ended_at, update_failure,
@@ -594,7 +616,8 @@ func (registry *Registry) readFacts(
 			counts = MetricCounts{RejectedBatches: map[MetricRejectionReason]MetricCount{}, DroppedSamples: map[MetricDropReason]MetricCount{}}
 		}
 		machine.MetricCounts = counts
-		stored.connection = connections[machine.ID].statusAt(machine.Address, machine.Port)
+		connection := connections[machine.ID]
+		stored.connection, stored.rejectionCause = connection.statusAt(machine.Address, machine.Port), connection.RejectionCause
 		stored.metricCounts, stored.metricTimes = counts, metricTimes[machine.ID]
 		machine.State = stateOf(*stored, now)
 		machine.TokenState = stored.tokenState(now)
@@ -658,7 +681,7 @@ func scanMachine(rows *sql.Rows) (Machine, facts, error) {
 	var zoneExposed sql.NullBool
 	var platform, iconOverride, zoneID, zoneName, version, operatingSystem, osVersion, osID, architecture, hostname, hardwareModel, cpuModel sql.NullString
 	scanError := rows.Scan(&machine.ID, &machine.DisplayName, &machine.Address, &machine.Port, &platform, &chipColor, &iconOverride,
-		&zoneID, &zoneName, &zoneExposed, &tokenExpiresAt, &tokenUsedAt, &tokenRejectedAt, &lastSeenAt, &clockOffset,
+		&zoneID, &zoneName, &zoneExposed, &tokenExpiresAt, &tokenUsedAt, &tokenRejectedAt, &lastSeenAt, &machine.IsAwaitedSinceRestore, &clockOffset,
 		&version, &operatingSystem, &osVersion, &osID, &architecture, &hostname, &hardwareModel, &cpuModel, &cpuCoreCount,
 		&protocolMajor, &lastUpdate.id, &lastUpdate.targetVersion, &lastUpdate.requestedAt, &lastUpdate.endedAt, &lastUpdate.failure,
 		&certificateExpiresAt, &certificatePresentedAt)
@@ -741,6 +764,9 @@ type facts struct {
 	lastUpdate storedUpdate
 	// agentVersion is the one in the agent's report; "" without one.
 	agentVersion string
+	// rejectionCause means nothing unless connection is
+	// ConnectionCertificateRejected.
+	rejectionCause RejectionCause
 	// hasBeenSeen says the agent has answered a heartbeat, ever.
 	hasBeenSeen bool
 	// clockSkewed is Machine.ClockSkewed.

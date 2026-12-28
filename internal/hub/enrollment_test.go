@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -93,6 +94,15 @@ func startAgentWith(
 	moduleHost *modules.Host,
 ) string {
 	test.Helper()
+	stateDirectory := enrollAgent(test, issued)
+	serveAgent(test, listener, stateDirectory, metrics, updater, moduleHost)
+	return stateDirectory
+}
+
+// enrollAgent runs the enroll command with the credentials, and returns the agent's
+// state folder.
+func enrollAgent(test *testing.T, issued enrollmentCredentials) string {
+	test.Helper()
 	stateDirectory := test.TempDir()
 	token, parseError := agent.ParseToken(issued.Token)
 	if parseError != nil {
@@ -101,6 +111,15 @@ func startAgentWith(
 	if enrollError := agent.Enroll(agent.EnrollConfig{StateDirectory: stateDirectory, HubPin: issued.Pin, Token: token}, slog.New(slog.DiscardHandler)); enrollError != nil {
 		test.Fatal(enrollError)
 	}
+	return stateDirectory
+}
+
+// serveAgent serves the agent with this state folder on listener until stop is called,
+// which also closes the listener, or the test ends.
+func serveAgent(
+	test *testing.T, listener net.Listener, stateDirectory string, metrics *agent.MetricBuffer, updater *agent.Updater, moduleHost *modules.Host,
+) (stop func()) {
+	test.Helper()
 	state, loadError := agent.LoadState(stateDirectory)
 	if loadError != nil {
 		test.Fatal(loadError)
@@ -114,13 +133,14 @@ func startAgentWith(
 	serveContext, stopServing := context.WithCancel(context.Background())
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(serveContext, listener) }()
-	test.Cleanup(func() {
+	stop = sync.OnceFunc(func() {
 		stopServing()
 		if serveError := <-served; serveError != nil {
 			test.Errorf("the agent's Serve: %v", serveError)
 		}
 	})
-	return stateDirectory
+	test.Cleanup(stop)
+	return stop
 }
 
 // waitUntilEnrolled waits until the agent's state folder holds a

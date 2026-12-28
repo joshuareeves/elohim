@@ -203,6 +203,7 @@ func machineEntry(machine machines.Machine) Machine {
 		State:                   MachineState(machine.State),
 		TokenExpiresAt:          machine.TokenExpiresAt.UnixMilli(),
 		TokenState:              TokenState(machine.TokenState),
+		IsAwaitedSinceRestore:   machine.IsAwaitedSinceRestore,
 		ClockOffsetMilliseconds: machine.ClockOffsetMilliseconds,
 		ClockSkewed:             machine.ClockSkewed,
 		AgentProtocolMajor:      machine.AgentProtocolMajor,

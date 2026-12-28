@@ -43,6 +43,7 @@ export function testSources(overrides: Partial<ScreenDataSources> = {}): ScreenD
     deleteZone: unexpected("deletion"),
     createBackup: unexpected("backup"),
     deleteReplacedData: unexpected("deletion of the replaced data"),
+    dismissRestoreNotice: unexpected("dismissal of the notice about a restore"),
     ...overrides,
   };
 }

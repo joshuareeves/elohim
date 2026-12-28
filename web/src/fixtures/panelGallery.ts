@@ -346,4 +346,5 @@ export const panelGallerySources: ScreenDataSources = {
   deleteZone: () => Promise.reject(new PanelLoadError("The gallery deletes no zones.")),
   createBackup: () => Promise.reject(new PanelLoadError("The gallery makes no backups.")),
   deleteReplacedData: () => Promise.reject(new PanelLoadError("The gallery restores nothing.")),
+  dismissRestoreNotice: () => Promise.reject(new PanelLoadError("The gallery restores nothing.")),
 };

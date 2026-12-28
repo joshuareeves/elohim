@@ -454,12 +454,12 @@ func watchConnection(ctx context.Context, connection *grpc.ClientConn) (connecti
 }
 
 // recordFailure records why an attempt made no usable connection. A refused
-// certificate shows the machine as certificate rejected and is audited,
-// once per certificate and reason; anything else is an agent that wasn't
-// reached. A rejection within rejectionAuditInterval of the machine's last
-// entry for the same reason is only logged, and audited at the first attempt
-// after that if the agent still presents that certificate. A rejection at an
-// address the machine has left isn't audited.
+// certificate shows the machine as certificate rejected, with what is known of
+// why (findRejectionCause), and is audited, once per certificate and reason;
+// anything else is an agent that wasn't reached. A rejection within
+// rejectionAuditInterval of the machine's last entry for the same reason is only
+// logged, and audited at the first attempt after that if the agent still presents
+// that certificate. A rejection at an address the machine has left isn't audited.
 //
 // rejections is what is remembered of the machine's rejections, which
 // recordFailure updates.
@@ -469,7 +469,11 @@ func (dialer *Dialer) recordFailure(
 	logger := dialer.logger.With("machine", machine.id)
 	switch {
 	case verdict.rejection != "":
-		dialer.setConnection(machine, machines.ConnectionCertificateRejected)
+		cause, causeError := findRejectionCause(ctx, dialer.mainDatabase, machine, verdict)
+		if causeError != nil && ctx.Err() == nil {
+			logger.Error("finding out how the agent's rejected certificate came about failed", "error", causeError)
+		}
+		dialer.setRejected(machine, cause)
 		reason, rejectedFingerprint := verdict.rejection, fingerprint(verdict.certificate.Raw)
 		memory := rejections[reason]
 		now := dialer.now()

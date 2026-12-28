@@ -91,6 +91,12 @@ beforeEach(() => {
     }),
     "/metrics/thresholds": FixtureThresholds,
     "/release": VerifiedRelease,
+    "/restore-notice": {
+      current: {
+        id: "restoreid",
+        restored: { dataFrom: "2026-12-20T18:40:00Z", isReplacedData: false },
+      },
+    },
     "/zones": { zones: [{ id: "labid", name: "Lab", exposed: false, machineCount: 0 }] },
     "/zones/labid": { id: "labid", name: "Lab", exposed: false, machineCount: 0 },
     "/settings": {
@@ -225,7 +231,11 @@ const HostOthers = [
 const HeaderActions = ["Back up now", "Update agent"];
 const pages: PageCase[] = [
   { title: "the Overview without hosts", path: "/", gated: { manageMachines: ["Add host"] } },
-  { title: "Hosts without any", path: "/hosts", gated: { manageMachines: ["Add host"] } },
+  {
+    title: "Hosts without any, after a restore",
+    path: "/hosts",
+    gated: { manageHub: ["Dismiss"], manageMachines: ["Add host"] },
+  },
   {
     title: "a host's failed update",
     path: HostPath,

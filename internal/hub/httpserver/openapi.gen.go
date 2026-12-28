@@ -193,30 +193,36 @@ func (e ChipColor) Valid() bool {
 
 // Defines values for MachineConditionCode.
 const (
-	MachineConditionCodeCertificateExpired  MachineConditionCode = "certificateExpired"
-	MachineConditionCodeCertificateRejected MachineConditionCode = "certificateRejected"
-	MachineConditionCodeClockSkewed         MachineConditionCode = "clockSkewed"
-	MachineConditionCodeDiskHigh            MachineConditionCode = "diskHigh"
-	MachineConditionCodeDown                MachineConditionCode = "down"
-	MachineConditionCodeEnrolled            MachineConditionCode = "enrolled"
-	MachineConditionCodeIncompatible        MachineConditionCode = "incompatible"
-	MachineConditionCodeMemoryHigh          MachineConditionCode = "memoryHigh"
-	MachineConditionCodeMetricsDropped      MachineConditionCode = "metricsDropped"
-	MachineConditionCodeMoreMetersHigh      MachineConditionCode = "moreMetersHigh"
-	MachineConditionCodeNoMetrics           MachineConditionCode = "noMetrics"
-	MachineConditionCodeTemperatureHigh     MachineConditionCode = "temperatureHigh"
-	MachineConditionCodeTokenExpired        MachineConditionCode = "tokenExpired"
-	MachineConditionCodeTokenRejected       MachineConditionCode = "tokenRejected"
-	MachineConditionCodeUpdateAvailable     MachineConditionCode = "updateAvailable"
-	MachineConditionCodeUpdateFailed        MachineConditionCode = "updateFailed"
-	MachineConditionCodeUpdating            MachineConditionCode = "updating"
-	MachineConditionCodeWaitingForAgent     MachineConditionCode = "waitingForAgent"
+	MachineConditionCodeCertificateExpired          MachineConditionCode = "certificateExpired"
+	MachineConditionCodeCertificateNewerThanRestore MachineConditionCode = "certificateNewerThanRestore"
+	MachineConditionCodeCertificateOfOtherMachine   MachineConditionCode = "certificateOfOtherMachine"
+	MachineConditionCodeCertificateRejected         MachineConditionCode = "certificateRejected"
+	MachineConditionCodeClockSkewed                 MachineConditionCode = "clockSkewed"
+	MachineConditionCodeDiskHigh                    MachineConditionCode = "diskHigh"
+	MachineConditionCodeDown                        MachineConditionCode = "down"
+	MachineConditionCodeEnrolled                    MachineConditionCode = "enrolled"
+	MachineConditionCodeIncompatible                MachineConditionCode = "incompatible"
+	MachineConditionCodeMemoryHigh                  MachineConditionCode = "memoryHigh"
+	MachineConditionCodeMetricsDropped              MachineConditionCode = "metricsDropped"
+	MachineConditionCodeMoreMetersHigh              MachineConditionCode = "moreMetersHigh"
+	MachineConditionCodeNoMetrics                   MachineConditionCode = "noMetrics"
+	MachineConditionCodeTemperatureHigh             MachineConditionCode = "temperatureHigh"
+	MachineConditionCodeTokenExpired                MachineConditionCode = "tokenExpired"
+	MachineConditionCodeTokenRejected               MachineConditionCode = "tokenRejected"
+	MachineConditionCodeUpdateAvailable             MachineConditionCode = "updateAvailable"
+	MachineConditionCodeUpdateFailed                MachineConditionCode = "updateFailed"
+	MachineConditionCodeUpdating                    MachineConditionCode = "updating"
+	MachineConditionCodeWaitingForAgent             MachineConditionCode = "waitingForAgent"
 )
 
 // Valid indicates whether the value is a known member of the MachineConditionCode enum.
 func (e MachineConditionCode) Valid() bool {
 	switch e {
 	case MachineConditionCodeCertificateExpired:
+		return true
+	case MachineConditionCodeCertificateNewerThanRestore:
+		return true
+	case MachineConditionCodeCertificateOfOtherMachine:
 		return true
 	case MachineConditionCodeCertificateRejected:
 		return true
@@ -1205,6 +1211,11 @@ type CurrentAuthenticatorSetup struct {
 	Current *AuthenticatorSetup `json:"current,omitempty"`
 }
 
+// CurrentRestoreNotice defines model for CurrentRestoreNotice.
+type CurrentRestoreNotice struct {
+	Current *RestoreNotice `json:"current,omitempty"`
+}
+
 // CurrentSignInStep defines model for CurrentSignInStep.
 type CurrentSignInStep struct {
 	// Current A step that is missing before an unfinished sign-in becomes a session. code: enter one from the authenticator app, or a recovery code, with enterSignInCode, within five minutes of the password. newPassword: replace the temporary password that a command on the hub's host made, with chooseNewPassword, within 30 minutes of it. setup: set up the second factor, which the user's role needs, with getSignInSetup and confirmSignInSetup, within 30 minutes of the password.
@@ -1332,6 +1343,9 @@ type Machine struct {
 	IconOverride *MachineIcon `json:"iconOverride,omitempty"`
 	Id           string       `json:"id"`
 
+	// IsAwaitedSinceRestore Whether the machine was in the data that the hub was last restored to, and its agent hasn't answered a heartbeat since. False on a hub that was never restored.
+	IsAwaitedSinceRestore bool `json:"isAwaitedSinceRestore"`
+
 	// LastSeenAt When the agent last answered, in Unix milliseconds; absent until it has.
 	LastSeenAt *int64 `json:"lastSeenAt,omitempty"`
 
@@ -1381,6 +1395,8 @@ type MachineCondition struct {
 	// Code Severity down:
 	// - down: enrolled, and its agent isn't connected or hasn't answered a heartbeat yet.
 	// - certificateRejected, tokenExpired, tokenRejected: as in MachineState.
+	// - certificateNewerThanRestore, in place of certificateRejected: the hub issued the certificate and lost it by a restore. It's for this machine, or for one that the hub doesn't know, and no older than the machine's stored one. The agent needs a new token. The certificate is only what was presented: nobody has proven to hold its key.
+	// - certificateOfOtherMachine, in place of certificateRejected: it's for another machine that the hub knows, whose agent most likely answers at the address.
 	//
 	// Severity critical:
 	// - incompatible, certificateExpired: as in MachineState.
@@ -1415,6 +1431,8 @@ type MachineCondition struct {
 // MachineConditionCode Severity down:
 // - down: enrolled, and its agent isn't connected or hasn't answered a heartbeat yet.
 // - certificateRejected, tokenExpired, tokenRejected: as in MachineState.
+// - certificateNewerThanRestore, in place of certificateRejected: the hub issued the certificate and lost it by a restore. It's for this machine, or for one that the hub doesn't know, and no older than the machine's stored one. The agent needs a new token. The certificate is only what was presented: nobody has proven to hold its key.
+// - certificateOfOtherMachine, in place of certificateRejected: it's for another machine that the hub knows, whose agent most likely answers at the address.
 //
 // Severity critical:
 // - incompatible, certificateExpired: as in MachineState.
@@ -1900,6 +1918,15 @@ type ReplacedData struct {
 // ReplacedDataProblem Why restoreBackup would refuse it, as in Backup. otherMasterKey: it needs another master key, the one with masterKeyId, which the hub doesn't have; the command restore asks for that key. masterKeyFileMounted: it needs the master key with masterKeyId, but the hub's key file is mounted from outside, so only the user can put that key there, and then restore it with the command. other: for the reason. It can be deleted all the same.
 type ReplacedDataProblem string
 
+// RestoreNotice defines model for RestoreNotice.
+type RestoreNotice struct {
+	// Id Of the restore, for dismissRestoreNotice.
+	Id string `json:"id"`
+
+	// Restored To which time the hub's data was restored last.
+	Restored RestoredTime `json:"restored"`
+}
+
 // RestoreRequest defines model for RestoreRequest.
 type RestoreRequest = json.RawMessage
 
@@ -2365,6 +2392,12 @@ type ServerInterface interface {
 	// GetRelease The hub's release, and whether it has a verified manifest for it.
 	// (GET /api/v1/release)
 	GetRelease(w http.ResponseWriter, r *http.Request)
+	// GetRestoreNotice The notice about the hub's last restore.
+	// (GET /api/v1/restore-notice)
+	GetRestoreNotice(w http.ResponseWriter, r *http.Request)
+	// DismissRestoreNotice Dismiss the notice about a restore, for everybody.
+	// (DELETE /api/v1/restore-notice/{id})
+	DismissRestoreNotice(w http.ResponseWriter, r *http.Request, id string)
 	// GetScreen A screen's declaration, for the UI to render.
 	// (GET /api/v1/screens/{id})
 	GetScreen(w http.ResponseWriter, r *http.Request, id string, params GetScreenParams)
@@ -3105,6 +3138,46 @@ func (siw *ServerInterfaceWrapper) GetRelease(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// GetRestoreNotice operation middleware
+func (siw *ServerInterfaceWrapper) GetRestoreNotice(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRestoreNotice(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DismissRestoreNotice operation middleware
+func (siw *ServerInterfaceWrapper) DismissRestoreNotice(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DismissRestoreNotice(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetScreen operation middleware
 func (siw *ServerInterfaceWrapper) GetScreen(w http.ResponseWriter, r *http.Request) {
 
@@ -3617,6 +3690,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/backups", wrapper.CreateBackup)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/backups/restore", wrapper.RestoreBackup)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/backups/replaced-data", wrapper.DeleteReplacedData)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/restore-notice", wrapper.GetRestoreNotice)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/restore-notice/{id}", wrapper.DismissRestoreNotice)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/release", wrapper.GetRelease)
 
 	return m
@@ -6258,6 +6333,141 @@ func (response GetReleasedefaultApplicationProblemPlusJSONResponse) VisitGetRele
 	return err
 }
 
+type GetRestoreNoticeRequestObject struct {
+}
+
+type GetRestoreNoticeResponseObject interface {
+	VisitGetRestoreNoticeResponse(w http.ResponseWriter) error
+}
+
+type GetRestoreNotice200JSONResponse CurrentRestoreNotice
+
+func (response GetRestoreNotice200JSONResponse) VisitGetRestoreNoticeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRestoreNotice401ApplicationProblemPlusJSONResponse struct {
+	NotSignedInApplicationProblemPlusJSONResponse
+}
+
+func (response GetRestoreNotice401ApplicationProblemPlusJSONResponse) VisitGetRestoreNoticeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotSignedInApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRestoreNoticedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetRestoreNoticedefaultApplicationProblemPlusJSONResponse) VisitGetRestoreNoticeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DismissRestoreNoticeRequestObject struct {
+	Id string `json:"id"`
+}
+
+type DismissRestoreNoticeResponseObject interface {
+	VisitDismissRestoreNoticeResponse(w http.ResponseWriter) error
+}
+
+type DismissRestoreNotice204Response struct {
+}
+
+func (response DismissRestoreNotice204Response) VisitDismissRestoreNoticeResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DismissRestoreNotice401ApplicationProblemPlusJSONResponse struct {
+	NotSignedInApplicationProblemPlusJSONResponse
+}
+
+func (response DismissRestoreNotice401ApplicationProblemPlusJSONResponse) VisitDismissRestoreNoticeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotSignedInApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DismissRestoreNotice403ApplicationProblemPlusJSONResponse struct {
+	NotPermittedApplicationProblemPlusJSONResponse
+}
+
+func (response DismissRestoreNotice403ApplicationProblemPlusJSONResponse) VisitDismissRestoreNoticeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotPermittedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DismissRestoreNotice404ApplicationProblemPlusJSONResponse struct {
+	ProblemApplicationProblemPlusJSONResponse
+}
+
+func (response DismissRestoreNotice404ApplicationProblemPlusJSONResponse) VisitDismissRestoreNoticeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ProblemApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DismissRestoreNoticedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response DismissRestoreNoticedefaultApplicationProblemPlusJSONResponse) VisitDismissRestoreNoticeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetScreenRequestObject struct {
 	Id     string `json:"id"`
 	Params GetScreenParams
@@ -8027,6 +8237,12 @@ type StrictServerInterface interface {
 	// GetRelease The hub's release, and whether it has a verified manifest for it.
 	// (GET /api/v1/release)
 	GetRelease(ctx context.Context, request GetReleaseRequestObject) (GetReleaseResponseObject, error)
+	// GetRestoreNotice The notice about the hub's last restore.
+	// (GET /api/v1/restore-notice)
+	GetRestoreNotice(ctx context.Context, request GetRestoreNoticeRequestObject) (GetRestoreNoticeResponseObject, error)
+	// DismissRestoreNotice Dismiss the notice about a restore, for everybody.
+	// (DELETE /api/v1/restore-notice/{id})
+	DismissRestoreNotice(ctx context.Context, request DismissRestoreNoticeRequestObject) (DismissRestoreNoticeResponseObject, error)
 	// GetScreen A screen's declaration, for the UI to render.
 	// (GET /api/v1/screens/{id})
 	GetScreen(ctx context.Context, request GetScreenRequestObject) (GetScreenResponseObject, error)
@@ -8931,6 +9147,56 @@ func (sh *strictHandler) GetRelease(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetReleaseResponseObject); ok {
 		if err := validResponse.VisitGetReleaseResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetRestoreNotice operation middleware
+func (sh *strictHandler) GetRestoreNotice(w http.ResponseWriter, r *http.Request) {
+	var request GetRestoreNoticeRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetRestoreNotice(ctx, request.(GetRestoreNoticeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRestoreNotice")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetRestoreNoticeResponseObject); ok {
+		if err := validResponse.VisitGetRestoreNoticeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DismissRestoreNotice operation middleware
+func (sh *strictHandler) DismissRestoreNotice(w http.ResponseWriter, r *http.Request, id string) {
+	var request DismissRestoreNoticeRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DismissRestoreNotice(ctx, request.(DismissRestoreNoticeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DismissRestoreNotice")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DismissRestoreNoticeResponseObject); ok {
+		if err := validResponse.VisitDismissRestoreNoticeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

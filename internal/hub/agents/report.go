@@ -214,12 +214,13 @@ func nullIfEmpty(text string) sql.NullString {
 // recordAnsweredHeartbeat stores when the machine's agent last answered a
 // heartbeat and the clock offset measured from that answer, in one update:
 // the stored offset is always the one measured at last seen. An offset of
-// NULL, not measured, clears the one before.
+// NULL, not measured, clears the one before. An agent that has answered isn't
+// awaited since a restore any more (machines.AwaitAllAgents).
 func recordAnsweredHeartbeat(
 	ctx context.Context, transaction *sql.Tx, machineID string, answeredAt time.Time, clockOffset sql.NullInt64,
 ) error {
 	_, updateError := transaction.ExecContext(ctx,
-		"UPDATE machines SET last_seen_at = ?, clock_offset_milliseconds = ? WHERE id = ?", answeredAt.UnixMilli(), clockOffset, machineID)
+		"UPDATE machines SET last_seen_at = ?, clock_offset_milliseconds = ?, awaited_since_restore = 0 WHERE id = ?", answeredAt.UnixMilli(), clockOffset, machineID)
 	if updateError != nil {
 		return fmt.Errorf("recording when machine %s was last seen: %w", machineID, updateError)
 	}

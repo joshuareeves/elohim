@@ -117,6 +117,7 @@ func TestModulesCannotDeclareAnObjectsPage(test *testing.T) {
 		{"developerMode", `{"id": "developer-mode", "type": "developerMode", "binding": {"kind": "api", "operation": "getSettings"}, "layout": {"span": 12}}`},
 		{"hubBackup", `{"id": "back-up", "type": "hubBackup", "binding": {"kind": "api", "operation": "getBackups"}, "layout": {"span": 12}}`},
 		{"hubRestore", `{"id": "restore", "type": "hubRestore", "binding": {"kind": "api", "operation": "getBackups"}, "layout": {"span": 12}}`},
+		{"restoreNotice", `{"id": "restore-notice", "type": "restoreNotice", "binding": {"kind": "api", "operation": "getRestoreNotice"}, "layout": {"span": 12}}`},
 		{"hostModules", `{"id": "modules", "type": "hostModules", "binding": {"kind": "api", "operation": "listMachineModules", "parameters": {"id": {"route": "machineId"}}}, "layout": {"span": 12}}`},
 	}
 	for _, internalPanel := range internalPanels {

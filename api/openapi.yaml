@@ -187,7 +187,7 @@ paths:
         Also answers without one, with no step in it: it has ended, or there
         never was one. Ask after a reload. If the hub's data was restored, it
         also says to which time, since the password and the authenticator of
-        that time count.
+        that time count, until an Admin dismisses the notice about it.
       responses:
         "200":
           description: The step, if a sign-in is unfinished, and the last restore, if there was one.
@@ -1459,6 +1459,52 @@ paths:
           $ref: "#/components/responses/Problem"
         default:
           $ref: "#/components/responses/Problem"
+  /api/v1/restore-notice:
+    get:
+      operationId: getRestoreNotice
+      summary: The notice about the hub's last restore.
+      description: >-
+        Until an Admin dismisses it. Which hosts the restore left something to
+        do for is in listMachines: those with the condition
+        certificateNewerThanRestore, and those with isAwaitedSinceRestore,
+        except while such a machine only waits for an agent to enroll with a
+        new token. It never looks at the folder of the backups.
+      responses:
+        "200":
+          description: The notice, if there is one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CurrentRestoreNotice"
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/restore-notice/{id}:
+    delete:
+      operationId: dismissRestoreNotice
+      summary: Dismiss the notice about a restore, for everybody.
+      description: >-
+        It ends what getSignInStep says about the restore too. Also 204 if
+        somebody else has dismissed it. 404 if the hub's last restore is
+        another one, whose notice stays. It's audited.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The notice's id.
+          schema: { type: string }
+      responses:
+        "204":
+          description: The notice is dismissed.
+        "401":
+          $ref: "#/components/responses/NotSignedIn"
+        "403":
+          $ref: "#/components/responses/NotPermitted"
+        "404":
+          $ref: "#/components/responses/Problem"
+        default:
+          $ref: "#/components/responses/Problem"
   /api/v1/release:
     get:
       operationId: getRelease
@@ -1735,6 +1781,20 @@ components:
             Whether it's the data that an earlier restore had replaced, which
             the hub had until dataFrom, and not a backup from then.
           type: boolean
+    CurrentRestoreNotice:
+      type: object
+      properties:
+        current:
+          $ref: "#/components/schemas/RestoreNotice"
+    RestoreNotice:
+      type: object
+      required: [id, restored]
+      properties:
+        id:
+          description: Of the restore, for dismissRestoreNotice.
+          type: string
+        restored:
+          $ref: "#/components/schemas/RestoredTime"
     CodeEntry:
       description: Either of the two codes, and not both.
       type: object
@@ -2036,6 +2096,7 @@ components:
         - conditions
         - tokenExpiresAt
         - tokenState
+        - isAwaitedSinceRestore
         - clockSkewed
         - rejectedBatches
         - droppedSamples
@@ -2097,6 +2158,12 @@ components:
           format: int64
         tokenState:
           $ref: "#/components/schemas/TokenState"
+        isAwaitedSinceRestore:
+          description: >-
+            Whether the machine was in the data that the hub was last restored
+            to, and its agent hasn't answered a heartbeat since. False on a hub
+            that was never restored.
+          type: boolean
         lastSeenAt:
           description: >-
             When the agent last answered, in Unix milliseconds; absent until
@@ -2433,6 +2500,8 @@ components:
         Severity down:
         - down: enrolled, and its agent isn't connected or hasn't answered a heartbeat yet.
         - certificateRejected, tokenExpired, tokenRejected: as in MachineState.
+        - certificateNewerThanRestore, in place of certificateRejected: the hub issued the certificate and lost it by a restore. It's for this machine, or for one that the hub doesn't know, and no older than the machine's stored one. The agent needs a new token. The certificate is only what was presented: nobody has proven to hold its key.
+        - certificateOfOtherMachine, in place of certificateRejected: it's for another machine that the hub knows, whose agent most likely answers at the address.
 
         Severity critical:
         - incompatible, certificateExpired: as in MachineState.
@@ -2458,6 +2527,8 @@ components:
       enum:
         - down
         - certificateRejected
+        - certificateNewerThanRestore
+        - certificateOfOtherMachine
         - tokenExpired
         - tokenRejected
         - incompatible

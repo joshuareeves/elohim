@@ -708,6 +708,26 @@
           "if": {
             "properties": {
               "type": {
+                "const": "restoreNotice"
+              }
+            }
+          },
+          "then": {
+            "required": ["binding"],
+            "properties": {
+              "options": {
+                "$ref": "#/$defs/RestoreNoticeOptions"
+              },
+              "binding": {
+                "$ref": "#/$defs/APIBinding"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
                 "const": "zoneList"
               }
             }
@@ -844,7 +864,7 @@
       ]
     },
     "PanelType": {
-      "description": "A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, hostEnrollment, hostToken, overview, releaseStatus, developerMode, hubBackup, hubRestore, zoneList, zoneHeader, zoneChip, groupedTemperatures, diskUsage, moduleOrigin and hostModules are internal, for the core only.",
+      "description": "A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, hostEnrollment, hostToken, overview, releaseStatus, developerMode, hubBackup, hubRestore, restoreNotice, zoneList, zoneHeader, zoneChip, groupedTemperatures, diskUsage, moduleOrigin and hostModules are internal, for the core only.",
       "type": "string",
       "enum": [
         "summaryStrip",
@@ -865,6 +885,7 @@
         "developerMode",
         "hubBackup",
         "hubRestore",
+        "restoreNotice",
         "zoneList",
         "zoneHeader",
         "zoneChip",
@@ -1625,6 +1646,11 @@
     },
     "HubRestoreOptions": {
       "description": "Internal. The card for restoring the hub from a backup or from the data that the last restore replaced, which it can also delete. While the hub restarts for it, a page that says so covers the app. The data is the API's state of the backups (getBackups). It takes no options.",
+      "type": "object",
+      "additionalProperties": false
+    },
+    "RestoreNoticeOptions": {
+      "description": "Internal. The notice after a restore of the hub: to which time, which hosts need a new token, and which haven't answered since. Nothing shows without one. An Admin dismisses it. The data is the API's notice (getRestoreNotice); the hosts are the ones that the screen reads with listMachines. It takes no options.",
       "type": "object",
       "additionalProperties": false
     },

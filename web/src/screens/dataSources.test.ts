@@ -210,6 +210,17 @@ describe("hub data sources", () => {
     await expect(sources.deleteReplacedData()).rejects.toBeInstanceOf(NotFoundError);
   });
 
+  // m2/backup AC-14.
+  it("dismisses the notice about a restore by its ID, and says if there is another one now", async () => {
+    let answer = new Response(null, { status: 204 });
+    const sources = sourcesAnswering(() => answer);
+    await sources.dismissRestoreNotice("a/b");
+    expect(Requests[0]?.method).toBe("DELETE");
+    expect(new URL(Requests[0]?.url ?? "").pathname).toBe("/api/v1/restore-notice/a%2Fb");
+    answer = json({ title: "Not Found", status: 404, detail: "It's another one." }, 404);
+    await expect(sources.dismissRestoreNotice("x")).rejects.toBeInstanceOf(NotFoundError);
+  });
+
   it("only saves with operations that it knows to write", async () => {
     const sources = sourcesAnswering(() => json({}));
     await expect(

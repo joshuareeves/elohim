@@ -7,6 +7,7 @@ import type { Topic } from "../../api/live.gen";
 import type { Panel, PanelType } from "../../api/screen.gen";
 import { readBackups } from "../../backups/backups";
 import { readOverview } from "../../hosts/overview";
+import { readRestoreNotice } from "../../hosts/restoreNotice";
 import { useLiveChannel } from "../../live/liveChannel";
 import { readMetricSamples, readModuleEvent } from "../../live/liveMessages";
 import { type ResolvedBinding, resolveBinding, resolveParameters } from "../../screens/bindings";
@@ -52,6 +53,7 @@ import HubRestorePanel from "../panels/HubRestorePanel.vue";
 import ModuleOriginPanel from "../panels/ModuleOriginPanel.vue";
 import OverviewPanel from "../panels/OverviewPanel.vue";
 import ReleaseStatusPanel from "../panels/ReleaseStatusPanel.vue";
+import RestoreNoticePanel from "../panels/RestoreNoticePanel.vue";
 import StatPanel from "../panels/StatPanel.vue";
 import StoredFormPanel from "../panels/StoredFormPanel.vue";
 import SummaryStripPanel from "../panels/SummaryStripPanel.vue";
@@ -395,6 +397,9 @@ const BackupsTypes = new Set<PanelType>(["hubBackup", "hubRestore"]);
 const backups = computed(() =>
   BackupsTypes.has(properties.panel.type) ? readBackups(panelData.value) : undefined,
 );
+const restoreNotice = computed(() =>
+  properties.panel.type === "restoreNotice" ? readRestoreNotice(panelData.value) : undefined,
+);
 const shapeProblem = computed(() => {
   if (
     ListTypes.has(properties.panel.type) &&
@@ -407,6 +412,13 @@ const shapeProblem = computed(() => {
     return "The hub sent an overview the UI can't read.";
   if (BackupsTypes.has(properties.panel.type) && hasData.value && backups.value === undefined)
     return "The hub sent the state of the backups in a shape the UI can't read.";
+  // No notice at all is the usual answer.
+  if (
+    properties.panel.type === "restoreNotice" &&
+    panelData.value !== undefined &&
+    restoreNotice.value === undefined
+  )
+    return "The hub sent the notice about its last restore in a shape the UI can't read.";
   return undefined;
 });
 
@@ -520,7 +532,8 @@ const FramedTypes = new Set<PanelType>([
 // is about, a host's header is the heading, the overview, the release status
 // and a host's modules are made of cards with theirs, and developer mode's
 // switch says what it is: none has a heading of its own. Nor have the zones,
-// which are what their section is about, and a zone's header.
+// which are what their section is about, and a zone's header. The notice after
+// a restore has one that says to which time.
 const UntitledTypes = new Set<PanelType>([
   "banner",
   "hostList",
@@ -533,12 +546,16 @@ const UntitledTypes = new Set<PanelType>([
   "zoneList",
   "zoneHeader",
   "hostModules",
+  "restoreNotice",
 ]);
 const shownTitle = computed(() =>
   UntitledTypes.has(properties.panel.type) && status.value !== "error"
     ? undefined
     : properties.panel.title,
 );
+
+// Those that are usually absent, so that nothing shows before it's known that they aren't.
+const QuietTypes = new Set<PanelType>(["banner", "restoreNotice"]);
 
 // Trying again can't fix an address that lacks what the panel needs.
 const retryDisabledReason = computed(() =>
@@ -588,7 +605,7 @@ function retry() {
     :error-reason="errorReason"
     :framed="FramedTypes.has(panel.type) && !isDetail"
     :is-detail="isDetail"
-    :quiet-while-loading="panel.type === 'banner'"
+    :quiet-while-loading="QuietTypes.has(panel.type)"
     :retry-disabled-reason="retryDisabledReason"
     :stale-reason="staleReason"
     :loaded-at="query.dataUpdatedAt.value"
@@ -670,6 +687,11 @@ function retry() {
       :backups="backups"
       :loaded-at="query.dataUpdatedAt.value"
       :is-unanswered="query.failureCount.value > 0 || query.isError.value"
+    />
+    <RestoreNoticePanel
+      v-else-if="isPanelOf(panel, 'restoreNotice')"
+      :notice="restoreNotice"
+      :screen-id="screenId"
     />
     <ZoneListPanel
       v-else-if="isPanelOf(panel, 'zoneList')"

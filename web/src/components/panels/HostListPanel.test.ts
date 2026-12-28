@@ -65,7 +65,14 @@ async function showHosts(shown: Machine[], path = "/", screen = HostsScreen) {
   wrapper = await mountWithScreens(
     ScreenRenderer,
     { screenId: "hosts", fallbackTitle: "Hosts" },
-    testSources({ fetchScreen: () => Promise.resolve(screen), fetchOperation }),
+    testSources({
+      fetchScreen: () => Promise.resolve(screen),
+      // The notice after a restore, on the same screen, has its own tests: there is none here.
+      fetchOperation: (request, signal) =>
+        request.operation === "getRestoreNotice"
+          ? Promise.resolve({})
+          : fetchOperation(request, signal),
+    }),
     { live, path },
   );
   await pass(0);

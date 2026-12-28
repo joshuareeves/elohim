@@ -23,11 +23,27 @@ var severities = map[ConditionCode]Health{
 	ConditionClockSkewed: HealthWarning, ConditionMetricsDropped: HealthWarning, ConditionUpdateFailed: HealthWarning,
 	ConditionWaitingForAgent: HealthInformational, ConditionEnrolled: HealthInformational, ConditionUpdating: HealthInformational,
 	ConditionUpdateAvailable: HealthInformational,
+	// Of m2/backup, AC-14.
+	ConditionCertificateNewerThanRestore: HealthDown, ConditionCertificateOfOtherMachine: HealthDown,
 }
 
 // plainSentence is what a reason looks like: one sentence without a number, so
 // without a time.
 var plainSentence = regexp.MustCompile(`^[A-Z][A-Za-z', ]+\.$`)
+
+// m2/backup AC-14: what the user reads about a refused certificate, word for word.
+func TestTheReasonOfARejectedCertificate(test *testing.T) {
+	for cause, want := range map[RejectionCause]string{
+		RejectionUnexplained:      "The agent presented a certificate that the hub doesn't accept for this host.",
+		RejectionNewerThanRestore: "The agent's certificate is newer than the one the restored hub knows.",
+		RejectionOfOtherMachine:   "The agent of another host answers at this host's address.",
+	} {
+		rejected := facts{certificatePresented: true, connection: ConnectionCertificateRejected, rejectionCause: cause}
+		if _, condition, _ := healthOf(rejected, "", time.Now()); condition == nil || condition.Reason != want {
+			test.Errorf("the reason for %q is %+v, want %q", cause, condition, want)
+		}
+	}
+}
 
 // AC-1: every condition, the combinations the spec decides, and that the worst
 // wins. The hub's release is 0.3.0 unless a case says otherwise.
@@ -54,6 +70,9 @@ func TestHealthOf(test *testing.T) {
 
 	connection := func(status ConnectionStatus) func(*facts) {
 		return func(stored *facts) { stored.connection = status }
+	}
+	rejectedFor := func(cause RejectionCause) func(*facts) {
+		return func(stored *facts) { stored.rejectionCause = cause }
 	}
 	liveToken := func(stored *facts) { stored.tokenUsed, stored.tokenExpiresAt = false, now.Add(time.Minute) }
 	expiredToken := func(stored *facts) { stored.tokenUsed, stored.tokenExpiresAt = false, now }
@@ -114,6 +133,15 @@ func TestHealthOf(test *testing.T) {
 		"certificate rejected": {
 			stored: with(enrolled, connection(ConnectionCertificateRejected)), want: HealthDown,
 			wantConditions: []listedCondition{{ConditionCertificateRejected, none}},
+		},
+		// m2/backup AC-14: the reason says how that came about, if the hub knows.
+		"certificate rejected, from after the restore": {
+			stored: with(enrolled, connection(ConnectionCertificateRejected), rejectedFor(RejectionNewerThanRestore)), want: HealthDown,
+			wantConditions: []listedCondition{{ConditionCertificateNewerThanRestore, none}},
+		},
+		"certificate rejected, of another machine": {
+			stored: with(enrolled, connection(ConnectionCertificateRejected), rejectedFor(RejectionOfOtherMachine)), want: HealthDown,
+			wantConditions: []listedCondition{{ConditionCertificateOfOtherMachine, none}},
 		},
 		"token expired": {stored: with(registered, expiredToken), want: HealthDown, wantConditions: []listedCondition{{ConditionTokenExpired, now}}},
 		"token rejected": {

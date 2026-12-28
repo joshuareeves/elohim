@@ -194,7 +194,7 @@ Deliberately-off items are grey, show why and since when instead of live data, s
   - A link to a page that creates something becomes a disabled button. That page, opened by its address, says why in place of its form.
   - A form shows the stored values, disabled but not dimmed beyond reading, with the reason in one line above.
   - Navigation, reading and the user's own account stay the same.
-- **Problems on a page get a banner at the top** with the fix action in it (e.g. Retry now).
+- **Problems on a page get a banner at the top** with the fix action in it (e.g. Retry now). The notice after a restore of the hub has several things to say, so it has a heading and a paragraph for each. It's a Warning while any host needs something, and grey after that.
 - **A panel or list that fails to load** shows its message in the Warning tint, border and text, with a ⚠ icon, the reason, and Retry. It's Elohim's view that's impaired, not a confirmed outage, so it's never Down; if the host itself is down, its own Down status says so.
 - **Show what's nearby when it's needed.** An editor shows the reference data it needs alongside, with click-to-insert, so you never leave to look something up.
 - **Live data opens pre-filled.** Logs and streams show recent history at once; live tail is a toggle, and nothing waits for you to press "stream".

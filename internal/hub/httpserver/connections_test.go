@@ -153,6 +153,10 @@ func TestEveryOperationNeedsOneConnectionAtATime(test *testing.T) {
 		send(http.MethodGet, path, "", http.StatusOK)
 	}
 	send(http.MethodDelete, zonePath(zoneID), "", http.StatusNoContent)
+	api.storeRestore(test, "first", testBackupName)
+	send(http.MethodGet, restoreNoticePath, "", http.StatusOK)
+	send(http.MethodDelete, restoreNoticePath+"/other", "", http.StatusNotFound)
+	send(http.MethodDelete, restoreNoticePath+"/first", "", http.StatusNoContent)
 
 	const newPassword = "another long password"
 	signIn(fixturePassword)

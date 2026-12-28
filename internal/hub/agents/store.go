@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"elohim/internal/hub/database"
+	"elohim/internal/hub/machines"
 )
 
 // certificateRole says what a stored agent certificate is to its machine.
@@ -76,6 +77,18 @@ func (facts machineFacts) current() (current storedCertificate, found bool) {
 func (facts machineFacts) enrolled() bool {
 	current, found := facts.current()
 	return found && current.presented
+}
+
+// newestIssueTime returns when the newest certificate that is stored for the
+// machine was issued, to the second; the zero time without any.
+func (facts machineFacts) newestIssueTime() time.Time {
+	var newest time.Time
+	for _, stored := range facts.certificates {
+		if issuedAt := stored.certificate.NotBefore; issuedAt.After(newest) {
+			newest = issuedAt
+		}
+	}
+	return newest
 }
 
 // awaitsConfirmation reports whether the hub issued the machine a
@@ -163,6 +176,44 @@ func isAtDialedAddress(ctx context.Context, mainDatabase *sql.DB, machine machin
 		return false, fmt.Errorf("checking the address of machine %s: %w", machine.id, scanError)
 	}
 	return isThere, nil
+}
+
+// findRejectionCause returns how it comes that an agent presented the certificate
+// that verdict refused, as far as that is certain: machines.RejectionUnexplained
+// otherwise, and with an error.
+//
+// The user is told to give an agent a new token if its certificate is one that
+// the hub issued and lost by a restore (spec m2/backup). It has to be signed by
+// the agent CA, and issued no earlier than the newest one that is stored for the
+// machine, so a stolen key that was replaced since doesn't get that advice. It
+// names the machine, or one that the restored hub doesn't know. The time of the
+// backup says nothing here: after a second restore, the agent can have a
+// certificate from before it.
+//
+// Nobody has proven to hold the certificate's key (connectionAttempt.verifyAgent).
+func findRejectionCause(ctx context.Context, mainDatabase *sql.DB, machine machineFacts, verdict peerVerdict) (machines.RejectionCause, error) {
+	namedID := machine.id
+	switch verdict.rejection {
+	case rejectionNotCurrent:
+	case rejectionWrongMachine:
+		if namedID = machineNamedBy(verdict.certificate); namedID == "" {
+			return machines.RejectionUnexplained, nil
+		}
+	case rejectionNotFromAgentCA:
+		return machines.RejectionUnexplained, nil
+	}
+	var isNamedKnown, wasRestored bool
+	scanError := mainDatabase.QueryRowContext(ctx,
+		"SELECT EXISTS (SELECT 1 FROM machines WHERE id = ?), EXISTS (SELECT 1 FROM last_restore)", namedID).Scan(&isNamedKnown, &wasRestored)
+	switch {
+	case scanError != nil:
+		return machines.RejectionUnexplained, fmt.Errorf("looking for the machine that a certificate names: %w", scanError)
+	case isNamedKnown && namedID != machine.id:
+		return machines.RejectionOfOtherMachine, nil
+	case wasRestored && !verdict.certificate.NotBefore.Before(machine.newestIssueTime()):
+		return machines.RejectionNewerThanRestore, nil
+	}
+	return machines.RejectionUnexplained, nil
 }
 
 // machineIDs returns the ID of every registered machine.

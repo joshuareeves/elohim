@@ -193,6 +193,7 @@ type expectedResult struct {
 func expectedResults(test *testing.T, api wholeAPI) []expectedResult {
 	test.Helper()
 	zoneID := api.createZone(test, `{"name": "DMZ"}`)
+	api.storeRestore(test, "first", testBackupName)
 	nasPath := machinePath(api.machineID)
 	historyPath := metricAPI{machineAPI: api.machineAPI, machineID: api.machineID}.historyPath("")
 	passwordChange := passwordChangeBody(accountstest.Password, "another long password")
@@ -261,6 +262,8 @@ func expectedResults(test *testing.T, api wholeAPI) []expectedResult {
 		// There is no such backup.
 		{"POST /api/v1/backups/restore", restorePath, restoreBody(testBackupName, "123456"), 401, 403, 403, 404, ManageHub},
 		{"DELETE /api/v1/backups/replaced-data", replacedDataPath, "", 401, 403, 403, 204, ManageHub},
+		{"GET /api/v1/restore-notice", restoreNoticePath, "", 401, 200, 200, 200, ""},
+		{"DELETE /api/v1/restore-notice/{id}", restoreNoticePath + "/first", "", 401, 403, 403, 204, ManageHub},
 	}
 }
 

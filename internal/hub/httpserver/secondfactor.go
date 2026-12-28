@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"elohim/internal/hub/accounts"
-	"elohim/internal/hub/restore"
 )
 
 // The names that the body of an operation that takes a code may hold: one of them.
@@ -24,16 +23,17 @@ var codeFields = map[accounts.CodeKind]string{
 }
 
 // GetSignInStep says which step the request's unfinished sign-in is at, and to which time the
-// hub's data was restored. Anyone may ask: without an unfinished sign-in, there is just no step
-// in the answer. The name of the backup isn't in it either, since that has the hub's version.
+// hub's data was restored, until that notice is dismissed. Anyone may ask: without an unfinished
+// sign-in, there is just no step in the answer. The name of the backup isn't in it either, since
+// that has the hub's version.
 func (operations operations) GetSignInStep(ctx context.Context, _ GetSignInStepRequestObject) (GetSignInStepResponseObject, error) {
 	var answer GetSignInStep200JSONResponse
-	restored, readError := operations.backups.LastRestore(ctx)
+	notice, readError := operations.backups.RestoreNotice(ctx)
 	if readError != nil {
 		return nil, readError
 	}
-	if restored != nil {
-		answer.Restored = &RestoredTime{DataFrom: restored.CreatedAt, IsReplacedData: restored.BackupName == restore.ReplacedDataName}
+	if notice != nil {
+		answer.Restored = new(newRestoredTime(*notice))
 	}
 	signIn, lookupError := operations.accounts.UnfinishedSignIn(ctx, signInToken(ctx))
 	if errors.Is(lookupError, accounts.ErrNoUnfinishedSignIn) {

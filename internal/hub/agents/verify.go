@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/url"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc"
@@ -184,6 +185,19 @@ func classifyPeer(machine machineFacts, agentCARoots *x509.CertPool, now time.Ti
 	}
 	verdict.rejection = rejectionNotCurrent
 	return verdict
+}
+
+// machineNamedBy returns the ID of the machine that a certificate of the agent CA
+// names, or "" if it doesn't name one in the hub's form.
+func machineNamedBy(certificate *x509.Certificate) string {
+	if len(certificate.URIs) != 1 {
+		return ""
+	}
+	machineID, isMachineName := strings.CutPrefix(certificate.URIs[0].String(), machineName("").String())
+	if !isMachineName {
+		return ""
+	}
+	return machineID
 }
 
 // hasExpired reports whether certificate is past its validity at now. It is

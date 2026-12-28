@@ -7,6 +7,23 @@
       "title": "Hosts",
       "panels": [
         {
+          "id": "restore-notice",
+          "type": "restoreNotice",
+          "title": "Restore notice",
+          "binding": {
+            "kind": "api",
+            "operation": "getRestoreNotice",
+            "pointer": "/current",
+            "refetchIntervalSeconds": 15
+          },
+          "live": {
+            "topic": "fleet"
+          },
+          "layout": {
+            "span": 12
+          }
+        },
+        {
           "id": "hosts",
           "type": "hostList",
           "title": "Hosts",

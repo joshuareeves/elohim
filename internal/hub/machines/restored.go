@@ -23,3 +23,14 @@ func EndRestoredTokens(ctx context.Context, transaction *sql.Tx, now time.Time) 
 	}
 	return nil
 }
+
+// AwaitAllAgents has every machine of a main database that was just restored count as one whose
+// agent hasn't answered since (Machine.IsAwaitedSinceRestore), in the transaction that completes
+// the restore. The dialer ends that for each at its first answered heartbeat, so call it before
+// anything dials.
+func AwaitAllAgents(ctx context.Context, transaction *sql.Tx) error {
+	if _, updateError := transaction.ExecContext(ctx, "UPDATE machines SET awaited_since_restore = 1"); updateError != nil {
+		return fmt.Errorf("marking all agents as awaited: %w", updateError)
+	}
+	return nil
+}

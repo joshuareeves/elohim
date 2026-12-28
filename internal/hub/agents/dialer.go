@@ -313,6 +313,17 @@ func (dialer *Dialer) recordStoredSample(machineID string) {
 // ConnectionEstablished at a certificate's first presentation (attempt): it
 // counts for nothing until that is stored.
 func (dialer *Dialer) setConnection(machine machineFacts, status machines.ConnectionStatus) {
+	dialer.recordConnection(machine, status, machines.RejectionUnexplained)
+}
+
+// setRejected is setConnection for a certificate that was refused, with what
+// is known of why.
+func (dialer *Dialer) setRejected(machine machineFacts, cause machines.RejectionCause) {
+	dialer.recordConnection(machine, machines.ConnectionCertificateRejected, cause)
+}
+
+// recordConnection is for setConnection and setRejected only.
+func (dialer *Dialer) recordConnection(machine machineFacts, status machines.ConnectionStatus, cause machines.RejectionCause) {
 	var upSince time.Time
 	if status == machines.ConnectionUp {
 		upSince = dialer.now()
@@ -327,7 +338,7 @@ func (dialer *Dialer) setConnection(machine machineFacts, status machines.Connec
 		delete(dialer.connections, machine.id)
 		return
 	}
-	dialer.connections[machine.id] = machines.Connection{Status: status, Address: machine.address, Port: machine.port}
+	dialer.connections[machine.id] = machines.Connection{Status: status, RejectionCause: cause, Address: machine.address, Port: machine.port}
 }
 
 // takePendingWakes returns the machines woken since it was last called.

@@ -165,4 +165,6 @@ export const chartCasesSources: ScreenDataSources = {
   createBackup: () => Promise.reject(new PanelLoadError("The chart cases only have metrics.")),
   deleteReplacedData: () =>
     Promise.reject(new PanelLoadError("The chart cases only have metrics.")),
+  dismissRestoreNotice: () =>
+    Promise.reject(new PanelLoadError("The chart cases only have metrics.")),
 };

@@ -653,6 +653,8 @@ func (recording *hubRecording) useBackups(admin caller, adminKey string) {
 	recording.call(admin, http.MethodPost, backupsPath+"/restore", restoreBody(backups[0].Name, recording.wrongCode(adminKey)), http.StatusBadRequest)
 	recording.sendMalformedBodies(admin, http.MethodPost, backupsPath+"/restore")
 	recording.call(admin, http.MethodDelete, backupsPath+"/replaced-data", "", http.StatusNotFound)
+	recording.call(admin, http.MethodGet, "/api/v1/restore-notice", "", http.StatusOK)
+	recording.call(admin, http.MethodDelete, "/api/v1/restore-notice/restoreid", "", http.StatusNotFound)
 }
 
 // expectedAuditActions are the actions that the test causes, but for those of the

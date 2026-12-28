@@ -60,6 +60,9 @@ func completeRestore(
 		if endError := machines.EndRestoredTokens(ctx, transaction, now); endError != nil {
 			return endError
 		}
+		if awaitError := machines.AwaitAllAgents(ctx, transaction); awaitError != nil {
+			return awaitError
+		}
 		return storeRestore(ctx, transaction, *awaited)
 	})
 	if changeError != nil {
@@ -69,12 +72,13 @@ func completeRestore(
 	return true, nil
 }
 
-// storeRestore stores the restore as the last one.
+// storeRestore stores the restore as the last one, whose notice nobody has dismissed: the restored
+// database can have an earlier one, with a dismissal.
 func storeRestore(ctx context.Context, transaction *sql.Tx, completed restore.Restore) error {
 	_, storeError := transaction.ExecContext(ctx, `
 		INSERT INTO last_restore (id, restore_id, restored_at, backup_name, backup_created_at, backup_hub_version) VALUES (1, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET restore_id = excluded.restore_id, restored_at = excluded.restored_at, backup_name = excluded.backup_name,
-			backup_created_at = excluded.backup_created_at, backup_hub_version = excluded.backup_hub_version`,
+			backup_created_at = excluded.backup_created_at, backup_hub_version = excluded.backup_hub_version, notice_dismissed_at = NULL`,
 		completed.ID, completed.RestoredAt.UnixMilli(), completed.Content.BackupName, completed.Content.CreatedAt.UnixMilli(), completed.Content.HubVersion)
 	if storeError != nil {
 		return fmt.Errorf("storing what was restored: %w", storeError)

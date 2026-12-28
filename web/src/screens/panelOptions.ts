@@ -20,6 +20,7 @@ import type {
   Panel,
   PanelType,
   ReleaseStatusOptions,
+  RestoreNoticeOptions,
   StatOptions,
   SummaryStripOptions,
   TableOptions,
@@ -48,6 +49,7 @@ export interface PanelOptionsByType {
   developerMode: DeveloperModeOptions;
   hubBackup: HubBackupOptions;
   hubRestore: HubRestoreOptions;
+  restoreNotice: RestoreNoticeOptions;
   zoneList: ZoneListOptions;
   zoneHeader: ZoneHeaderOptions;
   zoneChip: ZoneChipOptions;
