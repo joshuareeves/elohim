@@ -200,6 +200,18 @@ export interface ScreenDataSources {
   createZone(creation: ZoneCreation): Promise<string>;
   /** Deletes a zone; rejects with a `NotFoundError` if the hub has none with the ID. */
   deleteZone(zoneId: string): Promise<void>;
+  /**
+   * Has the hub begin a backup, which goes on after this resolves: what becomes of it
+   * shows in `getBackups`. Rejects with a `ConflictError` whose message is the hub's own
+   * sentence if it won't now, such as while another one runs.
+   */
+  createBackup(): Promise<void>;
+  /**
+   * Deletes the data that the last restore replaced, for good. Rejects as `createBackup`
+   * does, and with a `NotFoundError` if there is none any more. Restoring takes a code of
+   * the user's, so it's the session's (`Session.startRestore`).
+   */
+  deleteReplacedData(): Promise<void>;
 }
 
 // Bounds on a metrics answer. A machine has at most 500 series (the shared
@@ -375,6 +387,12 @@ export function isProblem(body: unknown): body is Problem {
   );
 }
 
+/** The hub's own words about a failed call, if its answer has any. */
+export function detailOf(body: unknown): string | undefined {
+  if (!isProblem(body) || typeof body.detail !== "string") return undefined;
+  return body.detail === "" ? undefined : body.detail;
+}
+
 const UnauthorizedStatus = 401;
 
 /**
@@ -386,8 +404,8 @@ export function failureReason(status: number, body: unknown): string {
   if (status === UnauthorizedStatus)
     return "Your session changed while this was sent, so the hub didn't take it. Try again.";
   if (!isProblem(body)) return `The hub answered with status ${String(status)}.`;
-  const detail = typeof body.detail === "string" && body.detail !== "" ? `: ${body.detail}` : "";
-  const reason = `The hub answered ${String(status)} ${body.title}${detail}`;
+  const detail = detailOf(body);
+  const reason = `The hub answered ${String(status)} ${body.title}${detail === undefined ? "" : `: ${detail}`}`;
   // The hub's details are sentences, with their period.
   return reason.endsWith(".") ? reason : `${reason}.`;
 }
@@ -443,6 +461,14 @@ export function fieldDetailsOf(body: unknown): Map<string, string> {
       details.set(entry.pointer, entry.detail);
   }
   return details;
+}
+
+/** Why the hub wouldn't back up or delete: a 409 in its own words, which say all there is to say. */
+function backupError(status: number, reason: string, body: unknown): PanelLoadError {
+  const detail = detailOf(body);
+  return status === ConflictStatus && detail !== undefined
+    ? new ConflictError(detail)
+    : operationError(status, reason);
 }
 
 function saveError(status: number, reason: string, body: unknown): PanelLoadError {
@@ -687,6 +713,12 @@ export function createHubDataSources(client: Client<paths>): ScreenDataSources {
         () => client.DELETE("/api/v1/zones/{id}", { params: { path: { id: zoneId } } }),
         operationError,
       );
+    },
+    async createBackup() {
+      await call(undefined, () => client.POST("/api/v1/backups"), backupError);
+    },
+    async deleteReplacedData() {
+      await call(undefined, () => client.DELETE("/api/v1/backups/replaced-data"), backupError);
     },
   };
 }

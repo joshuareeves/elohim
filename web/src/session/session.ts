@@ -2,6 +2,7 @@ import type { Client } from "openapi-fetch";
 import { inject, type InjectionKey, type Ref, shallowReadonly, shallowRef } from "vue";
 
 import type { components, paths } from "../api/openapi.gen";
+import { detailOf } from "../screens/dataSources";
 import {
   answerTo,
   type AttemptFailure,
@@ -65,6 +66,21 @@ export interface SignInStep {
   wait?: AttemptWait;
 }
 
+/** What the hub was restored to, as long as that is to be said to whoever signs in. */
+export interface RestoredData {
+  /** The time that the data is from, in Unix milliseconds. */
+  dataFrom: number;
+  /** Whether it was the data from before an earlier restore, and no backup. */
+  isReplacedData: boolean;
+}
+
+/**
+ * What came of asking the hub to restore something. "unanswered" says that the answer got
+ * lost, so that the restore may have begun.
+ */
+export type RestoreOutcome =
+  { kind: "started" } | { kind: "unanswered"; text: string } | AttemptFailure;
+
 /** What shows for as long as the hub hasn't said who is signed in. */
 export type WaitingView = { kind: "connecting" } | { kind: "unreachable"; reason: string };
 
@@ -73,7 +89,7 @@ export type SessionView =
   /** At the start. A hub that can't be reached later leaves the app as it is. */
   | WaitingView
   | { kind: "needsSetup" }
-  | { kind: "signedOut"; cause?: SignedOutCause }
+  | { kind: "signedOut"; cause?: SignedOutCause; restoredData?: RestoredData }
   | { kind: "signInStep"; step: SignInStep }
   | {
       kind: "signedIn";
@@ -159,6 +175,12 @@ export interface Session {
    * with undefined once it's changed, or with why it isn't, or may not be.
    */
   changePassword(currentPassword: string, newPassword: string): Promise<AttemptFailure | undefined>;
+  /**
+   * Has the hub begin to restore the data called `dataName`, with a code from the
+   * authenticator app. It goes on after this resolves: `getBackups` tells how, until the hub
+   * restarts, which ends every session. The code is used up once the restore has begun.
+   */
+  startRestore(dataName: string, code: string): Promise<RestoreOutcome>;
   /** What can be done about the second factor of the user who is signed in. */
   readonly secondFactor: SecondFactorOperations;
 }
@@ -185,6 +207,8 @@ const SessionPath = "/api/v1/session";
 const StepPath = "/api/v1/session/step";
 const SignInSetupPath = "/api/v1/session/step/setup";
 const UnauthorizedStatus = 401;
+/** The hub has no data with that name any more, or won't restore it now. */
+const RestoreRefusalStatuses = new Set([404, 409]);
 
 const WrongCredentialsText = "The username or the password is wrong.";
 const LostChangeText =
@@ -192,6 +216,8 @@ const LostChangeText =
 const UnsavedText = "The hub hasn't saved the new password. Try again.";
 const LostFirstCodeText =
   "The hub's answer got lost, so your second factor may be on. If it is, make new recovery codes on your account page once you're signed in: the first ones can't be shown again.";
+
+const LostRestoreText = "The hub's answer got lost, so the restore may have begun.";
 
 /** What to say for as long as nobody knows whether the hub saved the new password. */
 export const LostNewPasswordText =
@@ -239,6 +265,15 @@ function readCodesLeft(data: unknown): number | undefined {
   return typeof recoveryCodesLeft === "number" ? recoveryCodesLeft : undefined;
 }
 
+/** What the hub was restored to, in its answer about the step, or undefined if there's nothing to say. */
+function readRestoredData(data: unknown): RestoredData | undefined {
+  if (!isRecord(data) || typeof data.dataFrom !== "string") return undefined;
+  const dataFrom = Date.parse(data.dataFrom);
+  return Number.isNaN(dataFrom)
+    ? undefined
+    : { dataFrom, isReplacedData: data.isReplacedData === true };
+}
+
 /** The recovery codes in the answer to a first code, or undefined in any other. */
 function readRecoveryCodes(data: unknown): string[] | undefined {
   return isRecord(data) && isTextList(data.recoveryCodes) ? data.recoveryCodes : undefined;
@@ -265,6 +300,8 @@ export function createSession(
   // may be on without its recovery codes having shown, or a new password, which may be in
   // place. Until this sign-in has ended, or gone on.
   let lostAnswer: "firstCode" | "newPassword" | undefined;
+  // As the hub said it last. It only says so while nobody is signed in here.
+  let restoredData: RestoredData | undefined;
   let lastRequestTime = 0;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let stepTimer: ReturnType<typeof setTimeout> | undefined;
@@ -294,12 +331,16 @@ export function createSession(
     lostAnswer = undefined;
   }
 
+  function showSignedOut(cause?: SignedOutCause) {
+    view.value = { kind: "signedOut", cause, restoredData };
+  }
+
   /** Goes back to the password from a step that isn't there any more. */
   function showStepEnded(step: SignInStep, isTimeOver: boolean) {
     let cause = isTimeOver ? timeOverCause(step) : "stepEnded";
     if (lostAnswer === "firstCode") cause = "firstCodeAnswerLost";
     else if (lostAnswer === "newPassword") cause = "newPasswordAnswerLost";
-    view.value = { kind: "signedOut", cause };
+    showSignedOut(cause);
     lostAnswer = undefined;
   }
 
@@ -340,7 +381,7 @@ export function createSession(
     else if (answer?.status !== UnauthorizedStatus) showUnreachable(answer);
     else {
       // At once: nothing of the user's may show until the next answer.
-      if (view.value.kind === "signedIn") view.value = { kind: "signedOut", cause: "ended" };
+      if (view.value.kind === "signedIn") showSignedOut("ended");
       await askForStep(changeCountBefore);
     }
   }
@@ -356,14 +397,16 @@ export function createSession(
       showUnreachable(answer);
       return;
     }
-    const { current } = answer.data;
+    const { current, restored } = answer.data;
+    restoredData = readRestoredData(restored);
     const step = readStep(current, askedAt);
     const shownView = view.value;
     if (step !== undefined) showStep(step);
     else if (current !== undefined) showUnreachable(answer);
     else if (shownView.kind === "signInStep")
       showStepEnded(shownView.step, Date.now() >= shownView.step.endsAt);
-    else if (shownView.kind !== "signedOut") await askForSetup(changeCountBefore);
+    else if (shownView.kind === "signedOut") showSignedOut(shownView.cause);
+    else await askForSetup(changeCountBefore);
   }
 
   /** Decides between the setup page and the sign-in page, for a hub that nobody is signed in to. */
@@ -375,8 +418,7 @@ export function createSession(
     const isNeeded = (answer?.data as { isNeeded?: unknown } | undefined)?.isNeeded;
     const wasNeeded = view.value.kind === "needsSetup";
     if (answer?.status !== 200 || typeof isNeeded !== "boolean") showUnreachable(answer);
-    else if (!isNeeded)
-      view.value = { kind: "signedOut", cause: wasNeeded ? "alreadySetUp" : undefined };
+    else if (!isNeeded) showSignedOut(wasNeeded ? "alreadySetUp" : undefined);
     else if (!wasNeeded) view.value = { kind: "needsSetup" };
   }
 
@@ -537,11 +579,7 @@ export function createSession(
       );
       if (answer?.status === 204) {
         // Unless a code that was under way was faster, and signed the user in.
-        if (view.value.kind === "signInStep") {
-          showChange(() => {
-            view.value = { kind: "signedOut" };
-          });
-        }
+        if (view.value.kind === "signInStep") showChange(showSignedOut);
         return undefined;
       }
       // It may have worked, and only the answer got lost.
@@ -563,7 +601,7 @@ export function createSession(
       );
       if (answer?.status === 204) {
         showChange(() => {
-          view.value = { kind: "signedOut", cause: "signedOut" };
+          showSignedOut("signedOut");
         });
         return undefined;
       }
@@ -579,6 +617,19 @@ export function createSession(
       return isAnswerLost(answer)
         ? { kind: "text", text: LostChangeText }
         : attemptFailure(answer, ["currentPassword", "newPassword"]);
+    },
+    async startRestore(dataName, code) {
+      const answer = await answerTo(AttemptTimeoutMilliseconds, (signal) =>
+        client.POST("/api/v1/backups/restore", { body: { name: dataName, code }, signal }),
+      );
+      if (answer?.status === 202) return { kind: "started" };
+      if (isAnswerLost(answer)) return { kind: "unanswered", text: LostRestoreText };
+      const detail = detailOf(answer?.problem);
+      return answer !== undefined &&
+        RestoreRefusalStatuses.has(answer.status) &&
+        detail !== undefined
+        ? { kind: "text", text: detail }
+        : attemptFailure(answer, ["code"]);
     },
     start() {
       const { signal } = stopController;

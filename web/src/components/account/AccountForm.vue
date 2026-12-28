@@ -38,6 +38,9 @@ import TextField from "../shared/TextField.vue";
  * The default slot is for what a password manager needs beside them, `after` for
  * what shows between them and the button, such as after a success, and `actions`
  * for what else can be done, beside the button.
+ * `isInDialog` is for a dialog that asks for a code before it does something
+ * destructive, once: the button is red and, after `actions`, at the right end, and
+ * what was typed is gone from the form as soon as it's sent, whatever comes of it.
  */
 const properties = defineProps<{
   fields: readonly AccountField<TFieldName>[];
@@ -45,6 +48,9 @@ const properties = defineProps<{
   /** Why the button waits while the hub is at it. */
   sendingLabel: string;
   send: (values: Readonly<Record<TFieldName, string>>) => Promise<AttemptFailure | undefined>;
+  /** Why the button doesn't apply now, although the form shows. */
+  blockedReason?: string;
+  isInDialog?: boolean;
   /** Whether the first field gets the focus as the form comes. */
   takesFocus?: boolean;
   /** A wait that is known without sending anything. A new one shows in place of any other failure. */
@@ -106,7 +112,7 @@ function update(name: TFieldName, value: string) {
 }
 
 async function submit() {
-  if (isSending.value) return;
+  if (isSending.value || properties.blockedReason !== undefined) return;
   errors.clear();
   announcedError.value = "";
   const fieldErrors = ownErrors();
@@ -116,8 +122,10 @@ async function submit() {
   }
   failure.value = undefined;
   isSending.value = true;
+  const sentValues = values.value;
+  if (properties.isInDialog) values.value = emptyValues();
   try {
-    failure.value = await properties.send(values.value);
+    failure.value = await properties.send(sentValues);
   } finally {
     isSending.value = false;
   }
@@ -169,15 +177,16 @@ onMounted(() => {
       <span class="min-w-0 wrap-anywhere">{{ failureText.shownText.value }}</span>
     </p>
     <slot name="after" />
-    <div class="flex flex-wrap gap-2">
+    <div class="flex flex-wrap gap-2" :class="isInDialog ? 'justify-end' : ''">
+      <slot v-if="isInDialog" name="actions" />
       <ActionButton
-        variant="primary"
+        :variant="isInDialog ? 'destructive' : 'primary'"
         type="submit"
-        :disabled-reason="isSending ? sendingLabel : undefined"
+        :disabled-reason="isSending ? sendingLabel : blockedReason"
       >
         {{ submitLabel }}
       </ActionButton>
-      <slot name="actions" />
+      <slot v-if="!isInDialog" name="actions" />
     </div>
   </form>
 </template>

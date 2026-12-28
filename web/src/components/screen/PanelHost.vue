@@ -5,6 +5,7 @@ import { useRoute } from "vue-router";
 
 import type { Topic } from "../../api/live.gen";
 import type { Panel, PanelType } from "../../api/screen.gen";
+import { readBackups } from "../../backups/backups";
 import { readOverview } from "../../hosts/overview";
 import { useLiveChannel } from "../../live/liveChannel";
 import { readMetricSamples, readModuleEvent } from "../../live/liveMessages";
@@ -46,6 +47,8 @@ import HostHeaderPanel from "../panels/HostHeaderPanel.vue";
 import HostListPanel from "../panels/HostListPanel.vue";
 import HostModulesPanel from "../panels/HostModulesPanel.vue";
 import HostTokenPanel from "../panels/HostTokenPanel.vue";
+import HubBackupPanel from "../panels/HubBackupPanel.vue";
+import HubRestorePanel from "../panels/HubRestorePanel.vue";
 import ModuleOriginPanel from "../panels/ModuleOriginPanel.vue";
 import OverviewPanel from "../panels/OverviewPanel.vue";
 import ReleaseStatusPanel from "../panels/ReleaseStatusPanel.vue";
@@ -388,6 +391,10 @@ const ListTypes = new Set<PanelType>(["table", "hostList", "zoneList"]);
 const overview = computed(() =>
   properties.panel.type === "overview" ? readOverview(panelData.value) : undefined,
 );
+const BackupsTypes = new Set<PanelType>(["hubBackup", "hubRestore"]);
+const backups = computed(() =>
+  BackupsTypes.has(properties.panel.type) ? readBackups(panelData.value) : undefined,
+);
 const shapeProblem = computed(() => {
   if (
     ListTypes.has(properties.panel.type) &&
@@ -398,6 +405,8 @@ const shapeProblem = computed(() => {
   // Also for no answer at all: a fleet that can't be read isn't a calm one.
   if (properties.panel.type === "overview" && hasData.value && overview.value === undefined)
     return "The hub sent an overview the UI can't read.";
+  if (BackupsTypes.has(properties.panel.type) && hasData.value && backups.value === undefined)
+    return "The hub sent the state of the backups in a shape the UI can't read.";
   return undefined;
 });
 
@@ -502,6 +511,8 @@ const FramedTypes = new Set<PanelType>([
   "diskUsage",
   "hostToken",
   "developerMode",
+  "hubBackup",
+  "hubRestore",
   "zoneChip",
 ]);
 
@@ -647,6 +658,18 @@ function retry() {
       v-else-if="isPanelOf(panel, 'developerMode')"
       :data="panelData"
       :screen-id="screenId"
+    />
+    <HubBackupPanel
+      v-else-if="isPanelOf(panel, 'hubBackup') && backups !== undefined"
+      :backups="backups"
+      :loaded-at="query.dataUpdatedAt.value"
+      :screen-id="screenId"
+    />
+    <HubRestorePanel
+      v-else-if="isPanelOf(panel, 'hubRestore') && backups !== undefined"
+      :backups="backups"
+      :loaded-at="query.dataUpdatedAt.value"
+      :is-unanswered="query.failureCount.value > 0 || query.isError.value"
     />
     <ZoneListPanel
       v-else-if="isPanelOf(panel, 'zoneList')"

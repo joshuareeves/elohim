@@ -8,6 +8,7 @@ import { type Permission } from "./session/permissions";
 import { type SignedInUser } from "./session/session";
 import { FixtureThresholds, VerifiedRelease } from "./testing/hostScreen";
 import { HostWithModulesScreen, machineModules } from "./testing/hostWithModules";
+import { exampleBackups, exampleReplacedData } from "./testing/exampleBackups";
 import { stubResizeObserver } from "./testing/screenTesting";
 import {
   type AppTab,
@@ -28,10 +29,12 @@ import overviewDeclaration from "../../internal/hub/screens/core/overview.json";
 
 // m2/accounts-and-sessions AC-12: what a user's role doesn't allow is disabled on
 // every page of the app, with the role as the reason, and everything else stays.
+// Settings → Backups is there for m2/backup AC-12.
 
 const MachineId = "aspenid";
 const HostPath = `/hosts/${MachineId}`;
 const ZonePath = "/settings/zones/labid";
+const BackupsPath = "/settings?section=backups";
 /** What the backup module's card on a host's Overview reads as it shows. */
 const ReadBackupStatus = `POST /api/v1/machines/${MachineId}/modules/backup/capabilities/status`;
 
@@ -96,7 +99,10 @@ beforeEach(() => {
       agentImageRepository: "registry.example.com/elohim-agent",
       hubAddress: "192.0.2.10",
       developerMode: true,
+      backupIncludesMetricHistory: true,
+      metricsTenMinuteRetentionHours: 720,
     },
+    "/backups": exampleBackups({ replacedData: exampleReplacedData() }),
     "/modules/diagnostics": { id: "diagnostics", enabledMachineCount: 1 },
   });
   hub.answers.set(ReadBackupStatus, () =>
@@ -302,6 +308,15 @@ const pages: PageCase[] = [
     },
   },
   {
+    title: "Backups",
+    path: BackupsPath,
+    gated: {
+      manageHub: [
+        ...["Include metric history", "Back up now", "Backup to restore", "Restore", "Delete"],
+      ],
+    },
+  },
+  {
     title: "Developer mode",
     path: "/settings?section=developer-mode",
     gated: { manageHub: ["Developer mode"] },
@@ -468,6 +483,7 @@ describe("AC-12: a role that changes while a page is open", () => {
     { path: `${HostPath}?section=settings`, opener: "Issue new token" },
     { path: ZonePath, opener: "Delete zone" },
     { path: "/settings?section=developer-mode", opener: "Developer mode" },
+    { path: BackupsPath, opener: "Delete" },
   ])("closes the dialog of $opener", async ({ path, opener }) => {
     await open(Maple, path);
     await press(opener);
@@ -611,6 +627,21 @@ describe("AC-12: a refusal that comes before the page knows of the new role", ()
       operation: "DELETE /api/v1/zones/labid",
       path: ZonePath,
       change: () => confirmed("Delete zone"),
+    },
+    {
+      operation: "POST /api/v1/backups",
+      path: BackupsPath,
+      change: () => press("Back up now"),
+    },
+    {
+      operation: "PATCH /api/v1/settings",
+      path: BackupsPath,
+      change: () => press("Include metric history"),
+    },
+    {
+      operation: "DELETE /api/v1/backups/replaced-data",
+      path: BackupsPath,
+      change: () => confirmed("Delete"),
     },
     {
       operation: "PATCH /api/v1/settings",

@@ -162,4 +162,7 @@ export const chartCasesSources: ScreenDataSources = {
   issueMachineToken: () => Promise.reject(new PanelLoadError("The chart cases only have metrics.")),
   createZone: () => Promise.reject(new PanelLoadError("The chart cases only have metrics.")),
   deleteZone: () => Promise.reject(new PanelLoadError("The chart cases only have metrics.")),
+  createBackup: () => Promise.reject(new PanelLoadError("The chart cases only have metrics.")),
+  deleteReplacedData: () =>
+    Promise.reject(new PanelLoadError("The chart cases only have metrics.")),
 };

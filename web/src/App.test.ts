@@ -99,6 +99,7 @@ describe("App shell", () => {
     expect(sections.findAll("a").map((link) => link.text())).toEqual([
       "Zones",
       "Agent distribution",
+      "Backups",
       "Developer mode",
     ]);
     expect(sections.get("a[aria-current=page]").text()).toBe("Developer mode");

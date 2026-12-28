@@ -183,6 +183,33 @@ describe("hub data sources", () => {
     await expect(sources.deleteZone("z")).rejects.toBeInstanceOf(NotFoundError);
   });
 
+  // m2/backup AC-5, AC-12.
+  it("begins a backup and deletes the replaced data, and refuses in the hub's own words", async () => {
+    let answer = new Response(null, { status: 202 });
+    const sources = sourcesAnswering(() => answer);
+    await sources.createBackup();
+    answer = new Response(null, { status: 204 });
+    await sources.deleteReplacedData();
+    const operations: string[] = [];
+    for (const { method, url } of Requests) operations.push(`${method} ${new URL(url).pathname}`);
+    expect(operations).toEqual(["POST /api/v1/backups", "DELETE /api/v1/backups/replaced-data"]);
+
+    const conflictAnswer = () => json({ title: "Conflict", status: 409, detail: "Not now." }, 409);
+    answer = conflictAnswer();
+    await expect(sources.createBackup()).rejects.toThrow(new ConflictError("Not now."));
+    answer = conflictAnswer();
+    await expect(sources.deleteReplacedData()).rejects.toThrow(new ConflictError("Not now."));
+    // Without words of the hub's there is still a reason.
+    for (const detail of ["", 7, undefined]) {
+      answer = json({ title: "Conflict", status: 409, detail }, 409);
+      await expect(sources.createBackup()).rejects.toThrow(
+        new PanelLoadError("The hub answered 409 Conflict."),
+      );
+    }
+    answer = json({ title: "Not Found", status: 404, detail: "There is none." }, 404);
+    await expect(sources.deleteReplacedData()).rejects.toBeInstanceOf(NotFoundError);
+  });
+
   it("only saves with operations that it knows to write", async () => {
     const sources = sourcesAnswering(() => json({}));
     await expect(

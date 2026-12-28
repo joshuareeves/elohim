@@ -8,7 +8,13 @@ import RecoveryCodesPage from "./pages/RecoveryCodesPage.vue";
 import SetupPage from "./pages/SetupPage.vue";
 import SignInPage from "./pages/SignInPage.vue";
 import SignInStepPage from "./pages/SignInStepPage.vue";
-import { LostNewPasswordText, type SignedOutCause, useSession } from "./session/session";
+import { formatMoment } from "./screens/values";
+import {
+  LostNewPasswordText,
+  type RestoredData,
+  type SignedOutCause,
+  useSession,
+} from "./session/session";
 import SignedInApp from "./SignedInApp.vue";
 
 /**
@@ -39,10 +45,23 @@ const SignedOutNotes: Record<SignedOutCause, string> = {
     "The hub's answer got lost, so your second factor may be on. Sign in with your password again. If you're asked for a code, make new recovery codes on your account page afterwards: the first ones can't be shown again.",
   newPasswordAnswerLost: LostNewPasswordText,
 };
+
+/** What the hub was restored to, and what to sign in with since then. */
+function restoredNote({ dataFrom, isReplacedData }: RestoredData): string {
+  const time = formatMoment(dataFrom);
+  const source = isReplacedData ? `the data that it had until ${time}` : time;
+  return `This hub was restored to ${source}. Sign in with the password and the authenticator that you had then.`;
+}
+
 /** Why the page shows that is there in place of the app, if there's a reason to say. */
 const entryNote = computed(() => {
-  if (view.value.kind === "signedOut" && view.value.cause !== undefined)
-    return SignedOutNotes[view.value.cause];
+  if (view.value.kind === "signedOut") {
+    const { cause, restoredData } = view.value;
+    const notes: string[] = [];
+    if (cause !== undefined) notes.push(SignedOutNotes[cause]);
+    if (restoredData !== undefined) notes.push(restoredNote(restoredData));
+    return notes.length === 0 ? undefined : notes.join(" ");
+  }
   return view.value.kind === "signInStep" && view.value.step.name === "newPassword"
     ? "You signed in with a temporary password. Choose a new one to go on."
     : undefined;

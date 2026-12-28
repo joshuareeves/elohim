@@ -188,7 +188,7 @@ Deliberately-off items are grey, show why and since when instead of live data, s
   - A field that holds a list is a text field of several lines, one entry on each. Left empty, it's an empty list, never the default: a button under it, "Use the default", fills that in, and is disabled while the field shows it.
 - **A switch takes effect at once; fields and checkboxes wait for Save.** So something that waits for Save is never drawn as a switch.
 - **Changes pushed to machines get a review step** before Apply: a diff of what changes and which machines it reaches.
-- **Dialogs are only for confirmations and one-shot actions** (delete, restart, rename).
+- **Dialogs are only for confirmations and one-shot actions** (delete, restart, rename). The dialog of a one-shot action may ask for a code from the authenticator app, as restoring the hub does.
 - **Actions that don't apply are shown disabled, with the reason as a tooltip,** rather than hidden.
 - **What the user's role doesn't allow is disabled too, with the role as the reason** ("Your role, Viewer, doesn't allow this."), before any other reason.
   - A link to a page that creates something becomes a disabled button. That page, opened by its address, says why in place of its form.
@@ -204,7 +204,7 @@ Deliberately-off items are grey, show why and since when instead of live data, s
 
 ### Pages outside the app shell
 
-Setup, sign-in and its steps, "Connecting to the hub…" and "The hub isn't available" show in place of the app shell while nobody is signed in, or the app can't tell. So do the recovery codes of a second factor that was set up while signing in, until Continue.
+Setup, sign-in and its steps, "Connecting to the hub…" and "The hub isn't available" show in place of the app shell while nobody is signed in, or the app can't tell. So do the recovery codes of a second factor that was set up while signing in, until Continue. "The hub is restarting…" covers the app shell in the same way while a restored hub starts again.
 
 - **They share one layout:** a strip on the left with the logo and the name, in the rail's color, and the title and form beside it, 280px wide. Below 768px the strip is a bar above them.
 - **The address stays the one that was opened,** and that page shows once the user is in. The browser tab doesn't name it.

@@ -13,6 +13,8 @@ import type {
   HostListOptions,
   HostModulesOptions,
   HostTokenOptions,
+  HubBackupOptions,
+  HubRestoreOptions,
   ModuleOriginOptions,
   OverviewOptions,
   Panel,
@@ -44,6 +46,8 @@ export interface PanelOptionsByType {
   overview: OverviewOptions;
   releaseStatus: ReleaseStatusOptions;
   developerMode: DeveloperModeOptions;
+  hubBackup: HubBackupOptions;
+  hubRestore: HubRestoreOptions;
   zoneList: ZoneListOptions;
   zoneHeader: ZoneHeaderOptions;
   zoneChip: ZoneChipOptions;

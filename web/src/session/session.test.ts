@@ -1112,6 +1112,95 @@ describe("another tab", () => {
   });
 });
 
+describe("restoring the hub (m2/backup AC-12, AC-13)", () => {
+  const RestoreOperation = "POST /api/v1/backups/restore";
+  const LostText = "The hub's answer got lost, so the restore may have begun.";
+  const RestoredStep = {
+    restored: { dataFrom: "2026-12-20T18:40:00Z", isReplacedData: false },
+  };
+  const RestoredData = { dataFrom: Date.parse("2026-12-20T18:40:00Z"), isReplacedData: false };
+
+  it("sends what to restore and the code, in the body alone, and signs nobody out itself", async () => {
+    const hub = createSessionHub(Maple);
+    hub.answers.set(RestoreOperation, () => new Response(null, { status: 202 }));
+    const { session } = await start(hub);
+    await expect(session.startRestore("replaced-data", "123456")).resolves.toEqual({
+      kind: "started",
+    });
+    expect(hub.requests.at(-1)).toMatchObject({
+      operation: RestoreOperation,
+      body: { name: "replaced-data", code: "123456" },
+    });
+    expect(session.view.value.kind).toBe("signedIn");
+  });
+
+  it.each([
+    ["no answer", unreachable],
+    ["an error of the hub's own", () => problemAnswer(500, "Internal Server Error")],
+    ["an error of a proxy", () => new Response("<html>", { status: 502 })],
+  ])("may have begun after %s", async (_, answer) => {
+    const hub = createSessionHub(Maple);
+    hub.answers.set(RestoreOperation, answer);
+    const { session } = await start(hub);
+    await expect(session.startRestore("a", "123456")).resolves.toEqual({
+      kind: "unanswered",
+      text: LostText,
+    });
+  });
+
+  it.each([
+    ["none has the name", () => problemAnswer(404, "Not Found", { detail: "It's gone." })],
+    ["it won't now", () => problemAnswer(409, "Conflict", { detail: "It's gone." })],
+  ])("says in the hub's words that %s", async (_, answer) => {
+    const hub = createSessionHub(Maple);
+    hub.answers.set(RestoreOperation, answer);
+    const { session } = await start(hub);
+    await expect(session.startRestore("a", "123456")).resolves.toEqual({
+      kind: "text",
+      text: "It's gone.",
+    });
+  });
+
+  it("says what the hub was restored to with every sign-in page, until the hub doesn't any more", async () => {
+    const hub = createSessionHub(Maple);
+    const { session, tabs } = await start(hub);
+    hub.signedInUser = undefined;
+    hub.answers.set(AskStepOperation, () => jsonAnswer(200, RestoredStep));
+    await session.check();
+    expect(session.view.value).toEqual({
+      kind: "signedOut",
+      cause: "ended",
+      restoredData: RestoredData,
+    });
+    hub.answers.delete(AskStepOperation);
+    tabs.announce();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.view.value).toEqual({ kind: "signedOut", cause: "ended" });
+  });
+
+  it("says it at the start, and again after starting over at the code", async () => {
+    const hub = createSessionHub();
+    hub.secondFactor.isOn = true;
+    hub.answers.set(AskStepOperation, () => jsonAnswer(200, RestoredStep));
+    const { session } = await start(hub);
+    expect(session.view.value).toEqual({ kind: "signedOut", restoredData: RestoredData });
+    await session.signIn("maple", "right");
+    expect(session.view.value.kind).toBe("signInStep");
+    await session.startOver();
+    expect(session.view.value).toEqual({ kind: "signedOut", restoredData: RestoredData });
+  });
+
+  it.each([{}, { dataFrom: "soon" }, { dataFrom: 7 }, null, "yes"])(
+    "says nothing of %j, which can't be read",
+    async (restored) => {
+      const hub = createSessionHub();
+      hub.answers.set(AskStepOperation, () => jsonAnswer(200, { restored }));
+      const { session } = await start(hub);
+      expect(session.view.value).toEqual({ kind: "signedOut" });
+    },
+  );
+});
+
 describe("setup (AC-2)", () => {
   it("goes on to the second factor of the new admin (m2/second-factor AC-6)", async () => {
     const hub = createSessionHub();

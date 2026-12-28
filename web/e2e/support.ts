@@ -2,7 +2,7 @@ import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 
@@ -371,13 +371,15 @@ type HubInUse = Omit<OwnHub, "setupToken" | "readyLine">;
 
 /**
  * Runs a hub of the test's own at `listenAddress`, and gives it to `use`.
- * `withNothingSet` is `withRelease` before anyone gave it its release.
+ * `withNothingSet` is `withRelease` before anyone gave it its release. Only a
+ * development build gets the `backupFolder`.
  */
 async function withHub(
   build: HubBuild | "withNothingSet",
   use: (hub: OwnHub) => Promise<void>,
   // Port 0 is any that's free; the hub logs which.
   listenAddress = "127.0.0.1:0",
+  backupFolder?: string,
 ): Promise<void> {
   const dataPath = await mkdtemp(join(".e2e", "own-hub-"));
   try {
@@ -385,7 +387,10 @@ async function withHub(
       build === "development"
         ? await startProgram(
             ".e2e/elohim-hub",
-            ["--data-dir", dataPath, "--listen", listenAddress],
+            [
+              ...["--data-dir", dataPath, "--listen", listenAddress],
+              ...(backupFolder === undefined ? [] : ["--backup-dir", resolve(backupFolder)]),
+            ],
             [],
             "hub started",
           )
@@ -490,6 +495,29 @@ export function withSecondFactor(
       secondFactor: await setUpHub(page.request, hub.origin, hub.setupToken),
     });
   });
+}
+
+/** Like `withSecondFactor`, for a test that restores the hub: `backupPath` is of a folder that isn't there yet. */
+export async function withBackupFolder(
+  page: Page,
+  use: (hub: HubWithSecondFactor, backupPath: string) => Promise<void>,
+): Promise<void> {
+  const parentPath = await mkdtemp(join(".e2e", "backups-"));
+  const backupPath = join(parentPath, "backups");
+  try {
+    await withHub(
+      "development",
+      async (hub) => {
+        const secondFactor = await setUpHub(page.request, hub.origin, hub.setupToken);
+        await use({ ...hub, secondFactor }, backupPath);
+      },
+      // The hub starts again after a restore, and has to be at the same address then.
+      `127.0.0.1:${String(await freePort())}`,
+      backupPath,
+    );
+  } finally {
+    await rm(parentPath, { recursive: true, force: true });
+  }
 }
 
 /**

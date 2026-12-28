@@ -98,6 +98,39 @@
       ]
     },
     {
+      "id": "backups",
+      "title": "Backups",
+      "group": "Hub",
+      "panels": [
+        {
+          "id": "back-up",
+          "type": "hubBackup",
+          "title": "Back up",
+          "binding": {
+            "kind": "api",
+            "operation": "getBackups",
+            "refetchIntervalSeconds": 5
+          },
+          "layout": {
+            "span": 12
+          }
+        },
+        {
+          "id": "restore",
+          "type": "hubRestore",
+          "title": "Restore",
+          "binding": {
+            "kind": "api",
+            "operation": "getBackups",
+            "refetchIntervalSeconds": 5
+          },
+          "layout": {
+            "span": 12
+          }
+        }
+      ]
+    },
+    {
       "id": "developer-mode",
       "title": "Developer mode",
       "group": "Advanced",

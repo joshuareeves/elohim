@@ -88,6 +88,8 @@ var internalPanelTypes = map[string]struct{}{
 	"overview":            {},
 	"releaseStatus":       {},
 	"developerMode":       {},
+	"hubBackup":           {},
+	"hubRestore":          {},
 	"zoneList":            {},
 	"zoneHeader":          {},
 	"zoneChip":            {},

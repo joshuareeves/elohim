@@ -55,7 +55,7 @@ export type Panel = PanelTypeRules & {
  */
 export type PanelTypeRules = unknown;
 /**
- * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, hostEnrollment, hostToken, overview, releaseStatus, developerMode, zoneList, zoneHeader, zoneChip, groupedTemperatures, diskUsage, moduleOrigin and hostModules are internal, for the core only.
+ * A type from the panel catalog: the M1 types. Public types are part of the module contract; hostList, hostHeader, hostBanners, hostEnrollment, hostToken, overview, releaseStatus, developerMode, hubBackup, hubRestore, zoneList, zoneHeader, zoneChip, groupedTemperatures, diskUsage, moduleOrigin and hostModules are internal, for the core only.
  *
  * This interface was referenced by `Screen`'s JSON-Schema
  * via the `definition` "PanelType".
@@ -77,6 +77,8 @@ export type PanelType =
   | "overview"
   | "releaseStatus"
   | "developerMode"
+  | "hubBackup"
+  | "hubRestore"
   | "zoneList"
   | "zoneHeader"
   | "zoneChip"
@@ -1931,6 +1933,20 @@ export interface ReleaseStatusOptions {}
  * via the `definition` "DeveloperModeOptions".
  */
 export interface DeveloperModeOptions {}
+/**
+ * Internal. The card for backing the hub up: its backup folder, the switch for the metric history, the button, and the backups. The data is the API's state of the backups (getBackups). It takes no options.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "HubBackupOptions".
+ */
+export interface HubBackupOptions {}
+/**
+ * Internal. The card for restoring the hub from a backup or from the data that the last restore replaced, which it can also delete. While the hub restarts for it, a page that says so covers the app. The data is the API's state of the backups (getBackups). It takes no options.
+ *
+ * This interface was referenced by `Screen`'s JSON-Schema
+ * via the `definition` "HubRestoreOptions".
+ */
+export interface HubRestoreOptions {}
 /**
  * Internal. The zones in the list pattern, as a table. The panel knows the API's zone, so the data is an array of those (listZones). It takes no options.
  *
