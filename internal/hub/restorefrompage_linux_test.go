@@ -26,6 +26,8 @@ import (
 	"elohim/internal/hub/audit"
 	"elohim/internal/hub/backup"
 	"elohim/internal/hub/backupruns"
+	"elohim/internal/hub/database"
+	"elohim/internal/hub/database/databasetest"
 	"elohim/internal/hub/restore"
 	"elohim/web"
 )
@@ -300,6 +302,44 @@ func TestRestoreTheReplacedDataFromThePage(test *testing.T) {
 		return strings.Contains(answer, `"isReplacedData":true`)
 	})
 	hub.send(test, http.MethodGet, "/session", "", http.StatusUnauthorized)
+}
+
+// AC-1 of m2/upgrade: a hub that has gone back to its version uses the metric history of the newer one, with
+// a warning. Its backup has that history, and the same hub restores it.
+func TestRestoreANewerHistoryFromThePage(test *testing.T) {
+	hub := startPageHub(test, &slowShare{})
+	if stopError := hub.stop(); stopError != nil {
+		test.Fatal(stopError)
+	}
+	metricsPath := metricsDatabasePath(hub.config.DataDirectory)
+	storeSampleAt(test, metricsPath, time.Now())
+	pool, openError := database.Open(context.Background(), metricsPath)
+	if openError != nil {
+		test.Fatal(openError)
+	}
+	_, migrateError := database.MigrateMetrics(context.Background(), pool, databasetest.NewerMetricsMigrations(test, database.MetricsMigrations()), slog.New(slog.DiscardHandler))
+	if closeError := pool.Close(); migrateError != nil || closeError != nil {
+		test.Fatal(errors.Join(migrateError, closeError))
+	}
+	hub.start(test, &slowShare{})
+	name := hub.backUp(test)
+	executeOn(test, metricsPath, "DELETE FROM samples")
+
+	hub.orderRestore(test, name)
+
+	hub.waitForRestoredHub(test)
+	if stopError := hub.stop(); stopError != nil {
+		test.Errorf("Run returned %v, want nil", stopError)
+	}
+	if warningCount := strings.Count(hub.logs.String(), "the metrics database has a newer schema than this hub knows"); warningCount != 2 {
+		test.Errorf("the hub warns %d times about the newer history, want at each of its 2 starts; logged\n%s", warningCount, hub.logs.String())
+	}
+	if sampleCount := queryNumber(test, metricsPath, "SELECT count(*) FROM samples WHERE quality = 'measured'"); sampleCount != 1 {
+		test.Errorf("the restored history has %d samples, want the 1 of the backup", sampleCount)
+	}
+	if setAside := globAll(test, filepath.Join(hub.config.DataDirectory, "metrics-set-aside-*")); len(setAside) != 0 {
+		test.Errorf("the hub has set %v aside", setAside)
+	}
 }
 
 // startHubWithReplacedData starts a hub with data that a restore has replaced, and signs its admin in.

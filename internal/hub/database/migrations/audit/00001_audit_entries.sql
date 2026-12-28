@@ -1,8 +1,11 @@
 -- The audit log (ARCHITECTURE.md §10.1). Migrations of audit.db are additive
 -- only, so an older hub can still read and write a newer file: add tables,
--- columns (nullable or with a default) and indexes; never drop, rename or
--- alter. Value lists such as actor types are checked in code, not with CHECK
--- constraints, because changing a constraint means rebuilding the table.
+-- columns (nullable or with a default) and ordinary indexes; never drop, rename
+-- or alter, never change or delete rows, and add no trigger and no unique index.
+-- An older hub may have written rows after a newer one, so a newer hub has to
+-- cope with what they lack, such as an empty new column. Value lists such as
+-- actor types are checked in code, not with CHECK constraints, because changing
+-- a constraint means rebuilding the table.
 -- References are by value (ID and name at the time), with no foreign keys:
 -- an entry outlives what it mentions.
 -- +goose Up

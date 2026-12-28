@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"regexp"
 	"time"
 
@@ -160,25 +159,22 @@ func areDatabasesValid(databases []Database) bool {
 }
 
 // checkVersions returns an error that wraps ErrNewer if this hub can't use the data. It
-// goes by the format and the schemas, as the hub's start does, and not by the hub's
-// version. A newer audit log is fine: it only ever gets additions.
+// goes by the format and the schema of the main database, as the hub's start does, and not
+// by the hub's version. A newer audit log or metric history is fine: they only ever get
+// additions.
 func (manifest Manifest) checkVersions() error {
-	if manifest.FormatVersion > formatVersion {
-		return fmt.Errorf("%w, %s", ErrNewer, manifest.HubVersion)
+	newestVersion, versionError := database.NewestVersion(database.MainMigrations())
+	if versionError != nil {
+		return versionError
 	}
-	migrationsByName := map[string]fs.FS{mainDatabaseName: database.MainMigrations(), metricsDatabaseName: database.MetricsMigrations()}
+	isNewer := manifest.FormatVersion > formatVersion
 	for _, databaseEntry := range manifest.Databases {
-		migrations, isStrict := migrationsByName[databaseEntry.Name]
-		if !isStrict {
-			continue
+		if databaseEntry.Name == mainDatabaseName && databaseEntry.SchemaVersion > newestVersion {
+			isNewer = true
 		}
-		newestVersion, versionError := database.NewestVersion(migrations)
-		if versionError != nil {
-			return versionError
-		}
-		if databaseEntry.SchemaVersion > newestVersion {
-			return fmt.Errorf("%w, %s", ErrNewer, manifest.HubVersion)
-		}
+	}
+	if isNewer {
+		return fmt.Errorf("%w, %s", ErrNewer, manifest.HubVersion)
 	}
 	return nil
 }

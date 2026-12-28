@@ -42,7 +42,7 @@ Core host metrics on the hub side: strict ingest limits, `MetricsStore` on SQLit
   - **Opening `metrics.db`:**
     - **Missing:** created empty, with a warning; only an info line if `elohim.db` is new too (a first start).
     - **Unreadable** means SQLite says the file isn't a database or is corrupt when the hub opens or migrates it. Only then is it renamed aside. A full disk, missing permissions, a lock or a failed migration stops the hub, as for the other two files: renaming would throw away good history.
-    - **A schema newer than the hub knows** (after a rollback) is renamed aside too, with an error naming both versions.
+    - **A schema newer than the hub knows** (after a rollback) is renamed aside too, with an error naming both versions. *(Changed 2026-12-28 by [m2/upgrade](../m2/upgrade.md): the hub uses it, with a warning naming both versions, since migrations of `metrics.db` only ever add now.)*
     - **Files set aside** get a timestamp in their name, take their `-wal` and `-shm` files along, and are never overwritten or deleted by the hub. If the rename fails the hub doesn't start.
     - **Corruption that only shows later** is logged with the advice to remove the file and restart (known limit): checking the whole file at each start would take many seconds.
     - No snapshot before migrations, and no vacuum: the file reaches a steady size.

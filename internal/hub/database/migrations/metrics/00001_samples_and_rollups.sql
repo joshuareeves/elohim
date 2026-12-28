@@ -1,6 +1,15 @@
 -- Metric samples and their rollups (spec m1/metrics-store). Times are Unix
 -- milliseconds.
 --
+-- Migrations of metrics.db are additive only (ARCHITECTURE.md §10.1), so an
+-- older hub can still read and write a newer file: add tables, columns
+-- (nullable or with a default) and ordinary indexes; never drop, rename or
+-- alter, never change or delete rows, and add no trigger and no unique index.
+-- A new table can't have a foreign key to one that is there already: an older
+-- hub deletes a series without knowing the new table. An older hub may have
+-- written rows after a newer one, so a newer hub has to cope with what they
+-- lack, such as an empty new column or a sample that isn't in a new table.
+--
 -- The data tables are keyed by (series, time) and stored in that order
 -- (WITHOUT ROWID): a chart reads one range of one table per series, the
 -- newest sample of a series is the last of its rows, and retention finds

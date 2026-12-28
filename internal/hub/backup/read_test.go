@@ -218,9 +218,6 @@ func TestReadRefusesWhatIsNoBackup(test *testing.T) {
 		{"a newer main database", func(forged *forgery) {
 			forged.manifest.Databases[0].SchemaVersion = newestMain + 1
 		}, ErrNewer, "v0.1.0"},
-		{"a newer history", func(forged *forgery) {
-			forged.manifest.Databases[2].SchemaVersion = 1000
-		}, ErrNewer, "v0.1.0"},
 	} {
 		test.Run(testCase.name, func(test *testing.T) {
 			forged := newForgery(keyVault)
@@ -243,11 +240,11 @@ func setChecksum(header []byte) {
 }
 
 // AC-5: a genuine backup is read, with the databases that are in it. They aren't opened:
-// these ones aren't databases. A newer audit log is accepted, since it only ever gets
-// additions.
+// these ones aren't databases. A newer audit log and, for AC 1 of m2/upgrade, a newer history
+// are accepted, since they only ever get additions.
 func TestReadWritesTheDatabases(test *testing.T) {
 	forged := newForgery(vaulttest.Open(test, nil))
-	forged.manifest.Databases[1].SchemaVersion = 1000
+	forged.manifest.Databases[1].SchemaVersion, forged.manifest.Databases[2].SchemaVersion = 1000, 1000
 	folder, destination := forged.write(test), test.TempDir()
 	manifest, readError := newTestUse(folder).read(context.Background(), testName, destination, forged.keyVault)
 	if readError != nil {

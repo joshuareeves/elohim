@@ -12,8 +12,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"elohim/internal/hub/database"
+	"elohim/internal/hub/database/databasetest"
 )
 
 // openAt opens the store at path with the test's clock and returns it, its
@@ -72,6 +74,26 @@ func createStore(test *testing.T) string {
 	store, _ := mustOpenAt(test, path, true)
 	store.write(test, testMachineID, sampleAt("uptime_seconds", testStart, 1))
 	store.mustClose(test)
+	return path
+}
+
+// createNewerStore is createStore for a file that a newer hub has migrated since. The table that
+// it added has a row of the sample's series.
+func createNewerStore(test *testing.T) string {
+	test.Helper()
+	path := createStore(test)
+	pool := openTestDatabase(test, path)
+	newerMigrations := databasetest.NewerMetricsMigrations(test, database.MetricsMigrations())
+	_, migrateError := database.MigrateMetrics(context.Background(), pool, newerMigrations, slog.New(slog.DiscardHandler))
+	if migrateError != nil {
+		test.Fatal(migrateError)
+	}
+	if _, insertError := pool.ExecContext(context.Background(), "INSERT INTO one_hour_buckets SELECT id, 0, 1 FROM series"); insertError != nil {
+		test.Fatal(insertError)
+	}
+	if closeError := pool.Close(); closeError != nil {
+		test.Fatal(closeError)
+	}
 	return path
 }
 
@@ -192,7 +214,8 @@ func overwrite(test *testing.T, path string, offset int64, content []byte) {
 
 // AC-8: a file that SQLite says isn't a database, or is corrupt, whether
 // that shows on opening or on migrating, is renamed aside unchanged, with
-// the files beside it, and replaced, and an error is logged.
+// the files beside it, and replaced, and an error is logged. The same goes for
+// one with the schema of a newer hub (AC-1 of m2/upgrade).
 func TestOpenSetsAnUnreadableFileAside(test *testing.T) {
 	const pageSize = 4096
 	cases := map[string]func(test *testing.T, path string){
@@ -207,9 +230,9 @@ func TestOpenSetsAnUnreadableFileAside(test *testing.T) {
 			overwrite(test, path, pageOf(test, path, "goose_db_version")*pageSize, bytes.Repeat([]byte{0xff}, pageSize))
 		},
 	}
-	for name, damage := range cases {
+	check := func(name string, create func(test *testing.T) string, damage func(test *testing.T, path string)) {
 		test.Run(name, func(test *testing.T) {
-			path := createStore(test)
+			path := create(test)
 			directory := filepath.Dir(path)
 			damage(test, path)
 			damagedContent := readFile(test, path)
@@ -235,6 +258,10 @@ func TestOpenSetsAnUnreadableFileAside(test *testing.T) {
 				test.Errorf("files %v, want the new one and the one set aside", names)
 			}
 		})
+	}
+	for name, damage := range cases {
+		check(name, createStore, damage)
+		check(name+" of a newer hub", createNewerStore, damage)
 	}
 }
 
@@ -303,34 +330,62 @@ func TestOpenNeverReplacesAFileSetAsideEarlier(test *testing.T) {
 	}
 }
 
-// AC-8: after a rollback, a file whose schema this hub doesn't know is set
-// aside with its history, and the error names both versions.
-func TestOpenSetsANewerSchemaAside(test *testing.T) {
-	path := createStore(test)
-	store, _ := mustOpenAt(test, path, false)
-	newestKnown := store.count(test, "SELECT MAX(version_id) FROM goose_db_version")
-	store.execute(test, "INSERT INTO goose_db_version (version_id, is_applied) VALUES (99999, 1)")
-	store.mustClose(test)
+// AC-1 of m2/upgrade: a file with the schema of a newer hub is used, with a warning that names both
+// versions. Its samples are shown, new ones are stored and rolled up, and expired ones are deleted.
+func TestOpenGoesOnWithANewerSchema(test *testing.T) {
+	path := createNewerStore(test)
+	newestKnownVersion, versionError := database.NewestVersion(database.MetricsMigrations())
+	if versionError != nil {
+		test.Fatal(versionError)
+	}
 
-	replacement, entries := mustOpenAt(test, path, false)
-	defer replacement.mustClose(test)
+	store, entries := mustOpenAt(test, path, false)
+	defer store.mustClose(test)
 
-	seriousEntries := entriesAbove(entries)
-	if len(seriousEntries) != 1 || seriousEntries[0]["level"] != "ERROR" {
-		test.Fatalf("logged %v, want one error", seriousEntries)
+	if len(entries) != 1 || entries[0]["level"] != "WARN" || entries[0]["schema_version"] != float64(databasetest.NewerVersion) || entries[0]["newest_known_version"] != float64(newestKnownVersion) {
+		test.Errorf("logged %v, want one warning with the versions %d and %d", entries, databasetest.NewerVersion, newestKnownVersion)
 	}
-	reason, _ := seriousEntries[0]["error"].(string)
-	if !strings.Contains(reason, "version is 99999") || !strings.Contains(reason, "migration 1") || newestKnown != 1 {
-		test.Errorf("the error %q doesn't name both versions, 99999 and %d", reason, newestKnown)
+
+	// createStore has written the uptime 1. These go into the same buckets, and into a new series.
+	secondTime := testStart.Add(15 * time.Second)
+	if drops := store.write(test, testMachineID, sampleAt("uptime_seconds", secondTime, 3), sampleAt("load_average", secondTime, 5)); drops != (Drops{}) {
+		test.Errorf("dropped %+v, want both samples stored", drops)
 	}
-	if samples := replacement.storedSamples(test); len(samples) != 0 {
-		test.Errorf("the new file holds %v, want nothing", samples)
+
+	query := queryOf("uptime_seconds", testStart.Add(-time.Hour), secondTime.Add(time.Second), 1000)
+	wantPoints := []Point{{testStart.UnixMilli(), 1, 1, 1}, {secondTime.UnixMilli(), 3, 3, 3}}
+	if series := store.readHistory(test, query).Series; len(series) != 1 || !slices.Equal(series[0].Points, wantPoints) {
+		test.Errorf("the history is %+v, want the points %v", series, wantPoints)
 	}
-	setAsidePath, _ := seriousEntries[0]["set_aside_as"].(string)
-	setAsideStore := openTestDatabase(test, setAsidePath)
-	var sampleCount int
-	if scanError := setAsideStore.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM samples").Scan(&sampleCount); scanError != nil || sampleCount != 1 {
-		test.Errorf("the file set aside has %d samples (%v), want its 1", sampleCount, scanError)
+	latest, latestError := store.ReadLatest(context.Background(), LatestQuery{Namespace: "core", Names: []string{"uptime_seconds", "load_average"}})
+	if latestError != nil || len(latest) != 2 || latest[0].Value != 5 || latest[1].Value != 3 {
+		test.Errorf("the latest samples are %+v (%v), want 5 and 3", latest, latestError)
+	}
+	averages, averagesError := store.ReadAverages(context.Background(), AverageQuery{Namespace: "core", Name: "uptime_seconds", Period: time.Minute, Maximum: 10})
+	if averagesError != nil || averages[testMachineID] != 2 {
+		test.Errorf("the averages are %v (%v), want 2", averages, averagesError)
+	}
+	const loadSeries, uptimeSeries = "machine-1 core.load_average{}", "machine-1 core.uptime_seconds{}"
+	for bucketQuery, length := range map[string]int64{oneMinuteBucketsQuery: millisecondsPerMinute, tenMinuteBucketsQuery: millisecondsPerTenMinutes} {
+		start := startOfPeriod(testStart.UnixMilli(), length)
+		want := []storedBucket{{loadSeries, start, 5, 5, 5, 1}, {uptimeSeries, start, 1, 3, 4, 2}}
+		if buckets := store.storedBuckets(test, bucketQuery); !slices.Equal(buckets, want) {
+			test.Errorf("the buckets are %v, want %v", buckets, want)
+		}
+	}
+
+	store.now = func() time.Time { return testStart.Add(2 * day) }
+	store.mustExpire(test)
+	if times := store.tierTimes(test); len(times.samples) != 0 || len(times.oneMinuteBuckets) != 2 || len(times.tenMinuteBuckets) != 2 {
+		test.Errorf("after 2 days %+v is left, want only the buckets", times)
+	}
+	store.now = func() time.Time { return testStart.Add(31 * day) }
+	store.mustExpire(test)
+	if times := store.tierTimes(test); len(times.oneMinuteBuckets) != 0 || len(times.tenMinuteBuckets) != 0 || store.count(test, "SELECT COUNT(*) FROM series") != 0 {
+		test.Errorf("after 31 days %+v is left, want nothing", times)
+	}
+	if rowCount := store.count(test, "SELECT COUNT(*) FROM one_hour_buckets"); rowCount != 1 {
+		test.Errorf("the newer hub's own table has %d rows, want its 1", rowCount)
 	}
 }
 

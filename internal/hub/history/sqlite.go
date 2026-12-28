@@ -68,11 +68,11 @@ var _ MetricsStore = (*SQLiteStore)(nil)
 // returned.
 //
 // Only the history is lost with the file, so one that can't be used doesn't
-// stop the hub: if SQLite says it's not a database or corrupt, or if a newer
-// hub wrote its schema, Open sets it aside under another name in the same
-// directory, logs an error, and starts an empty one. Every other failure,
-// such as a full disk, a missing permission or a lock, is returned, and the
-// file stays where it is, since it may hold good history.
+// stop the hub: if SQLite says it's not a database or corrupt, Open sets it
+// aside under another name in the same directory, logs an error, and starts an
+// empty one. One with the schema of a newer hub is used, with a warning. Every
+// other failure, such as a full disk, a missing permission or a lock, is
+// returned, and the file stays where it is, since it may hold good history.
 func Open(ctx context.Context, config Config) (*SQLiteStore, error) {
 	store, wasEmpty, openError := openFile(ctx, config)
 	if openError == nil {
@@ -81,8 +81,7 @@ func Open(ctx context.Context, config Config) (*SQLiteStore, error) {
 		}
 		return store, nil
 	}
-	_, isNewerSchema := errors.AsType[*database.NewerSchemaError](openError)
-	if !isNewerSchema && !database.IsUnreadable(openError) {
+	if !database.IsUnreadable(openError) {
 		return nil, openError
 	}
 

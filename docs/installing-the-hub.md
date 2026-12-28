@@ -245,7 +245,7 @@ The address to open then has the port too: `https://192.0.2.10:8443`. You can al
 
 3. [Update the agents](updating-agents.md).
 
-**Back to an older one:** do the same with that release's line. This works only as long as the older hub accepts the data. If it doesn't, it changes nothing, doesn't start, and says in its log that the database is newer: put the newer line back. An older hub can also start with an empty history in its charts. A tested way back comes with a later version.
+**Back to an older one:** do the same with that release's line. This works only as long as the older hub accepts the data. If it doesn't, it changes nothing, doesn't start, and says in its log that the database is newer: put the newer line back. `v0.1.0-alpha.1` can also start with an empty history in its charts. A tested way back comes with a later version.
 
 **If you don't want to name a version,** the line can also be this:
 

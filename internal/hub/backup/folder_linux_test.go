@@ -307,6 +307,27 @@ func TestLookSeesAFolderThatComesBack(test *testing.T) {
 	}
 }
 
+// CheckRestorable takes any manifest, also one that no backup can have: the main database decides
+// wherever it is, and without databases there is nothing newer.
+func TestCheckRestorableOfAnyManifest(test *testing.T) {
+	keyID := vaulttest.Open(test, nil).MasterKeyID()
+	newerMain, newerHistory := Database{Name: mainDatabaseName, SchemaVersion: 1000}, Database{Name: metricsDatabaseName, SchemaVersion: 1000}
+	for _, testCase := range []struct {
+		name      string
+		databases []Database
+		wantError error
+	}{
+		{"no databases", nil, nil},
+		{"no main database", []Database{newerHistory}, nil},
+		{"the main database last", []Database{newerHistory, newerMain}, ErrNewer},
+	} {
+		file := File{Manifest: Manifest{FormatVersion: 1, HubVersion: "v0.1.0", MasterKeyID: keyID, Databases: testCase.databases}}
+		if checkError := file.CheckRestorable(keyID); !errors.Is(checkError, testCase.wantError) {
+			test.Errorf("%s: the error is %v, want %v", testCase.name, checkError, testCase.wantError)
+		}
+	}
+}
+
 // AC-8, spec decision "Backups that can't be restored here": what the list and Inspect tell of a
 // backup says whether it can be restored with a key, in the words of Read. It has its size, and
 // whether the history is in it, which can't be told of a newer format.

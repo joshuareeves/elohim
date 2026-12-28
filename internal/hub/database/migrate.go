@@ -42,7 +42,7 @@ var snapshotNamePattern = regexp.MustCompile(`^elohim-\d{8}T\d{6}Z-v(\d+)\.db$`)
 //   - a new database, or one with nothing pending, gets no snapshot.
 //
 // Call it at startup before anything else uses the database. Other databases
-// have other policies (audit.db is additive-only) and must not use it.
+// have another policy (they are additive-only) and must not use it.
 func MigrateMain(ctx context.Context, mainDatabase *sql.DB, migrations fs.FS, snapshotDirectory string, logger *slog.Logger) error {
 	provider, providerError := goose.NewProvider(goose.DialectSQLite3, mainDatabase, migrations)
 	if providerError != nil {
@@ -163,30 +163,19 @@ func MigrateAudit(ctx context.Context, auditDatabase *sql.DB, migrations fs.FS, 
 	return nil
 }
 
-// NewerSchemaError is returned by MigrateMetrics for a database whose schema
-// a newer hub wrote.
-type NewerSchemaError struct {
-	// SchemaVersion is the database's, NewestKnownVersion the newest of the
-	// migrations it was to be brought up to.
-	SchemaVersion, NewestKnownVersion int64
-}
-
-func (schemaError *NewerSchemaError) Error() string {
-	return fmt.Sprintf("the schema version is %d, newer than this hub's newest migration %d", schemaError.SchemaVersion, schemaError.NewestKnownVersion)
-}
-
 // MigrateMetrics brings the metrics database (metrics.db) up to the newest
 // of migrations, and reports whether it was empty before, with no schema at
-// all. Its policy is that of data that can be given up
-// (docs/specs/m1/metrics-store.md):
+// all. Like audit.db it's additive-only (ARCHITECTURE.md §10.1):
 //
-//   - a schema newer than the newest migration gives a *NewerSchemaError,
-//     and the database is left as it was: the caller replaces the file;
+//   - a schema newer than the newest migration is accepted with a warning: a
+//     newer hub only ever added to it, so this hub can still read and store
+//     samples;
 //   - pending migrations are applied without a snapshot.
 //
-// An error for which IsUnreadable is true means that the file is corrupt.
-// Call it before anything else uses the database. The main and the audit
-// database can't be given up, and have functions of their own.
+// An error for which IsUnreadable is true means that the file is corrupt, and
+// the caller may replace it: only the history is lost with it. Call it before
+// anything else uses the database. The main and the audit database can't be
+// given up, and have functions of their own.
 func MigrateMetrics(ctx context.Context, metricsDatabase *sql.DB, migrations fs.FS, logger *slog.Logger) (wasEmpty bool, migrateError error) {
 	if _, readError := readSchemaVersion(ctx, metricsDatabase); readError != nil {
 		return false, fmt.Errorf("reading the metrics schema version: %w", readError)
@@ -200,7 +189,9 @@ func MigrateMetrics(ctx context.Context, metricsDatabase *sql.DB, migrations fs.
 		return false, fmt.Errorf("reading the metrics schema version: %w", versionsError)
 	}
 	if currentVersion > newestVersion {
-		return false, &NewerSchemaError{SchemaVersion: currentVersion, NewestKnownVersion: newestVersion}
+		logger.Warn("the metrics database has a newer schema than this hub knows; using it, since metrics migrations only ever add",
+			"schema_version", currentVersion, "newest_known_version", newestVersion)
+		return false, nil
 	}
 	if currentVersion == newestVersion {
 		return false, nil

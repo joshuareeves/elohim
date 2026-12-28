@@ -1226,3 +1226,13 @@ Review entries:
 ### 2026-12-28: The check for hidden loops
 - **What happened:** the rule found one place in all of the code, in a test. Quality review: 3 warnings, fixed; verification clean. The gaps it leaves are in `docs/standards/quality.md`, among them all of TypeScript, where the same rule with ESLint mostly gave false alarms.
 - **The entry of m2/backup task f** still names two leftovers that are fixed now: the comment of `StateAwaitingEnrollment` and the height of long code blocks.
+
+### 2026-12-28: m2/upgrade task a merged
+- **Spec:** m2/upgrade, AC 1: an older hub goes on using a newer metric history
+- **What happened:** full review: quality 1 blocking and 1 warning, security 2 warnings, spec 1 warning and 1 question. Verification: spec and quality clean, security 1 warning, accepted.
+- **All three reviewers** found the same gap: the check for additions read foreign keys from the text of a migration, so quotes hid them. It asks SQLite now. Asked for other cases of the kind, the developer found two more.
+- **Accepted by the orchestrator:** a migration built for it can still hide a changed row from the check, between two comments that goose reads differently from SQLite. The check is there for mistakes, and whoever writes such a migration could change the check too.
+- **Went well:** the question pass on tasks a and b found that a way back to `v0.1.0-alpha.1` would need special cases that no later version needs. The owner dropped it before anything was built.
+- **Kept open:** a schema that an older hub's SQLite can't read would count as damaged. The upgrade test of task c would show it for the release it starts from.
+- **Impact:** one fix round.
+- **Triage:** none

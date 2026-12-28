@@ -52,8 +52,9 @@ func MainMigrations() fs.FS {
 
 // AuditMigrations returns the embedded goose migrations of audit.db, for
 // MigrateAudit. They are additive only (ARCHITECTURE.md §10.1): they add
-// tables, nullable or defaulted columns and indexes, and never drop, rename
-// or alter anything, so an older hub can use a newer audit.db.
+// tables, nullable or defaulted columns and ordinary indexes, and never change
+// anything that is there, rows included, so an older hub can use a newer
+// audit.db.
 func AuditMigrations() fs.FS {
 	migrations, subError := fs.Sub(auditMigrationFiles, "migrations/audit")
 	if subError != nil {
@@ -64,7 +65,8 @@ func AuditMigrations() fs.FS {
 }
 
 // MetricsMigrations returns the embedded goose migrations of metrics.db, for
-// MigrateMetrics. They are forward-only.
+// MigrateMetrics. They are additive only, as AuditMigrations are, so an older
+// hub can use a newer metrics.db.
 func MetricsMigrations() fs.FS {
 	migrations, subError := fs.Sub(metricsMigrationFiles, "migrations/metrics")
 	if subError != nil {

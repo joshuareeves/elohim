@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,22 +44,24 @@ func TestMigrateMetricsAppliesPendingMigrations(test *testing.T) {
 	}
 }
 
-// AC-8: a newer schema is refused with both versions and left as it was.
-func TestMigrateMetricsRefusesANewerSchema(test *testing.T) {
+// AC-1 of m2/upgrade: a newer schema is used as it is: no error, a warning naming both versions,
+// and nothing changed.
+func TestMigrateMetricsAcceptsANewerSchema(test *testing.T) {
 	pool := openForTest(test, filepath.Join(test.TempDir(), "metrics.db"))
 	if _, migrateError := MigrateMetrics(context.Background(), pool, fixtureMigrations(3), discardLogger()); migrateError != nil {
 		test.Fatal(migrateError)
 	}
+	var logs bytes.Buffer
 
-	_, migrateError := MigrateMetrics(context.Background(), pool, fixtureMigrations(2), discardLogger())
+	wasEmpty, migrateError := MigrateMetrics(context.Background(), pool, fixtureMigrations(2), slog.New(slog.NewJSONHandler(&logs, nil)))
 
-	newerSchema, isNewerSchema := errors.AsType[*NewerSchemaError](migrateError)
-	if !isNewerSchema || *newerSchema != (NewerSchemaError{SchemaVersion: 3, NewestKnownVersion: 2}) {
-		test.Errorf("MigrateMetrics returned %v, want a *NewerSchemaError with versions 3 and 2", migrateError)
+	if migrateError != nil || wasEmpty {
+		test.Errorf("MigrateMetrics returned %v, %v, want a newer schema accepted as one that wasn't empty", wasEmpty, migrateError)
 	}
 	if version := schemaVersion(test, pool); version != 3 {
 		test.Errorf("schema version %d, want 3 (unchanged)", version)
 	}
+	checkNewerSchemaWarning(test, logs.Bytes())
 }
 
 // AC-8: only a file that SQLite says isn't a database or is corrupt is
