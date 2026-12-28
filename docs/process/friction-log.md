@@ -1206,3 +1206,12 @@ Review entries:
 - **What happened:** the review had found a command on the user page that copies the whole machine if one part of it comes out empty. To see the new test fail, the developer ran the old command in the test's container, where it did just that for five minutes and took up to 565 GB of the WSL disk, until the test's time limit. The space is free again, but the disk's file on Windows may have grown.
 - **Impact:** no data lost. The test now has a stand-in for the command.
 - **Triage:** the brief of the next round said that an edit which could copy, delete or fill something only runs with a stand-in, also in a container. A lesson if it happens again.
+
+### 2026-12-28: m2/backup task f merged
+- **Spec:** m2/backup, ACs 15 and 16: the user page "Backing up the hub" and the other docs
+- **What happened:** full review: security 1 blocking and 5 warnings, spec clean, quality 2 blocking and 2 warnings. The blocking security one was a command that copies the machine's whole file system if Docker is down or the volume is gone. Verification 1: quality 1 blocking and 2 warnings, security 1 warning, spec 2 warnings. Verification 2: 2 warnings about the tests, corrected afterwards.
+- **What the gates missed:** the tests ran the page's commands in a shell that stops at the first failure, which a user's shell doesn't. They run them as a user's shell does now, so commands that go on after a failure show up.
+- **Went well:** the security reviewer was told that people paste the blocks as root, and read each one for what happens if the line before it failed. The developer then found four more cases of the kind.
+- **Orchestrator:** the brief asked for commands that run in tests as written, but didn't say in which kind of shell.
+- **Impact:** two fix rounds.
+- **Triage:** Tooling: the tests' shell is changed for all user pages with commands that run in a container.
