@@ -137,6 +137,7 @@ Updating agents to the hub's current verified release: the hub tells an agent to
     - **The refusals** (Docker too old, no container of its own, not on the host's network) come as a failed update with their code, as task c's do.
     - **Once the helper runs, the 5 minutes no longer end the update:** the agent waits up to 3 more for it, 8 in all, which is within the hub's 10. A stop in those last 3 goes unnoticed, and Docker ends the agent after its 10 seconds.
     - **The helper ignores a request to stop,** so it finishes what it began.
+    - **A stop during the helper's own start leaves the helper alone** (decided by the owner, 2026-12-29): the stop may come from a helper so fast that Docker hasn't yet answered the request to start it. Once Docker is asked, only the update's time limit ends that request, and the helper is then removed. Before that, a stop means that none is started. Until then such a stop removed the helper, which left the machine without an agent. Seen only with the tests' stand-in for Docker. A user's `docker stop` in that moment doesn't end the update either, as it already didn't a moment later.
     - **Its log,** at most 64 KiB, goes into the agent's log before the helper is removed, when it failed.
     - **The image of a version that couldn't start** stays until the removal.
     - **A container that has the helper's name but not its label** isn't ours: it stays, and the update fails.
