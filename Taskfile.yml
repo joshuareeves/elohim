@@ -723,7 +723,7 @@ tasks:
           OPTIONS: -release-version={{shellQuote .VERSION}} -release-repository={{shellQuote .REPOSITORY}}
 
   upgrade-check:
-    desc: Update a hub of the newest published release, with an agent, to the version built from this source, and check that nothing is lost.
+    desc: Update a hub of the newest published release, with an agent, to the version built from this source, check that nothing is lost, and go back.
     # docs/process/release.md, before each tag. Not part of check: it needs the
     # internet. The release is a constant in
     # cmd/elohim-hub/upgrade_container_test.go.

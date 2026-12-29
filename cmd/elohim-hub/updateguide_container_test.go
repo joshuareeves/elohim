@@ -134,8 +134,9 @@ func checkKept[TItem any](test *testing.T, description string, earlierItems, lat
 }
 
 // waitForRefusal waits until Docker and the log say what the page has for an older version that can't use
-// the data. It returns the name of the data from before the update, which the log's command has.
-func (host hubHost) waitForRefusal(test *testing.T, guide updateGuide) (snapshotName string) {
+// the data. It returns the name of the data from before the update, which the log's command has and
+// namePattern finds.
+func (host hubHost) waitForRefusal(test *testing.T, guide updateGuide, namePattern *regexp.Regexp) (snapshotName string) {
 	test.Helper()
 	wantTexts := []string{guide.quote(test, "Restarting"), guide.quote(test, "the main database has schema version")}
 	var shownText string
@@ -143,7 +144,7 @@ func (host hubHost) waitForRefusal(test *testing.T, guide updateGuide) (snapshot
 		shownText = host.mustRun(test, guide.lookAtOlder)
 		return shownText, strings.Contains(shownText, wantTexts[0]) && strings.Contains(shownText, wantTexts[1])
 	})
-	snapshotName = snapshotNamePattern.FindString(shownText)
+	snapshotName = namePattern.FindString(shownText)
 	command := fmt.Sprintf("docker compose run --rm elohim-hub restore %s", snapshotName)
 	// The log is JSON, so a quotation mark ends the message.
 	if snapshotName == "" || !strings.Contains(shownText, command+`"`) || !strings.Contains(guide.withName(test, snapshotName), command+" &&\n") {
@@ -246,7 +247,7 @@ func checkUpdateGuide(test *testing.T, releases hubReleases) {
 	host.mustRun(test, guide.saveLog)
 	host.swapImageLines(test, olderLine, migratedLine)
 	host.mustRun(test, guide.startOlder)
-	host.waitForRefusal(test, guide)
+	host.waitForRefusal(test, guide, snapshotNamePattern)
 	guide.quote(test, "put the new line back and start that version again, with `docker compose up -d`. The hub then works as it did before you tried.")
 	host.swapImageLines(test, migratedLine, olderLine)
 	host.up(test)
@@ -254,7 +255,7 @@ func checkUpdateGuide(test *testing.T, releases hubReleases) {
 	host.checkMachineNames(test, "in the newer version again", newOwnName, renamedName, addedName)
 	host.swapImageLines(test, olderLine, migratedLine)
 	host.mustRun(test, guide.startOlder)
-	snapshotName := host.waitForRefusal(test, guide)
+	snapshotName := host.waitForRefusal(test, guide, snapshotNamePattern)
 	guide.quote(test, "Only root can read this file.")
 	if rights := host.mustRun(test, "stat -c '%a %u:%g' hub-log.txt"); rights != "600 0:0" {
 		test.Errorf("the log that the page saves has the mode and the owner %s, want 600 0:0", rights)

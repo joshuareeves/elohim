@@ -182,7 +182,7 @@ func TestReleaseCheckOnStandIn(test *testing.T) {
 	waitUntilWrong(test, "6. an agent that has stopped", func() error { return host.checkAgent(test, machineID, standInVersion) }, `"state":"down"`)
 
 	stopServer()
-	otherHost, _, _ := published.startHub(test)
+	otherHost, _, _, _ := published.startHub(test)
 	waitUntilWrong(test, "5. a hub without its manifest", func() error { return published.checkHubRelease(test, otherHost) }, `"reason":"unreachable"`)
 	wantWrong(test, "5. a hub that never verifies its release", waitUntilRight(0, func() error { return published.checkHubRelease(test, otherHost) }), "after 0s, the hub says")
 	otherHost.send(test, http.MethodPatch, settingsPath, jsonBody(map[string]any{"releaseFilesUrl": releaseFilesURL}), http.StatusOK)

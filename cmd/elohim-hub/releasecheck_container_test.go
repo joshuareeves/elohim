@@ -134,7 +134,7 @@ func (publication publication) check(test *testing.T) (host, agentHost hubHost, 
 
 	report("5. the hub", func(test *testing.T) (finding string, checkError error) {
 		var fingerprint string
-		host, fingerprint, _ = publication.startHub(test)
+		host, fingerprint, _, _ = publication.startHub(test)
 		return fmt.Sprintf("it runs as %s, has the certificate %s of its log, and has its first admin with a second factor", host.inspect(test).Config.Image, fingerprint), nil
 	})
 	report("5. the hub's release", func(test *testing.T) (finding string, checkError error) {
@@ -374,9 +374,9 @@ func (publication publication) checkComposeFile(test *testing.T) (finding string
 }
 
 // startHub starts the hub with the published compose file, as docs/installing-the-hub.md
-// says, and creates its first admin. It returns the fingerprint of the hub's certificate, and the
-// key of the admin's authenticator.
-func (publication publication) startHub(test *testing.T) (host hubHost, fingerprint, appKey string) {
+// says, and creates its first admin. It returns the fingerprint of the hub's certificate, the key
+// of the admin's authenticator, and their recovery codes.
+func (publication publication) startHub(test *testing.T) (host hubHost, fingerprint, appKey string, recoveryCodes []string) {
 	test.Helper()
 	guide := readInstallationGuide(test)
 	composeFile := string(publication.files["compose.yaml"])
@@ -389,8 +389,8 @@ func (publication publication) startHub(test *testing.T) (host hubHost, fingerpr
 	if !strings.Contains(logs, fingerprint) {
 		test.Fatalf("WRONG: 5. the hub: a browser sees the certificate %s, which isn't in the log:\n%s", fingerprint, logs)
 	}
-	appKey, _ = host.setUp(test, logs)
-	return host, fingerprint, appKey
+	appKey, recoveryCodes = host.setUp(test, logs)
+	return host, fingerprint, appKey, recoveryCodes
 }
 
 // checkHubRelease fails unless the hub says that its release is verified.

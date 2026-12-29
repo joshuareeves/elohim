@@ -33,7 +33,7 @@ VERSION=0.3.0
    task upgrade-check
    ```
 
-   The first command gets the tag of that release, with which its `compose.yaml` is compared. The second one takes a few minutes and needs the internet. It downloads that release, checks its signature and its `compose.yaml`, and starts its hub with an agent, in containers. Then it updates the hub to the version built from the source, and checks that the first admin, the host with its history and the audit log are still there. Which release that is stands in `publishedVersion` in [upgrade_container_test.go](../../cmd/elohim-hub/upgrade_container_test.go), and has to be the newest that users have. A failure has to be cleared up before the tag.
+   The first command gets the tag of that release, with which its `compose.yaml` is compared. The second one takes a few minutes and needs the internet. It downloads that release, checks its signature and its `compose.yaml`, and starts its hub with an agent, in containers. Then it backs the hub up, updates it to the version built from the source, and checks that the first admin, the host with its history and the audit log are still there. At the end, it updates the hub to a made-up newer version and goes back to the release, with that release's own `restore`. Which release that is stands in `publishedVersion` in [upgrade_container_test.go](../../cmd/elohim-hub/upgrade_container_test.go), and has to be the newest that users have. A failure has to be cleared up before the tag.
 2. **The orchestrator writes what is new** into [CHANGELOG.md](../../CHANGELOG.md), whose beginning says in which form, and checks that a release can be built from the tag:
 
    ```sh
@@ -114,7 +114,7 @@ If the job `publish` had begun, a draft of the old release may be left over, whi
 **A published release is never changed or deleted.** A hub on that version needs its files to add and update machines. Instead:
 
 1. **The owner puts a warning at the top of its page:** under **Releases**, press the button "Edit" beside it, write what is wrong and what users should do, and press **Update release**. The files and the tag can't be changed any more, but the text can.
-2. **`task upgrade-check` starts from the release before it again:** the orchestrator sets `publishedVersion` back.
+2. **`task upgrade-check` starts from the release before it again:** the orchestrator sets `publishedVersion` back. That isn't possible for `v0.1.0-beta.2`: the test needs a release that can back up and restore, and `v0.1.0-alpha.1` can't. Then the constant stays. If the test fails because of what is wrong with that release, or if the release does harm and mustn't be run at all, the owner decides whether the next version goes out without this test.
 3. **The next version fixes it.** Until then, `latest` stays where it is, since an older hub may refuse the newer database.
 
 ### If it does harm by being available

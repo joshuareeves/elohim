@@ -2,7 +2,7 @@
 
 **Status:** In build · **Milestone:** M2 · **Depends on:** [m2/backup](backup.md) · [M2 index](README.md)
 
-Updating the hub, and going back to the version before if the new one is bad. Updating is tried from the published `v0.1.0-alpha.1`, and going back works from `v0.1.0-beta.2` on. A user page also leads back in after a forgotten password or a lost phone. It ends with the second pre-release, `v0.1.0-beta.2`. (`v0.1.0-beta.1` is only a tag: its run on GitHub stopped at a test that depended on timing, before the approval, and each number is used once.)
+Updating the hub, and going back to the version before if the new one is bad. Updating is tried from the newest published release, at first `v0.1.0-alpha.1`, and going back works from `v0.1.0-beta.2` on. A user page also leads back in after a forgotten password or a lost phone. It ends with the second pre-release, `v0.1.0-beta.2`. (`v0.1.0-beta.1` is only a tag: its run on GitHub stopped at a test that depended on timing, before the approval, and each number is used once.)
 
 ## Decisions
 
@@ -25,7 +25,7 @@ Updating the hub, and going back to the version before if the new one is bad. Up
   - **A snapshot from the middle of an update isn't listed.** If an update fails halfway and starts again, the hub takes another snapshot, which no version could start with.
 - **Going back counts as a restore** in everything else: all sessions, unused enrollment tokens and temporary passwords end, the audit log gets an entry, and the Hosts page says which hosts need a new token. **Accepted risk** (by the owner, 2026-12-28), as for a backup: an agent's key from the time of the snapshot counts again until the host gets a new token.
 - **The audit log and the metric history are copied,** not moved, so that the data moved aside is complete. That takes as much free space as they have, up to about 1 GB. If the history is damaged, it's left out with a warning.
-- **The tested upgrade starts from the newest published release,** as a user has it: its own `compose.yaml` and images. After each release, [release.md](../../process/release.md) has the orchestrator move the test on to that one. **Going back** is tested between the version of this source and a made-up newer one whose main database has a migration more.
+- **The tested upgrade starts from the newest published release,** as a user has it: its own `compose.yaml` and images. After each release, [release.md](../../process/release.md) has the orchestrator move the test on to that one. **Going back** is tested between the version of this source and a made-up newer one whose main database has a migration more. From `v0.1.0-beta.2` on, the same test also goes back from there to the published release, with that release's own `restore` (added with AC 12, 2026-12-29).
 - **Agents stay as they are** when the hub goes back. Those that were updated already go on working with the older hub, as [m1/agent-update](../m1/agent-update.md) promises, and the test shows it.
 - **Two user pages:** "Updating the hub", which takes over the part on versions from [Installing the hub](../../installing-the-hub.md#change-to-another-version), and "Getting back in". The refused hub's log and the sign-in's commands stay readable without them.
 - **"Getting back in" has four cases:**
@@ -76,7 +76,7 @@ Updating the hub, and going back to the version before if the new one is bad. Up
 - **Settled before building task c** *(2026-12-28)*:
   - **The upgrade from the published release (AC 7) is a task of its own,** `task upgrade-check`, since `task check` must not depend on GitHub. [release.md](../../process/release.md) has it run before every tag, and moved on to the new release afterwards, or back after a bad one.
     - The release it starts from is a constant in the repo. The test checks the manifest's signature, and the image's digest in the downloaded `compose.yaml`, before it runs anything.
-    - "Back up now" isn't in it as long as it starts from `v0.1.0-alpha.1`, which doesn't have it.
+    - "Back up now" wasn't in it as long as it started from `v0.1.0-alpha.1`, which doesn't have it. Since `v0.1.0-beta.2` it is.
   - **Going back (AC 8) is tested in `task check`,** beside the existing tests of the user pages and within their 20 minutes. The report says how much longer the check takes.
     - The made-up newer version gets its migration from Go's `-overlay`, with a number that no real one will take soon. The product has nothing of it. The existing version without a new migration shows going back with an unchanged database.
     - The two agents belong to hosts that were added before the update, one of them then updated. Both come from this source, so an older protocol is what AC 7 shows.
