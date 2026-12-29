@@ -22,8 +22,16 @@ var (
 	documentHeadingPattern = regexp.MustCompile(`(?m)^#+ (.+)$`)
 	// anchorRemovalPattern finds what GitHub leaves out of a heading's address.
 	anchorRemovalPattern = regexp.MustCompile(`[^a-z0-9 _-]`)
-	// quotedPattern finds what the first column of a page's table quotes.
+	// quotedPattern finds what a page quotes.
 	quotedPattern = regexp.MustCompile(`"([^"]+)"`)
+)
+
+// What docs/getting-back-in.md quotes from the answers of its commands: of Docker when the hub doesn't
+// run, and of "login allow", with exampleVisitorAddress for the user's own.
+const (
+	dockerNotRunning      = "is not running"
+	exampleVisitorAddress = "192.0.2.7"
+	allowanceAnswer       = "Sign-ins from " + exampleVisitorAddress + " don't have to wait for the next 2 minutes."
 )
 
 func readDocument(test *testing.T, path string) string {
@@ -62,7 +70,7 @@ func TestUserPagesLinkToWhatIsThere(test *testing.T) {
 		}
 		return document
 	}
-	for _, name := range []string{"backing-up-the-hub.md", "installing-the-hub.md", "updating-the-hub.md", "updating-agents.md", "removing-the-agent.md"} {
+	for _, name := range []string{"backing-up-the-hub.md", "installing-the-hub.md", "updating-the-hub.md", "getting-back-in.md", "updating-agents.md", "removing-the-agent.md"} {
 		links := documentLinkPattern.FindAllStringSubmatch(documentCalled(name).text, -1)
 		if len(links) == 0 {
 			test.Errorf("%s has no links, so this shows nothing", name)
@@ -109,6 +117,57 @@ func TestUpdateGuideQuotesTheHub(test *testing.T) {
 	for _, quoted := range []string{"the main database has schema version", "There is no data from before the update"} {
 		if !strings.Contains(page, fmt.Sprintf("%q", quoted)) || !strings.Contains(allSources, quoted) {
 			test.Errorf("the page and the hub don't both say %q", quoted)
+		}
+	}
+}
+
+// AC-10 of m2/upgrade: what docs/getting-back-in.md quotes, and the names of what to press there, are
+// the ones that the hub's pages show.
+func TestGettingBackInQuotesTheHub(test *testing.T) {
+	page := codeBlockPattern.ReplaceAllString(readDocument(test, filepath.Join(documentsFolder, "getting-back-in.md")), "")
+	unknownQuotes := map[string]struct{}{}
+	for _, quoted := range quotedPattern.FindAllStringSubmatch(page, -1) {
+		unknownQuotes[quoted[1]] = struct{}{}
+	}
+	for path, quotes := range map[string][]string{
+		"web/src/session/failureText.ts":          {"Too many attempts have failed.", "Too many codes were wrong.", "The hub sees your address as"},
+		"web/src/session/session.ts":              {"The username or the password is wrong."},
+		"web/src/pages/SignInStepPage.vue":        {"Enter a code"},
+		"web/src/App.vue":                         {"This hub was restored to"},
+		"web/src/pages/SetupPage.vue":             {"Set up this hub"},
+		"web/src/pages/HubUnreachablePage.vue":    {"The hub isn't available"},
+		"internal/hub/httpserver/secondfactor.go": {"This code is wrong or was used already.", "This recovery code is wrong or was used already."},
+	} {
+		source := readDocument(test, filepath.Join("../..", path))
+		for _, quote := range quotes {
+			if _, isOnPage := unknownQuotes[quote]; !isOnPage || !strings.Contains(source, quote) {
+				test.Errorf("the page and %s don't both say %q", path, quote)
+			}
+			delete(unknownQuotes, quote)
+		}
+	}
+	// The test that runs the page's commands looks for these.
+	delete(unknownQuotes, dockerNotRunning)
+	delete(unknownQuotes, allowanceAnswer)
+	for quote := range unknownQuotes {
+		test.Errorf("the page quotes %q, which no test looks for in what the hub says", quote)
+	}
+	for path, names := range map[string][]string{
+		"web/src/pages/SignInPage.vue":                    {"Sign in"},
+		"web/src/components/account/CodeForm.vue":         {"Use a recovery code"},
+		"web/src/components/account/NewPasswordStep.vue":  {"Save new password"},
+		"web/src/components/account/SignInSetupStep.vue":  {"Turn on and sign in"},
+		"web/src/components/account/RecoveryCodeList.vue": {"Continue"},
+		"web/src/components/account/SecondFactorCard.vue": {"Replace the authenticator", "Make new recovery codes"},
+		"web/src/components/shell/AccountMenu.vue":        {"Your account"},
+	} {
+		source := readDocument(test, filepath.Join("../..", path))
+		for _, name := range names {
+			// As a value or as an element's text. In quotes alone, it could be in a comment.
+			shownName := regexp.MustCompile(fmt.Sprintf(`[:=] ?"%[1]s"|>%[1]s<`, regexp.QuoteMeta(name)))
+			if !shownName.MatchString(source) || !strings.Contains(page, fmt.Sprintf("**%s**", name)) {
+				test.Errorf("the page and %s don't both have something called %s", path, name)
+			}
 		}
 	}
 }

@@ -3,6 +3,7 @@ package accounts
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -301,4 +302,31 @@ func TestATakenBackAttemptDoesNotProlongACount(test *testing.T) {
 	attempt.takeBack()
 	clock.current = clock.current.Add(30 * time.Minute)
 	clock.checkFailures(test, "an hour after the four failures", 5, username)
+}
+
+// AC-10 of m2/upgrade: docs/getting-back-in.md names the shortest wait, the longest one after wrong passwords,
+// for a username and for an address, and the longest one after wrong codes. It also says how far apart the
+// clocks of the hub and of a phone may be.
+func TestGettingBackInNamesTheHubsLimits(test *testing.T) {
+	page, readError := os.ReadFile("../../../docs/getting-back-in.md")
+	if readError != nil {
+		test.Fatal(readError)
+	}
+	for _, wantText := range []string{
+		"often from only a minute: at most 15 minutes after wrong passwords, and at most an hour after wrong codes", "the two may differ by half a minute at most",
+	} {
+		if !strings.Contains(string(page), wantText) {
+			test.Errorf("the page doesn't say %q", wantText)
+		}
+	}
+	if usernameWaits[0] != time.Minute || firstCodeWait != time.Minute {
+		test.Errorf("the first waits are %s after wrong passwords and %s after wrong codes, want a minute", usernameWaits[0], firstCodeWait)
+	}
+	if acceptedSeconds := acceptedStepDistance * timeStepSeconds; acceptedSeconds != 30 {
+		test.Errorf("the hub accepts codes that are %d seconds off, want 30", acceptedSeconds)
+	}
+	const wantPasswordWait = 15 * time.Minute
+	if longestWait := max(usernameWaits[len(usernameWaits)-1], addressWindow); longestWait != wantPasswordWait || longestCodeWait != time.Hour {
+		test.Errorf("the longest waits are %s after wrong passwords and %s after wrong codes, want %s and %s", longestWait, longestCodeWait, wantPasswordWait, time.Hour)
+	}
 }

@@ -185,7 +185,7 @@ Open **Settings → Backups** and press **Back up now**. The hub goes on working
 
 **On the page:** under **Settings → Backups**, choose a backup, press **Restore**, and enter a code from your authenticator app. A recovery code doesn't work there. The hub restarts by itself, and the page ends at the sign-in.
 
-**With the command,** if the hub doesn't work or you can't sign in:
+**With the command,** if the hub doesn't work or you can't sign in (try [Getting back in](getting-back-in.md) first):
 
 1. List the backups:
 

@@ -1258,3 +1258,17 @@ Review entries:
 - **Impact:** one fix round. `task check` takes about a minute longer.
 - **Triage:** review later: reading a user page as each kind of reader could be part of the brief.
 - **Action:** fixed. `task upgrade-check` runs before each release.
+
+### 2026-12-28: m2/upgrade task d merged (the page "Getting back in")
+- **Spec:** m2/upgrade (AC 10)
+- **What happened:** a full review and 2 rounds of verification. Every step of the page was right. The findings were cases that it left out or put wrongly:
+  - A refused recovery code, and a wait on the account page, where `login allow` doesn't help (spec).
+  - After losing both, the page read as if the account were weaker for an hour only. It is until a new authenticator is set up (security).
+  - The first fix round added a row for a hub without its data, which sent a reader with wrong lines in `compose.yaml` to a restore of older data (spec). It has the three steps in order now, in "Installing the hub".
+  - A check in the test depended on being reached within two minutes (quality and spec).
+- **Kept open, for the spec review:**
+  - After a sign-in with the last recovery code, the app tells the user to replace the authenticator, for which they have no code left (`web/src/components/shell/AppShell.vue`).
+  - After `login reset-password`, `login reset-second-factor` doesn't say that the password alone is enough until a new authenticator is set up. It belongs to ARCHITECTURE's open question 16.
+- **Impact:** two fix rounds.
+- **Triage:** review later: as with task c, most findings were readers left without a next step.
+- **Action:** fixed.

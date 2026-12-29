@@ -280,6 +280,14 @@ func (host hubHost) setUp(test *testing.T, logs string) (appKey string, recovery
 		test.Fatalf("the hub's log has no setup token:\n%s", logs)
 	}
 	host.send(test, http.MethodPost, setupPath, setupBody(tokens[len(tokens)-1][1], "admin", accountstest.Password), http.StatusOK)
+	return host.setUpSecondFactor(test)
+}
+
+// setUpSecondFactor does the last step of a sign-in that leads to setting up an authenticator, which
+// begins the session. It returns the authenticator's key, whose code of now is used, and the new recovery
+// codes.
+func (host hubHost) setUpSecondFactor(test *testing.T) (appKey string, recoveryCodes []string) {
+	test.Helper()
 	setup := decodeAnswer[struct{ Key string }](test, host.send(test, http.MethodGet, signInSetupPath, "", http.StatusOK))
 	signInAnswer := host.send(test, http.MethodPost, firstCodePath, codeBody(accountstest.AuthenticatorCode(test, setup.Key, time.Now())), http.StatusCreated)
 	return setup.Key, decodeAnswer[struct{ RecoveryCodes []string }](test, signInAnswer).RecoveryCodes
@@ -410,6 +418,7 @@ func TestReleasedHubInDocker(test *testing.T) {
 		{"the page about backups: the folder", checkBackupGuideFolder},
 		{"the page about backups: restoring and moving", checkBackupGuideRestore},
 		{"the page about updating", checkUpdateGuide},
+		{"the page about getting back in", checkGettingBackInGuide},
 	} {
 		test.Run(testCase.name, func(test *testing.T) {
 			test.Parallel()
@@ -671,12 +680,15 @@ func checkFolderOnAnotherDisk(test *testing.T, releases hubReleases) {
 
 // AC-13, AC-14: with a secret as the master key too, and a folder that was first made without
 // the disk, the hub starts empty when the disk is missing, with a warning in its log. Once the
-// disk is mounted, the user page's restart brings the data back.
+// disk is mounted, the user page's restart brings the data back. AC-10 of m2/upgrade: the hub also
+// starts empty with the release's compose file, and goes on with its data once the user's lines are
+// back in it.
 func checkMissingDiskWithSecret(test *testing.T, releases hubReleases) {
 	guide := readInstallationGuide(test)
 	composeFile := replaceOnce(test, releases.composeFile(test, olderVersion), guide.dataVolumeLines, guide.dataFolderLines)
 	composeFile = replaceOnce(test, composeFile, guide.keyVolumeLines, guide.keySecretLines)
-	host := startHubHost(test, releases, composeFile+guide.secretFileLines)
+	composeFile += guide.secretFileLines
+	host := startHubHost(test, releases, composeFile)
 	host.mustRun(test, guide.makeMasterKey+guide.makeDataFolder)
 	host.mountDisk(test)
 	host.mustRun(test, guide.makeDataFolder)
@@ -695,10 +707,26 @@ func checkMissingDiskWithSecret(test *testing.T, releases hubReleases) {
 	}
 
 	host.mountDisk(test)
-	guide.quote(test, fmt.Sprintf("mount the disk, and restart the hub with `%s`", strings.TrimSpace(guide.restart)))
+	guide.quote(test, fmt.Sprintf("If the data is on another disk, mount that, and run `%s`.", strings.TrimSpace(guide.restart)))
 	host.mustRun(test, guide.restart)
 	if servedFingerprint := host.waitUntilServing(test); servedFingerprint != fingerprint {
 		test.Errorf("with the disk back, the hub's certificate is %s, want %s", servedFingerprint, fingerprint)
+	}
+
+	guide.quote(test, fmt.Sprintf("Check that `compose.yaml` still has your lines for the data and the master key. If you change it, run `%s`.", strings.TrimSpace(guide.start)))
+	host.writeComposeFile(test, releases.composeFile(test, olderVersion))
+	host.mustRun(test, guide.start)
+	if emptyFingerprint := host.waitUntilServing(test); emptyFingerprint == fingerprint {
+		test.Error("the hub has its data without the user's lines")
+	}
+	guide.quote(test, `The hub starts, but shows "Set up this hub"`)
+	if status := decodeAnswer[struct{ IsNeeded bool }](test, host.send(test, http.MethodGet, setupPath, "", http.StatusOK)); !status.IsNeeded {
+		test.Error("the hub without its data doesn't ask to be set up")
+	}
+	host.writeComposeFile(test, composeFile)
+	host.mustRun(test, guide.start)
+	if servedFingerprint := host.waitUntilServing(test); servedFingerprint != fingerprint {
+		test.Errorf("with the user's lines back, the hub's certificate is %s, want %s", servedFingerprint, fingerprint)
 	}
 }
 

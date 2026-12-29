@@ -18,8 +18,9 @@ import (
 
 // Integration tests for spec m2/hub-image, AC-13 and AC-14: the commands and the parts of the
 // compose file in docs/installing-the-hub.md are read from there and used as they are written.
-// What reads a page is also for docs/backing-up-the-hub.md (backupguide_container_test.go) and
-// docs/updating-the-hub.md (updateguide_container_test.go).
+// What reads a page is also for docs/backing-up-the-hub.md (backupguide_container_test.go),
+// docs/updating-the-hub.md (updateguide_container_test.go) and docs/getting-back-in.md
+// (gettingbackin_container_test.go).
 
 const guidePath = "../../docs/installing-the-hub.md"
 
@@ -199,13 +200,13 @@ func readInstallationGuide(test *testing.T) installationGuide {
 	return guide
 }
 
-// AC-14, AC-15 of m2/backup and AC-9 of m2/upgrade: a command in a page's running text is one that also
+// AC-14, AC-15 of m2/backup and AC-9 and AC-10 of m2/upgrade: a command in a page's running text is one that also
 // stands in a block, and so is tested.
 func TestUserPagesHaveNoOtherCommands(test *testing.T) {
 	test.Parallel()
 	// The page about installing says what it changes, and never to run it.
 	knownCommands := map[string]struct{}{"docker compose down": {}}
-	for _, page := range []userPage{readInstallationGuide(test).userPage, readBackupGuide(test).userPage, readUpdateGuide(test).userPage} {
+	for _, page := range []userPage{readInstallationGuide(test).userPage, readBackupGuide(test).userPage, readUpdateGuide(test).userPage, readGettingBackInGuide(test).userPage} {
 		for _, block := range codeBlocks(test, page.text) {
 			for line := range strings.Lines(block.text) {
 				knownCommands[strings.TrimSuffix(strings.TrimSpace(line), " &&")] = struct{}{}

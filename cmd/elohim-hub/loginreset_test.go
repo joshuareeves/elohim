@@ -133,6 +133,46 @@ func TestLoginResetsBesideARunningHub(test *testing.T) {
 	}
 }
 
+// AC-10 of m2/upgrade: once the hour of a temporary password is over, the hub says the same as about any
+// wrong password. As docs/getting-back-in.md has it, the command gives another one, which leads in.
+func TestAnotherTemporaryPasswordAfterTheHour(test *testing.T) {
+	dataDirectory := startedDataDirectory(test)
+	recoveryCode := addAdmin(test, dataDirectory)
+	address := freeLoopbackAddress(test)
+	process := startHubProcess(test, "ELOHIM_DATA_DIR="+dataDirectory, "ELOHIM_LISTEN="+address)
+	waitUntilServing(test, process, address)
+	const loopbackAddress = "127.0.0.1"
+	resetPassword := func() (temporaryPassword string) {
+		test.Helper()
+		printedText, _ := reset(test, dataDirectory, "reset-password", "admin")
+		return printedPassword(test, printedText)
+	}
+
+	outdatedPassword := resetPassword()
+	executeOn(test, filepath.Join(dataDirectory, "elohim.db"), "UPDATE users SET temporary_password_at = temporary_password_at - ?", accounts.TemporaryPasswordLifetime.Milliseconds())
+	outdatedStatus, _, outdatedAnswer := signInFrom(test, loopbackAddress, address, outdatedPassword)
+	wrongStatus, _, wrongAnswer := signInFrom(test, loopbackAddress, address, rand.Text())
+	if outdatedStatus != http.StatusBadRequest || outdatedStatus != wrongStatus || outdatedAnswer != wrongAnswer {
+		test.Errorf("after its hour the temporary password gives %d %s, and a wrong one %d %s, want the same refusal", outdatedStatus, outdatedAnswer, wrongStatus, wrongAnswer)
+	}
+
+	status, unfinished, answer := signInFrom(test, loopbackAddress, address, resetPassword())
+	if status != http.StatusOK {
+		test.Fatalf("another temporary password gives %d %s, want 200", status, answer)
+	}
+	for _, step := range []struct {
+		path, body string
+		wantStatus int
+	}{
+		{stepCodePath, jsonBody(map[string]any{"recoveryCode": recoveryCode}), http.StatusOK},
+		{stepChangePath, jsonBody(map[string]any{"newPassword": rand.Text()}), http.StatusCreated},
+	} {
+		if stepStatus, _, stepAnswer := sendFrom(test, loopbackAddress, address, step.path, step.body, unfinished); stepStatus != step.wantStatus {
+			test.Fatalf("%s answers %d %s, want %d", step.path, stepStatus, stepAnswer, step.wantStatus)
+		}
+	}
+}
+
 // AC-12, decisions: what the commands print, for each role, with and without a second
 // factor, and with a temporary password already, while no hub runs.
 func TestWhatTheLoginResetsPrint(test *testing.T) {

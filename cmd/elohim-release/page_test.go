@@ -70,6 +70,7 @@ func TestPageCommand(test *testing.T) {
 		"- [Install the hub](https://github.com/Some-Owner/elohim/blob/v%[1]s/docs/installing-the-hub.md)\n" +
 		"- [Update the hub, or go back to the version before](https://github.com/Some-Owner/elohim/blob/v%[1]s/docs/updating-the-hub.md)\n" +
 		"- [Back up the hub, or restore it](https://github.com/Some-Owner/elohim/blob/v%[1]s/docs/backing-up-the-hub.md)\n" +
+		"- [Get back in without your password or your phone](https://github.com/Some-Owner/elohim/blob/v%[1]s/docs/getting-back-in.md)\n" +
 		"- [Update the agents](https://github.com/Some-Owner/elohim/blob/v%[1]s/docs/updating-agents.md)\n"
 	for releaseVersion, wantBeginning := range map[string]string{
 		"0.3.0-beta.1": "> [!WARNING]\n> **This is a pre-release, for trials only.** Its data may not carry over to the release.\n\n" +
@@ -82,7 +83,7 @@ func TestPageCommand(test *testing.T) {
 		}
 	}
 	// What the links lead to.
-	for _, document := range []string{"installing-the-hub.md", "updating-the-hub.md", "backing-up-the-hub.md", "updating-agents.md"} {
+	for _, document := range []string{"installing-the-hub.md", "updating-the-hub.md", "backing-up-the-hub.md", "getting-back-in.md", "updating-agents.md"} {
 		if _, inspectError := os.Stat(filepath.Join("../../docs", document)); inspectError != nil {
 			test.Error(inspectError)
 		}

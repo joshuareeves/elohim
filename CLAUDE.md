@@ -43,6 +43,7 @@ A single-pane-of-glass monitoring and management app for home-lab servers. It's 
 | What's new in each version | [CHANGELOG.md](CHANGELOG.md) |
 | Installing the hub | [docs/installing-the-hub.md](docs/installing-the-hub.md) |
 | Updating the hub, and going back | [docs/updating-the-hub.md](docs/updating-the-hub.md) |
+| Getting back in without the password or the phone | [docs/getting-back-in.md](docs/getting-back-in.md) |
 | Backing up, restoring and moving the hub | [docs/backing-up-the-hub.md](docs/backing-up-the-hub.md) |
 | Updating agents | [docs/updating-agents.md](docs/updating-agents.md) |
 | Removing the agent from a machine | [docs/removing-the-agent.md](docs/removing-the-agent.md) |

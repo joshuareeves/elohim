@@ -77,7 +77,7 @@ The first user is an admin.
 2. Scan the QR code with your authenticator app, enter the code that the app shows, and press **Turn on and sign in**.
 3. Save the recovery codes, which show only once. Each one works once in place of the app's code, for when you don't have your phone. Then press **Continue**.
 
-You're signed in.
+You're signed in. If you ever forget the password or lose the phone, [Getting back in](getting-back-in.md) helps.
 
 ## Save the master key
 
@@ -214,7 +214,7 @@ The master key is in a Docker volume of its own. A tool that backs up all of Doc
 
 The log of the first start then warns once that there is a master key but no main database. That is right for a new hub.
 
-**With the data on another disk too,** mounting the disk before you create the folder matters even more. If the folder was made without the disk and the disk is missing one day, the hub starts empty. Its log warns about that only the first time. Nothing is lost: mount the disk, and restart the hub with `docker compose restart`.
+**With the data on another disk too,** mounting the disk before you create the folder matters even more. If the folder was made without the disk and the disk is missing one day, the hub starts empty and asks you to set it up. Its log warns about that only the first time. Nothing is lost: [bring the data back](#if-the-hub-doesnt-start).
 
 ### Another port
 
@@ -275,6 +275,10 @@ docker compose logs
 - **It says "Restarting":** the last lines of the log say what is wrong and what to do. Docker tries again by itself, at the latest after a minute. After a change to `compose.yaml`, run `docker compose up -d`.
 - **The log says that the data folder is probably the wrong one:** the hub found its master key, but no data. First check the lines for the data in `compose.yaml`. The log also says how to start over with an empty hub, by removing the key's volume. Without that key, the secrets in your old data are lost. If you have a backup, [restore it](backing-up-the-hub.md#restore-on-the-same-machine) instead.
 - **The hub isn't in the list:** Docker didn't start it, for example because its disk was missing when the machine started. Docker doesn't try that again. Mount the disk and run `docker compose up -d`, which also says what is missing.
+- **The hub starts, but shows "Set up this hub",** although you had set it up: it has started without its data. Don't set it up again. Do this, in this order:
+  1. Check that `compose.yaml` still has your lines for the data and the master key. If you change it, run `docker compose up -d`.
+  2. If the data is on another disk, mount that, and run `docker compose restart`.
+  3. If neither brings the data back, [restore a backup](backing-up-the-hub.md#restore-on-the-same-machine).
 
 ## Backups
 
