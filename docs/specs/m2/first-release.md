@@ -37,7 +37,7 @@ Everything that containers and stand-ins couldn't show is tried on real machines
 - **What goes wrong is fixed on `main`** as usual, in the app or on the page. Something that is only a nuisance can wait, if the owner says so.
 - **From `beta.3` to `v0.1.0`, the programs stay as they are:** only texts, tests and the version change. So the packages are updated after `v0.1.0`, not after `beta.3`. If the programs have to change, there is another pre-release first, and what the change touches is tried again.
 - **Smart App Control is tried only if it's on** in the Windows PC. Otherwise it's recorded as not tried.
-- **Results go into `first-release-trials.md`,** beside this file, with the list of steps for each run. They have no names, addresses or domains.
+- **Results go into [first-release-trials.md](first-release-trials.md),** with the list of steps for each run. They have no names, addresses or domains.
 - **Tasks,** in sequence: **a** the weekly check (AC 1); **b** the list of steps, and the trials with `beta.2` with their fixes (ACs 2 to 8); **c** `beta.3`, and updating and going back (ACs 9 and 10); **d** `v0.1.0` and the deployment (ACs 11 to 13).
 
 - **Settled before building task a** *(2026-12-29)*:

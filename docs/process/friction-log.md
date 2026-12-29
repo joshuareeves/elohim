@@ -1327,3 +1327,12 @@ Review entries:
 - **Impact:** a red run on `main`, and one more push.
 - **Triage:** review later. Seen once: a new shell script that depends on how Bash starts processes is tried in a container of GitHub's system before the push, which takes a minute.
 - **Action:** the test starts from the process group. It passes with both versions, and still fails if the script is broken on purpose.
+
+### 2026-12-29: m2/first-release AC 1 merged (the check also runs once a week by itself)
+- **Spec:** m2/first-release (AC 1)
+- **What happened:** a full review and one round of verification. Security 0, quality 1 warning, spec 1 warning and 2 questions, all fixed or ruled on. Verification clean.
+  - The question pass changed the design before anything was built: the agreed draft had the schedule in `check.yml`. GitHub switches off whole workflows after 60 quiet days, so the check of each push would most likely have stopped too. It's a workflow of its own now.
+  - Nothing here would have failed if `check.yml` could no longer be started by another workflow. A test does now, for the weekly run and for a release.
+- **Kept open:** only GitHub can show that the run starts, on the first Monday after the push.
+- **Impact:** one fix round.
+- **Triage:** none
