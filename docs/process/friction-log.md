@@ -1296,3 +1296,9 @@ Review entries:
 - **Spec:** m2/upgrade (AC 11)
 - **What happened:** the run was green on the first try, the owner approved it, and signing, checking and publishing ran through. The release passes `task published-release-check` from outside, without an account: 6 files, the signature, the programs, both images, and a hub with an agent.
 - **Impact:** the hub can be backed up, restored and taken back, in a version that anyone can install.
+
+### 2026-12-29: m2/upgrade AC 12 merged (the upgrade test from v0.1.0-beta.2, and the packages)
+- **Spec:** m2/upgrade (AC 12)
+- **What happened:** the upgrade test begins with a backup now, and goes back to the published release with that release's own `restore`, which nothing had tested before. The packages: npm, OSV-Scanner 2.8.1, Semgrep 1.190, Node 26.15.1 and ShellCheck 0.12.0. Reviews of both: security 0, quality 1 warning, spec 3 warnings. All were descriptions behind the code, or missing sentences. The blocking finding of the spec review was the other half of the AC, on its own branch.
+- **Left for the next round:** `oapi-codegen/runtime` 1.10.1, typescript-eslint 8.79, vue-query 5.109 and minimatch 11.0.30, all too young, TypeScript 7 (typescript-eslint doesn't support it), glob 15, and minisign 2, which needs a change to m2/release-workflow.
+- **Triage:** none
