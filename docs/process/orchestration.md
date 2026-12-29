@@ -47,6 +47,9 @@ The orchestrator plans with the user, writes and splits specs, dispatches agents
 
 - **Look at the run on GitHub after each push to `main`,** until both jobs are done. The Windows tests run only there, so a push can be red although `task check` was green here.
   - **Fix a red run with the next push,** at its cause. Never run it again just to get it green.
+- **Look at the newest weekly run at the same time.** [weekly.yml](../../.github/workflows/weekly.yml) runs the same check on `main` every Monday. GitHub tells only whoever last changed its schedule when it's red.
+  - **Fix a red one at its cause too,** and never just repeat it. If the cause is a vulnerability, [release.md](release.md#an-update-because-of-a-vulnerability) says what the user has to be asked.
+  - **If the newest one is older than 8 days,** find out why. GitHub switches the workflow off after 60 days without activity in the repository, for example.
 - **Once a month Dependabot opens one pull request** with the new versions of GitHub's actions, if there are any. Nothing else reports a hole in one of them. For each action in it:
   1. **Check that the new SHA is the release in the comment.** This prints the SHA of the release's tag, on the line that ends in `^{}` if there are two:
      ```sh

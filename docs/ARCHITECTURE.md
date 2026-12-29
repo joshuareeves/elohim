@@ -1028,6 +1028,10 @@ One per feature in `docs/specs/`, with **numbered, testable acceptance criteria*
 - **CI on every push to `main` and every pull request** (GitHub Actions, [check.yml](../.github/workflows/check.yml)). It has two jobs, each on a fresh GitHub-hosted runner. They may only read the repository, and have no secrets.
   - **Linux** (`ubuntu-26.04`): `task check`, whole and unchanged.
   - **Windows** (`windows-2025`): the Go tests of every package outside the hub, a comparison of the agent's figures with what Windows' own commands say, and a real installation and removal of the agent. They run without the race detector, which needs a C compiler. They aren't part of `task check`, so a push can be green here and red on GitHub.
+- **CI once a week** ([weekly.yml](../.github/workflows/weekly.yml), [m2/first-release](specs/m2/first-release.md)): the same check on `main`, every Monday at 04:17 UTC. So a vulnerability that becomes known in Go or a package is noticed without a push. It has three limits:
+  - **It doesn't look at the published version.** When something in it is updated because of a vulnerability, the owner decides right away whether a new version goes out ([release.md](process/release.md#an-update-because-of-a-vulnerability)).
+  - **It doesn't notice a vulnerability that becomes known only in what `main` has already left behind,** although the published version may still have it. The packages are updated right after each release, so the two soon differ.
+  - **GitHub switches it off** after 60 days without activity in the repository. It's a workflow of its own, so that the check of each push goes on.
 - **CI on a version tag** ([release.yml](../.github/workflows/release.yml), [m2/release-workflow](specs/m2/release-workflow.md)). Each right is in one job only.
   1. Checks the tag, and runs the check above again.
   2. Builds multi-arch images and binaries. The images aren't scanned: they hold no operating system, and the check covers the programs' packages.

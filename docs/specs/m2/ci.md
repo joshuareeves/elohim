@@ -77,7 +77,7 @@ GitHub runs the full check on its own machines for every push to `main` and ever
 
 ### The check on GitHub
 
-1. Every push to `main` and every pull request runs `task check` on a fresh Linux machine, whole and unchanged, and the tests of ACs 8 to 11 on a fresh Windows machine. A failure in either makes the commit red. Each has a time limit.
+1. Every push to `main` and every pull request runs `task check` on a fresh Linux machine, whole and unchanged, and the tests of ACs 8 to 11 on a fresh Windows machine. A failure in either makes the commit red. Each has a time limit. *Since [m2/first-release](first-release.md) (2026-12-29)* the same check also runs once a week by itself, on `main`.
 2. The check compares `api/proto` with `main` and looks for secrets in the whole history, as it does here, also for a pull request.
 3. The versions of all tools that `task check` needs are written down in one place. The script that installs them on GitHub reads them there, and `task check` stops with a message that names the tool when an installed version is another one.
 4. Whatever the script downloads is checked before it's used: against a SHA-256 in the repository, by Go's checksum database, or by the signatures of the system's packages. The browsers are the one exception, since Playwright downloads them itself and checks no hash of ours. The script passes `shellcheck`.

@@ -1093,7 +1093,7 @@ tasks:
 
   semgrep-scan-test:
     desc: Verify that task semgrep applies each rule of workflow.yml and release.yml to the files in .github that it's for.
-    # Spec m2/ci ACs 5 and 12, m2/release-workflow AC 10: semgrep-test doesn't
+    # Spec m2/ci ACs 5 and 12, m2/release-workflow AC 10, m2/first-release AC 1: semgrep-test doesn't
     # look at a rule's paths, nor at what the scan leaves out. The rules' test
     # cases, which break each of them, are workflows and Dependabot's settings
     # here. Neither has anything that a rule for the other would report.
@@ -1109,9 +1109,11 @@ tasks:
         cp -r Taskfile.yml tools .semgrep .semgrepignore .gitignore "{{.SCRATCH}}"
         cd "{{.SCRATCH}}"
         mkdir -p .github/workflows
-        cp .semgrep/workflow.test.yml .github/workflows/check.yml
-        # Only release.yml itself may do more, not a file with almost its name.
-        cp .semgrep/workflow.test.yml .github/workflows/release.yaml
+        # Only release.yml and weekly.yml themselves may do more, not a file with
+        # almost the same name.
+        for file in check.yml release.yaml weekly.yaml weekly.yml; do
+          cp .semgrep/workflow.test.yml ".github/workflows/$file"
+        done
         { cat .semgrep/release.test.yml; echo ---; cat .semgrep/workflow.test.yml; } > .github/workflows/release.yml
         cp .semgrep/dependabot.test.yml .github/dependabot.yml
         result=0
@@ -1122,14 +1124,21 @@ tasks:
         [ -n "$generalRules" ] && [ -n "$releaseRules" ]
         {
           for rule in $generalRules; do
+            # The files that a rule leaves out.
+            leftOut=""
             case "$rule" in
-              elohim-dependabot-ecosystem) echo ".github/dependabot.yml $rule" ;;
-              # Left out for one file each.
-              elohim-workflow-call) printf '%s\n' ".github/workflows/release.yaml $rule" ".github/workflows/release.yml $rule" ;;
-              elohim-workflow-action | elohim-workflow-permissions | elohim-workflow-secret | elohim-workflow-environment)
-                printf '%s\n' ".github/workflows/check.yml $rule" ".github/workflows/release.yaml $rule" ;;
-              *) printf '%s\n' ".github/workflows/check.yml $rule" ".github/workflows/release.yaml $rule" ".github/workflows/release.yml $rule" ;;
+              elohim-dependabot-ecosystem) echo ".github/dependabot.yml $rule"; continue ;;
+              elohim-workflow-call) leftOut="check.yml" ;;
+              elohim-workflow-schedule) leftOut="weekly.yml" ;;
+              elohim-workflow-check) leftOut="release.yml weekly.yml" ;;
+              elohim-workflow-action | elohim-workflow-permissions | elohim-workflow-secret | elohim-workflow-environment) leftOut="release.yml" ;;
             esac
+            for file in check.yml release.yaml release.yml weekly.yaml weekly.yml; do
+              case " $leftOut " in
+                *" $file "*) ;;
+                *) echo ".github/workflows/$file $rule" ;;
+              esac
+            done
           done
           for rule in $releaseRules; do echo ".github/workflows/release.yml $rule"; done
         } | sort > expected.txt

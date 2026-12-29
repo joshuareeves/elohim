@@ -311,6 +311,13 @@ task check
 - **GitHub's runners,** which `.github/workflows/check.yml` and `release.yml` name by version (`ubuntu-26.04`, `windows-2025`).
 - **`minisign`,** in `.github/workflows/release.yml`, with the SHA-256 of its download. From 2.0 on, a new key is of another kind unless asked for otherwise, and Elohim accepts only Ed25519.
 
+### An update because of a vulnerability
+
+`task check` finds known vulnerabilities in what we use, before each push and in its weekly run on GitHub. It only looks at the source code, though, and not at the published version. So whenever something is updated because of a vulnerability, it matters where that is used:
+
+- **In the published programs:** Go itself, a Go package of the hub or the agent, or an npm package of the UI. As soon as the fix is on `main`, the orchestrator asks the owner whether a new version goes out right away. The owner hears what the vulnerability allows, whether our code reaches it, and a recommendation.
+- **Anywhere else,** such as in a linter: the orchestrator tells the owner why no new version is needed.
+
 ## Layout at the distribution point
 
 A hub has two settings for where releases live, and one for where their files may be redirected to, all in Settings → Agent distribution. Under the first two, a release looks like this:

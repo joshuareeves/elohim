@@ -3,34 +3,48 @@
 # Dependabot (AC 12). Tests for these rules are in workflow.test.yml and
 # dependabot.test.yml (task semgrep-test).
 #
-# Some rules leave out exactly one file, the workflow that publishes releases. It
-# has rules of its own in release.yml, which also say which job may do what
-# (docs/specs/m2/release-workflow.md AC 10).
+# Some rules leave out the workflow that publishes releases. It has rules of its own
+# in release.yml, which also say which job may do what
+# (docs/specs/m2/release-workflow.md AC 10). Others say what only one or two
+# workflows may do, and leave out just those.
 rules:
   - id: elohim-workflow-action
     languages: [yaml]
     severity: ERROR
     message: >-
       Only GitHub's own actions are used, pinned by the full SHA of a commit,
-      with the version in a comment: a tag can be moved to other code.
+      with the version in a comment: a tag can be moved to other code. Of this
+      repository, only the workflow check.yml is used.
     paths: { include: [/.github/], exclude: [/.github/workflows/release.yml] }
     patterns:
       - pattern: "uses: $ACTION"
       - metavariable-regex:
           metavariable: $ACTION
           # A quoted value comes with its quotes.
-          regex: ^(?!["']?(actions|github)/[\w./-]+@[0-9a-f]{40}["']?$)
+          regex: ^(?!["']?((actions|github)/[\w./-]+@[0-9a-f]{40}|\./\.github/workflows/check\.yml)["']?$)
+
+  - id: elohim-workflow-check
+    languages: [yaml]
+    severity: ERROR
+    message: "Only the weekly run (weekly.yml) and a release (release.yml) call the workflow check.yml."
+    paths: { include: [/.github/], exclude: [/.github/workflows/release.yml, /.github/workflows/weekly.yml] }
+    patterns:
+      - pattern: "uses: $WORKFLOW"
+      - metavariable-regex:
+          metavariable: $WORKFLOW
+          regex: ^["']?\./\.github/workflows/check\.yml["']?$
 
   - id: elohim-workflow-trigger
     languages: [yaml]
     severity: ERROR
     message: >-
-      Workflows start only on push and pull_request, or as a part of another one
-      (workflow_call). Others, such as pull_request_target and workflow_run, give a
-      stranger's code or text the rights and secrets of this repository.
+      Workflows start only on push and pull_request, on a schedule, or as a part of
+      another one (workflow_call). Others, such as pull_request_target and
+      workflow_run, give a stranger's code or text the rights and secrets of this
+      repository.
     paths: { include: [/.github/] }
     patterns:
-      - pattern-either:
+      - pattern-either: &events
           - pattern: "on: $EVENT"
           - pattern: "on: [..., $EVENT, ...]"
           - pattern: |
@@ -48,12 +62,12 @@ rules:
       - focus-metavariable: $EVENT
       - metavariable-regex:
           metavariable: $EVENT
-          regex: ^(?!["']?(push|pull_request|workflow_call)["']?$)["'\w-]+$
+          regex: ^(?!["']?(push|pull_request|schedule|workflow_call)["']?$)["'\w-]+$
 
   - id: elohim-workflow-call
     languages: [yaml]
     severity: ERROR
-    message: "Only check.yml can be a part of another workflow: a release starts with it."
+    message: "Only check.yml can be a part of another workflow: a release starts with it, and the weekly run is nothing else."
     paths: { include: [/.github/], exclude: [/.github/workflows/check.yml] }
     patterns:
       - pattern-regex: \bworkflow_call\b
@@ -61,6 +75,21 @@ rules:
       - pattern-either:
           - pattern-inside: "on: $EVENTS"
           - pattern-inside: '"on": $EVENTS'
+
+  - id: elohim-workflow-schedule
+    languages: [yaml]
+    severity: ERROR
+    message: >-
+      Only weekly.yml has a schedule. GitHub switches off a whole workflow with a
+      schedule after 60 days without activity, and with it everything else that
+      starts it.
+    paths: { include: [/.github/], exclude: [/.github/workflows/weekly.yml] }
+    patterns:
+      - pattern-either: *events
+      - focus-metavariable: $EVENT
+      - metavariable-regex:
+          metavariable: $EVENT
+          regex: ^["']?schedule["']?$
 
   - id: elohim-workflow-permissions
     languages: [yaml]

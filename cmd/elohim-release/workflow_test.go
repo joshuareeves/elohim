@@ -15,11 +15,12 @@ import (
 
 // Tests for spec m2/release-workflow of what .github/workflows/release.yml says. Its rights are
 // checked by .semgrep/release.yml, and the tests in *_container_test.go run its steps. AC
-// numbers refer to that spec.
+// numbers refer to that spec, unless another one is named.
 
 // workflow is what the tests look at in a workflow's file.
 type workflow struct {
-	Jobs map[string]workflowJob `yaml:"jobs"`
+	Triggers any                    `yaml:"on"`
+	Jobs     map[string]workflowJob `yaml:"jobs"`
 }
 
 type workflowJob struct {
@@ -41,13 +42,18 @@ type workflowStep struct {
 	Inputs      map[string]string `yaml:"with"`
 }
 
-func readReleaseWorkflow(test *testing.T) workflow {
+func readWorkflow(test *testing.T, fileName string) workflow {
 	test.Helper()
 	var content workflow
-	if parseError := yaml.Unmarshal([]byte(readFile(test, "../../.github/workflows/release.yml")), &content); parseError != nil {
+	if parseError := yaml.Unmarshal([]byte(readFile(test, "../../.github/workflows/"+fileName)), &content); parseError != nil {
 		test.Fatal(parseError)
 	}
 	return content
+}
+
+func readReleaseWorkflow(test *testing.T) workflow {
+	test.Helper()
+	return readWorkflow(test, "release.yml")
 }
 
 // releaseStep returns the step with the name in a job of the release workflow.
@@ -169,6 +175,23 @@ func TestSignatureIsCheckedByReleaseTool(test *testing.T) {
 	want := strings.Fields(`go run ./cmd/elohim-release verify --version "$releaseVersion" --manifest signed/manifest.json --signature signed/manifest.json.minisig`)
 	if first := slices.Index(command, "go"); first < 0 || !slices.Equal(command[first:], want) {
 		test.Errorf("the signature is checked with %q, want %q", command, want)
+	}
+}
+
+// Spec m2/first-release AC-1: weekly.yml does nothing but run the whole check, every Monday at
+// 04:17 UTC. Nobody would notice a run that never comes. This and the job "check" of a release
+// need check.yml to let other workflows start it.
+func TestWholeCheckRunsWeekly(test *testing.T) {
+	weekly := readWorkflow(test, "weekly.yml")
+	if want := (map[string]any{"schedule": []any{map[string]any{"cron": "17 4 * * 1"}}}); !reflect.DeepEqual(weekly.Triggers, want) {
+		test.Errorf("weekly.yml is started by %v, want %v", weekly.Triggers, want)
+	}
+	if want := (map[string]workflowJob{"check": {Uses: "./.github/workflows/check.yml"}}); !reflect.DeepEqual(weekly.Jobs, want) {
+		test.Errorf("weekly.yml has the jobs %+v, want %+v", weekly.Jobs, want)
+	}
+	checkTriggers, _ := readWorkflow(test, "check.yml").Triggers.(map[string]any)
+	if _, canBeCalled := checkTriggers["workflow_call"]; !canBeCalled {
+		test.Errorf("check.yml is started by %v, want workflow_call among them", checkTriggers)
 	}
 }
 

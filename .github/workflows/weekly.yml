@@ -1,0 +1,19 @@
+# The whole check (check.yml) once a week on main, also when nobody pushes, so that
+# a vulnerability that becomes known in Go or a package is noticed
+# (docs/specs/m2/first-release.md AC 1). ARCHITECTURE §15 says what it can't notice.
+#
+# It's a workflow of its own because GitHub switches off a whole workflow with a
+# schedule after 60 days without activity in the repository. The check of each push
+# must not stop with it.
+name: weekly
+
+on:
+  schedule:
+    - cron: "17 4 * * 1" # Mondays, 04:17 UTC. At the start of an hour, GitHub may drop runs.
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/check.yml

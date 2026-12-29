@@ -375,14 +375,62 @@ name: a part of another workflow, in a list
 permissions:
   contents: read
 jobs:
-  # A workflow of this repository, which only the one for releases may call.
+  # Only weekly.yml and release.yml may call it. Neither has a time limit: GitHub
+  # allows none here, and those of the called jobs count.
+  # ok: elohim-workflow-time-limit
   check:
-    # ruleid: elohim-workflow-action
+    # ok: elohim-workflow-action
+    # ruleid: elohim-workflow-check
     uses: ./.github/workflows/check.yml
+  quoted:
+    # ok: elohim-workflow-action
+    # ruleid: elohim-workflow-check
+    uses: "./.github/workflows/check.yml"
+  otherWorkflow:
+    # ok: elohim-workflow-check
+    # ruleid: elohim-workflow-action
+    uses: ./.github/workflows/release.yml
+  sameNameElsewhere:
+    # ruleid: elohim-workflow-action
+    uses: someone/elohim/.github/workflows/check.yml@main
   # ok: elohim-workflow-call
   linux: # it isn't started by workflow_call
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+---
+name: a schedule
+on:
+  push:
+  # ok: elohim-workflow-trigger
+  # ruleid: elohim-workflow-schedule
+  schedule:
+    - cron: "17 4 * * 1"
+permissions:
+  contents: read
+jobs: {}
+---
+name: a schedule under a quoted key
+# ruleid: elohim-workflow-schedule
+"on": { "schedule": [{ cron: "17 4 * * 1" }] }
+permissions:
+  contents: read
+jobs: {}
+---
+name: a schedule in a list
+# ruleid: elohim-workflow-schedule
+on: [push, schedule]
+permissions:
+  contents: read
+jobs: {}
+---
+name: a branch with that name
+on:
+  push:
+    # ok: elohim-workflow-schedule
+    branches: [schedule]
+permissions:
+  contents: read
+jobs: {}
 ---
 name: environments
 on: push

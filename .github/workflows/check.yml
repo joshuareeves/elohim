@@ -3,7 +3,8 @@
 # of the agent: for every push to main, and for every pull request, which may come
 # from a stranger. So the workflow may only read the repository and has no secrets
 # (docs/specs/m2/ci.md). The rules in .semgrep/workflow.yml hold every workflow to
-# that. A release starts with the same check (release.yml).
+# that. A release starts with the same check (release.yml), and once a week it also
+# runs by itself (weekly.yml).
 name: check
 
 on:
@@ -27,9 +28,10 @@ jobs:
           persist-credentials: false
 
       # proto-breaking compares with the local branch main. For a push to main
-      # that is the push itself, which the checkout names so. For a pull request
-      # it's the commit that GitHub merged it with: the newest main may have
-      # new fields, which would look as if the pull request removed them.
+      # that is the push itself, which the checkout names so, and the weekly run is
+      # on main too. For a pull request it's the commit that GitHub merged it with:
+      # the newest main may have new fields, which would look as if the pull request
+      # removed them.
       - name: Name main for the comparison of api/proto
         if: github.event_name == 'pull_request'
         run: git branch --force main HEAD^1

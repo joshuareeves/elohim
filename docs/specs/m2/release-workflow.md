@@ -49,7 +49,7 @@ A version tag on GitHub builds, signs and publishes a release: the agent's progr
   - **Everything else is the same as for a release:** the checks, the approval and the signature.
 - **No image scanner** (decided by the owner, 2026-12-25). The images hold no operating system, only our program and, for the hub, the public authorities' certificates. What a scanner could find there are the programs' Go packages. `task check` compares those with the lists of known vulnerabilities already, with Go itself and the npm packages, which an image doesn't show. The workflow runs that check before it builds.
   - **The cost would be** one more outside program among those that build a release. Trivy itself was published with malicious code in March 2026 ([advisory](https://github.com/aquasecurity/trivy/security/advisories/GHSA-69fq-xp46-6x23)).
-  - **Not covered:** a vulnerability in Go itself that becomes known after a release is only noticed at the next push. `m2/first-release` looks at a weekly run of the check for that.
+  - **Not covered:** a vulnerability in Go itself that becomes known after a release is only noticed at the next push. `m2/first-release` looks at a weekly run of the check for that. *Since [m2/first-release](first-release.md) (2026-12-29)* the check also runs once a week by itself, on `main`, which notices it as long as `main` still has that version of Go.
 - **The release's page is ours, not GitHub's automatic notes** (decided by the owner, 2026-12-25). Those are built mainly from pull requests, which we don't use. The workflow puts the page together, in this order:
   1. for a pre-release, a warning: for trials only, and the data may not carry over to the release;
   2. a step that an update needs by hand, only if there is one;
