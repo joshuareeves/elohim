@@ -1,6 +1,6 @@
 # Spec m2/first-release
 
-**Status:** Drafting · **Milestone:** M2 · **Depends on:** [m2/upgrade](upgrade.md) · [M2 index](README.md)
+**Status:** In build · **Milestone:** M2 · **Depends on:** [m2/upgrade](upgrade.md) · [M2 index](README.md)
 
 Everything that containers and stand-ins couldn't show is tried on real machines, first with `v0.1.0-beta.2` and then with a third pre-release. After that comes `v0.1.0`, the first version to keep running, and with it the first real deployment.
 
@@ -21,7 +21,7 @@ Everything that containers and stand-ins couldn't show is tried on real machines
 
   All other machines wait for `v0.1.0`, a Windows 10 machine and an Intel machine with Linux among them.
 - **The trials begin with `v0.1.0-beta.2`, and `v0.1.0-beta.3` has the fixes.** From `v0.1.0-alpha.1`, there would be no way back to try. `beta.3` is meant to be what `v0.1.0` will be: the hub is updated to it, goes back, and is updated again, and then the agents are updated from the hub.
-- **The trial hub is wiped for `v0.1.0`** (proposed; the owner hasn't confirmed this one). The hub can't delete machines yet, so the PC would stay in its list. And the first real installation then follows the finished page with the real release.
+- **The trial hub is wiped for `v0.1.0`.** The hub can't delete machines yet, so the PC would stay in its list. And the first real installation then follows the finished page with the real release.
 - **Backups go to an NFS share:** a dataset of its own on the TrueNAS, which belongs to a user with the ID 10443, mode 0700, with a quota. Only the hub's machine may use the share. For the real hub, daily snapshots are kept for two weeks, since whoever takes over the hub's machine could delete the backups themselves.
   - **Accepted risk** (by the owner, 2026-12-29): NFS doesn't encrypt. Somebody on a machine in the server network could redirect the traffic and copy a backup, or take the hub's address while it's off and read the share. They'd get usernames, password hashes, the list of hosts and the audit log, but no secret that the master key encrypts. This assumes that only the owner's own machines, connected by cable, are on that network. SMB with `seal` was the alternative.
   - **A share that hangs** is made with a firewall rule on the hub's machine, which is taken away afterwards. The NFS service itself stays on, since others may use it.
@@ -30,7 +30,7 @@ Everything that containers and stand-ins couldn't show is tried on real machines
   - **GitHub switches it off** after 60 days without activity in the repository.
 - **The adapter that Windows can list twice** has only been seen on GitHub's virtual machine. The agent is changed only if a real machine shows it too.
 
-**Proposed, for the owner to agree with this spec:**
+**Agreed with everything else in this spec (2026-12-29):**
 
 - **The owner does each step on the machines,** by following the user pages as a new user would, and tells the orchestrator what they see. Setup tokens, enrollment tokens, passwords, recovery codes and the master key never go into the chat.
 - **Each run needs the owner's OK,** after hearing which machine it touches, what it changes there, and how that is undone.
