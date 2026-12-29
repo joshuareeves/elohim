@@ -2,7 +2,7 @@
 
 **Status:** In build · **Milestone:** M2 · **Depends on:** [m2/backup](backup.md) · [M2 index](README.md)
 
-Updating the hub, and going back to the version before if the new one is bad. Updating is tried from the published `v0.1.0-alpha.1`, and going back works from `v0.1.0-beta.1` on. A user page also leads back in after a forgotten password or a lost phone. It ends with the second pre-release, `v0.1.0-beta.1`.
+Updating the hub, and going back to the version before if the new one is bad. Updating is tried from the published `v0.1.0-alpha.1`, and going back works from `v0.1.0-beta.2` on. A user page also leads back in after a forgotten password or a lost phone. It ends with the second pre-release, `v0.1.0-beta.2`. (`v0.1.0-beta.1` is only a tag: its run on GitHub stopped at a test that depended on timing, before the approval, and each number is used once.)
 
 ## Decisions
 
@@ -128,8 +128,8 @@ Updating the hub, and going back to the version before if the new one is bad. Up
 
 ### The release
 
-11. "What is new" for `0.1.0-beta.1` is written with the owner. The version is published with the owner's OK and passes `task published-release-check`.
-12. The upgrade test then starts from `v0.1.0-beta.1`, and the packages are updated.
+11. "What is new" for `0.1.0-beta.2` is written with the owner. The version is published with the owner's OK and passes `task published-release-check`.
+12. The upgrade test then starts from `v0.1.0-beta.2`, and the packages are updated.
 
 ## Out of scope
 

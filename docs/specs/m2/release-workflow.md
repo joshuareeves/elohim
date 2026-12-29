@@ -42,7 +42,7 @@ A version tag on GitHub builds, signs and publishes a release: the agent's progr
   | Version | When | What it says |
   |---|---|---|
   | `v0.1.0-alpha.1` | end of this spec | It installs and runs, but has no backups yet. Only for trials. |
-  | `v0.1.0-beta.1` | end of `m2/backup-and-upgrade` | Everything for `v0.1.0` is in and gets tried on real machines. |
+  | `v0.1.0-beta.2` (the tag `beta.1` was never published) | end of `m2/backup-and-upgrade` | Everything for `v0.1.0` is in and gets tried on real machines. |
   | `v0.1.0` | end of `m2/first-release` | The first one to keep running. |
 
   - **The hyphen makes a version a pre-release:** GitHub marks it as one, its page says at the top that it's for trials only, and `latest` doesn't move. The workflow doesn't care about the word after it.

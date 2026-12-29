@@ -9,7 +9,7 @@ The page of each release is made from this file ([release.md](docs/process/relea
 - **A step that an update needs by hand** goes at the end of the section, below the heading `### Before you update`. A version that needs none doesn't have that heading.
 - **No other line begins with exactly two `#`,** not even in a block of code. The release would stop there.
 
-## 0.1.0-beta.1
+## 0.1.0-beta.2
 
 Back up the hub and bring it back, also on a new machine, and go back if an update turns out bad.
 
