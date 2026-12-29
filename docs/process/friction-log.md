@@ -1281,3 +1281,13 @@ Review entries:
 - **Impact:** one more push, and the release waited for it.
 - **Triage:** review later. The second kind could be a Semgrep rule: a `ReverseProxy` or `http.Client` without a transport of its own in a test. Seen once.
 - **Action:** fixed at the causes, each shown by making the test fail here with GitHub's messages first. No retries and no longer waits.
+
+### 2026-12-29: The release run of v0.1.0-beta.1 stopped at a test, and what the search for others found
+- **Spec:** m2/upgrade (AC 11), with fixes in the tests of m1/agent-update, m1/host-screens and m2/accounts-and-sessions
+- **What happened:** the tag's run failed on Linux before the approval, on the commit that was green on `main` an hour before: `TestRenewalIsFinishedBeforeTheMove` counted certificate waits before the real agent's had begun. It was the third test in two days that failed only on GitHub's slower machine, so the Go tests ran 10 times here on simulated machines with 4 busy processors and `/tmp` on the disk, and the container tests 3 times. That found two more:
+  - `TestManyRequestsShareTheConnections` failed every time: its writes took longer than SQLite's 5 seconds of waiting for the write lock. Here, `/tmp` is in memory, which hid it.
+  - `TestContainerUpdateReplacesTheAgent` failed in 2 of 10 rounds, and it was right: an agent in a container that its update's helper stops before Docker has answered the helper's start removed the helper, and the machine was left without an agent. With real Docker the margin was about 200 ms. The agent is fixed (decided by the owner), with a test that forces the order.
+- **Reviews:** security 0; quality 1 warning (a name and its comment); spec 1 warning (a new test could pass without reaching what it tests) and 1 question, both fixed. Verification clean.
+- **Impact:** a version number, and most of a day for the release.
+- **Triage:** review later. Candidate: such slow rounds before each release's push, since each failure on GitHub costs an hour, and after a tag also a number.
+- **Action:** fixed. The release becomes `v0.1.0-beta.2`.

@@ -232,7 +232,6 @@ func TestAgentsAfterARestore(test *testing.T) {
 	hub.clock.advance(24 * time.Hour)
 	renewed := hub.enrollRealAgent(test)
 	inBackup := hub.certificateRows(test, renewed.machineID)["current"]
-	hub.awaitHeldConnection(test, renewed.machineID, 0)
 	hub.makeRenewalDue(test, renewed.machineID)
 	hub.eventually(test, "the agent has renewed its certificate, and presented the new one", func() bool {
 		rows := hub.certificateRows(test, renewed.machineID)

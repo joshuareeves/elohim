@@ -547,7 +547,7 @@ func TestChangingThePassword(test *testing.T) {
 func (api *accountAPI) fillHashingQueue(test *testing.T) (release func()) {
 	test.Helper()
 	// Wrong sign-ins keep their places until they are audited. Ten fill the queue.
-	giveBack := holdConnections(test, api.auditDatabase, api.auditDatabase.Stats().MaxOpenConnections)
+	_, giveBack := holdConnections(test, api.auditDatabase, api.auditDatabase.Stats().MaxOpenConnections)
 	waitCountBefore := api.auditDatabase.Stats().WaitCount
 	const signInCount = 10
 	var signIns sync.WaitGroup

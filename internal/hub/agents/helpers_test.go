@@ -825,17 +825,20 @@ type enrolledAgent struct {
 
 // enrollRealAgent registers a machine on a free loopback port, starts a
 // real agent enrolled with its pin and token, and waits until the hub has
-// enrolled it, connected with its certificate and had a heartbeat answered.
+// enrolled it, connected with its certificate, had a heartbeat answered and
+// started the wait for the certificate's renewal.
 func (hub *testHub) enrollRealAgent(test *testing.T) enrolledAgent {
 	test.Helper()
 	listener, port := listenLoopback(test)
 	issued := hub.register(test, loopbackAddress, port)
 	stateDirectory := test.TempDir()
 	enrollAgent(test, stateDirectory, hub.identity.Pin, issued.Token)
+	waitsBefore := hub.certificateWaits.startedCount()
 	running := serveAgent(test, stateDirectory, listener)
-	hub.eventually(test, "the hub is connected to the enrolled agent", func() bool {
-		return hub.dialer.Connections()[issued.MachineID].Status == machines.ConnectionUp
-	})
+	// The certificate wait starts a moment after the machine is up. A test
+	// that counts waits from here on would take a later one for that of the
+	// connection it goes on to make.
+	hub.awaitHeldConnection(test, issued.MachineID, waitsBefore)
 	return enrolledAgent{machineID: issued.MachineID, port: port, token: issued, agent: running}
 }
 

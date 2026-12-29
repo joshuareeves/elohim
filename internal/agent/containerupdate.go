@@ -204,13 +204,32 @@ func startHelper(ctx context.Context, docker *dockerapi.Client, ownContainer doc
 	if createError != nil {
 		return "", createError
 	}
-	if startError := docker.StartContainer(ctx, helperID); startError != nil {
-		// Also when ctx has ended, or when Docker did start it and only its
-		// answer is missing: the agent mustn't be replaced after it reported a
-		// failure.
+	if startError := startUnlessEnded(ctx, docker, helperID); startError != nil {
+		// Also when ctx's time limit has passed, and Docker may have started it
+		// with only its answer missing: the agent mustn't be replaced after it
+		// reported a failure.
 		return "", errors.Join(startError, docker.RemoveContainer(context.WithoutCancel(ctx), helperID, dockerapi.RemoveRunning))
 	}
 	return helperID, nil
+}
+
+// startUnlessEnded starts the helper helperID, unless ctx has ended already:
+// because the agent is being stopped, which cancels it, or because the update's
+// time limit has passed. Once Docker is asked, only the time limit ends the
+// request, and a stop no longer does: it may be the helper's, which runs before
+// Docker's answer is here, and removing it then would leave the machine without
+// an agent.
+func startUnlessEnded(ctx context.Context, docker *dockerapi.Client, helperID string) error {
+	if endError := ctx.Err(); endError != nil {
+		return fmt.Errorf("before the helper's start: %w", endError)
+	}
+	startContext := context.WithoutCancel(ctx)
+	if deadline, hasDeadline := ctx.Deadline(); hasDeadline {
+		deadlineContext, cancelStart := context.WithDeadline(startContext, deadline)
+		defer cancelStart()
+		startContext = deadlineContext
+	}
+	return docker.StartContainer(startContext, helperID)
 }
 
 // settingsOf encodes values as Docker's settings.

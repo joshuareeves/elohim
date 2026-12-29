@@ -18,11 +18,11 @@ import (
 // Tests for spec m2/accounts-and-sessions, task h: the hub's databases have a
 // limited number of connections. AC numbers refer to it.
 
-// holdConnections takes count connections of pool, and returns what gives them
-// back.
-func holdConnections(test *testing.T, pool *sql.DB, count int) (release func()) {
+// holdConnections takes count connections of pool, and returns them with what
+// gives them back.
+func holdConnections(test *testing.T, pool *sql.DB, count int) (held []*sql.Conn, release func()) {
 	test.Helper()
-	held := make([]*sql.Conn, 0, count)
+	held = make([]*sql.Conn, 0, count)
 	for range count {
 		connection, connectError := pool.Conn(context.Background())
 		if connectError != nil {
@@ -30,7 +30,7 @@ func holdConnections(test *testing.T, pool *sql.DB, count int) (release func()) 
 		}
 		held = append(held, connection)
 	}
-	return func() {
+	return held, func() {
 		for _, connection := range held {
 			if closeError := connection.Close(); closeError != nil {
 				test.Error(closeError)
@@ -256,7 +256,15 @@ func TestManyRequestsShareTheConnections(test *testing.T) {
 	for zoneIndex := range cap(zoneIDs) {
 		zoneIDs = append(zoneIDs, api.createZone(test, fmt.Sprintf(`{"name": "Zone %d"}`, zoneIndex)))
 	}
-	release := holdConnections(test, api.mainDatabase, connectionLimit)
+	held, release := holdConnections(test, api.mainDatabase, connectionLimit)
+	// SQLite lets one write at a time, and the waiting ones in no order, for 5
+	// seconds at most. On a slow disk the writes below take longer together,
+	// and then one could fail that has nothing to do with the connections.
+	for _, connection := range held {
+		if _, waitError := connection.ExecContext(context.Background(), "PRAGMA busy_timeout = 60000"); waitError != nil {
+			test.Fatal(waitError)
+		}
+	}
 	waitCountBefore := api.mainDatabase.Stats().WaitCount
 	var clients sync.WaitGroup
 	for _, zoneID := range zoneIDs {
@@ -298,7 +306,7 @@ func TestARequestStopsWaitingWhenItsClientGoes(test *testing.T) {
 		test.Run(name, func(test *testing.T) {
 			api := newMachineAPI(test)
 			pool := waitCase.poolOf(api)
-			release := holdConnections(test, pool, pool.Stats().MaxOpenConnections)
+			_, release := holdConnections(test, pool, pool.Stats().MaxOpenConnections)
 			defer release()
 			waitCountBefore := pool.Stats().WaitCount
 			clientContext, leave := context.WithCancel(context.Background())

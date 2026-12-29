@@ -192,9 +192,6 @@ func TestMetricStreamRunsDuringARenewal(test *testing.T) {
 	hub.dialer.renewalCallTimeout = 10 * testTimeout
 	hub.start(test)
 	enrolled := hub.enrollRealAgent(test)
-	hub.eventually(test, "the real agent's connection started its certificate wait", func() bool {
-		return hub.certificateWaits.startedCount() > 0
-	})
 	renewer := hub.takeOverRenewing(test, enrolled)
 	renewalSignal := make(chan struct{})
 	answerOutcome := make(chan error, 1)

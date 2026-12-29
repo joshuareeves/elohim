@@ -386,34 +386,122 @@ func TestContainerUpdateEndsWithItsContext(test *testing.T) {
 }
 
 // AC-9: the whole replacement, with the helper's command doing its work: the
-// agent is stopped while it waits for the helper, reports no failure then, and
-// the machine has the new one.
+// agent is stopped by its helper, reports no failure then, and the machine has
+// the new one. A helper can be so fast that it stops the agent before the agent
+// has Docker's answer to the helper's start. The agent leaves it alone then too:
+// without the helper, the machine would have no agent.
 func TestContainerUpdateReplacesTheAgent(test *testing.T) {
+	for name, isStoppedDuringTheStart := range map[string]bool{"stopped after the helper's start": false, "stopped during the helper's start": true} {
+		test.Run(name, func(test *testing.T) {
+			docker := startAgentMachine(test)
+			agentContext, stopAgent := context.WithCancel(test.Context())
+			defer stopAgent()
+			agentStopping, agentEnded := make(chan struct{}), make(chan struct{})
+			docker.interfere = func(writer http.ResponseWriter, _ *http.Request, path string) bool {
+				switch path {
+				case "/containers/created1/start":
+					if !isStoppedDuringTheStart {
+						return false
+					}
+					answer := docker.startContainer(docker.find(helperContainerName))
+					<-agentStopping
+					docker.write(writer, answer)
+					return true
+				case fmt.Sprintf("/containers/%s/stop", agentContainerID):
+					stopAgent()
+					close(agentStopping)
+					// Docker answers once the agent's process has ended, so the
+					// helper can't be done before that.
+					<-agentEnded
+				}
+				return false
+			}
+			helperEnded := make(chan struct{})
+			docker.onStart = func(container *standInContainer) {
+				if container.name != helperContainerName {
+					return
+				}
+				defer close(helperEnded)
+				command, _ := container.config["Cmd"].([]any)
+				docker.end(container, ReplaceContainer(test.Context(), docker.socketPath, []string{fmt.Sprint(command[1]), fmt.Sprint(command[2])}, discardLogger()))
+			}
+			installError := newContainerInstaller(docker.socketPath, discardLogger()).install(agentContext, containerTestUpdate())
+			close(agentEnded)
+			if installError != nil {
+				test.Errorf("the replaced agent's update ended with %v, want no error", installError)
+			}
+			<-helperEnded
+			want := "database sha256:9999 running; elohim-agent-update sha256:0000 exited; elohim-agent-elohim-agent-1 sha256:1111 running"
+			if got := docker.summary(); got != want {
+				test.Errorf("the machine has\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
+}
+
+// AC-9: the update's time limit also ends the start of a helper that Docker
+// doesn't answer, whether or not the agent is being stopped. The helper is then
+// removed, though it runs: the agent mustn't be replaced after its update failed.
+func TestContainerUpdateRemovesAHelperWhoseStartTakesTooLong(test *testing.T) {
+	for name, isStopped := range map[string]bool{"the agent goes on": false, "the agent is being stopped": true} {
+		test.Run(name, func(test *testing.T) {
+			docker := startAgentMachine(test)
+			// Longer than all that comes before the start takes.
+			const timeLimit = 2 * time.Second
+			startedAt := time.Now()
+			timeoutContext, cancelTimeout := context.WithTimeout(test.Context(), timeLimit)
+			defer cancelTimeout()
+			updateContext, stopAgent := context.WithCancel(timeoutContext)
+			defer stopAgent()
+			docker.interfere = func(_ http.ResponseWriter, request *http.Request, path string) bool {
+				if path != "/containers/created1/start" {
+					return false
+				}
+				docker.startContainer(docker.find(helperContainerName))
+				if isStopped {
+					stopAgent()
+				}
+				<-request.Context().Done()
+				if elapsed := time.Since(startedAt); elapsed < timeLimit {
+					test.Errorf("the agent gave the start up after %v, before the limit of %v", elapsed, timeLimit)
+				}
+				return true
+			}
+			installError := newContainerInstaller(docker.socketPath, discardLogger()).install(updateContext, containerTestUpdate())
+			// Docker's client has a limit of its own, a minute for each request.
+			if elapsed := time.Since(startedAt); !errors.Is(installError, context.DeadlineExceeded) || elapsed > time.Minute {
+				test.Errorf("the update ended with %v after %v, want its time limit", installError, elapsed)
+			}
+			wantRequests := []string{
+				"POST /images/create", "POST /containers/create", "POST /containers/created1/start", "DELETE /containers/created1",
+			}
+			if got := docker.madeRequests(); !slices.Equal(got, wantRequests) {
+				test.Errorf("the agent made the requests %q, want %q", got, wantRequests)
+			}
+			if got := docker.summary(); got != untouchedMachine {
+				test.Errorf("the machine has\n%s\nwant\n%s", got, untouchedMachine)
+			}
+		})
+	}
+}
+
+// AC-9: an agent that is stopped before it asks for the helper's start asks
+// for none. A stop between two requests can't be timed from Docker's side, so
+// this calls the step itself.
+func TestNoHelperIsStartedOnceTheAgentStops(test *testing.T) {
 	docker := startAgentMachine(test)
-	agentContext, stopAgent := context.WithCancel(test.Context())
-	defer stopAgent()
-	docker.interfere = func(_ http.ResponseWriter, _ *http.Request, path string) bool {
-		if path == fmt.Sprintf("/containers/%s/stop", agentContainerID) {
-			stopAgent()
-		}
-		return false
+	client, connectError := dockerapi.Connect(test.Context(), docker.socketPath)
+	if connectError != nil {
+		test.Fatal(connectError)
 	}
-	helperEnded := make(chan struct{})
-	docker.onStart = func(container *standInContainer) {
-		if container.name != helperContainerName {
-			return
-		}
-		defer close(helperEnded)
-		command, _ := container.config["Cmd"].([]any)
-		docker.end(container, ReplaceContainer(test.Context(), docker.socketPath, []string{fmt.Sprint(command[1]), fmt.Sprint(command[2])}, discardLogger()))
+	defer client.Close()
+	stoppedContext, stopAgent := context.WithCancel(test.Context())
+	stopAgent()
+	if startError := startUnlessEnded(stoppedContext, client, "created1"); !errors.Is(startError, context.Canceled) {
+		test.Errorf("the start ended with %v, want %v", startError, context.Canceled)
 	}
-	if installError := newContainerInstaller(docker.socketPath, discardLogger()).install(agentContext, containerTestUpdate()); installError != nil {
-		test.Errorf("the replaced agent's update ended with %v, want no error", installError)
-	}
-	<-helperEnded
-	want := "database sha256:9999 running; elohim-agent-update sha256:0000 exited; elohim-agent-elohim-agent-1 sha256:1111 running"
-	if got := docker.summary(); got != want {
-		test.Errorf("the machine has\n%s\nwant\n%s", got, want)
+	if requests := docker.madeRequests(); len(requests) != 0 {
+		test.Errorf("the agent made the requests %q, want none", requests)
 	}
 }
 
