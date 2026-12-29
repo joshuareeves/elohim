@@ -1291,3 +1291,8 @@ Review entries:
 - **Impact:** a version number, and most of a day for the release.
 - **Triage:** review later. Candidate: such slow rounds before each release's push, since each failure on GitHub costs an hour, and after a tag also a number.
 - **Action:** fixed. The release becomes `v0.1.0-beta.2`.
+
+### 2026-12-29: v0.1.0-beta.2 published
+- **Spec:** m2/upgrade (AC 11)
+- **What happened:** the run was green on the first try, the owner approved it, and signing, checking and publishing ran through. The release passes `task published-release-check` from outside, without an account: 6 files, the signature, the programs, both images, and a hub with an agent.
+- **Impact:** the hub can be backed up, restored and taken back, in a version that anyone can install.
