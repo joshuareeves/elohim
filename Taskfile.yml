@@ -736,7 +736,8 @@ tasks:
         # What runs the tests leads their process group. That's this program itself with
         # Bash 5.3, which runs a shell's last command in its place, and a shell with 5.2.
         testsGroupId=$(ps -o pgid= -p "$$" | tr -d ' ')
-        # The busy programs are copies of the script's shell, as that one is.
+        # The busy programs are copies of the script's shell. So is the group's leader
+        # with Bash 5.2, but it isn't one of them.
         busyProgramCount=$(pgrep --pgroup "$testsGroupId" --full "$PWD/tools/slow-tests.sh " | grep --count --invert-match --line-regexp "$testsGroupId")
         echo "round ${TMPDIR##*/}, processors $(taskset --pid --cpu-list "$$" | sed 's/.*: //'), $busyProgramCount busy programs" >> machines
         case "$standInCase $TMPDIR" in

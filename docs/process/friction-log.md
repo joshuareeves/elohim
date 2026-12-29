@@ -1319,3 +1319,11 @@ Review entries:
 - **Improvement for next spec:** `task slow-tests` before each release (the entry above). Kept open: reading a user page as each kind of reader, seen in tasks c and d; a Semgrep rule for a `ReverseProxy` or `http.Client` without a transport of its own in tests, seen once; names in fix rounds.
 - **Leftovers:** the notice after the last recovery code, and what `login reset-second-factor` says after `login reset-password`, go to `m2/passkeys-and-step-up`. "malformed database schema" from an older hub is closed: "Updating the hub" has a line for it, and no old hub runs anywhere.
 - **CLAUDE.md:** no change.
+
+### 2026-12-29: The test of `task slow-tests` failed on GitHub's newer Bash
+- **Spec:** process, the push after m2/upgrade
+- **What happened:** GitHub's Linux job stopped at `slow-tests-test`, which found no busy programs. Ubuntu 26.04 has Bash 5.3, which runs the last command of a shell in its place, so they weren't where the test looked. This PC has 5.2. The script itself does the right thing with both. The guard that the security review had asked for would have kept the test from signalling the wrong process there.
+- **Reviews of the fix:** security and spec clean, quality 1 warning on a comment, fixed.
+- **Impact:** a red run on `main`, and one more push.
+- **Triage:** review later. Seen once: a new shell script that depends on how Bash starts processes is tried in a container of GitHub's system before the push, which takes a minute.
+- **Action:** the test starts from the process group. It passes with both versions, and still fails if the script is broken on purpose.
