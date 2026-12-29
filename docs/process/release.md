@@ -42,9 +42,22 @@ VERSION=0.3.0
 
    It stops, and says why, if the tag isn't a valid version, if the change list has no text for it, or if `trusted-keys.json` lists no key.
 
-3. **`main` is pushed,** with the owner's OK, and has to be green on GitHub.
-4. **The orchestrator asks the owner for the OK for this version** and shows the text from the change list.
-5. **The orchestrator pushes the tag,** by itself:
+3. **The orchestrator runs the Go tests on simulated slow machines,** in the source code that gets the tag:
+
+   ```sh
+   task slow-tests
+   ```
+
+   Some tests depend on timing: they pass here and fail on GitHub's slower machine, and after the tag that costs the version's number. This runs the tests of `task go-test` once on each simulated machine, 5 of them side by side on a PC with 24 processors. Leave the source code as it is meanwhile, and run nothing else that is heavy. Ctrl-C stops everything.
+
+   It names each failed test with its round, and keeps the logs of failed rounds in `.task/slow-tests`. If it names no test, the log says why the round failed: the build failed, for example, or the disk is full.
+
+   **One failed round is enough to stop the release.** Find the cause and fix it, in the test or in the code. Don't just repeat the rounds until they pass, and don't fix it with a retry or a longer wait in the test. After the fix, run the task again, and step 1 too if the code was changed. `main` is pushed only once every round has passed.
+
+   **These rounds haven't run with the real tests yet.** They should take about 40 minutes, which is an estimate from rounds that were run by hand. Until they have run once, a failure can also be the fault of [the script](../../tools/slow-tests.sh) itself. After the first time, the measured duration replaces this paragraph.
+4. **`main` is pushed,** with the owner's OK, and has to be green on GitHub.
+5. **The orchestrator asks the owner for the OK for this version** and shows the text from the change list.
+6. **The orchestrator pushes the tag,** by itself:
 
    ```sh
    git fetch origin
@@ -54,7 +67,7 @@ VERSION=0.3.0
 
    Only one at a time, never with `--tags`: GitHub [starts no workflow](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push) when more than three tags are pushed at once. A pushed tag can't be moved or deleted. If it's on the wrong commit, the owner rejects the run, and the next number is taken.
 
-6. **The workflow [release.yml](../../.github/workflows/release.yml) checks and builds.** These are all its jobs:
+7. **The workflow [release.yml](../../.github/workflows/release.yml) checks and builds.** These are all its jobs:
 
    | Job | What it does |
    |---|---|
@@ -67,8 +80,8 @@ VERSION=0.3.0
 
    Nothing is published before the approval. Anyone signed in to GitHub can download the run's files, though, which are kept for 35 days. They are unsigned, so no hub or agent takes them.
 
-7. **The owner reads the run's page and approves.** It shows the version, the commit and the text of the release's page. Compare them with what the OK was for. Then press **Review deployments**, choose `release`, and press **Approve and deploy**, or **Reject**. GitHub waits for this for at most 30 days.
-8. **Afterwards, the orchestrator looks at the result:**
+8. **The owner reads the run's page and approves.** It shows the version, the commit and the text of the release's page. Compare them with what the OK was for. Then press **Review deployments**, choose `release`, and press **Approve and deploy**, or **Reject**. GitHub waits for this for at most 30 days.
+9. **Afterwards, the orchestrator looks at the result:**
    - The run is green to its end.
    - The release's page has the right text, and the highest version without a hyphen is marked as the latest release.
    - The published release passes the check from outside, which uses no account. Run it in the source code of that release, since it compares the release with that: with the keys in `trusted-keys.json`, with `deploy/compose.yaml` and with the instructions in [Installing the hub](../installing-the-hub.md):
@@ -82,8 +95,8 @@ VERSION=0.3.0
      A version older than this command is checked from `main` instead, as long as `trusted-keys.json` has its key there and `deploy/compose.yaml` hasn't changed since.
 
      It builds the UI by itself, checks the page's files and marks, the signature, the programs and both images, and starts a hub with the published `compose.yaml` and an agent, in containers. It says what it found in a line for each, with "WRONG" for what isn't as it should be. If the hub or the agent can't even be started, it can also end with the error alone. For a copy of Elohim, add `REPOSITORY=<owner>/<name>`.
-9. **`task upgrade-check` starts from the new release:** the orchestrator sets `publishedVersion` to it on `main`, and runs the task once.
-10. **[The packages are updated](#6-after-the-release-update-the-packages).**
+10. **`task upgrade-check` starts from the new release:** the orchestrator sets `publishedVersion` to it on `main`, and runs the task once.
+11. **[The packages are updated](#6-after-the-release-update-the-packages).**
 
 ## After a failure
 

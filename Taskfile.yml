@@ -14,6 +14,10 @@ vars:
   HUB_TARGETS: linux/amd64 linux/arm64
   AGENT_TARGETS: linux/amd64 linux/arm64 windows/amd64
   CLI_TARGETS: linux/amd64 linux/arm64 windows/amd64 darwin/amd64 darwin/arm64
+  # The tests of go-test, which slow-tests repeats. The tag builds the test-only
+  # fault-injection module (spec m1/module-sdk), so its tests and those of the module
+  # host that use it run.
+  GO_TEST_ARGUMENTS: -race -tags faultinjection ./...
 
 tasks:
   check:
@@ -36,6 +40,7 @@ tasks:
       - task: tools-install-test
       - task: tools-install-settings-test
       - task: tools-test-windows-test
+      - task: slow-tests-test
       - task: powershell-scripts
       - task: go-test
       - task: go-test-integration
@@ -696,9 +701,137 @@ tasks:
     desc: Unit tests with the race detector, the fault-injection module's included.
     deps: [web-build]
     cmds:
-      # The tag builds the test-only fault-injection module (spec m1/module-sdk),
-      # so its tests and those of the module host that use it run.
-      - go test -race -tags faultinjection ./...
+      - go test {{.GO_TEST_ARGUMENTS}}
+
+  slow-tests:
+    desc: The tests of go-test, several times side by side on simulated slow machines, to find those that depend on timing. Takes most of this machine for about 40 minutes.
+    # docs/process/release.md, before each push of main for a release. Not part of
+    # check.
+    deps: [web-build]
+    cmds:
+      - tools/slow-tests.sh {{.GO_TEST_ARGUMENTS}}
+
+  slow-tests-test:
+    desc: Verify that tools/slow-tests.sh passes only if every round does, names the failed tests, and leaves nothing behind, also when it's interrupted, and that its machines are slow.
+    # Go is a stand-in, so no test runs. A copy of the script runs, so the logs
+    # that it keeps go into the copy's folder.
+    vars:
+      SCRATCH: { sh: mktemp -d -t slow-tests-test.XXXXXX }
+    cmds:
+      - defer: rm -rf "{{.SCRATCH}}"
+      - |
+        set -eu
+        cp -r tools "{{.SCRATCH}}"
+        cd "{{.SCRATCH}}"
+        mkdir standins
+        cat > standins/go <<'StandIn'
+        #!/bin/sh
+        echo "$TMPDIR" >> temporaryFolders
+        echo "$*" >> arguments
+        # A test that was stopped can leave such a folder.
+        mkdir -p "$TMPDIR/locked/inner"
+        chmod 0500 "$TMPDIR/locked"
+        # What a test starts can outlive it, and not listen to signals.
+        (trap '' HUP INT TERM; exec sleep 60) > /dev/null 2>&1 &
+        # The busy programs are copies of the script's shell beside this one.
+        busyProgramCount=$(ps --ppid "$PPID" -o args= | grep --count --fixed-strings "$PWD/tools/slow-tests.sh ")
+        echo "round ${TMPDIR##*/}, processors $(taskset --pid --cpu-list "$$" | sed 's/.*: //'), $busyProgramCount busy programs" >> machines
+        case "$standInCase $TMPDIR" in
+          passes* | noFolder*) echo "ok  	elohim/sdk	0.010s" ;;
+          fails*/1)
+            cat failedOutput
+            exit 1
+            ;;
+          INT*/1 | TERM*/1)
+            # What runs the tests is the parent, then comes the round, then the script.
+            # Were it one less, this would be the task that runs the test.
+            roundProcessId=$(ps -o ppid= -p "$PPID" | tr -d ' ')
+            scriptProcessId=$(ps -o ppid= -p "$roundProcessId" | tr -d ' ')
+            case "$(ps -o args= -p "$scriptProcessId")" in
+              *" $PWD/tools/slow-tests.sh "*)
+                # Twice, as an impatient user does.
+                kill -s "$standInCase" "$scriptProcessId"
+                kill -s "$standInCase" "$scriptProcessId"
+                ;;
+              *)
+                echo "FAIL	not interrupted: process $scriptProcessId isn't the script"
+                exit 1
+                ;;
+            esac
+            wait
+            ;;
+          INT* | TERM*) wait ;;
+        esac
+        StandIn
+        cat > standins/mkdir <<'StandIn'
+        #!/bin/sh
+        case "$standInCase $1" in
+          noFolder*/2) exit 1 ;;
+        esac
+        PATH=${PATH#*:} exec mkdir "$@"
+        StandIn
+        chmod +x standins/go standins/mkdir
+        cat > failedOutput <<'Output'
+        ok  	elohim/internal/hub	9.000s
+        --- FAIL: TestParent (0.10s)
+            --- FAIL: TestParent/a_case (0.05s)
+                some_test.go:1: the reason
+        FAIL
+        FAIL	elohim/sdk	0.100s
+        panic: test timed out after 40m0s
+        	running tests:
+        		TestSlow (39m59s)
+        FAIL	elohim/web	2400.000s
+        FAIL
+        Output
+
+        # runScript <case> <wanted result>
+        runScript() {
+          rm -rf .task temporaryFolders arguments machines
+          result=0
+          output=$(standInCase=$1 PATH="$PWD/standins:$PATH" "$PWD/tools/slow-tests.sh" -race ./... 2>&1) || result=$?
+          [ "$result" -eq "$2" ] || fail "$1" "it ended with $result, want $2"
+          grep --quiet --line-regexp --fixed-strings -e 'test -count=1 -timeout 40m -race ./...' arguments || fail "$1" "go got other arguments: $(cat arguments)"
+          # Only what the script started has the stand-in's folder in its PATH.
+          leftOver=$(grep --files-with-matches --fixed-strings "$PWD/standins:" /proc/[0-9]*/environ 2> /dev/null || true)
+          [ -z "$leftOver" ] || fail "$1" "processes are left: $leftOver"
+          while read -r folder; do
+            [ ! -e "${folder%/*}" ] || fail "$1" "its folder is left: $folder"
+          done < temporaryFolders
+        }
+        # fail <case> <what is wrong>
+        fail() {
+          echo "tools/slow-tests.sh, case $1: $2. It said:"
+          echo "$output"
+          exit 1
+        }
+
+        runScript passes 0
+        [ ! -e .task ] || fail passes "it kept a log"
+        # As many machines as fit, but for 4 processors, and at least one.
+        wantMachines="round 1, processors 0-3, 4 busy programs"
+        roundCount=1
+        while [ $((roundCount * 4 + 8)) -le "$(nproc)" ]; do
+          wantMachines=$(printf '%s\nround %d, processors %d-%d, 4 busy programs' "$wantMachines" $((roundCount + 1)) $((roundCount * 4)) $((roundCount * 4 + 3)))
+          roundCount=$((roundCount + 1))
+        done
+        [ "$(sort --version-sort machines)" = "$wantMachines" ] || fail passes "it ran on other machines: $(cat machines)"
+
+        runScript fails 1
+        [ "$(cat .task/slow-tests/*/*)" = "$(cat failedOutput)" ] || fail fails "it didn't keep the log of round 1 alone"
+        failures=$(echo "$output" | grep '^round ' || true)
+        wantFailures=$(printf 'round 1: %s\n' "--- FAIL: TestParent (0.10s)" "    --- FAIL: TestParent/a_case (0.05s)" "FAIL	elohim/sdk	0.100s" "panic: test timed out after 40m0s" "		TestSlow (39m59s)" "FAIL	elohim/web	2400.000s")
+        [ "$failures" = "$wantFailures" ] || fail fails "it doesn't name the failures of round 1"
+        ! echo "$output" | grep --quiet --fixed-strings 'elohim/internal/hub' || fail fails "it shows the package that passed too"
+
+        # A round that can't start leaves the one before it alone.
+        if [ "$roundCount" -gt 1 ]; then
+          runScript noFolder 1
+          echo "$output" | grep --quiet --line-regexp 'Round 1 passed\.' || fail noFolder "round 1 didn't pass"
+        fi
+
+        runScript INT 130
+        runScript TERM 143
 
   go-test-integration:
     desc: Integration tests in containers (package containertest). Needs Docker, for the user that runs this.
@@ -714,7 +847,7 @@ tasks:
 
   published-release-check:
     desc: "Check a published release from outside, without an account: task published-release-check VERSION=0.3.0 [REPOSITORY=owner/name]"
-    # docs/process/release.md, step 8. Not part of check: it needs the internet
+    # docs/process/release.md, step 9. Not part of check: it needs the internet
     # and a release. go-lint sees that its code still compiles.
     requires: { vars: [VERSION] }
     vars:
