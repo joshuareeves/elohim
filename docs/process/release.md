@@ -291,7 +291,7 @@ task check
 
 **Nothing reports a new version of these,** so look for them at the same time:
 
-- **The tools of `task check`,** Go and Node among them, in `tools/versions.env`. A download's SHA-256 changes together with its version. Afterwards everybody has to install the new ones: `task check` stops at any other version.
+- **The tools of `task check`,** Go and Node among them, in `tools/versions.env`. A download's SHA-256 changes together with its version. Afterwards everybody has to install the new ones: `task check` stops at any other version. Leave out versions that are younger than 3 days here too, and in Semgrep's packages below, unless it's a security fix.
 - **Semgrep and its packages,** in `tools/semgrep.hashes`. The top of that file says how it's made.
 - **The image that the public authorities' certificates in the hub's image come from,** `buildpack-deps:trixie-curl` in `deploy/hub.Dockerfile`. The hub checks with them the server that it fetches releases from. With an old image, it goes on trusting authorities that have been dropped since. This prints the digest that a tag has now: `docker buildx imagetools inspect buildpack-deps:trixie-curl`.
 - **The images that the integration tests use,** in `internal/shared/containertest/*.Dockerfile`, with the same command.

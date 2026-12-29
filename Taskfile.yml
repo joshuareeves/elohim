@@ -385,8 +385,11 @@ tasks:
       SCREEN_TS_OUTPUT: '{{.SCREEN_TS_OUTPUT | default (printf "%s/web/src/api/screen.gen.ts" .ROOT_DIR)}}'
       LIVE_TS_OUTPUT: '{{.LIVE_TS_OUTPUT | default (printf "%s/web/src/api/live.gen.ts" .ROOT_DIR)}}'
       # json2ts: unknown rather than any, and no extra properties unless a
-      # schema allows them (json2ts otherwise defaults to allowing them).
-      JSON_SCHEMA_OPTIONS: --unknownAny --additionalProperties false
+      # schema allows them (json2ts otherwise defaults to allowing them). The
+      # width is its default, which it would take from web/.prettierrc.json where
+      # that is above the output: generate-check writes elsewhere. Any other option
+      # in that file has to be added here too, or generate-check always fails.
+      JSON_SCHEMA_OPTIONS: --unknownAny --additionalProperties false --style.printWidth 120
     cmds:
       - go tool oapi-codegen -config api/oapi-codegen.yaml -o "{{.GO_OUTPUT}}" api/openapi.yaml
       - cd web && npx --no-install openapi-typescript ../api/openapi.yaml --output "{{.TS_OUTPUT}}" > /dev/null

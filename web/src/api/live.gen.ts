@@ -130,7 +130,9 @@ export interface MetricSample {
 /**
  * The data of machineState and fleet events: nothing. They say that something changed, and a panel following the topic refetches its binding to read what.
  */
-export interface ChangeData {}
+export interface ChangeData {
+  [k: string]: never;
+}
 /**
  * One event a module emitted: which module and event, when, and a one-line summary. A panel following the topic refetches its binding on each event; one narrowed to a module and event (screen.schema.json ModuleEventsUpdates) only on those.
  */
