@@ -1302,3 +1302,20 @@ Review entries:
 - **What happened:** the upgrade test begins with a backup now, and goes back to the published release with that release's own `restore`, which nothing had tested before. The packages: npm, OSV-Scanner 2.8.1, Semgrep 1.190, Node 26.15.1 and ShellCheck 0.12.0. Reviews of both: security 0, quality 1 warning, spec 3 warnings. All were descriptions behind the code, or missing sentences. The blocking finding of the spec review was the other half of the AC, on its own branch.
 - **Left for the next round:** `oapi-codegen/runtime` 1.10.1, typescript-eslint 8.79, vue-query 5.109 and minimatch 11.0.30, all too young, TypeScript 7 (typescript-eslint doesn't support it), glob 15, and minisign 2, which needs a change to m2/release-workflow.
 - **Triage:** none
+
+### 2026-12-29: `task slow-tests` merged: the Go tests on simulated slow machines before each release
+- **Spec:** process, agreed at the review of m2/upgrade
+- **What happened:** a full review and one round of verification. Security 2 blocking and 2 warnings, spec 1 blocking and 5 warnings, quality 2 warnings. In the verification: security and spec clean, quality 3 warnings on comments and an unneeded loop, fixed.
+  - Stopped at a bad moment, a round could kill the one before it, whose busy programs would then run on for good, and the script could signal a process ID that wasn't its own any more.
+  - Nothing checked that the machines are slow. Without that, the rounds would pass and mean nothing.
+  - The first fix had a fault of its own, which the developer found: a second Ctrl-C broke off the clean-up.
+- **Kept open:** no round has run with the real tests. The owner wants the first one before the next release. Until then, a failure can be the script's own, and the 40 minutes are an estimate. `docs/process/release.md`, step 3, says both.
+- **Impact:** one fix round. `task check` runs the script's test with a stand-in, for about 9 seconds.
+- **Triage:** none
+
+### 2026-12-29: Review: m2/upgrade
+- **Went well:** the published alpha.1 comes to today's version with everything, and going back works, also to the published beta.2. The reviews found two real faults in going back before the release did. The owner dropped the way back to alpha.1 before anything was built for it.
+- **Didn't:** the release took a day longer and cost a version number, because of tests that depend on timing. They passed here and failed on GitHub's slower machine.
+- **Improvement for next spec:** `task slow-tests` before each release (the entry above). Kept open: reading a user page as each kind of reader, seen in tasks c and d; a Semgrep rule for a `ReverseProxy` or `http.Client` without a transport of its own in tests, seen once; names in fix rounds.
+- **Leftovers:** the notice after the last recovery code, and what `login reset-second-factor` says after `login reset-password`, go to `m2/passkeys-and-step-up`. "malformed database schema" from an older hub is closed: "Updating the hub" has a line for it, and no old hub runs anywhere.
+- **CLAUDE.md:** no change.

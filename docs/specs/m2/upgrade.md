@@ -1,6 +1,6 @@
 # Spec m2/upgrade
 
-**Status:** In build · **Milestone:** M2 · **Depends on:** [m2/backup](backup.md) · [M2 index](README.md)
+**Status:** Done · **Milestone:** M2 · **Depends on:** [m2/backup](backup.md) · [M2 index](README.md)
 
 Updating the hub, and going back to the version before if the new one is bad. Updating is tried from the newest published release, at first `v0.1.0-alpha.1`, and going back works from `v0.1.0-beta.2` on. A user page also leads back in after a forgotten password or a lost phone. It ends with the second pre-release, `v0.1.0-beta.2`. (`v0.1.0-beta.1` is only a tag: its run on GitHub stopped at a test that depended on timing, before the approval, and each number is used once.)
 
