@@ -113,9 +113,13 @@ type refusal struct {
 // share a registry have owners with other names.
 func startGitHub(test *testing.T, owner string, network containertest.Network, registryAddress string) *standInGitHub {
 	test.Helper()
+	// Not http.DefaultTransport: each httptest.Server that closes, as those of the tests beside this one
+	// do, closes its connections, and can break a request that is about to get its answer.
+	transport := &http.Transport{}
+	test.Cleanup(transport.CloseIdleConnections)
 	gitHub := &standInGitHub{
 		test: test, owner: owner, packages: map[string]bool{}, refusals: map[string]refusal{}, changesUntilStop: -1,
-		images: &httputil.ReverseProxy{Rewrite: func(request *httputil.ProxyRequest) {
+		images: &httputil.ReverseProxy{Transport: transport, Rewrite: func(request *httputil.ProxyRequest) {
 			request.SetURL(&url.URL{Scheme: "http", Host: registryAddress})
 			// The registry writes addresses with this name into its answers.
 			request.Out.Host = "ghcr.io"

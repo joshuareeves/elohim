@@ -590,13 +590,20 @@ func (recording *hubRecording) runDiagnostics(admin caller) (machineID string) {
 // waitForAnswer waits until the hub's answer to a GET of path has the text.
 func (recording *hubRecording) waitForAnswer(admin caller, path, text string) {
 	recording.test.Helper()
+	recording.waitUntilAnswer(admin, path, text+" in it", func(content []byte) bool { return bytes.Contains(content, []byte(text)) })
+}
+
+// waitUntilAnswer waits until isAwaited is true of the hub's answer to a GET of path. want says what
+// that is, for the failure.
+func (recording *hubRecording) waitUntilAnswer(admin caller, path, want string, isAwaited func(content []byte) bool) {
+	recording.test.Helper()
 	for deadline := time.Now().Add(40 * time.Second); ; time.Sleep(100 * time.Millisecond) {
 		content, _ := recording.call(admin, http.MethodGet, path, "", http.StatusOK)
-		if bytes.Contains(content, []byte(text)) {
+		if isAwaited(content) {
 			return
 		}
 		if time.Now().After(deadline) {
-			recording.test.Fatalf("GET %s answers %s, want %s in it", path, content, text)
+			recording.test.Fatalf("GET %s answers %s, want %s", path, content, want)
 		}
 	}
 }
@@ -641,9 +648,17 @@ func (recording *hubRecording) useEveryOperation(admin, viewer caller, adminKey,
 func (recording *hubRecording) useBackups(admin caller, adminKey string) {
 	recording.test.Helper()
 	recording.call(admin, http.MethodPost, backupsPath, "", http.StatusAccepted)
-	recording.waitForAnswer(admin, backupsPath, `"lastBackupAt"`)
-	content, _ := recording.call(admin, http.MethodGet, backupsPath, "", http.StatusOK)
-	backups := decodeAnswer[struct{ Backups []struct{ Name string } }](recording.test, content).Backups
+	var backups []struct{ Name string }
+	// The backup is in the list a moment before its run has ended, and until then the hub refuses a
+	// restore as busy.
+	recording.waitUntilAnswer(admin, backupsPath, "a backup and nothing that runs", func(content []byte) bool {
+		answer := decodeAnswer[struct {
+			Backups []struct{ Name string }
+			Current *struct{ Kind string }
+		}](recording.test, content)
+		backups = answer.Backups
+		return len(backups) > 0 && answer.Current == nil
+	})
 	if len(backups) != 1 {
 		recording.test.Fatalf("the hub has %d backups, want one", len(backups))
 	}

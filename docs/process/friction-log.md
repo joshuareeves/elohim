@@ -1272,3 +1272,12 @@ Review entries:
 - **Impact:** two fix rounds.
 - **Triage:** review later: as with task c, most findings were readers left without a next step.
 - **Action:** fixed.
+
+### 2026-12-29: Two container tests failed on GitHub after the push of m2/upgrade
+- **Spec:** m2/backup (AC 4) and m2/release-workflow (AC 6), found with m2/upgrade's release
+- **What happened:** `main` was green in every check here and red on GitHub's slower machine, both times because of the tests' timing:
+  - `TestNoSecretInAnyOutput` asked for a restore as soon as the backup was in the list. The run ends a moment later, after its audit entry, and until then the hub rightly answers 409.
+  - `TestReleaseSteps`: the stand-in for GitHub used `http.DefaultTransport`. `httptest.Server.Close` closes that one's idle connections, so a case that ended could break a request of another.
+- **Impact:** one more push, and the release waited for it.
+- **Triage:** review later. The second kind could be a Semgrep rule: a `ReverseProxy` or `http.Client` without a transport of its own in a test. Seen once.
+- **Action:** fixed at the causes, each shown by making the test fail here with GitHub's messages first. No retries and no longer waits.
