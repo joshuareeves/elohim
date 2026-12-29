@@ -733,8 +733,11 @@ tasks:
         chmod 0500 "$TMPDIR/locked"
         # What a test starts can outlive it, and not listen to signals.
         (trap '' HUP INT TERM; exec sleep 60) > /dev/null 2>&1 &
-        # The busy programs are copies of the script's shell beside this one.
-        busyProgramCount=$(ps --ppid "$PPID" -o args= | grep --count --fixed-strings "$PWD/tools/slow-tests.sh ")
+        # What runs the tests leads their process group. That's this program itself with
+        # Bash 5.3, which runs a shell's last command in its place, and a shell with 5.2.
+        testsGroupId=$(ps -o pgid= -p "$$" | tr -d ' ')
+        # The busy programs are copies of the script's shell, as that one is.
+        busyProgramCount=$(pgrep --pgroup "$testsGroupId" --full "$PWD/tools/slow-tests.sh " | grep --count --invert-match --line-regexp "$testsGroupId")
         echo "round ${TMPDIR##*/}, processors $(taskset --pid --cpu-list "$$" | sed 's/.*: //'), $busyProgramCount busy programs" >> machines
         case "$standInCase $TMPDIR" in
           passes* | noFolder*) echo "ok  	elohim/sdk	0.010s" ;;
@@ -743,9 +746,9 @@ tasks:
             exit 1
             ;;
           INT*/1 | TERM*/1)
-            # What runs the tests is the parent, then comes the round, then the script.
-            # Were it one less, this would be the task that runs the test.
-            roundProcessId=$(ps -o ppid= -p "$PPID" | tr -d ' ')
+            # Above what runs the tests comes the round, then the script. Were it one
+            # less, this would be the task that runs the test.
+            roundProcessId=$(ps -o ppid= -p "$testsGroupId" | tr -d ' ')
             scriptProcessId=$(ps -o ppid= -p "$roundProcessId" | tr -d ' ')
             case "$(ps -o args= -p "$scriptProcessId")" in
               *" $PWD/tools/slow-tests.sh "*)
