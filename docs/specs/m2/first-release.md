@@ -40,11 +40,18 @@ Everything that containers and stand-ins couldn't show is tried on real machines
 - **Results go into `first-release-trials.md`,** beside this file, with the list of steps for each run. They have no names, addresses or domains.
 - **Tasks,** in sequence: **a** the weekly check (AC 1); **b** the list of steps, and the trials with `beta.2` with their fixes (ACs 2 to 8); **c** `beta.3`, and updating and going back (ACs 9 and 10); **d** `v0.1.0` and the deployment (ACs 11 to 13).
 
+- **Settled before building task a** *(2026-12-29)*:
+  - **A workflow of its own, `weekly.yml`,** has only the schedule and one job, which calls `check.yml`. The draft had the schedule in `check.yml` itself. But GitHub switches off whole workflows, so after 60 quiet days the check for pushes would most likely have stopped too.
+  - **When:** Mondays at 04:17 UTC. GitHub can delay or drop runs at the start of an hour. A test holds the one schedule to that value, since nobody would notice a run that never comes.
+  - **A third limit:** a vulnerability that becomes known only in what `main` has already left behind, but the published version still has, isn't noticed. The packages are updated right after each release, so the two soon differ. Checking the newest release's source too would be new scope.
+  - **Who notices a red run:** GitHub notifies whoever last changed the schedule. The orchestrator also looks at the newest weekly run whenever it looks at the run after a push, and whether it's older than 8 days. A red one is fixed at its cause, never just repeated.
+  - **The rule on updates because of a vulnerability** is a short part of its own in `release.md`, near the update of the packages. It counts for what is in the published programs: Go itself, a Go package of the hub or the agent, an npm package of the UI. The owner is asked as soon as the fix is on `main`, and hears what the vulnerability allows, whether our code reaches it, and a recommendation. For anything else, such as a linter, they hear why no new version is needed.
+
 ## Acceptance criteria
 
 ### The weekly check
 
-1. `check.yml` also runs once a week by itself. The Semgrep rule on what may start a workflow allows this for `check.yml` alone, and its tests show that. `release.md` has the rule on updates because of a vulnerability, and ARCHITECTURE §15 names the weekly run and its two limits.
+1. The whole check, `check.yml`, also runs once a week by itself, started by `weekly.yml`. The Semgrep rules allow a schedule in that workflow alone, and their tests show that. `release.md` has the rule on updates because of a vulnerability, `orchestration.md` says who looks at the weekly run, and ARCHITECTURE §15 names the run and its three limits.
 
 ### Trials with `v0.1.0-beta.2`
 
